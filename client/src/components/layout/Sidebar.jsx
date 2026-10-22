@@ -7,7 +7,6 @@ import {
   GitBranch,
   Users,
   ShieldCheck,
-  Settings,
   LogOut,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -22,7 +21,6 @@ export default function Sidebar() {
     { label: 'Branch Management', path: '/branches', icon: GitBranch, permission: 'branches.manage' },
     { label: 'User Management', path: '/users', icon: Users, permission: 'users.read' },
     { label: 'Role & Permissions', path: '/roles', icon: ShieldCheck, permission: 'roles.read' },
-    { label: 'Settings & Health', path: '/settings', icon: Settings },
   ];
 
   const visibleNav = navItems.filter((item) => {

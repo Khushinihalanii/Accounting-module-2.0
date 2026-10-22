@@ -10,7 +10,6 @@ import GroupsPage from '../pages/GroupsPage.jsx';
 import BranchesPage from '../pages/BranchesPage.jsx';
 import UsersPage from '../pages/UsersPage.jsx';
 import RolesPage from '../pages/RolesPage.jsx';
-import SettingsPage from '../pages/SettingsPage.jsx';
 import { LoadingState } from '../components/common/Feedback.jsx';
 
 function ProtectedRoute({ children, permission }) {
@@ -32,7 +31,7 @@ function ProtectedRoute({ children, permission }) {
 }
 
 export default function AppRoutes() {
-  const { isAuthenticated, loading, setupRequired } = useAuth();
+  const { isAuthenticated, loading } = useAuth();
 
   if (loading) {
     return <LoadingState message="Initializing FIDS ERP..." />;
@@ -96,7 +95,6 @@ export default function AppRoutes() {
             </ProtectedRoute>
           }
         />
-        <Route path="settings" element={<SettingsPage />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

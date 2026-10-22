@@ -1,32 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { Building, Database, Calendar } from 'lucide-react';
+import React from 'react';
+import { Building, Calendar } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
-import { healthApi } from '../../api/health.js';
 
 export default function Topbar() {
   const { companies, selectedCompany, setSelectedCompany } = useCompany();
-  const [dbStatus, setDbStatus] = useState('checking');
-
-  useEffect(() => {
-    let mounted = true;
-    const checkDb = async () => {
-      try {
-        const res = await healthApi.getDbHealth();
-        if (mounted) {
-          setDbStatus(res.database === 'connected' ? 'connected' : 'disconnected');
-        }
-      } catch (err) {
-        if (mounted) setDbStatus('disconnected');
-      }
-    };
-
-    checkDb();
-    const interval = setInterval(checkDb, 30000);
-    return () => {
-      mounted = false;
-      clearInterval(interval);
-    };
-  }, []);
 
   const fyDisplay = selectedCompany?.financialYearFrom
     ? `FY: ${new Date(selectedCompany.financialYearFrom).getFullYear()}-${(
@@ -81,25 +58,7 @@ export default function Topbar() {
       </div>
 
       <div className="topbar-right">
-        {/* Live Database Status Indicator */}
-        <div
-          title={dbStatus === 'connected' ? 'MongoDB Atlas / Local DB Connected' : 'Database Offline'}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.45rem',
-            fontSize: '0.75rem',
-            fontWeight: 600,
-            padding: '0.35rem 0.65rem',
-            borderRadius: '9999px',
-            backgroundColor: dbStatus === 'connected' ? '#ecfdf5' : '#fef2f2',
-            color: dbStatus === 'connected' ? '#047857' : '#b91c1c',
-            border: `1px solid ${dbStatus === 'connected' ? '#a7f3d0' : '#fecaca'}`,
-          }}
-        >
-          <Database size={13} />
-          <span>{dbStatus === 'connected' ? 'MongoDB Connected' : 'DB Disconnected'}</span>
-        </div>
+        {/* Clean topbar without MongoDB status badge */}
       </div>
     </header>
   );
