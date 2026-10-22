@@ -1,0 +1,50 @@
+import { errorResponse } from '../utils/response.js';
+import { env } from '../config/env.js';
+
+export function errorHandler(err, req, res, next) {
+  // If headers already sent, delegate to standard Express handler
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  // Handle Mongoose Validation Error
+  if (err.name === 'ValidationError') {
+    const details = {};
+    for (const [key, val] of Object.entries(err.errors)) {
+      details[key] = val.message;
+    }
+    return errorResponse(res, 'Validation error occurred.', 'VALIDATION_ERROR', 400, details);
+  }
+
+  // Handle Mongoose CastError (invalid ObjectId or format)
+  if (err.name === 'CastError') {
+    return errorResponse(res, `Invalid format for field '${err.path}'.`, 'INVALID_ID', 400);
+  }
+
+  // Handle MongoDB Duplicate Key Error (E11000)
+  if (err.code === 11000) {
+    const field = Object.keys(err.keyPattern || {})[0] || 'record';
+    return errorResponse(res, `A record with this ${field} already exists.`, 'DUPLICATE_RECORD', 409);
+  }
+
+  // Handle JWT Errors
+  if (err.name === 'JsonWebTokenError') {
+    return errorResponse(res, 'Invalid authentication token.', 'UNAUTHORIZED', 401);
+  }
+  if (err.name === 'TokenExpiredError') {
+    return errorResponse(res, 'Authentication token has expired.', 'TOKEN_EXPIRED', 401);
+  }
+
+  // Custom App Error
+  const statusCode = err.statusCode || 500;
+  const errorCode = err.code || 'INTERNAL_SERVER_ERROR';
+  const message = env.nodeEnv === 'production' && statusCode === 500
+    ? 'An unexpected internal server error occurred.'
+    : err.message || 'Internal server error';
+
+  if (statusCode >= 500) {
+    console.error(`[Unhandled Error] ${req.method} ${req.originalUrl}:`, err);
+  }
+
+  return errorResponse(res, message, errorCode, statusCode);
+}

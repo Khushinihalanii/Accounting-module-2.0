@@ -1,0 +1,395 @@
+import Company from '../models/Company.js';
+import Branch from '../models/Branch.js';
+import Transaction from '../models/Transaction.js';
+import Group from '../models/Group.js';
+import { successResponse, errorResponse } from '../utils/response.js';
+
+export async function listCompanies(req, res, next) {
+  try {
+    const { search, status, page = 1, limit = 50 } = req.query;
+    const query = {};
+
+    // Data isolation: Non-super-admins only see companies assigned to them
+    if (!req.isSuperAdmin) {
+      const assigned = req.user.assignedCompanies || [];
+      query._id = { $in: assigned };
+    }
+
+    if (status) {
+      query.status = status;
+    }
+
+    if (search) {
+      query.$or = [
+        { name: { $regex: search, $options: 'i' } },
+        { mailingName: { $regex: search, $options: 'i' } },
+        { city: { $regex: search, $options: 'i' } },
+        { state: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    const skip = (parseInt(page, 10) - 1) * parseInt(limit, 10);
+    const [companies, total] = await Promise.all([
+      Company.find(query)
+        .populate('group', 'name')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(parseInt(limit, 10)),
+      Company.countDocuments(query),
+    ]);
+
+    // Enhance each company with live branchCount and lastEntryDate derived from transactions
+    const enhancedCompanies = await Promise.all(
+      companies.map(async (company) => {
+        const [branchCount, lastTx] = await Promise.all([
+          Branch.countDocuments({ company: company._id, status: 'active' }),
+          Transaction.findOne({ company: company._id, status: 'posted' })
+            .sort({ date: -1 })
+            .select('date'),
+        ]);
+
+        const compObj = company.toObject();
+        compObj.branchCount = branchCount;
+        compObj.lastEntryDate = lastTx ? lastTx.date : null;
+        return compObj;
+      })
+    );
+
+    return successResponse(res, {
+      companies: enhancedCompanies,
+      pagination: {
+        page: parseInt(page, 10),
+        limit: parseInt(limit, 10),
+        total,
+        pages: Math.ceil(total / parseInt(limit, 10)),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createCompany(req, res, next) {
+  try {
+    const {
+      name,
+      mailingName,
+      address,
+      country,
+      state,
+      city,
+      pinCode,
+      phone,
+      mobile,
+      fax,
+      email,
+      website,
+      whatsapp,
+      financialYearFrom,
+      booksBeginningFrom,
+      currencyCode = 'INR',
+      currencySymbol = '₹',
+      group,
+    } = req.body;
+
+    if (!name) {
+      return errorResponse(res, 'Company name is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    if (!financialYearFrom || !booksBeginningFrom) {
+      return errorResponse(
+        res,
+        'Both financial year start date and books beginning date are required.',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const fyDate = new Date(financialYearFrom);
+    const booksDate = new Date(booksBeginningFrom);
+
+    if (isNaN(fyDate.getTime()) || isNaN(booksDate.getTime())) {
+      return errorResponse(res, 'Invalid financial year or books beginning date format.', 'VALIDATION_ERROR', 400);
+    }
+
+    if (booksDate < fyDate) {
+      return errorResponse(
+        res,
+        'Books beginning date cannot precede the financial year start date.',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    // Validate group if assigned
+    if (group) {
+      const groupDoc = await Group.findById(group);
+      if (!groupDoc) {
+        return errorResponse(res, 'Specified Group Company does not exist.', 'VALIDATION_ERROR', 400);
+      }
+    }
+
+    const company = new Company({
+      name: name.trim(),
+      mailingName: (mailingName || name).trim(),
+      address: address || '',
+      country: country || 'India',
+      state: state || '',
+      city: city || '',
+      pinCode: pinCode || '',
+      phone: phone || '',
+      mobile: mobile || '',
+      fax: fax || '',
+      email: email ? email.trim().toLowerCase() : '',
+      website: website || '',
+      whatsapp: whatsapp || '',
+      financialYearFrom: fyDate,
+      booksBeginningFrom: booksDate,
+      currencyCode: currencyCode.toUpperCase(),
+      currencySymbol: currencySymbol || '₹',
+      group: group || null,
+      status: 'active',
+      createdBy: req.user._id,
+      updatedBy: req.user._id,
+    });
+
+    await company.save();
+
+    // If a group was specified, automatically register this company into the group members list
+    if (group) {
+      await Group.findByIdAndUpdate(group, {
+        $addToSet: { members: company._id },
+      });
+    }
+
+    // Auto-assign created company to the creator if not Super Admin so they immediately retain access
+    if (!req.isSuperAdmin) {
+      await req.user.updateOne({
+        $addToSet: { assignedCompanies: company._id },
+      });
+    }
+
+    const populated = await Company.findById(company._id).populate('group', 'name');
+    const compObj = populated.toObject();
+    compObj.branchCount = 0;
+    compObj.lastEntryDate = null;
+
+    return successResponse(res, { company: compObj }, 201);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getCompany(req, res, next) {
+  try {
+    const { id } = req.params;
+    const company = await Company.findById(id).populate('group', 'name');
+
+    if (!company) {
+      return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
+    }
+
+    // Access authorization check
+    if (!req.isSuperAdmin) {
+      const assigned = (req.user.assignedCompanies || []).map((cid) => cid.toString());
+      if (!assigned.includes(company._id.toString())) {
+        return errorResponse(res, 'Access denied to this company record.', 'FORBIDDEN', 403);
+      }
+    }
+
+    const [branchCount, lastTx] = await Promise.all([
+      Branch.countDocuments({ company: company._id, status: 'active' }),
+      Transaction.findOne({ company: company._id, status: 'posted' })
+        .sort({ date: -1 })
+        .select('date'),
+    ]);
+
+    const compObj = company.toObject();
+    compObj.branchCount = branchCount;
+    compObj.lastEntryDate = lastTx ? lastTx.date : null;
+
+    return successResponse(res, { company: compObj });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateCompany(req, res, next) {
+  try {
+    const { id } = req.params;
+    const company = await Company.findById(id);
+
+    if (!company) {
+      return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
+    }
+
+    // Access authorization check
+    if (!req.isSuperAdmin) {
+      const assigned = (req.user.assignedCompanies || []).map((cid) => cid.toString());
+      if (!assigned.includes(company._id.toString())) {
+        return errorResponse(res, 'Access denied. You cannot edit this company.', 'FORBIDDEN', 403);
+      }
+    }
+
+    const {
+      name,
+      mailingName,
+      address,
+      country,
+      state,
+      city,
+      pinCode,
+      phone,
+      mobile,
+      fax,
+      email,
+      website,
+      whatsapp,
+      financialYearFrom,
+      booksBeginningFrom,
+      currencyCode,
+      currencySymbol,
+      group,
+    } = req.body;
+
+    if (name) company.name = name.trim();
+    if (mailingName !== undefined) company.mailingName = mailingName.trim();
+    if (address !== undefined) company.address = address;
+    if (country !== undefined) company.country = country;
+    if (state !== undefined) company.state = state;
+    if (city !== undefined) company.city = city;
+    if (pinCode !== undefined) company.pinCode = pinCode;
+    if (phone !== undefined) company.phone = phone;
+    if (mobile !== undefined) company.mobile = mobile;
+    if (fax !== undefined) company.fax = fax;
+    if (email !== undefined) company.email = email.trim().toLowerCase();
+    if (website !== undefined) company.website = website;
+    if (whatsapp !== undefined) company.whatsapp = whatsapp;
+
+    if (financialYearFrom) {
+      company.financialYearFrom = new Date(financialYearFrom);
+    }
+    if (booksBeginningFrom) {
+      company.booksBeginningFrom = new Date(booksBeginningFrom);
+    }
+
+    // Validate FY vs Books beginning dates
+    if (company.booksBeginningFrom < company.financialYearFrom) {
+      return errorResponse(
+        res,
+        'Books beginning date cannot precede the financial year start date.',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    if (currencyCode) company.currencyCode = currencyCode.toUpperCase();
+    if (currencySymbol) company.currencySymbol = currencySymbol;
+
+    // Handle group membership change
+    if (group !== undefined) {
+      const oldGroupId = company.group ? company.group.toString() : null;
+      const newGroupId = group ? group.toString() : null;
+
+      if (oldGroupId !== newGroupId) {
+        if (oldGroupId) {
+          await Group.findByIdAndUpdate(oldGroupId, {
+            $pull: { members: company._id },
+          });
+        }
+        if (newGroupId) {
+          const groupDoc = await Group.findById(newGroupId);
+          if (!groupDoc) {
+            return errorResponse(res, 'Specified Group Company does not exist.', 'VALIDATION_ERROR', 400);
+          }
+          await Group.findByIdAndUpdate(newGroupId, {
+            $addToSet: { members: company._id },
+          });
+        }
+        company.group = newGroupId || null;
+      }
+    }
+
+    company.updatedBy = req.user._id;
+    await company.save();
+
+    const populated = await Company.findById(company._id).populate('group', 'name');
+    return successResponse(res, { company: populated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateCompanyStatus(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (!['active', 'archived'].includes(status)) {
+      return errorResponse(res, "Status must be either 'active' or 'archived'.", 'VALIDATION_ERROR', 400);
+    }
+
+    const company = await Company.findById(id);
+    if (!company) {
+      return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
+    }
+
+    if (!req.isSuperAdmin) {
+      const assigned = (req.user.assignedCompanies || []).map((cid) => cid.toString());
+      if (!assigned.includes(company._id.toString())) {
+        return errorResponse(res, 'Access denied.', 'FORBIDDEN', 403);
+      }
+    }
+
+    company.status = status;
+    company.updatedBy = req.user._id;
+    await company.save();
+
+    return successResponse(res, {
+      message: `Company status changed to ${status}.`,
+      company: { id: company._id, status: company.status },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getLastEntryDate(req, res, next) {
+  try {
+    const { id } = req.params;
+    const company = await Company.findById(id);
+
+    if (!company) {
+      return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
+    }
+
+    if (!req.isSuperAdmin) {
+      const assigned = (req.user.assignedCompanies || []).map((cid) => cid.toString());
+      if (!assigned.includes(company._id.toString())) {
+        return errorResponse(res, 'Access denied.', 'FORBIDDEN', 403);
+      }
+    }
+
+    const lastTransaction = await Transaction.findOne({
+      company: company._id,
+      status: 'posted',
+    })
+      .sort({ date: -1 })
+      .select('date type referenceNumber description');
+
+    return successResponse(res, {
+      companyId: company._id,
+      lastEntryDate: lastTransaction ? lastTransaction.date : null,
+      transaction: lastTransaction || null,
+      displayText: lastTransaction
+        ? new Date(lastTransaction.date).toLocaleDateString('en-IN', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+          })
+        : 'No entries yet',
+    });
+  } catch (err) {
+    next(err);
+  }
+}

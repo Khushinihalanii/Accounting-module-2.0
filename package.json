@@ -1,0 +1,18 @@
+{
+  "name": "fids-accounting-erp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FIDS Accounting ERP - Modern, Database-Connected Multi-Company Accounting ERP Foundation",
+  "scripts": {
+    "dev": "npm run dev --prefix server",
+    "dev:all": "node scripts/dev.js",
+    "dev:server": "npm run dev --prefix server",
+    "dev:client": "npm run dev --prefix client",
+    "start": "npm start --prefix server",
+    "test": "npm test --prefix server",
+    "build": "npm run build --prefix client"
+  },
+  "keywords": ["erp", "accounting", "fids", "tally", "multi-company", "mongodb"],
+  "author": "FIDS ERP Team",
+  "license": "ISC"
+}

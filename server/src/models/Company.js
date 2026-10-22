@@ -1,0 +1,136 @@
+import mongoose from 'mongoose';
+
+const companySchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: [true, 'Company name is required'],
+      trim: true,
+      maxlength: [150, 'Company name cannot exceed 150 characters'],
+    },
+    mailingName: {
+      type: String,
+      trim: true,
+      maxlength: [150, 'Mailing name cannot exceed 150 characters'],
+      default: function () {
+        return this.name;
+      },
+    },
+    address: {
+      type: String,
+      trim: true,
+      maxlength: [500, 'Address cannot exceed 500 characters'],
+      default: '',
+    },
+    country: {
+      type: String,
+      trim: true,
+      default: 'India',
+    },
+    state: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    city: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    pinCode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    phone: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    mobile: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    fax: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    email: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: '',
+    },
+    website: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    whatsapp: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    financialYearFrom: {
+      type: Date,
+      required: [true, 'Financial year start date is required'],
+    },
+    booksBeginningFrom: {
+      type: Date,
+      required: [true, 'Books beginning date is required'],
+      validate: {
+        validator: function (value) {
+          if (!this.financialYearFrom || !value) return true;
+          // Books beginning date must not precede financial year from
+          return new Date(value) >= new Date(this.financialYearFrom);
+        },
+        message: 'Books beginning date cannot precede financial year start date.',
+      },
+    },
+    currencyCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: 'INR',
+    },
+    currencySymbol: {
+      type: String,
+      trim: true,
+      default: '₹',
+    },
+    group: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Group',
+      default: null,
+    },
+    status: {
+      type: String,
+      enum: ['active', 'archived'],
+      default: 'active',
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    updatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+// Indexes
+companySchema.index({ name: 1 });
+companySchema.index({ status: 1 });
+companySchema.index({ group: 1 });
+companySchema.index({ createdBy: 1 });
+
+const Company = mongoose.model('Company', companySchema);
+export default Company;

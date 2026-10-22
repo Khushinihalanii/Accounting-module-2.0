@@ -1,0 +1,85 @@
+import express from 'express';
+import helmet from 'helmet';
+import cors from 'cors';
+import cookieParser from 'cookie-parser';
+import rateLimit from 'express-rate-limit';
+import { env } from './config/env.js';
+import { errorHandler } from './middleware/errorHandler.js';
+import { errorResponse } from './utils/response.js';
+
+// Route imports
+import healthRoutes from './routes/health.js';
+import authRoutes from './routes/auth.js';
+import userRoutes from './routes/users.js';
+import roleRoutes from './routes/roles.js';
+import companyRoutes from './routes/companies.js';
+import groupRoutes from './routes/groups.js';
+import branchRoutes from './routes/branches.js';
+import transactionRoutes from './routes/transactions.js';
+
+const app = express();
+
+// Security headers
+app.use(helmet());
+
+// CORS configuration
+const allowedOrigins = [
+  env.clientOrigin,
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`CORS origin ${origin} not allowed by policy.`));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  })
+);
+
+// Body parsers with safe size limits
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(cookieParser(env.sessionSecret));
+
+// Basic global rate limiter
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_LIMIT_EXCEEDED',
+      message: 'Too many requests from this IP, please try again after 15 minutes.',
+    },
+  },
+});
+app.use('/api', apiLimiter);
+
+// Mount modular API routes
+app.use('/api', healthRoutes);
+app.use('/api/auth', authRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/roles', roleRoutes);
+app.use('/api/companies', companyRoutes);
+app.use('/api/groups', groupRoutes);
+app.use('/api/branches', branchRoutes);
+app.use('/api/transactions', transactionRoutes);
+
+// 404 handler for unmatched routes
+app.use((req, res) => {
+  return errorResponse(res, `Route not found: ${req.method} ${req.originalUrl}`, 'NOT_FOUND', 404);
+});
+
+// Centralized error handler
+app.use(errorHandler);
+
+export default app;

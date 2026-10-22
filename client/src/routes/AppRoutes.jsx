@@ -1,0 +1,105 @@
+import React from 'react';
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext.jsx';
+import AppLayout from '../components/layout/AppLayout.jsx';
+import LoginPage from '../pages/LoginPage.jsx';
+import SetupAdminPage from '../pages/SetupAdminPage.jsx';
+import DashboardPage from '../pages/DashboardPage.jsx';
+import CompaniesPage from '../pages/CompaniesPage.jsx';
+import GroupsPage from '../pages/GroupsPage.jsx';
+import BranchesPage from '../pages/BranchesPage.jsx';
+import UsersPage from '../pages/UsersPage.jsx';
+import RolesPage from '../pages/RolesPage.jsx';
+import SettingsPage from '../pages/SettingsPage.jsx';
+import { LoadingState } from '../components/common/Feedback.jsx';
+
+function ProtectedRoute({ children, permission }) {
+  const { isAuthenticated, loading, isSuperAdmin, hasPermission } = useAuth();
+
+  if (loading) {
+    return <LoadingState message="Verifying authentication session..." />;
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (permission && !isSuperAdmin && !hasPermission(permission)) {
+    return <Navigate to="/" replace />;
+  }
+
+  return children;
+}
+
+export default function AppRoutes() {
+  const { isAuthenticated, loading, setupRequired } = useAuth();
+
+  if (loading) {
+    return <LoadingState message="Initializing FIDS ERP..." />;
+  }
+
+  return (
+    <Routes>
+      <Route
+        path="/login"
+        element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />}
+      />
+      <Route path="/setup" element={<SetupAdminPage />} />
+
+      {/* Protected ERP Application Shell */}
+      <Route
+        path="/"
+        element={
+          <ProtectedRoute>
+            <AppLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<DashboardPage />} />
+        <Route
+          path="companies"
+          element={
+            <ProtectedRoute permission="companies.read">
+              <CompaniesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="groups"
+          element={
+            <ProtectedRoute permission="groups.manage">
+              <GroupsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="branches"
+          element={
+            <ProtectedRoute permission="branches.manage">
+              <BranchesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="users"
+          element={
+            <ProtectedRoute permission="users.read">
+              <UsersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="roles"
+          element={
+            <ProtectedRoute permission="roles.read">
+              <RolesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="settings" element={<SettingsPage />} />
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
