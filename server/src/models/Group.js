@@ -9,6 +9,51 @@ const groupSchema = new mongoose.Schema(
       unique: true,
       maxlength: [100, 'Group name cannot exceed 100 characters'],
     },
+    mailingName: {
+      type: String,
+      trim: true,
+      maxlength: [100, 'Mailing name cannot exceed 100 characters'],
+      default: function () {
+        return this.name;
+      },
+    },
+    address: {
+      type: String,
+      trim: true,
+      maxlength: [300, 'Address cannot exceed 300 characters'],
+      default: '',
+    },
+    country: {
+      type: String,
+      trim: true,
+      default: 'India',
+    },
+    state: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    city: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    pinCode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    phone: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    email: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: '',
+    },
     description: {
       type: String,
       trim: true,

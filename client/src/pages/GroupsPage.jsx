@@ -1,5 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Network, Plus, Edit2, Trash2, UserPlus, Building, Archive } from 'lucide-react';
+import {
+  Network,
+  Plus,
+  Edit2,
+  Trash2,
+  UserPlus,
+  Building,
+  MapPin,
+  FolderOpen,
+} from 'lucide-react';
 import { groupsApi } from '../api/groups.js';
 import { companiesApi } from '../api/companies.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -54,7 +63,6 @@ export default function GroupsPage() {
     setTargetGroup(group);
     try {
       const res = await companiesApi.list({ limit: 100 });
-      // Exclude companies already in this group
       const existingIds = (group.members || []).map((m) => m._id);
       const candidates = (res.companies || []).filter((c) => !existingIds.includes(c._id));
       setAvailableCompanies(candidates);
@@ -101,13 +109,13 @@ export default function GroupsPage() {
         <div>
           <h1 className="page-title">Group Companies</h1>
           <p className="page-subtitle">
-            Manage organizational parent groups and associated member companies.
+            Configure parent group companies and linked member entities.
           </p>
         </div>
 
         {hasPermission('groups.manage') && (
           <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
-            <Plus size={16} /> Create Group
+            <Plus size={16} /> Create Group Company
           </button>
         )}
       </div>
@@ -115,126 +123,241 @@ export default function GroupsPage() {
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
 
       {loading ? (
-        <LoadingState message="Loading company groups..." />
+        <LoadingState message="Loading group companies..." />
       ) : groups.length === 0 ? (
         <EmptyState
           icon={Network}
-          title="No Groups Found"
-          description="Groups allow you to organize multiple related companies under an umbrella structure."
+          title="No Group Companies Found"
+          description="Groups allow you to organize multiple related companies under an umbrella structure with shared addresses and locations."
           action={
             hasPermission('groups.manage') && (
               <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
-                <Plus size={16} /> Create First Group
+                <Plus size={16} /> Create First Group Company
               </button>
             )
           }
         />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
           {groups.map((group) => (
-            <div key={group._id} className="card">
+            <div
+              key={group._id}
+              className="card"
+              style={{
+                padding: 0,
+                overflow: 'hidden',
+                border: '1px solid #cbd5e1',
+                boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
+              }}
+            >
+              {/* Tally-inspired Top Banner */}
               <div
                 style={{
+                  backgroundColor: '#166534',
+                  color: '#f0fdf4',
+                  padding: '0.65rem 1.25rem',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  borderBottom: '1px solid #e2e8f0',
-                  paddingBottom: '1rem',
-                  marginBottom: '1rem',
-                  flexWrap: 'wrap',
-                  gap: '0.75rem',
                 }}
               >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                    <Network size={20} color="#2563eb" />
-                    <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#0f172a' }}>
-                      {group.name}
-                    </h3>
-                    <Badge status={group.status} />
-                  </div>
-                  {group.description && (
-                    <p style={{ fontSize: '0.825rem', color: '#64748b', marginTop: '0.25rem' }}>
-                      {group.description}
-                    </p>
-                  )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                  <Network size={18} />
+                  <span style={{ fontWeight: 700, fontSize: '0.95rem', letterSpacing: '0.02em' }}>
+                    Group Company : {group.name}
+                  </span>
+                  <Badge status={group.status} />
                 </div>
 
                 {hasPermission('groups.manage') && (
                   <div style={{ display: 'flex', gap: '0.5rem' }}>
                     <button
                       type="button"
-                      className="btn btn-secondary"
-                      style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
+                      className="btn"
+                      style={{
+                        padding: '0.3rem 0.65rem',
+                        fontSize: '0.75rem',
+                        backgroundColor: '#15803d',
+                        color: '#ffffff',
+                        border: '1px solid #4ade80',
+                      }}
                       onClick={() => handleOpenAddMember(group)}
                     >
-                      <UserPlus size={14} /> Add Member
+                      <UserPlus size={13} /> Add Member
                     </button>
+
                     <button
                       type="button"
-                      className="btn btn-secondary"
-                      style={{ padding: '0.4rem 0.65rem' }}
-                      title="Edit Group"
+                      className="btn"
+                      style={{
+                        padding: '0.3rem 0.65rem',
+                        fontSize: '0.75rem',
+                        backgroundColor: '#ffffff',
+                        color: '#0f172a',
+                      }}
                       onClick={() => handleOpenEdit(group)}
                     >
-                      <Edit2 size={14} />
+                      <Edit2 size={13} /> Alter Group
                     </button>
                   </div>
                 )}
               </div>
 
-              {/* Member Companies List */}
-              <div>
-                <h4 style={{ fontSize: '0.8rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', marginBottom: '0.65rem' }}>
-                  Member Companies ({group.members?.length || 0})
-                </h4>
-
-                {(!group.members || group.members.length === 0) ? (
-                  <p style={{ fontSize: '0.85rem', color: '#94a3b8', fontStyle: 'italic' }}>
-                    No member companies linked yet. Click "Add Member" to attach companies.
-                  </p>
-                ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '0.75rem' }}>
-                    {group.members.map((member) => (
-                      <div
-                        key={member._id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '0.65rem 0.85rem',
-                          backgroundColor: '#f8fafc',
-                          border: '1px solid #e2e8f0',
-                          borderRadius: '6px',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <Building size={16} color="#64748b" />
-                          <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#0f172a' }}>
-                            {member.name}
-                          </span>
-                        </div>
-
-                        {hasPermission('groups.manage') && (
-                          <button
-                            type="button"
-                            title="Remove from group"
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              color: '#ef4444',
-                              cursor: 'pointer',
-                              padding: '0.2rem',
-                            }}
-                            onClick={() => handleRemoveMember(group._id, member._id, member.name)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        )}
-                      </div>
-                    ))}
+              {/* Tally-inspired Structured Table Details */}
+              <div
+                style={{
+                  backgroundColor: '#f8fafc',
+                  padding: '1.25rem 1.5rem',
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(280px, 1fr) minmax(320px, 1.2fr)',
+                  gap: '1.5rem',
+                  borderBottom: '1px solid #e2e8f0',
+                }}
+              >
+                {/* Left Side: Directory, Address & Identification */}
+                <div
+                  style={{
+                    backgroundColor: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '8px',
+                    padding: '1rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.65rem',
+                    fontSize: '0.85rem',
+                  }}
+                >
+                  <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '0.5rem' }}>
+                    <span style={{ color: '#64748b', fontWeight: 600 }}>Directory</span>
+                    <span style={{ fontFamily: 'monospace', color: '#0f172a', fontSize: '0.8rem' }}>
+                      : FIDS Storage / fids_accounting_erp
+                    </span>
                   </div>
-                )}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '0.5rem' }}>
+                    <span style={{ color: '#64748b', fontWeight: 600 }}>Name</span>
+                    <span style={{ fontWeight: 700, color: '#0f172a' }}>: {group.name}</span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '0.5rem' }}>
+                    <span style={{ color: '#64748b', fontWeight: 600 }}>Mailing name</span>
+                    <span style={{ color: '#1e293b' }}>: {group.mailingName || group.name}</span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '0.5rem' }}>
+                    <span style={{ color: '#64748b', fontWeight: 600 }}>Address</span>
+                    <span style={{ color: '#1e293b' }}>: {group.address || '—'}</span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '0.5rem' }}>
+                    <span style={{ color: '#64748b', fontWeight: 600 }}>Country</span>
+                    <span style={{ color: '#1e293b' }}>: {group.country || 'India'}</span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '0.5rem' }}>
+                    <span style={{ color: '#64748b', fontWeight: 600 }}>State</span>
+                    <span style={{ color: '#1e293b', fontWeight: 600 }}>: {group.state || '—'}</span>
+                  </div>
+
+                  {(group.city || group.pinCode) && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '0.5rem' }}>
+                      <span style={{ color: '#64748b', fontWeight: 600 }}>City / PIN</span>
+                      <span style={{ color: '#1e293b' }}>
+                        : {group.city ? `${group.city} ` : ''}{group.pinCode ? `(${group.pinCode})` : ''}
+                      </span>
+                    </div>
+                  )}
+
+                  {(group.phone || group.email) && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '0.5rem' }}>
+                      <span style={{ color: '#64748b', fontWeight: 600 }}>Contact</span>
+                      <span style={{ color: '#1e293b' }}>
+                        : {group.phone ? `${group.phone} ` : ''}{group.email ? `• ${group.email}` : ''}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Side: Member Companies */}
+                <div
+                  style={{
+                    backgroundColor: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '8px',
+                    padding: '1rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      borderBottom: '1px solid #f1f5f9',
+                      paddingBottom: '0.5rem',
+                      marginBottom: '0.75rem',
+                    }}
+                  >
+                    <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#166534' }}>
+                      Members companies ({group.members?.length || 0})
+                    </span>
+                    <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                      Associated entities
+                    </span>
+                  </div>
+
+                  {!group.members || group.members.length === 0 ? (
+                    <div style={{ padding: '1.5rem', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
+                      No member companies linked yet.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', maxHeight: '220px', overflowY: 'auto' }}>
+                      {group.members.map((member) => (
+                        <div
+                          key={member._id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '0.5rem 0.75rem',
+                            backgroundColor: '#f8fafc',
+                            border: '1px solid #f1f5f9',
+                            borderRadius: '6px',
+                            fontSize: '0.85rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <Building size={15} color="#2563eb" />
+                            <div>
+                              <strong style={{ color: '#0f172a' }}>{member.name}</strong>
+                              <div style={{ fontSize: '0.725rem', color: '#64748b' }}>
+                                {member.city ? `${member.city}, ` : ''}{member.state || member.country}
+                              </div>
+                            </div>
+                          </div>
+
+                          {hasPermission('groups.manage') && (
+                            <button
+                              type="button"
+                              title="Remove from group"
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                color: '#ef4444',
+                                cursor: 'pointer',
+                                padding: '0.25rem',
+                              }}
+                              onClick={() => handleRemoveMember(group._id, member._id, member.name)}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -272,7 +395,7 @@ export default function GroupsPage() {
                 >
                   {availableCompanies.map((c) => (
                     <option key={c._id} value={c._id}>
-                      {c.name} {c.group ? `(currently in ${c.group.name})` : ''}
+                      {c.name} {c.state ? `(${c.state})` : ''}
                     </option>
                   ))}
                 </select>

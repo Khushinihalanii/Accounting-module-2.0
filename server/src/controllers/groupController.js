@@ -9,11 +9,16 @@ export async function listGroups(req, res, next) {
 
     if (status) query.status = status;
     if (search) {
-      query.name = { $regex: search, $options: 'i' };
+      query.$or = [
+        { name: { $regex: search, $options: 'i' } },
+        { mailingName: { $regex: search, $options: 'i' } },
+        { state: { $regex: search, $options: 'i' } },
+        { city: { $regex: search, $options: 'i' } },
+      ];
     }
 
     const groups = await Group.find(query)
-      .populate('members', 'name mailingName status currencyCode')
+      .populate('members', 'name mailingName city state status currencyCode currencySymbol financialYearFrom')
       .sort({ name: 1 });
 
     return successResponse(res, { groups });
@@ -24,7 +29,19 @@ export async function listGroups(req, res, next) {
 
 export async function createGroup(req, res, next) {
   try {
-    const { name, description, members = [] } = req.body;
+    const {
+      name,
+      mailingName,
+      address,
+      country = 'India',
+      state = '',
+      city = '',
+      pinCode = '',
+      phone = '',
+      email = '',
+      description = '',
+      members = [],
+    } = req.body;
 
     if (!name) {
       return errorResponse(res, 'Group name is required.', 'VALIDATION_ERROR', 400);
@@ -45,6 +62,14 @@ export async function createGroup(req, res, next) {
 
     const group = new Group({
       name: name.trim(),
+      mailingName: (mailingName || name).trim(),
+      address: address || '',
+      country: country || 'India',
+      state: state || '',
+      city: city || '',
+      pinCode: pinCode || '',
+      phone: phone || '',
+      email: email ? email.trim().toLowerCase() : '',
       description: description || '',
       members,
       status: 'active',
@@ -62,7 +87,10 @@ export async function createGroup(req, res, next) {
       );
     }
 
-    const populated = await Group.findById(group._id).populate('members', 'name mailingName');
+    const populated = await Group.findById(group._id).populate(
+      'members',
+      'name mailingName city state status currencyCode currencySymbol'
+    );
     return successResponse(res, { group: populated }, 201);
   } catch (err) {
     next(err);
@@ -72,7 +100,10 @@ export async function createGroup(req, res, next) {
 export async function getGroup(req, res, next) {
   try {
     const { id } = req.params;
-    const group = await Group.findById(id).populate('members', 'name mailingName status currencyCode state');
+    const group = await Group.findById(id).populate(
+      'members',
+      'name mailingName city state status currencyCode currencySymbol financialYearFrom'
+    );
 
     if (!group) {
       return errorResponse(res, 'Group company not found.', 'NOT_FOUND', 404);
@@ -87,7 +118,20 @@ export async function getGroup(req, res, next) {
 export async function updateGroup(req, res, next) {
   try {
     const { id } = req.params;
-    const { name, description, status } = req.body;
+    const {
+      name,
+      mailingName,
+      address,
+      country,
+      state,
+      city,
+      pinCode,
+      phone,
+      email,
+      description,
+      status,
+      members,
+    } = req.body;
 
     const group = await Group.findById(id);
     if (!group) {
@@ -95,13 +139,49 @@ export async function updateGroup(req, res, next) {
     }
 
     if (name) group.name = name.trim();
+    if (mailingName !== undefined) group.mailingName = mailingName.trim();
+    if (address !== undefined) group.address = address;
+    if (country !== undefined) group.country = country;
+    if (state !== undefined) group.state = state;
+    if (city !== undefined) group.city = city;
+    if (pinCode !== undefined) group.pinCode = pinCode;
+    if (phone !== undefined) group.phone = phone;
+    if (email !== undefined) group.email = email ? email.trim().toLowerCase() : '';
     if (description !== undefined) group.description = description;
     if (status && ['active', 'archived'].includes(status)) group.status = status;
+
+    if (Array.isArray(members)) {
+      // Find companies removed from this group
+      const oldMembers = group.members.map((m) => m.toString());
+      const newMembers = members.map((m) => m.toString());
+
+      const removed = oldMembers.filter((m) => !newMembers.includes(m));
+      const added = newMembers.filter((m) => !oldMembers.includes(m));
+
+      if (removed.length > 0) {
+        await Company.updateMany(
+          { _id: { $in: removed }, group: group._id },
+          { $set: { group: null, updatedBy: req.user._id } }
+        );
+      }
+
+      if (added.length > 0) {
+        await Company.updateMany(
+          { _id: { $in: added } },
+          { $set: { group: group._id, updatedBy: req.user._id } }
+        );
+      }
+
+      group.members = members;
+    }
 
     group.updatedBy = req.user._id;
     await group.save();
 
-    const populated = await Group.findById(group._id).populate('members', 'name mailingName');
+    const populated = await Group.findById(group._id).populate(
+      'members',
+      'name mailingName city state status currencyCode currencySymbol'
+    );
     return successResponse(res, { group: populated });
   } catch (err) {
     next(err);
@@ -149,7 +229,10 @@ export async function addMemberCompany(req, res, next) {
     company.updatedBy = req.user._id;
     await company.save();
 
-    const populated = await Group.findById(group._id).populate('members', 'name mailingName');
+    const populated = await Group.findById(group._id).populate(
+      'members',
+      'name mailingName city state status currencyCode currencySymbol'
+    );
     return successResponse(res, {
       message: 'Company added to group successfully.',
       group: populated,
@@ -177,7 +260,10 @@ export async function removeMemberCompany(req, res, next) {
       $set: { group: null, updatedBy: req.user._id },
     });
 
-    const populated = await Group.findById(group._id).populate('members', 'name mailingName');
+    const populated = await Group.findById(group._id).populate(
+      'members',
+      'name mailingName city state status currencyCode currencySymbol'
+    );
     return successResponse(res, {
       message: 'Company removed from group successfully.',
       group: populated,
