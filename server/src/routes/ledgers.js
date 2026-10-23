@@ -1,0 +1,60 @@
+import { Router } from 'express';
+import {
+  listLedgers,
+  getLedger,
+  createLedger,
+  createMultipleLedgers,
+  updateLedger,
+  deleteLedger,
+  getLedgerStats,
+} from '../controllers/ledgerController.js';
+import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
+
+const router = Router({ mergeParams: true });
+
+router.use(authenticate);
+router.use(requireCompanyAccess('companyId'));
+
+router.get(
+  '/stats',
+  requirePermission('ledgers.read', 'companies.read'),
+  getLedgerStats
+);
+
+router.get(
+  '/',
+  requirePermission('ledgers.read', 'companies.read'),
+  listLedgers
+);
+
+router.get(
+  '/:id',
+  requirePermission('ledgers.read', 'companies.read'),
+  getLedger
+);
+
+router.post(
+  '/',
+  requirePermission('ledgers.create'),
+  createLedger
+);
+
+router.post(
+  '/bulk',
+  requirePermission('ledgers.create'),
+  createMultipleLedgers
+);
+
+router.patch(
+  '/:id',
+  requirePermission('ledgers.update'),
+  updateLedger
+);
+
+router.delete(
+  '/:id',
+  requirePermission('ledgers.delete'),
+  deleteLedger
+);
+
+export default router;
