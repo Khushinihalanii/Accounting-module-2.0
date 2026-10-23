@@ -1,432 +1,347 @@
-import React, { useState, useEffect } from 'react';
-import Modal from '../components/common/Modal.jsx';
-import { companiesApi } from '../api/companies.js';
-import { groupsApi } from '../api/groups.js';
+import React, { useState, useEffect, useMemo } from "react";
+import Modal from "../components/common/Modal.jsx";
+import SearchableSelect from "../components/common/SearchableSelect.jsx";
+import {
+  INDIAN_STATES,
+  getCitiesForState,
+  findOfficialStateName,
+  findOfficialCityName,
+  isCityInState,
+} from "../data/indiaLocations.js";
+import { companiesApi } from "../api/companies.js";
+import { groupsApi } from "../api/groups.js";
+
+const STEP_TITLES = ["Company Details", "Financial & Currency", "Contact Information", "Review & Create"];
+const STEP_DESCRIPTIONS = [
+  "Enter basic company identification and mailing address.",
+  "Set financial year dates and base currency configuration.",
+  "Provide contact numbers, email, website and group association.",
+  "Verify all entered information before creating the company.",
+];
 
 export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }) {
   const isEditing = !!company;
 
   const initialForm = {
-    name: '',
-    mailingName: '',
-    address: '',
-    country: 'India',
-    state: '',
-    city: '',
-    pinCode: '',
-    phone: '',
-    mobile: '',
-    fax: '',
-    email: '',
-    website: '',
-    whatsapp: '',
-    financialYearFrom: '2026-04-01',
-    booksBeginningFrom: '2026-04-01',
-    currencyCode: 'INR',
-    currencySymbol: '₹',
-    group: '',
+    name: "", mailingName: "", address: "", country: "India", state: "", city: "", pinCode: "",
+    financialYearFrom: "2026-04-01", booksBeginningFrom: "2026-04-01",
+    currencyCode: "INR", currencySymbol: "\u20B9", currencyFormalName: "Indian Rupees",
+    suffixSymbolToAmount: false, addSpaceBetweenAmountAndSymbol: true, showAmountInMillions: false,
+    decimalPlaces: 2, wordRepresentingAmountAfterDecimal: "Paise", decimalPlacesForAmountInWords: 2,
+    phone: "", mobile: "", fax: "", email: "", website: "", whatsapp: "", group: "",
+    useSecurityControl: false, adminName: "", adminPassword: "",
+    useTallyAuditFeatures: false, disallowEducationalMode: false,
   };
 
   const [form, setForm] = useState(initialForm);
   const [groups, setGroups] = useState([]);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [step, setStep] = useState(0);
 
   useEffect(() => {
-    if (isOpen) {
-      // Load groups for selection
-      groupsApi.list().then((res) => setGroups(res.groups || [])).catch(() => {});
-
-      if (company) {
-        setForm({
-          name: company.name || '',
-          mailingName: company.mailingName || company.name || '',
-          address: company.address || '',
-          country: company.country || 'India',
-          state: company.state || '',
-          city: company.city || '',
-          pinCode: company.pinCode || '',
-          phone: company.phone || '',
-          mobile: company.mobile || '',
-          fax: company.fax || '',
-          email: company.email || '',
-          website: company.website || '',
-          whatsapp: company.whatsapp || '',
-          financialYearFrom: company.financialYearFrom
-            ? new Date(company.financialYearFrom).toISOString().split('T')[0]
-            : '2026-04-01',
-          booksBeginningFrom: company.booksBeginningFrom
-            ? new Date(company.booksBeginningFrom).toISOString().split('T')[0]
-            : '2026-04-01',
-          currencyCode: company.currencyCode || 'INR',
-          currencySymbol: company.currencySymbol || '₹',
-          group: company.group?._id || company.group || '',
-        });
-      } else {
-        setForm(initialForm);
+    if (!isOpen) return;
+    groupsApi.list().then((res) => setGroups(res.groups || [])).catch(() => {});
+    if (company) {
+      const savedState = company.state
+        ? findOfficialStateName(company.state) || company.state
+        : "";
+      let savedCity = "";
+      if (savedState && company.city) {
+        // Automatically display as selected provided it belongs to the saved state
+        if (isCityInState(savedState, company.city)) {
+          savedCity = findOfficialCityName(savedState, company.city);
+        }
       }
-      setError('');
+
+      setForm({
+        name: company.name || "", mailingName: company.mailingName || company.name || "",
+        address: company.address || "", country: company.country || "India",
+        state: savedState, city: savedCity, pinCode: company.pinCode || "",
+        financialYearFrom: company.financialYearFrom ? new Date(company.financialYearFrom).toISOString().split("T")[0] : "2026-04-01",
+        booksBeginningFrom: company.booksBeginningFrom ? new Date(company.booksBeginningFrom).toISOString().split("T")[0] : "2026-04-01",
+        currencyCode: company.currencyCode || "INR", currencySymbol: company.currencySymbol || "\u20B9",
+        currencyFormalName: company.currencyFormalName || "Indian Rupees",
+        suffixSymbolToAmount: company.suffixSymbolToAmount ?? false,
+        addSpaceBetweenAmountAndSymbol: company.addSpaceBetweenAmountAndSymbol ?? true,
+        showAmountInMillions: company.showAmountInMillions ?? false,
+        decimalPlaces: company.decimalPlaces ?? 2,
+        wordRepresentingAmountAfterDecimal: company.wordRepresentingAmountAfterDecimal || "Paise",
+        decimalPlacesForAmountInWords: company.decimalPlacesForAmountInWords ?? 2,
+        phone: company.phone || "", mobile: company.mobile || "", fax: company.fax || "",
+        email: company.email || "", website: company.website || "", whatsapp: company.whatsapp || "",
+        group: company.group?._id || company.group || "",
+        useSecurityControl: company.useSecurityControl ?? false, adminName: company.adminName || "", adminPassword: "",
+        useTallyAuditFeatures: company.useTallyAuditFeatures ?? false,
+        disallowEducationalMode: company.disallowEducationalMode ?? false,
+      });
+    } else {
+      setForm(initialForm);
     }
+    setError(""); setStep(0);
   }, [isOpen, company]);
 
+  const handleStateChange = (newState) => {
+    setForm((prev) => ({
+      ...prev,
+      state: newState,
+      city: "", // Clear previously selected city when state changes
+    }));
+  };
+
+  const handleCityChange = (newCity) => {
+    setForm((prev) => ({
+      ...prev,
+      city: newCity,
+    }));
+  };
+
+  const availableCities = useMemo(() => {
+    return form.state ? getCitiesForState(form.state) : [];
+  }, [form.state]);
+
   const handleChange = (e) => {
-    const { name, value } = e.target;
+    const { name, value, type, checked } = e.target;
     setForm((prev) => {
-      const updated = { ...prev, [name]: value };
-      // Auto-mirror mailing name if user hasn't diverged it yet
-      if (name === 'name' && (!prev.mailingName || prev.mailingName === prev.name)) {
-        updated.mailingName = value;
-      }
+      const updated = { ...prev, [name]: type === "checkbox" ? checked : value };
+      if (name === "name" && (!prev.mailingName || prev.mailingName === prev.name)) updated.mailingName = value;
       return updated;
     });
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-
-    // Client-side date check
-    if (new Date(form.booksBeginningFrom) < new Date(form.financialYearFrom)) {
-      setError('Books beginning date cannot precede the financial year start date.');
-      return;
+  const validateStep = (s) => {
+    setError("");
+    if (s === 0 && !form.name.trim()) { setError("Company Name is required."); return false; }
+    if (s === 1) {
+      if (!form.financialYearFrom) { setError("Financial Year From is required."); return false; }
+      if (!form.booksBeginningFrom) { setError("Books Beginning From is required."); return false; }
+      if (new Date(form.booksBeginningFrom) < new Date(form.financialYearFrom)) { setError("Books beginning date cannot precede financial year start."); return false; }
+      if (!form.currencyCode.trim()) { setError("Currency Code is required."); return false; }
+      if (!form.currencySymbol.trim()) { setError("Currency Symbol is required."); return false; }
     }
-
-    setLoading(true);
-
-    try {
-      const payload = {
-        ...form,
-        group: form.group || null,
-      };
-
-      let result;
-      if (isEditing) {
-        result = await companiesApi.update(company._id, payload);
-      } else {
-        result = await companiesApi.create(payload);
-      }
-
-      onSuccess(result.company);
-      onClose();
-    } catch (err) {
-      setError(err.message || 'Failed to save company record.');
-    } finally {
-      setLoading(false);
-    }
+    return true;
   };
 
+  const handleNext = () => { if (validateStep(step)) setStep((p) => Math.min(p + 1, 3)); };
+  const handlePrev = () => setStep((p) => Math.max(p - 1, 0));
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!validateStep(0) || !validateStep(1)) { setStep(0); return; }
+    setLoading(true);
+    try {
+      const payload = { ...form, group: form.group || null };
+      const result = isEditing ? await companiesApi.update(company._id, payload) : await companiesApi.create(payload);
+      onSuccess(result.company); onClose();
+    } catch (err) {
+      setError(err.message || "Failed to save company.");
+    } finally { setLoading(false); }
+  };
+
+  const SH = ({ children }) => (
+    <h4 style={{ fontSize: "0.78rem", fontWeight: 700, color: "#1e40af", textTransform: "uppercase",
+      letterSpacing: "0.06em", margin: "1rem 0 0.55rem", borderBottom: "1px solid #dbeafe", paddingBottom: "0.3rem" }}>
+      {children}
+    </h4>
+  );
+
+  const CB = ({ name, label }) => (
+    <div className="form-group">
+      <label className="form-label">{label}</label>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+        <input type="checkbox" id={name} name={name} checked={form[name]} onChange={handleChange} style={{ width: 16, height: 16, cursor: "pointer" }} />
+        <label htmlFor={name} style={{ fontSize: "0.85rem", color: "#374151", cursor: "pointer" }}>Yes</label>
+      </div>
+    </div>
+  );
+
+  const renderStep = () => {
+    if (step === 0) return (
+      <div>
+        <SH>Primary Mailing Details</SH>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+          <div className="form-group"><label className="form-label required">Company Name</label>
+            <input type="text" name="name" className="form-input" required placeholder="e.g. National Enterprises" value={form.name} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label">Mailing Name</label>
+            <input type="text" name="mailingName" className="form-input" placeholder="Defaults to company name" value={form.mailingName} onChange={handleChange} /></div>
+        </div>
+        <div className="form-group" style={{ marginTop: "0.5rem" }}><label className="form-label">Registered Address</label>
+          <textarea name="address" rows="2" className="form-textarea" placeholder="Building, street, area..." value={form.address} onChange={handleChange} /></div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "0.75rem", marginTop: "0.5rem" }}>
+          <div className="form-group"><label className="form-label">Country</label>
+            <input type="text" name="country" className="form-input" value={form.country} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label">State / Region</label>
+            <SearchableSelect
+              id="company-state-select"
+              name="state"
+              value={form.state}
+              onChange={handleStateChange}
+              options={INDIAN_STATES}
+              placeholder="Select State / UT"
+              searchPlaceholder="Search state or UT..."
+            /></div>
+          <div className="form-group"><label className="form-label">City</label>
+            <SearchableSelect
+              id="company-city-select"
+              name="city"
+              value={form.city}
+              onChange={handleCityChange}
+              options={availableCities}
+              disabled={!form.state}
+              placeholder="Select City"
+              disabledPlaceholder="Select a state first"
+              searchPlaceholder="Search city or town..."
+            /></div>
+          <div className="form-group"><label className="form-label">PIN / Postal Code</label>
+            <input type="text" name="pinCode" className="form-input" placeholder="e.g. 560068" value={form.pinCode} onChange={handleChange} /></div>
+        </div>
+      </div>
+    );
+
+    if (step === 1) return (
+      <div>
+        <SH>Books and Financial Year Details</SH>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+          <div className="form-group"><label className="form-label required">Financial Year Begins From</label>
+            <input type="date" name="financialYearFrom" className="form-input" required value={form.financialYearFrom} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label required">Books Beginning From</label>
+            <input type="date" name="booksBeginningFrom" className="form-input" required value={form.booksBeginningFrom} onChange={handleChange} /></div>
+        </div>
+        <SH>Base Currency Information</SH>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.75rem" }}>
+          <div className="form-group"><label className="form-label required">Base Currency Symbol</label>
+            <input type="text" name="currencySymbol" className="form-input" required placeholder="\u20B9" value={form.currencySymbol} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label required">Currency Code</label>
+            <input type="text" name="currencyCode" className="form-input" required placeholder="INR" value={form.currencyCode} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label">Formal Name</label>
+            <input type="text" name="currencyFormalName" className="form-input" placeholder="Indian Rupees" value={form.currencyFormalName} onChange={handleChange} /></div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.75rem", marginTop: "0.5rem" }}>
+          <div className="form-group"><label className="form-label">Number of Decimal Places</label>
+            <input type="number" name="decimalPlaces" className="form-input" min="0" max="4" value={form.decimalPlaces} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label">Word Representing Amount After Decimal</label>
+            <input type="text" name="wordRepresentingAmountAfterDecimal" className="form-input" placeholder="Paise" value={form.wordRepresentingAmountAfterDecimal} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label">Decimal Places for Amount in Words</label>
+            <input type="number" name="decimalPlacesForAmountInWords" className="form-input" min="0" max="4" value={form.decimalPlacesForAmountInWords} onChange={handleChange} /></div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.75rem", marginTop: "0.75rem" }}>
+          <CB name="suffixSymbolToAmount" label="Suffix Symbol to Amount?" />
+          <CB name="addSpaceBetweenAmountAndSymbol" label="Add Space Between Amount and Symbol?" />
+          <CB name="showAmountInMillions" label="Show Amount in Millions?" />
+        </div>
+      </div>
+    );
+
+    if (step === 2) return (
+      <div>
+        <SH>Contact Details</SH>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.75rem" }}>
+          <div className="form-group"><label className="form-label">Phone No.</label>
+            <input type="text" name="phone" className="form-input" placeholder="080-22282982" value={form.phone} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label">Mobile No.</label>
+            <input type="text" name="mobile" className="form-input" placeholder="+91 9925229528" value={form.mobile} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label">Fax No.</label>
+            <input type="text" name="fax" className="form-input" placeholder="080-33330003" value={form.fax} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label">E-mail</label>
+            <input type="email" name="email" className="form-input" placeholder="info@company.com" value={form.email} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label">Website</label>
+            <input type="text" name="website" className="form-input" placeholder="https://www.company.com" value={form.website} onChange={handleChange} /></div>
+          <div className="form-group"><label className="form-label">WhatsApp Number</label>
+            <input type="text" name="whatsapp" className="form-input" placeholder="+91..." value={form.whatsapp} onChange={handleChange} /></div>
+        </div>
+        <SH>Organization</SH>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+          <div className="form-group"><label className="form-label">Group Company</label>
+            <select name="group" className="form-select" value={form.group} onChange={handleChange}>
+              <option value="">(None - Independent)</option>
+              {groups.map((g) => <option key={g._id} value={g._id}>{g.name}</option>)}
+            </select>
+          </div>
+        </div>
+      </div>
+    );
+
+    return (
+      <div>
+        <SH>Review - All Details</SH>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.82rem", marginTop: "0.5rem" }}>
+          <tbody>
+            {[
+              ["Company Name", form.name], ["Mailing Name", form.mailingName], ["Address", form.address],
+              ["Country / State / City", [form.country, form.state, form.city].filter(Boolean).join(", ")],
+              ["PIN Code", form.pinCode], ["Financial Year From", form.financialYearFrom],
+              ["Books Beginning From", form.booksBeginningFrom],
+              ["Currency Symbol", form.currencySymbol], ["Currency Code", form.currencyCode],
+              ["Formal Name", form.currencyFormalName], ["Decimal Places", form.decimalPlaces],
+              ["Word After Decimal", form.wordRepresentingAmountAfterDecimal],
+              ["Suffix Symbol", form.suffixSymbolToAmount ? "Yes" : "No"],
+              ["Add Space", form.addSpaceBetweenAmountAndSymbol ? "Yes" : "No"],
+              ["Show in Millions", form.showAmountInMillions ? "Yes" : "No"],
+              ["Phone", form.phone], ["Mobile", form.mobile], ["Fax", form.fax],
+              ["Email", form.email], ["Website", form.website], ["WhatsApp", form.whatsapp],
+            ].filter(([, v]) => v !== "" && v !== undefined && v !== null).map(([k, v]) => (
+              <tr key={k} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                <td style={{ padding: "4px 8px", fontWeight: 600, color: "#374151", width: "40%" }}>{k}</td>
+                <td style={{ padding: "4px 8px", color: "#1e293b" }}>{String(v)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
+  const renderStepper = () => (
+    <div style={{ display: "flex", alignItems: "center", marginBottom: "1.25rem" }}>
+      {STEP_TITLES.map((title, idx) => (
+        <React.Fragment key={idx}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+            <div onClick={() => idx < step && setStep(idx)} style={{
+              width: 32, height: 32, borderRadius: "50%",
+              backgroundColor: step > idx ? "#10b981" : step === idx ? "#2563eb" : "#e5e7eb",
+              color: "#fff", display: "flex", alignItems: "center", justifyContent: "center",
+              fontWeight: 700, fontSize: "0.8rem", cursor: idx < step ? "pointer" : "default",
+            }}>
+              {step > idx ? "\u2713" : idx + 1}
+            </div>
+            <span style={{ fontSize: "0.68rem", fontWeight: step === idx ? 700 : 400, color: step === idx ? "#2563eb" : "#6b7280", whiteSpace: "nowrap" }}>
+              {title}
+            </span>
+          </div>
+          {idx < STEP_TITLES.length - 1 && (
+            <div style={{ flex: 1, height: 2, margin: "0 6px", marginBottom: 18, backgroundColor: step > idx ? "#10b981" : "#e5e7eb" }} />
+          )}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title={isEditing ? `Alter Company — ${company.name}` : 'Create New Company'}
-      maxWidth="720px"
-    >
+    <Modal isOpen={isOpen} onClose={onClose} title={isEditing ? "Alter Company \u2014 " + company.name : "Create New Company"} maxWidth="780px">
       <form onSubmit={handleSubmit}>
         <div className="modal-body">
           {error && (
-            <div
-              style={{
-                backgroundColor: '#fef2f2',
-                border: '1px solid #fecaca',
-                padding: '0.75rem',
-                borderRadius: '6px',
-                color: '#b91c1c',
-                fontSize: '0.85rem',
-                marginBottom: '1rem',
-              }}
-            >
-              {error}
+            <div style={{ backgroundColor: "#fef2f2", border: "1px solid #fecaca", padding: "0.65rem 0.85rem", borderRadius: 6, color: "#b91c1c", fontSize: "0.84rem", marginBottom: "1rem" }}>
+              {"\u26A0 " + error}
             </div>
           )}
-
-          {/* Section 1: Company Details */}
-          <div style={{ marginBottom: '1.25rem' }}>
-            <h4
-              style={{
-                fontSize: '0.85rem',
-                fontWeight: 700,
-                color: '#2563eb',
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                marginBottom: '0.75rem',
-                borderBottom: '1px solid #e2e8f0',
-                paddingBottom: '0.35rem',
-              }}
-            >
-              1. Company Identification & Address
-            </h4>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
-              <div className="form-group">
-                <label className="form-label required">Company Name</label>
-                <input
-                  type="text"
-                  required
-                  name="name"
-                  className="form-input"
-                  placeholder="e.g. FIDS Technologies Pvt Ltd"
-                  value={form.name}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Mailing Name</label>
-                <input
-                  type="text"
-                  name="mailingName"
-                  className="form-input"
-                  placeholder="Defaults to company name"
-                  value={form.mailingName}
-                  onChange={handleChange}
-                />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Registered Address</label>
-              <textarea
-                name="address"
-                rows="2"
-                className="form-textarea"
-                placeholder="Building, street, district..."
-                value={form.address}
-                onChange={handleChange}
-              />
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem' }}>
-              <div className="form-group">
-                <label className="form-label">Country</label>
-                <input
-                  type="text"
-                  name="country"
-                  className="form-input"
-                  value={form.country}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">State / Region</label>
-                <input
-                  type="text"
-                  name="state"
-                  className="form-input"
-                  placeholder="e.g. Maharashtra"
-                  value={form.state}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">City</label>
-                <input
-                  type="text"
-                  name="city"
-                  className="form-input"
-                  placeholder="e.g. Mumbai"
-                  value={form.city}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">PIN / Postal Code</label>
-                <input
-                  type="text"
-                  name="pinCode"
-                  className="form-input"
-                  placeholder="e.g. 400001"
-                  value={form.pinCode}
-                  onChange={handleChange}
-                />
-              </div>
-            </div>
+          {renderStepper()}
+          <div style={{ marginBottom: "0.75rem" }}>
+            <h5 style={{ margin: 0, color: "#1e3a8a", fontSize: "0.95rem" }}>{STEP_TITLES[step]}</h5>
+            <p style={{ margin: "0.2rem 0 0", fontSize: "0.82rem", color: "#6b7280" }}>{STEP_DESCRIPTIONS[step]}</p>
           </div>
-
-          {/* Section 2: Financial & Currency Settings */}
-          <div style={{ marginBottom: '1.25rem' }}>
-            <h4
-              style={{
-                fontSize: '0.85rem',
-                fontWeight: 700,
-                color: '#2563eb',
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                marginBottom: '0.75rem',
-                borderBottom: '1px solid #e2e8f0',
-                paddingBottom: '0.35rem',
-              }}
-            >
-              2. Financial Settings & Currency
-            </h4>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem' }}>
-              <div className="form-group">
-                <label className="form-label required">Financial Year From</label>
-                <input
-                  type="date"
-                  required
-                  name="financialYearFrom"
-                  className="form-input"
-                  value={form.financialYearFrom}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label required">Books Beginning From</label>
-                <input
-                  type="date"
-                  required
-                  name="booksBeginningFrom"
-                  className="form-input"
-                  value={form.booksBeginningFrom}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label required">Currency Code</label>
-                <input
-                  type="text"
-                  required
-                  name="currencyCode"
-                  className="form-input"
-                  value={form.currencyCode}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label required">Currency Symbol</label>
-                <input
-                  type="text"
-                  required
-                  name="currencySymbol"
-                  className="form-input"
-                  value={form.currencySymbol}
-                  onChange={handleChange}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Section 3: Contact Details & Group */}
-          <div>
-            <h4
-              style={{
-                fontSize: '0.85rem',
-                fontWeight: 700,
-                color: '#2563eb',
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                marginBottom: '0.75rem',
-                borderBottom: '1px solid #e2e8f0',
-                paddingBottom: '0.35rem',
-              }}
-            >
-              3. Contact Information & Organization
-            </h4>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem' }}>
-              <div className="form-group">
-                <label className="form-label">Phone</label>
-                <input
-                  type="text"
-                  name="phone"
-                  className="form-input"
-                  placeholder="+91..."
-                  value={form.phone}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Mobile</label>
-                <input
-                  type="text"
-                  name="mobile"
-                  className="form-input"
-                  placeholder="+91..."
-                  value={form.mobile}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Email</label>
-                <input
-                  type="email"
-                  name="email"
-                  className="form-input"
-                  placeholder="info@company.com"
-                  value={form.email}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Website</label>
-                <input
-                  type="text"
-                  name="website"
-                  className="form-input"
-                  placeholder="https://..."
-                  value={form.website}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">WhatsApp Number</label>
-                <input
-                  type="text"
-                  name="whatsapp"
-                  className="form-input"
-                  placeholder="+91..."
-                  value={form.whatsapp}
-                  onChange={handleChange}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Group Company</label>
-                <select
-                  name="group"
-                  className="form-select"
-                  value={form.group}
-                  onChange={handleChange}
-                >
-                  <option value="">(None - Independent)</option>
-                  {groups.map((g) => (
-                    <option key={g._id} value={g._id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
+          {renderStep()}
         </div>
-
         <div className="modal-footer">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => setForm(initialForm)}
-            disabled={loading}
-          >
-            Reset Form
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? <span className="loading-spinner" /> : isEditing ? 'Save Changes' : 'Create Company'}
-          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => { setForm(initialForm); setStep(0); }} disabled={loading}>Reset</button>
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>Cancel</button>
+          {step > 0 && <button type="button" className="btn btn-secondary" onClick={handlePrev} disabled={loading}>{"\u2190 Previous"}</button>}
+          {step < 3 && <button type="button" className="btn btn-primary" onClick={handleNext} disabled={loading}>{"Next \u2192"}</button>}
+          {step === 3 && (
+            <button type="submit" className="btn btn-primary" disabled={loading}>
+              {loading ? <span className="loading-spinner" /> : isEditing ? "Save Changes" : "Create Company"}
+            </button>
+          )}
         </div>
       </form>
     </Modal>
