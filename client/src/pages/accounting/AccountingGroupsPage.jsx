@@ -213,7 +213,7 @@ export default function AccountingGroupsPage() {
                 letterSpacing: '0.04em',
               }}
             >
-              Masters \u2192 Chart of Accounts
+              Masters → Chart of Accounts
             </span>
           </div>
           <p className="page-subtitle" style={{ marginTop: 2 }}>
@@ -310,7 +310,7 @@ export default function AccountingGroupsPage() {
         <div style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '0.65rem 0.85rem' }}>
           <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Total Groups</div>
           <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#0f172a' }}>{stats.total}</div>
-          <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>{stats.system} System \u2022 {stats.custom} Custom</div>
+          <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>{stats.system} System • {stats.custom} Custom</div>
         </div>
 
         <div style={{ backgroundColor: '#ffffff', border: '1px solid #bfdbfe', borderRadius: 8, padding: '0.65rem 0.85rem' }}>
@@ -489,7 +489,7 @@ export default function AccountingGroupsPage() {
                           <span style={{ color: '#334155', fontWeight: 500 }}>{g.parent.name}</span>
                         ) : (
                           <span style={{ color: '#94a3b8', fontStyle: 'italic', fontSize: '0.8rem' }}>
-                            \u25A0 Primary Group
+                            ■ Primary Group
                           </span>
                         )}
                       </td>

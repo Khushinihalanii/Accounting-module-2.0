@@ -15,13 +15,16 @@ import { useAuth } from '../../context/AuthContext.jsx';
 export default function Sidebar() {
   const { user, isSuperAdmin, hasPermission, logout } = useAuth();
 
+  const generalNavItems = [
+    { label: 'Dashboard', path: '/', icon: LayoutDashboard },
+    { label: 'Company Management', path: '/companies', icon: Building2, permission: 'companies.read' },
+  ];
+
   const accountingNavItems = [
     { label: 'Accounting Groups', path: '/accounting/groups', icon: FolderTree, permission: 'accounting_groups.read' },
   ];
 
   const adminNavItems = [
-    { label: 'Dashboard', path: '/', icon: LayoutDashboard },
-    { label: 'Company Management', path: '/companies', icon: Building2, permission: 'companies.read' },
     { label: 'Group Companies', path: '/groups', icon: Network, permission: 'groups.manage' },
     { label: 'Branch Management', path: '/branches', icon: GitBranch, permission: 'branches.manage' },
     { label: 'User Management', path: '/users', icon: Users, permission: 'users.read' },
@@ -34,6 +37,7 @@ export default function Sidebar() {
       return isSuperAdmin || hasPermission(item.permission);
     });
 
+  const visibleGeneralNav = filterNav(generalNavItems);
   const visibleAccountingNav = filterNav(accountingNavItems);
   const visibleAdminNav = filterNav(adminNavItems);
 
@@ -48,9 +52,28 @@ export default function Sidebar() {
       </div>
 
       <nav className="sidebar-nav">
+        {/* Core Workspace & Company Selection */}
+        <div className="nav-section-title">General</div>
+        {visibleGeneralNav.map((item) => {
+          const Icon = item.icon;
+          return (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+            >
+              <Icon size={18} />
+              <span>{item.label}</span>
+            </NavLink>
+          );
+        })}
+
+        {/* Accounting Masters placed directly below Company Creation / Management */}
         {visibleAccountingNav.length > 0 && (
           <>
-            <div className="nav-section-title">Accounting Masters</div>
+            <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
+              Accounting Masters
+            </div>
             {visibleAccountingNav.map((item) => {
               const Icon = item.icon;
               return (
@@ -67,22 +90,27 @@ export default function Sidebar() {
           </>
         )}
 
-        <div className="nav-section-title" style={{ marginTop: visibleAccountingNav.length > 0 ? '1rem' : 0 }}>
-          Administration
-        </div>
-        {visibleAdminNav.map((item) => {
-          const Icon = item.icon;
-          return (
-            <NavLink
-              key={item.path}
-              to={item.path}
-              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-            >
-              <Icon size={18} />
-              <span>{item.label}</span>
-            </NavLink>
-          );
-        })}
+        {/* System Administration */}
+        {visibleAdminNav.length > 0 && (
+          <>
+            <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
+              Administration
+            </div>
+            {visibleAdminNav.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                >
+                  <Icon size={18} />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </>
+        )}
       </nav>
 
       <div className="sidebar-footer">

@@ -125,7 +125,7 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
             }}
           >
             <FolderTree size={16} style={{ color: '#2563eb' }} />
-            <span>{activeGroup.path || (activeGroup.parent ? `${activeGroup.parent.name} \u2192 ${activeGroup.name}` : `Primary (\u2261 ${activeGroup.name})`)}</span>
+            <span>{activeGroup.path || (activeGroup.parent ? `${activeGroup.parent.name} → ${activeGroup.name}` : `Primary (≡ ${activeGroup.name})`)}</span>
           </div>
         </div>
 
