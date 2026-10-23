@@ -17,7 +17,12 @@ export default function Sidebar() {
 
   const generalNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
+  ];
+
+  const companyNavItems = [
     { label: 'Company Management', path: '/companies', icon: Building2, permission: 'companies.read' },
+    { label: 'Group Companies', path: '/groups', icon: Network, permission: 'groups.manage' },
+    { label: 'Branch Management', path: '/branches', icon: GitBranch, permission: 'branches.manage' },
   ];
 
   const accountingNavItems = [
@@ -25,8 +30,6 @@ export default function Sidebar() {
   ];
 
   const adminNavItems = [
-    { label: 'Group Companies', path: '/groups', icon: Network, permission: 'groups.manage' },
-    { label: 'Branch Management', path: '/branches', icon: GitBranch, permission: 'branches.manage' },
     { label: 'User Management', path: '/users', icon: Users, permission: 'users.read' },
     { label: 'Role & Permissions', path: '/roles', icon: ShieldCheck, permission: 'roles.read' },
   ];
@@ -38,6 +41,7 @@ export default function Sidebar() {
     });
 
   const visibleGeneralNav = filterNav(generalNavItems);
+  const visibleCompanyNav = filterNav(companyNavItems);
   const visibleAccountingNav = filterNav(accountingNavItems);
   const visibleAdminNav = filterNav(adminNavItems);
 
@@ -52,7 +56,7 @@ export default function Sidebar() {
       </div>
 
       <nav className="sidebar-nav">
-        {/* Core Workspace & Company Selection */}
+        {/* General Overview */}
         <div className="nav-section-title">General</div>
         {visibleGeneralNav.map((item) => {
           const Icon = item.icon;
@@ -68,7 +72,29 @@ export default function Sidebar() {
           );
         })}
 
-        {/* Accounting Masters placed directly below Company Creation / Management */}
+        {/* Company Management (Companies, Group Companies, Branch Management) */}
+        {visibleCompanyNav.length > 0 && (
+          <>
+            <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
+              Company Management
+            </div>
+            {visibleCompanyNav.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                >
+                  <Icon size={18} />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </>
+        )}
+
+        {/* Accounting Masters */}
         {visibleAccountingNav.length > 0 && (
           <>
             <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
@@ -90,7 +116,7 @@ export default function Sidebar() {
           </>
         )}
 
-        {/* System Administration */}
+        {/* Administration (Strictly User Management and Role & Permissions) */}
         {visibleAdminNav.length > 0 && (
           <>
             <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
