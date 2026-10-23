@@ -7,6 +7,7 @@ import {
   GitBranch,
   Users,
   ShieldCheck,
+  FolderTree,
   LogOut,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -14,7 +15,11 @@ import { useAuth } from '../../context/AuthContext.jsx';
 export default function Sidebar() {
   const { user, isSuperAdmin, hasPermission, logout } = useAuth();
 
-  const navItems = [
+  const accountingNavItems = [
+    { label: 'Accounting Groups', path: '/accounting/groups', icon: FolderTree, permission: 'accounting_groups.read' },
+  ];
+
+  const adminNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
     { label: 'Company Management', path: '/companies', icon: Building2, permission: 'companies.read' },
     { label: 'Group Companies', path: '/groups', icon: Network, permission: 'groups.manage' },
@@ -23,10 +28,14 @@ export default function Sidebar() {
     { label: 'Role & Permissions', path: '/roles', icon: ShieldCheck, permission: 'roles.read' },
   ];
 
-  const visibleNav = navItems.filter((item) => {
-    if (!item.permission) return true;
-    return isSuperAdmin || hasPermission(item.permission);
-  });
+  const filterNav = (items) =>
+    items.filter((item) => {
+      if (!item.permission) return true;
+      return isSuperAdmin || hasPermission(item.permission);
+    });
+
+  const visibleAccountingNav = filterNav(accountingNavItems);
+  const visibleAdminNav = filterNav(adminNavItems);
 
   return (
     <aside className="sidebar">
@@ -39,8 +48,29 @@ export default function Sidebar() {
       </div>
 
       <nav className="sidebar-nav">
-        <div className="nav-section-title">Navigation</div>
-        {visibleNav.map((item) => {
+        {visibleAccountingNav.length > 0 && (
+          <>
+            <div className="nav-section-title">Accounting Masters</div>
+            {visibleAccountingNav.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                >
+                  <Icon size={18} />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </>
+        )}
+
+        <div className="nav-section-title" style={{ marginTop: visibleAccountingNav.length > 0 ? '1rem' : 0 }}>
+          Administration
+        </div>
+        {visibleAdminNav.map((item) => {
           const Icon = item.icon;
           return (
             <NavLink

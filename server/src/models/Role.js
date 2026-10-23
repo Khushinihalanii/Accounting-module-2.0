@@ -18,6 +18,10 @@ export const SYSTEM_PERMISSIONS = [
   'transactions.create',
   'transactions.update',
   'reports.read',
+  'accounting_groups.read',
+  'accounting_groups.create',
+  'accounting_groups.update',
+  'accounting_groups.delete',
 ];
 
 const roleSchema = new mongoose.Schema(

@@ -1,0 +1,424 @@
+import AccountingGroup from '../models/AccountingGroup.js';
+import Company from '../models/Company.js';
+import {
+  seedCompanyPredefinedGroups,
+  buildGroupTree,
+  isDescendantOrSelf,
+  validateGroupDeletion,
+} from '../services/accountingGroupService.js';
+import { successResponse, errorResponse } from '../utils/response.js';
+
+/**
+ * List accounting groups for a company.
+ * Automatically seeds standard 28 groups if company is accessed for the first time.
+ */
+export async function listAccountingGroups(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const { search, nature, view, isSystem, parent } = req.query;
+
+    const company = await Company.findById(companyId);
+    if (!company) {
+      return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
+    }
+
+    // Ensure predefined groups are seeded
+    await seedCompanyPredefinedGroups(companyId);
+
+    // If tree view requested
+    if (view === 'tree') {
+      const tree = await buildGroupTree(companyId);
+      return successResponse(res, tree);
+    }
+
+    const filter = { company: companyId };
+
+    if (search) {
+      const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ name: regex }, { alias: regex }, { code: regex }];
+    }
+
+    if (nature && ['Assets', 'Liabilities', 'Income', 'Expenses'].includes(nature)) {
+      filter.nature = nature;
+    }
+
+    if (isSystem !== undefined) {
+      filter.isSystem = isSystem === 'true';
+    }
+
+    if (parent !== undefined) {
+      filter.parent = parent === 'null' || parent === '' ? null : parent;
+    }
+
+    const groups = await AccountingGroup.find(filter)
+      .populate('parent', 'name nature affectsGrossProfit isSystem')
+      .sort({ isSystem: -1, name: 1 })
+      .lean();
+
+    return successResponse(res, { count: groups.length, groups });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Retrieve single accounting group with full lineage breadcrumb.
+ */
+export async function getAccountingGroup(req, res, next) {
+  try {
+    const { companyId, id } = req.params;
+
+    const group = await AccountingGroup.findOne({ _id: id, company: companyId })
+      .populate('parent', 'name nature affectsGrossProfit isSystem')
+      .lean();
+
+    if (!group) {
+      return errorResponse(res, 'Accounting group not found.', 'NOT_FOUND', 404);
+    }
+
+    const childCount = await AccountingGroup.countDocuments({ company: companyId, parent: id });
+
+    // Build ancestor lineage
+    const lineage = [];
+    let currentParent = group.parent;
+    while (currentParent) {
+      lineage.unshift({
+        _id: currentParent._id,
+        name: currentParent.name,
+      });
+      if (currentParent.parent) {
+        currentParent = await AccountingGroup.findOne({ _id: currentParent.parent, company: companyId })
+          .select('name parent')
+          .lean();
+      } else {
+        break;
+      }
+    }
+
+    return successResponse(res, {
+      group: {
+        ...group,
+        childCount,
+        lineage,
+        path: [...lineage.map((l) => l.name), group.name].join(' \u2192 '),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Create a new custom accounting group.
+ */
+export async function createAccountingGroup(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const {
+      name,
+      alias,
+      code,
+      parent,
+      nature,
+      affectsGrossProfit,
+      isSubLedger,
+      description,
+    } = req.body;
+
+    if (!name || !name.trim()) {
+      return errorResponse(res, 'Group name is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const trimmedName = name.trim();
+
+    // Check duplicate name within this company (case-insensitive)
+    const existing = await AccountingGroup.findOne({
+      company: companyId,
+      name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+    });
+
+    if (existing) {
+      return errorResponse(
+        res,
+        `An accounting group named "${trimmedName}" already exists in this company.`,
+        'DUPLICATE_GROUP_NAME',
+        400
+      );
+    }
+
+    let resolvedNature = nature;
+    let resolvedAffectsGross = affectsGrossProfit;
+    let parentDoc = null;
+
+    if (parent) {
+      parentDoc = await AccountingGroup.findOne({ _id: parent, company: companyId });
+      if (!parentDoc) {
+        return errorResponse(res, 'Specified parent group does not exist in this company.', 'INVALID_PARENT', 400);
+      }
+      // Subgroups automatically inherit nature and affectsGrossProfit from parent
+      resolvedNature = parentDoc.nature;
+      resolvedAffectsGross = parentDoc.affectsGrossProfit;
+    } else {
+      // Primary group requires explicit nature
+      if (!resolvedNature || !['Assets', 'Liabilities', 'Income', 'Expenses'].includes(resolvedNature)) {
+        return errorResponse(
+          res,
+          'Primary groups must specify a valid nature (Assets, Liabilities, Income, Expenses).',
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+      // For Income / Expenses primary groups, affectsGrossProfit defines Trading vs P&L
+      if (resolvedNature === 'Income' || resolvedNature === 'Expenses') {
+        resolvedAffectsGross = affectsGrossProfit ?? false;
+      } else {
+        resolvedAffectsGross = false;
+      }
+    }
+
+    const newGroup = await AccountingGroup.create({
+      company: companyId,
+      name: trimmedName,
+      alias: (alias || '').trim(),
+      code: (code || '').trim(),
+      parent: parent || null,
+      nature: resolvedNature,
+      affectsGrossProfit: Boolean(resolvedAffectsGross),
+      isSubLedger: Boolean(isSubLedger),
+      isSystem: false, // User created groups are never system groups
+      description: (description || '').trim(),
+    });
+
+    const populated = await AccountingGroup.findById(newGroup._id).populate('parent', 'name nature affectsGrossProfit');
+    return successResponse(res, { group: populated, message: 'Accounting group created successfully.' }, 201);
+  } catch (error) {
+    if (error.code === 11000) {
+      return errorResponse(res, 'Group name must be unique within the company.', 'DUPLICATE_GROUP_NAME', 400);
+    }
+    next(error);
+  }
+}
+
+/**
+ * Multiple Group creation workflow (Tally feature: creating bulk groups under a common parent).
+ */
+export async function createMultipleAccountingGroups(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const { parentId, groups } = req.body;
+
+    if (!Array.isArray(groups) || groups.length === 0) {
+      return errorResponse(res, 'Groups array is required for bulk creation.', 'VALIDATION_ERROR', 400);
+    }
+
+    let parentDoc = null;
+    if (parentId) {
+      parentDoc = await AccountingGroup.findOne({ _id: parentId, company: companyId });
+      if (!parentDoc) {
+        return errorResponse(res, 'Specified parent group was not found.', 'INVALID_PARENT', 400);
+      }
+    }
+
+    const created = [];
+    const errors = [];
+
+    for (let i = 0; i < groups.length; i++) {
+      const item = groups[i];
+      if (!item.name || !item.name.trim()) {
+        errors.push({ row: i + 1, error: 'Group name is required' });
+        continue;
+      }
+
+      const trimmedName = item.name.trim();
+
+      // Check existing in DB or batch
+      const exists = await AccountingGroup.findOne({
+        company: companyId,
+        name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      });
+
+      if (exists || created.some((c) => c.name.toLowerCase() === trimmedName.toLowerCase())) {
+        errors.push({ row: i + 1, name: trimmedName, error: 'Duplicate group name' });
+        continue;
+      }
+
+      const resolvedParentId = item.parentId || parentId || null;
+      let targetParent = parentDoc;
+
+      if (item.parentId && item.parentId !== parentId) {
+        targetParent = await AccountingGroup.findOne({ _id: item.parentId, company: companyId });
+      }
+
+      const nature = targetParent ? targetParent.nature : item.nature || 'Expenses';
+      const affectsGrossProfit = targetParent ? targetParent.affectsGrossProfit : Boolean(item.affectsGrossProfit);
+
+      const doc = await AccountingGroup.create({
+        company: companyId,
+        name: trimmedName,
+        alias: (item.alias || '').trim(),
+        code: (item.code || '').trim(),
+        parent: resolvedParentId,
+        nature,
+        affectsGrossProfit,
+        isSubLedger: Boolean(item.isSubLedger),
+        isSystem: false,
+        description: (item.description || '').trim(),
+      });
+
+      created.push(doc);
+    }
+
+    return successResponse(
+      res,
+      {
+        createdCount: created.length,
+        failedCount: errors.length,
+        created,
+        errors,
+      },
+      201
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Alter an existing accounting group with protection for system groups and circularity checks.
+ */
+export async function updateAccountingGroup(req, res, next) {
+  try {
+    const { companyId, id } = req.params;
+    const {
+      name,
+      alias,
+      code,
+      parent,
+      nature,
+      affectsGrossProfit,
+      isSubLedger,
+      description,
+    } = req.body;
+
+    const group = await AccountingGroup.findOne({ _id: id, company: companyId });
+    if (!group) {
+      return errorResponse(res, 'Accounting group not found.', 'NOT_FOUND', 404);
+    }
+
+    // System group protections
+    if (group.isSystem) {
+      // In Tally, system groups cannot be renamed, reparented, or nature altered
+      if (name && name.trim() !== group.name) {
+        return errorResponse(res, `Cannot rename standard predefined Tally group "${group.name}".`, 'PROTECTED_SYSTEM_GROUP', 400);
+      }
+      if (parent !== undefined && String(parent) !== String(group.parent || '')) {
+        return errorResponse(res, `Cannot change parent of standard predefined Tally group "${group.name}".`, 'PROTECTED_SYSTEM_GROUP', 400);
+      }
+      if (nature && nature !== group.nature) {
+        return errorResponse(res, `Cannot change accounting nature of standard predefined Tally group "${group.name}".`, 'PROTECTED_SYSTEM_GROUP', 400);
+      }
+
+      // Safe fields on system groups
+      if (alias !== undefined) group.alias = alias.trim();
+      if (code !== undefined) group.code = code.trim();
+      if (isSubLedger !== undefined) group.isSubLedger = Boolean(isSubLedger);
+      if (description !== undefined) group.description = description.trim();
+
+      await group.save();
+      const updated = await AccountingGroup.findById(group._id).populate('parent', 'name nature affectsGrossProfit');
+      return successResponse(res, { group: updated, message: 'System group details updated successfully.' });
+    }
+
+    // Custom user group alteration
+    if (name && name.trim() !== group.name) {
+      const trimmedName = name.trim();
+      const duplicate = await AccountingGroup.findOne({
+        _id: { $ne: group._id },
+        company: companyId,
+        name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      });
+
+      if (duplicate) {
+        return errorResponse(
+          res,
+          `An accounting group named "${trimmedName}" already exists in this company.`,
+          'DUPLICATE_GROUP_NAME',
+          400
+        );
+      }
+      group.name = trimmedName;
+    }
+
+    // Handle parent change with circular hierarchy prevention
+    if (parent !== undefined) {
+      const newParentId = parent ? parent.toString() : null;
+      const currentParentId = group.parent ? group.parent.toString() : null;
+
+      if (newParentId !== currentParentId) {
+        if (newParentId) {
+          // Circular hierarchy check
+          const isCircular = await isDescendantOrSelf(companyId, newParentId, group._id);
+          if (isCircular) {
+            return errorResponse(
+              res,
+              'Circular reference detected: A group cannot be assigned as a subgroup of itself or one of its descendants.',
+              'CIRCULAR_HIERARCHY',
+              400
+            );
+          }
+
+          const parentDoc = await AccountingGroup.findOne({ _id: newParentId, company: companyId });
+          if (!parentDoc) {
+            return errorResponse(res, 'Specified parent group does not exist.', 'INVALID_PARENT', 400);
+          }
+
+          group.parent = parentDoc._id;
+          group.nature = parentDoc.nature;
+          group.affectsGrossProfit = parentDoc.affectsGrossProfit;
+        } else {
+          // Changed to Primary group
+          group.parent = null;
+          if (nature && ['Assets', 'Liabilities', 'Income', 'Expenses'].includes(nature)) {
+            group.nature = nature;
+          }
+          if (affectsGrossProfit !== undefined) {
+            group.affectsGrossProfit = Boolean(affectsGrossProfit);
+          }
+        }
+      }
+    }
+
+    if (alias !== undefined) group.alias = alias.trim();
+    if (code !== undefined) group.code = code.trim();
+    if (isSubLedger !== undefined) group.isSubLedger = Boolean(isSubLedger);
+    if (description !== undefined) group.description = description.trim();
+
+    await group.save();
+    const updated = await AccountingGroup.findById(group._id).populate('parent', 'name nature affectsGrossProfit');
+    return successResponse(res, { group: updated, message: 'Accounting group altered successfully.' });
+  } catch (error) {
+    if (error.code === 11000) {
+      return errorResponse(res, 'Group name must be unique within the company.', 'DUPLICATE_GROUP_NAME', 400);
+    }
+    next(error);
+  }
+}
+
+/**
+ * Delete a custom accounting group. Predefined groups and groups with children are protected.
+ */
+export async function deleteAccountingGroup(req, res, next) {
+  try {
+    const { companyId, id } = req.params;
+
+    const validation = await validateGroupDeletion(companyId, id);
+    if (!validation.canDelete) {
+      return errorResponse(res, validation.reason, 'CANNOT_DELETE_GROUP', validation.status || 400);
+    }
+
+    await AccountingGroup.findByIdAndDelete(id);
+    return successResponse(res, { message: `Accounting group "${validation.group.name}" deleted successfully.` });
+  } catch (error) {
+    next(error);
+  }
+}

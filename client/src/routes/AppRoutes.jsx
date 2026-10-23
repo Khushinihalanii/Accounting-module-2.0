@@ -10,6 +10,7 @@ import GroupsPage from '../pages/GroupsPage.jsx';
 import BranchesPage from '../pages/BranchesPage.jsx';
 import UsersPage from '../pages/UsersPage.jsx';
 import RolesPage from '../pages/RolesPage.jsx';
+import AccountingGroupsPage from '../pages/accounting/AccountingGroupsPage.jsx';
 import { LoadingState } from '../components/common/Feedback.jsx';
 
 function ProtectedRoute({ children, permission }) {
@@ -55,6 +56,14 @@ export default function AppRoutes() {
         }
       >
         <Route index element={<DashboardPage />} />
+        <Route
+          path="accounting/groups"
+          element={
+            <ProtectedRoute permission="accounting_groups.read">
+              <AccountingGroupsPage />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="companies"
           element={

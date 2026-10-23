@@ -2,6 +2,7 @@ import Company from '../models/Company.js';
 import Branch from '../models/Branch.js';
 import Transaction from '../models/Transaction.js';
 import Group from '../models/Group.js';
+import { seedCompanyPredefinedGroups } from '../services/accountingGroupService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function listCompanies(req, res, next) {
@@ -154,6 +155,13 @@ export async function createCompany(req, res, next) {
     });
 
     await company.save();
+
+    // Automatically initialize standard 28 Tally predefined accounting groups for this company
+    try {
+      await seedCompanyPredefinedGroups(company._id);
+    } catch (seedErr) {
+      console.error('[CompanyController] Failed to seed accounting groups for company:', seedErr.message);
+    }
 
     // If a group was specified, automatically register this company into the group members list
     if (group) {

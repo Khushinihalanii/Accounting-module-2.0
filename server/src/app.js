@@ -16,6 +16,7 @@ import companyRoutes from './routes/companies.js';
 import groupRoutes from './routes/groups.js';
 import branchRoutes from './routes/branches.js';
 import transactionRoutes from './routes/transactions.js';
+import accountingGroupRoutes from './routes/accountingGroups.js';
 
 const app = express();
 
@@ -73,6 +74,7 @@ app.use('/api/companies', companyRoutes);
 app.use('/api/groups', groupRoutes);
 app.use('/api/branches', branchRoutes);
 app.use('/api/transactions', transactionRoutes);
+app.use('/api/companies/:companyId/accounting-groups', accountingGroupRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {
