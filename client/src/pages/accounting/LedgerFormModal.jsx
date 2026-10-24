@@ -11,9 +11,9 @@ import {
   CreditCard,
   Sliders,
   AlertCircle,
-  HelpCircle,
-  ChevronDown,
-  ChevronRight,
+  Check,
+  ArrowRight,
+  ArrowLeft,
 } from 'lucide-react';
 
 const NATURE_COLORS = {
@@ -22,6 +22,41 @@ const NATURE_COLORS = {
   Income: { text: '#047857', bg: '#ecfdf5' },
   Expenses: { text: '#b45309', bg: '#fffbeb' },
 };
+
+const STEPS = [
+  {
+    id: 'basic',
+    stepNumber: 1,
+    title: 'Basic Details',
+    shortTitle: 'Basic Details',
+    description: 'Core ledger identity, accounting group & opening balance',
+    icon: FileText,
+  },
+  {
+    id: 'mailing',
+    stepNumber: 2,
+    title: 'Mailing & Contact',
+    shortTitle: 'Mailing & Contact',
+    description: 'Mailing name, address, state & city location',
+    icon: MapPin,
+  },
+  {
+    id: 'statutory',
+    stepNumber: 3,
+    title: 'Statutory / GST',
+    shortTitle: 'Statutory / GST',
+    description: 'Tax registration type, PAN & GST identification',
+    icon: Shield,
+  },
+  {
+    id: 'banking_controls',
+    stepNumber: 4,
+    title: 'Banking & Controls',
+    shortTitle: 'Banking & Controls',
+    description: 'Bank particulars, bill-by-bill tracking & accounting controls',
+    icon: CreditCard,
+  },
+];
 
 export default function LedgerFormModal({
   isOpen,
@@ -33,19 +68,18 @@ export default function LedgerFormModal({
 }) {
   const isEditing = Boolean(ledger);
 
+  // Stepper state
+  const [currentStep, setCurrentStep] = useState(0);
+
+  // Step 1: Basic Details
   const [name, setName] = useState('');
   const [alias, setAlias] = useState('');
   const [code, setCode] = useState('');
   const [groupId, setGroupId] = useState('');
   const [openingBalance, setOpeningBalance] = useState('0');
   const [openingBalanceType, setOpeningBalanceType] = useState('Dr');
-  const [description, setDescription] = useState('');
-  const [isActive, setIsActive] = useState(true);
 
-  // Advanced Sections State
-  const [activeTab, setActiveTab] = useState('mailing'); // 'mailing' | 'tax' | 'banking' | 'controls'
-
-  // Mailing Details
+  // Step 2: Mailing Details
   const [mailingName, setMailingName] = useState('');
   const [address, setAddress] = useState('');
   const [country, setCountry] = useState('India');
@@ -53,21 +87,22 @@ export default function LedgerFormModal({
   const [city, setCity] = useState('');
   const [pincode, setPincode] = useState('');
 
-  // Tax Details
+  // Step 3: Tax Details
   const [panNumber, setPanNumber] = useState('');
   const [gstin, setGstin] = useState('');
   const [gstRegistrationType, setGstRegistrationType] = useState('Unregistered');
 
-  // Banking Details
+  // Step 4: Banking & Controls
   const [accountNumber, setAccountNumber] = useState('');
   const [ifscCode, setIfscCode] = useState('');
   const [bankName, setBankName] = useState('');
   const [branchName, setBranchName] = useState('');
 
-  // Accounting Controls
   const [maintainBalancesBillByBill, setMaintainBalancesBillByBill] = useState(false);
   const [defaultCreditPeriod, setDefaultCreditPeriod] = useState('0');
   const [costCentresApplicable, setCostCentresApplicable] = useState(false);
+  const [isActive, setIsActive] = useState(true);
+  const [description, setDescription] = useState('');
 
   // Data sources & UI states
   const [groups, setGroups] = useState([]);
@@ -98,7 +133,9 @@ export default function LedgerFormModal({
   useEffect(() => {
     if (!isOpen) return;
 
+    setCurrentStep(0);
     setError(null);
+
     if (ledger) {
       setName(ledger.name || '');
       setAlias(ledger.alias || '');
@@ -194,25 +231,107 @@ export default function LedgerFormModal({
     setCity(''); // Reset dependent city when state changes
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  // Validate specific step
+  const validateStep = (stepIndex) => {
     setError(null);
 
-    if (!name.trim()) {
-      setError('Ledger name is required.');
+    // Step 0: Basic Details
+    if (stepIndex === 0) {
+      if (!name.trim()) {
+        setError('Ledger name is required.');
+        return false;
+      }
+
+      if (!groupId) {
+        setError('Please select an Accounting Group.');
+        return false;
+      }
+
+      const numBalance = parseFloat(openingBalance);
+      if (isNaN(numBalance) || numBalance < 0) {
+        setError('Opening balance must be zero or a positive amount.');
+        return false;
+      }
+
+      return true;
+    }
+
+    // Step 1: Mailing & Contact
+    if (stepIndex === 1) {
+      return true;
+    }
+
+    // Step 2: Statutory / GST
+    if (stepIndex === 2) {
+      return true;
+    }
+
+    // Step 3: Banking & Controls
+    if (stepIndex === 3) {
+      // Complete form validation
+      if (!name.trim()) {
+        setError('Ledger name is required.');
+        setCurrentStep(0);
+        return false;
+      }
+      if (!groupId) {
+        setError('Please select an Accounting Group.');
+        setCurrentStep(0);
+        return false;
+      }
+      const numBalance = parseFloat(openingBalance);
+      if (isNaN(numBalance) || numBalance < 0) {
+        setError('Opening balance must be zero or a positive amount.');
+        setCurrentStep(0);
+        return false;
+      }
+      return true;
+    }
+
+    return true;
+  };
+
+  const handleNext = () => {
+    if (validateStep(currentStep)) {
+      setError(null);
+      setCurrentStep((prev) => Math.min(prev + 1, STEPS.length - 1));
+    }
+  };
+
+  const handlePrev = () => {
+    setError(null);
+    setCurrentStep((prev) => Math.max(prev - 1, 0));
+  };
+
+  const handleStepClick = (targetIndex) => {
+    if (targetIndex === currentStep) return;
+
+    if (targetIndex < currentStep) {
+      setError(null);
+      setCurrentStep(targetIndex);
       return;
     }
 
-    if (!groupId) {
-      setError('Please select an Accounting Group.');
+    // Moving forward: validate current step and any intermediate steps
+    for (let i = currentStep; i < targetIndex; i++) {
+      if (!validateStep(i)) {
+        return;
+      }
+    }
+    setError(null);
+    setCurrentStep(targetIndex);
+  };
+
+  const handleSubmit = async (e) => {
+    if (e) e.preventDefault();
+    setError(null);
+
+    // Full validation before submission
+    if (!validateStep(3)) {
       return;
     }
 
-    const numBalance = parseFloat(openingBalance);
-    if (isNaN(numBalance) || numBalance < 0) {
-      setError('Opening balance must be zero or a positive amount.');
-      return;
-    }
+    const numBalance = parseFloat(openingBalance) || 0;
 
     const payload = {
       name: name.trim(),
@@ -267,6 +386,15 @@ export default function LedgerFormModal({
     }
   };
 
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    if (currentStep < STEPS.length - 1) {
+      handleNext();
+    } else {
+      handleSubmit(e);
+    }
+  };
+
   if (!isOpen) return null;
 
   // Format group options for SearchableSelect
@@ -284,8 +412,124 @@ export default function LedgerFormModal({
       title={isEditing ? `Alter Ledger — ${ledger.name}` : 'Create Ledger'}
       maxWidth="780px"
     >
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', maxHeight: '85vh' }}>
-        <div className="modal-body" style={{ padding: '1.25rem', overflowY: 'auto' }}>
+      <form onSubmit={handleFormSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        {/* Stepper Header (Pinned at top of modal content) */}
+        <div
+          style={{
+            padding: '1rem 1.5rem 0.85rem',
+            borderBottom: '1px solid #e2e8f0',
+            backgroundColor: '#ffffff',
+            flexShrink: 0,
+          }}
+        >
+          {/* Stepper Steps Row */}
+          <div style={{ display: 'flex', alignItems: 'center', width: '100%', position: 'relative' }}>
+            {STEPS.map((s, idx) => {
+              const isCompleted = idx < currentStep;
+              const isActive = idx === currentStep;
+              const isUpcoming = idx > currentStep;
+
+              return (
+                <React.Fragment key={s.id}>
+                  <div
+                    onClick={() => handleStepClick(idx)}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      cursor: isCompleted ? 'pointer' : 'default',
+                      userSelect: 'none',
+                      zIndex: 2,
+                    }}
+                    title={isCompleted ? `Go back to ${s.title}` : s.title}
+                  >
+                    <div
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: '50%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '0.82rem',
+                        fontWeight: 700,
+                        transition: 'all 0.2s ease',
+                        backgroundColor: isCompleted ? '#10b981' : isActive ? '#2563eb' : '#f8fafc',
+                        color: isCompleted || isActive ? '#ffffff' : '#64748b',
+                        border: isUpcoming ? '1.5px solid #cbd5e1' : 'none',
+                        boxShadow: isActive ? '0 0 0 3px rgba(37, 99, 235, 0.2)' : 'none',
+                      }}
+                    >
+                      {isCompleted ? <Check size={16} strokeWidth={2.5} /> : idx + 1}
+                    </div>
+                    <span
+                      style={{
+                        fontSize: '0.72rem',
+                        marginTop: 6,
+                        fontWeight: isActive ? 700 : isCompleted ? 600 : 500,
+                        color: isActive ? '#1d4ed8' : isCompleted ? '#059669' : '#64748b',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {s.shortTitle}
+                    </span>
+                  </div>
+
+                  {idx < STEPS.length - 1 && (
+                    <div
+                      style={{
+                        flex: 1,
+                        height: 2,
+                        margin: '0 8px',
+                        marginBottom: 20,
+                        backgroundColor: idx < currentStep ? '#10b981' : '#e2e8f0',
+                        transition: 'background-color 0.3s ease',
+                      }}
+                    />
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
+
+          {/* Active Step Title & Description */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginTop: '0.85rem',
+              paddingTop: '0.75rem',
+              borderTop: '1px solid #f1f5f9',
+            }}
+          >
+            <div>
+              <h4 style={{ margin: 0, fontSize: '0.925rem', fontWeight: 700, color: '#1e293b' }}>
+                Step {currentStep + 1}: {STEPS[currentStep].title}
+              </h4>
+              <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>
+                {STEPS[currentStep].description}
+              </p>
+            </div>
+            <span
+              style={{
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                color: '#2563eb',
+                backgroundColor: '#eff6ff',
+                padding: '2px 8px',
+                borderRadius: 12,
+                border: '1px solid #dbeafe',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Step {currentStep + 1} of {STEPS.length}
+            </span>
+          </div>
+        </div>
+
+        {/* Modal Body with Step Content */}
+        <div className="modal-body" style={{ padding: '1.25rem 1.5rem', overflowY: 'auto', flex: 1, minHeight: 0 }}>
           {error && (
             <div
               style={{
@@ -306,252 +550,173 @@ export default function LedgerFormModal({
             </div>
           )}
 
-          {/* Primary Master Fields */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1.5fr 1fr',
-              gap: '1rem',
-              padding: '1rem',
-              backgroundColor: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              borderRadius: 8,
-              marginBottom: '1.25rem',
-            }}
-          >
-            {/* Ledger Name */}
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label" style={{ fontWeight: 600 }}>
-                Ledger Name <span style={{ color: '#ef4444' }}>*</span>
-              </label>
-              <input
-                type="text"
-                className="form-control"
-                placeholder="e.g., Raw Material Purchases, SBI Current A/c"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (!mailingName || mailingName === name) {
-                    setMailingName(e.target.value);
-                  }
-                }}
-                disabled={isEditing && ledger?.isSystem}
-                required
-              />
-              {isEditing && ledger?.isSystem && (
-                <div style={{ fontSize: '0.72rem', color: '#1d4ed8', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <Shield size={12} /> Tally Predefined Ledger (Name cannot be altered)
+          {/* STEP 1: BASIC DETAILS */}
+          {currentStep === 0 && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1.5fr 1fr',
+                gap: '1rem',
+                padding: '1.25rem',
+                backgroundColor: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: 8,
+              }}
+            >
+              {/* Ledger Name */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>
+                  Ledger Name <span style={{ color: '#ef4444' }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="e.g., Raw Material Purchases, SBI Current A/c"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (!mailingName || mailingName === name) {
+                      setMailingName(e.target.value);
+                    }
+                  }}
+                  disabled={isEditing && ledger?.isSystem}
+                  required
+                  autoFocus
+                />
+                {isEditing && ledger?.isSystem && (
+                  <div style={{ fontSize: '0.72rem', color: '#1d4ed8', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <Shield size={12} /> Tally Predefined Ledger (Name cannot be altered)
+                  </div>
+                )}
+              </div>
+
+              {/* Alias & Code */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Alias</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Short name"
+                    value={alias}
+                    onChange={(e) => setAlias(e.target.value)}
+                  />
                 </div>
-              )}
-            </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Code</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Optional code"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                  />
+                </div>
+              </div>
 
-            {/* Alias & Code */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+              {/* Accounting Group (Under) */}
+              <div className="form-group" style={{ marginBottom: 0, gridColumn: 'span 2' }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>
+                  Under (Accounting Group) <span style={{ color: '#ef4444' }}>*</span>
+                </label>
+                <SearchableSelect
+                  options={groupOptions}
+                  value={groupId}
+                  onChange={handleGroupChange}
+                  placeholder={loadingGroups ? 'Loading groups...' : 'Select or search accounting group...'}
+                  searchPlaceholder="Search group by name, nature..."
+                  disabled={loadingGroups}
+                />
+                {selectedGroupDoc && (
+                  <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', flexWrap: 'wrap' }}>
+                    <span style={{ color: '#64748b' }}>Nature:</span>
+                    <span
+                      style={{
+                        fontWeight: 600,
+                        padding: '2px 8px',
+                        borderRadius: 4,
+                        backgroundColor: NATURE_COLORS[selectedGroupDoc.nature]?.bg,
+                        color: NATURE_COLORS[selectedGroupDoc.nature]?.text,
+                      }}
+                    >
+                      {selectedGroupDoc.nature}
+                    </span>
+                    {selectedGroupDoc.affectsGrossProfit && (
+                      <span style={{ color: '#b91c1c', fontWeight: 600 }}>• Affects Gross Profit</span>
+                    )}
+                    {selectedGroupDoc.isSubLedger && (
+                      <span style={{ color: '#047857', fontWeight: 600 }}>• Sub-Ledger Behavior</span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Opening Balance with Dr/Cr toggle */}
               <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Alias</label>
+                <label className="form-label" style={{ fontWeight: 600 }}>
+                  Opening Balance Amount (₹)
+                </label>
                 <input
-                  type="text"
+                  type="number"
+                  step="0.01"
+                  min="0"
                   className="form-control"
-                  placeholder="Short name"
-                  value={alias}
-                  onChange={(e) => setAlias(e.target.value)}
+                  placeholder="0.00"
+                  value={openingBalance}
+                  onChange={(e) => setOpeningBalance(e.target.value)}
                 />
               </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Code</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="Optional code"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                />
-              </div>
-            </div>
 
-            {/* Accounting Group (Under) */}
-            <div className="form-group" style={{ marginBottom: 0, gridColumn: 'span 2' }}>
-              <label className="form-label" style={{ fontWeight: 600 }}>
-                Under (Accounting Group) <span style={{ color: '#ef4444' }}>*</span>
-              </label>
-              <SearchableSelect
-                options={groupOptions}
-                value={groupId}
-                onChange={handleGroupChange}
-                placeholder={loadingGroups ? 'Loading groups...' : 'Select or search accounting group...'}
-                searchPlaceholder="Search group by name, nature..."
-                disabled={loadingGroups}
-              />
-              {selectedGroupDoc && (
-                <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem' }}>
-                  <span style={{ color: '#64748b' }}>Nature:</span>
-                  <span
+              {/* Dr/Cr Selector */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>
+                  Balance Nature (Dr / Cr)
+                </label>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => setOpeningBalanceType('Dr')}
                     style={{
-                      fontWeight: 600,
-                      padding: '1px 6px',
-                      borderRadius: 4,
-                      backgroundColor: NATURE_COLORS[selectedGroupDoc.nature]?.bg,
-                      color: NATURE_COLORS[selectedGroupDoc.nature]?.text,
+                      flex: 1,
+                      padding: '0.5rem',
+                      borderRadius: 6,
+                      border: openingBalanceType === 'Dr' ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                      backgroundColor: openingBalanceType === 'Dr' ? '#eff6ff' : '#ffffff',
+                      color: openingBalanceType === 'Dr' ? '#1d4ed8' : '#64748b',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      transition: 'all 0.15s ease',
                     }}
                   >
-                    {selectedGroupDoc.nature}
-                  </span>
-                  {selectedGroupDoc.affectsGrossProfit && (
-                    <span style={{ color: '#b91c1c', fontWeight: 600 }}>• Affects Gross Profit</span>
-                  )}
-                  {selectedGroupDoc.isSubLedger && (
-                    <span style={{ color: '#047857', fontWeight: 600 }}>• Sub-Ledger Behavior</span>
-                  )}
+                    Dr (Debit)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpeningBalanceType('Cr')}
+                    style={{
+                      flex: 1,
+                      padding: '0.5rem',
+                      borderRadius: 6,
+                      border: openingBalanceType === 'Cr' ? '2px solid #059669' : '1px solid #cbd5e1',
+                      backgroundColor: openingBalanceType === 'Cr' ? '#ecfdf5' : '#ffffff',
+                      color: openingBalanceType === 'Cr' ? '#047857' : '#64748b',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    Cr (Credit)
+                  </button>
                 </div>
-              )}
-            </div>
-
-            {/* Opening Balance with Dr/Cr toggle */}
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label" style={{ fontWeight: 600 }}>
-                Opening Balance Amount (₹)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                className="form-control"
-                placeholder="0.00"
-                value={openingBalance}
-                onChange={(e) => setOpeningBalance(e.target.value)}
-              />
-            </div>
-
-            {/* Dr/Cr Selector */}
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label" style={{ fontWeight: 600 }}>
-                Balance Nature (Dr / Cr)
-              </label>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setOpeningBalanceType('Dr')}
-                  style={{
-                    flex: 1,
-                    padding: '0.5rem',
-                    borderRadius: 6,
-                    border: openingBalanceType === 'Dr' ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                    backgroundColor: openingBalanceType === 'Dr' ? '#eff6ff' : '#ffffff',
-                    color: openingBalanceType === 'Dr' ? '#1d4ed8' : '#64748b',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  Dr (Debit)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOpeningBalanceType('Cr')}
-                  style={{
-                    flex: 1,
-                    padding: '0.5rem',
-                    borderRadius: 6,
-                    border: openingBalanceType === 'Cr' ? '2px solid #059669' : '1px solid #cbd5e1',
-                    backgroundColor: openingBalanceType === 'Cr' ? '#ecfdf5' : '#ffffff',
-                    color: openingBalanceType === 'Cr' ? '#047857' : '#64748b',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  Cr (Credit)
-                </button>
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Tab Navigation for Detailed Properties */}
-          <div style={{ borderBottom: '1px solid #e2e8f0', display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-            <button
-              type="button"
-              onClick={() => setActiveTab('mailing')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '0.5rem 0.85rem',
-                border: 'none',
-                borderBottom: activeTab === 'mailing' ? '2px solid #2563eb' : '2px solid transparent',
-                backgroundColor: 'transparent',
-                color: activeTab === 'mailing' ? '#2563eb' : '#64748b',
-                fontWeight: activeTab === 'mailing' ? 600 : 500,
-                fontSize: '0.825rem',
-                cursor: 'pointer',
-              }}
-            >
-              <MapPin size={15} /> Mailing & Contact
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('tax')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '0.5rem 0.85rem',
-                border: 'none',
-                borderBottom: activeTab === 'tax' ? '2px solid #2563eb' : '2px solid transparent',
-                backgroundColor: 'transparent',
-                color: activeTab === 'tax' ? '#2563eb' : '#64748b',
-                fontWeight: activeTab === 'tax' ? 600 : 500,
-                fontSize: '0.825rem',
-                cursor: 'pointer',
-              }}
-            >
-              <FileText size={15} /> Statutory / GST
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('banking')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '0.5rem 0.85rem',
-                border: 'none',
-                borderBottom: activeTab === 'banking' ? '2px solid #2563eb' : '2px solid transparent',
-                backgroundColor: 'transparent',
-                color: activeTab === 'banking' ? '#2563eb' : '#64748b',
-                fontWeight: activeTab === 'banking' ? 600 : 500,
-                fontSize: '0.825rem',
-                cursor: 'pointer',
-              }}
-            >
-              <CreditCard size={15} /> Banking
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('controls')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '0.5rem 0.85rem',
-                border: 'none',
-                borderBottom: activeTab === 'controls' ? '2px solid #2563eb' : '2px solid transparent',
-                backgroundColor: 'transparent',
-                color: activeTab === 'controls' ? '#2563eb' : '#64748b',
-                fontWeight: activeTab === 'controls' ? 600 : 500,
-                fontSize: '0.825rem',
-                cursor: 'pointer',
-              }}
-            >
-              <Sliders size={15} /> Accounting Controls
-            </button>
-          </div>
-
-          {/* Tab 1: Mailing & Contact */}
-          {activeTab === 'mailing' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
-              <div className="form-group" style={{ gridColumn: 'span 2' }}>
-                <label className="form-label">Mailing Name</label>
+          {/* STEP 2: MAILING & CONTACT */}
+          {currentStep === 1 && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div className="form-group" style={{ gridColumn: 'span 2', marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>Mailing Name</label>
                 <input
                   type="text"
                   className="form-control"
@@ -559,10 +724,13 @@ export default function LedgerFormModal({
                   value={mailingName}
                   onChange={(e) => setMailingName(e.target.value)}
                 />
+                <span style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3, display: 'block' }}>
+                  Defaults to ledger name if left blank
+                </span>
               </div>
 
-              <div className="form-group" style={{ gridColumn: 'span 2' }}>
-                <label className="form-label">Address</label>
+              <div className="form-group" style={{ gridColumn: 'span 2', marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>Address</label>
                 <textarea
                   className="form-control"
                   rows={2}
@@ -572,8 +740,8 @@ export default function LedgerFormModal({
                 />
               </div>
 
-              <div className="form-group">
-                <label className="form-label">Country</label>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>Country</label>
                 <input
                   type="text"
                   className="form-control"
@@ -582,8 +750,8 @@ export default function LedgerFormModal({
                 />
               </div>
 
-              <div className="form-group">
-                <label className="form-label">State / Region</label>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>State / Region</label>
                 <SearchableSelect
                   options={INDIAN_STATES}
                   value={state}
@@ -593,8 +761,8 @@ export default function LedgerFormModal({
                 />
               </div>
 
-              <div className="form-group">
-                <label className="form-label">City</label>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>City</label>
                 <SearchableSelect
                   options={availableCities}
                   value={city}
@@ -606,8 +774,8 @@ export default function LedgerFormModal({
                 />
               </div>
 
-              <div className="form-group">
-                <label className="form-label">Pincode</label>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>Pincode</label>
                 <input
                   type="text"
                   className="form-control"
@@ -619,11 +787,11 @@ export default function LedgerFormModal({
             </div>
           )}
 
-          {/* Tab 2: Tax & Statutory */}
-          {activeTab === 'tax' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
-              <div className="form-group">
-                <label className="form-label">PAN / IT No.</label>
+          {/* STEP 3: STATUTORY / GST */}
+          {currentStep === 2 && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>PAN / IT No.</label>
                 <input
                   type="text"
                   className="form-control"
@@ -632,10 +800,13 @@ export default function LedgerFormModal({
                   value={panNumber}
                   onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
                 />
+                <span style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3, display: 'block' }}>
+                  10-character alphanumeric Permanent Account Number
+                </span>
               </div>
 
-              <div className="form-group">
-                <label className="form-label">GST Registration Type</label>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>GST Registration Type</label>
                 <select
                   className="form-select"
                   value={gstRegistrationType}
@@ -649,8 +820,8 @@ export default function LedgerFormModal({
                 </select>
               </div>
 
-              <div className="form-group" style={{ gridColumn: 'span 2' }}>
-                <label className="form-label">GSTIN / UIN</label>
+              <div className="form-group" style={{ gridColumn: 'span 2', marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600 }}>GSTIN / UIN</label>
                 <input
                   type="text"
                   className="form-control"
@@ -659,143 +830,215 @@ export default function LedgerFormModal({
                   value={gstin}
                   onChange={(e) => setGstin(e.target.value.toUpperCase())}
                 />
-                <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
+                <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4 }}>
                   Format: 2 state code digits + 10 PAN chars + 1 entity code + 'Z' + 1 checksum
                 </div>
               </div>
             </div>
           )}
 
-          {/* Tab 3: Banking */}
-          {activeTab === 'banking' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
-              <div className="form-group">
-                <label className="form-label">Bank Name</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="e.g., State Bank of India, HDFC"
-                  value={bankName}
-                  onChange={(e) => setBankName(e.target.value)}
-                />
-              </div>
+          {/* STEP 4: BANKING & ACCOUNTING CONTROLS */}
+          {currentStep === 3 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+              {/* Banking Details Card */}
+              <div
+                style={{
+                  padding: '1rem',
+                  backgroundColor: '#f8fafc',
+                  borderRadius: 8,
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: '0.75rem', color: '#1e3a8a', fontWeight: 600, fontSize: '0.88rem' }}>
+                  <CreditCard size={16} />
+                  <span>Banking Particulars</span>
+                </div>
 
-              <div className="form-group">
-                <label className="form-label">Bank A/c Number</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="Account number"
-                  value={accountNumber}
-                  onChange={(e) => setAccountNumber(e.target.value)}
-                />
-              </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Bank Name</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="e.g., State Bank of India, HDFC"
+                      value={bankName}
+                      onChange={(e) => setBankName(e.target.value)}
+                    />
+                  </div>
 
-              <div className="form-group">
-                <label className="form-label">IFSC Code</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="e.g., SBIN0001234"
-                  maxLength={11}
-                  value={ifscCode}
-                  onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
-                />
-              </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Bank A/c Number</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="Account number"
+                      value={accountNumber}
+                      onChange={(e) => setAccountNumber(e.target.value)}
+                    />
+                  </div>
 
-              <div className="form-group">
-                <label className="form-label">Branch Name</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="e.g., Main Branch, Fort"
-                  value={branchName}
-                  onChange={(e) => setBranchName(e.target.value)}
-                />
-              </div>
-            </div>
-          )}
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">IFSC Code</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="e.g., SBIN0001234"
+                      maxLength={11}
+                      value={ifscCode}
+                      onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                    />
+                  </div>
 
-          {/* Tab 4: Accounting Controls */}
-          {activeTab === 'controls' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ padding: '0.85rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
-                  <input
-                    type="checkbox"
-                    checked={maintainBalancesBillByBill}
-                    onChange={(e) => setMaintainBalancesBillByBill(e.target.checked)}
-                  />
-                  <span>Maintain Balances Bill-by-Bill</span>
-                </label>
-                <div style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '1.6rem', marginTop: 2 }}>
-                  Tracks invoice-by-invoice receivables / payables, aging, and bill settlement references (Tally Bill-wise accounting).
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Branch Name</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="e.g., Main Branch, Fort"
+                      value={branchName}
+                      onChange={(e) => setBranchName(e.target.value)}
+                    />
+                  </div>
                 </div>
               </div>
 
-              {maintainBalancesBillByBill && (
-                <div className="form-group" style={{ maxWidth: 300 }}>
-                  <label className="form-label">Default Credit Period (Days)</label>
-                  <input
-                    type="number"
-                    min="0"
+              {/* Accounting Controls Card */}
+              <div
+                style={{
+                  padding: '1rem',
+                  backgroundColor: '#ffffff',
+                  borderRadius: 8,
+                  border: '1px solid #e2e8f0',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.85rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e3a8a', fontWeight: 600, fontSize: '0.88rem' }}>
+                  <Sliders size={16} />
+                  <span>Accounting Controls & Settings</span>
+                </div>
+
+                <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={maintainBalancesBillByBill}
+                      onChange={(e) => setMaintainBalancesBillByBill(e.target.checked)}
+                    />
+                    <span>Maintain Balances Bill-by-Bill</span>
+                  </label>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '1.6rem', marginTop: 2 }}>
+                    Tracks invoice-by-invoice receivables / payables, aging, and bill settlement references (Tally Bill-wise accounting).
+                  </div>
+                </div>
+
+                {maintainBalancesBillByBill && (
+                  <div className="form-group" style={{ maxWidth: 300, marginBottom: 0 }}>
+                    <label className="form-label">Default Credit Period (Days)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-control"
+                      placeholder="e.g., 30"
+                      value={defaultCreditPeriod}
+                      onChange={(e) => setDefaultCreditPeriod(e.target.value)}
+                    />
+                  </div>
+                )}
+
+                <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={costCentresApplicable}
+                      onChange={(e) => setCostCentresApplicable(e.target.checked)}
+                    />
+                    <span>Cost Centres are Applicable</span>
+                  </label>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '1.6rem', marginTop: 2 }}>
+                    Enables allocating voucher amounts to cost centres / revenue departments.
+                  </div>
+                </div>
+
+                <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={isActive}
+                      onChange={(e) => setIsActive(e.target.checked)}
+                    />
+                    <span>Active Ledger</span>
+                  </label>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '1.6rem', marginTop: 2 }}>
+                    Inactive ledgers are excluded from voucher entry dropdowns while preserving historical balances.
+                  </div>
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Notes / Description</label>
+                  <textarea
                     className="form-control"
-                    placeholder="e.g., 30"
-                    value={defaultCreditPeriod}
-                    onChange={(e) => setDefaultCreditPeriod(e.target.value)}
+                    rows={2}
+                    placeholder="Optional internal remarks or accounting notes"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
                   />
                 </div>
-              )}
-
-              <div style={{ padding: '0.85rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
-                  <input
-                    type="checkbox"
-                    checked={costCentresApplicable}
-                    onChange={(e) => setCostCentresApplicable(e.target.checked)}
-                  />
-                  <span>Cost Centres are Applicable</span>
-                </label>
-                <div style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '1.6rem', marginTop: 2 }}>
-                  Enables allocating voucher amounts to cost centres / revenue departments.
-                </div>
-              </div>
-
-              <div style={{ padding: '0.85rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
-                  <input
-                    type="checkbox"
-                    checked={isActive}
-                    onChange={(e) => setIsActive(e.target.checked)}
-                  />
-                  <span>Active Ledger</span>
-                </label>
-                <div style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '1.6rem', marginTop: 2 }}>
-                  Inactive ledgers are excluded from voucher entry dropdowns while preserving historical balances.
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Notes / Description</label>
-                <textarea
-                  className="form-control"
-                  rows={2}
-                  placeholder="Optional internal remarks or accounting notes"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                />
               </div>
             </div>
           )}
         </div>
 
-        <div className="modal-footer" style={{ padding: '0.75rem 1.25rem', display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', borderTop: '1px solid #e2e8f0' }}>
+        {/* Modal Footer (Pinned with navigation buttons) */}
+        <div
+          className="modal-footer"
+          style={{
+            padding: '0.85rem 1.5rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderTop: '1px solid #e2e8f0',
+            backgroundColor: '#f8fafc',
+            flexShrink: 0,
+          }}
+        >
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={submitting}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Ledger'}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            {currentStep > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handlePrev}
+                disabled={submitting}
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                <ArrowLeft size={15} /> Previous
+              </button>
+            )}
+            {currentStep < STEPS.length - 1 ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleNext}
+                disabled={submitting}
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                Next <ArrowRight size={15} />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submitting}
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                {submitting ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Ledger'}
+              </button>
+            )}
+          </div>
         </div>
       </form>
     </Modal>
