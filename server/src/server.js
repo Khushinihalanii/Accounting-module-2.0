@@ -11,7 +11,7 @@ async function startServer() {
     await connectDB();
 
     // 3. Start HTTP server
-    const server = app.listen(env.port, () => {
+    const server = app.listen(env.port, '0.0.0.0', () => {
       console.log(`====================================================`);
       console.log(` FIDS Accounting ERP Server running on port ${env.port}`);
       console.log(` Environment: ${env.nodeEnv}`);
