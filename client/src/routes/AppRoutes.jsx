@@ -12,6 +12,7 @@ import UsersPage from '../pages/UsersPage.jsx';
 import RolesPage from '../pages/RolesPage.jsx';
 import AccountingGroupsPage from '../pages/accounting/AccountingGroupsPage.jsx';
 import LedgersPage from '../pages/accounting/LedgersPage.jsx';
+import VoucherTypesPage from '../pages/accounting/VoucherTypesPage.jsx';
 import { LoadingState } from '../components/common/Feedback.jsx';
 
 function ProtectedRoute({ children, permission }) {
@@ -70,6 +71,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="ledgers.read">
               <LedgersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/voucher-types"
+          element={
+            <ProtectedRoute permission="voucher_types.read">
+              <VoucherTypesPage />
             </ProtectedRoute>
           }
         />

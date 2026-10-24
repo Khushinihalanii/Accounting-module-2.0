@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   FolderTree,
   BookOpen,
+  Receipt,
   LogOut,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -29,6 +30,7 @@ export default function Sidebar() {
   const accountingNavItems = [
     { label: 'Accounting Groups', path: '/accounting/groups', icon: FolderTree, permission: 'accounting_groups.read' },
     { label: 'Ledgers', path: '/accounting/ledgers', icon: BookOpen, permission: 'ledgers.read' },
+    { label: 'Voucher Types', path: '/accounting/voucher-types', icon: Receipt, permission: 'voucher_types.read' },
   ];
 
   const adminNavItems = [

@@ -22,6 +22,12 @@ const transactionSchema = new mongoose.Schema(
       enum: ['journal', 'payment', 'receipt', 'sales', 'purchase', 'contra'],
       default: 'journal',
     },
+    voucherType: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'VoucherType',
+      default: null,
+      index: true,
+    },
     status: {
       type: String,
       enum: ['posted', 'draft', 'cancelled'],
