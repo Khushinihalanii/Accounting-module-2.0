@@ -2,7 +2,15 @@ import React, { useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
-import { Plus, Trash2, AlertTriangle, Layers } from 'lucide-react';
+import { inferAccountingNature } from '../../utils/accountingNature.js';
+import { Plus, Trash2, AlertTriangle, Layers, Info, CheckCircle2 } from 'lucide-react';
+
+const NATURE_COLORS = {
+  Assets: { bg: '#eff6ff', text: '#1d4ed8', border: '#bfdbfe' },
+  Liabilities: { bg: '#eef2ff', text: '#4338ca', border: '#c7d2fe' },
+  Income: { bg: '#ecfdf5', text: '#047857', border: '#a7f3d0' },
+  Expenses: { bg: '#fffbeb', text: '#b45309', border: '#fde68a' },
+};
 
 export default function MultipleGroupModal({
   isOpen,
@@ -13,20 +21,24 @@ export default function MultipleGroupModal({
 }) {
   const [parentGroupId, setParentGroupId] = useState('');
   const [rows, setRows] = useState([
-    { name: '', alias: '', code: '', isSubLedger: false },
-    { name: '', alias: '', code: '', isSubLedger: false },
-    { name: '', alias: '', code: '', isSubLedger: false },
+    { name: '', alias: '', code: '', isSubLedger: false, explicitNature: '' },
+    { name: '', alias: '', code: '', isSubLedger: false, explicitNature: '' },
+    { name: '', alias: '', code: '', isSubLedger: false, explicitNature: '' },
   ]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   const parentOptions = [
-    { label: '\u25A0 Primary (None - Top Level Groups)', value: '' },
+    { label: '■ Primary (None - Top Level Groups)', value: '' },
     ...existingGroups.map((g) => ({
-      label: `${g.name} (${g.nature}${g.isSystem ? ' \u2022 System' : ''})`,
+      label: `${g.name} (${g.nature}${g.isSystem ? ' • System' : ''})`,
       value: g._id,
     })),
   ];
+
+  const selectedParent = parentGroupId
+    ? existingGroups.find((g) => g._id === parentGroupId)
+    : null;
 
   const handleRowChange = (index, field, value) => {
     setRows((prev) => {
@@ -37,12 +49,58 @@ export default function MultipleGroupModal({
   };
 
   const handleAddRow = () => {
-    setRows((prev) => [...prev, { name: '', alias: '', code: '', isSubLedger: false }]);
+    setRows((prev) => [...prev, { name: '', alias: '', code: '', isSubLedger: false, explicitNature: '' }]);
   };
 
   const handleRemoveRow = (index) => {
     if (rows.length <= 1) return;
     setRows((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  // Helper to determine nature for a row
+  const getRowNatureInfo = (row) => {
+    if (selectedParent) {
+      return {
+        nature: selectedParent.nature,
+        source: 'inherited',
+        label: `${selectedParent.nature} (Inherited from "${selectedParent.name}")`,
+        isAmbiguous: false,
+      };
+    }
+
+    if (row.explicitNature) {
+      return {
+        nature: row.explicitNature,
+        source: 'explicit',
+        label: `${row.explicitNature} (User Selected)`,
+        isAmbiguous: false,
+      };
+    }
+
+    if (row.name.trim()) {
+      const inferred = inferAccountingNature(row.name);
+      if (inferred) {
+        return {
+          nature: inferred,
+          source: 'inferred',
+          label: `${inferred} (Auto-Inferred)`,
+          isAmbiguous: false,
+        };
+      }
+      return {
+        nature: null,
+        source: 'ambiguous',
+        label: 'Ambiguous — Nature Required',
+        isAmbiguous: true,
+      };
+    }
+
+    return {
+      nature: null,
+      source: 'empty',
+      label: '—',
+      isAmbiguous: false,
+    };
   };
 
   const handleSubmit = async (e) => {
@@ -55,12 +113,34 @@ export default function MultipleGroupModal({
       return;
     }
 
+    // Validate that no row is left with an ambiguous/missing nature
+    const preparedGroups = [];
+    for (let i = 0; i < validRows.length; i++) {
+      const row = validRows[i];
+      const natureInfo = getRowNatureInfo(row);
+
+      if (!natureInfo.nature) {
+        setError(
+          `Cannot determine accounting nature for "${row.name}". Please select an explicit nature (Assets, Liabilities, Income, Expenses) or select an existing parent group.`
+        );
+        return;
+      }
+
+      preparedGroups.push({
+        name: row.name.trim(),
+        alias: row.alias.trim(),
+        code: row.code.trim(),
+        isSubLedger: row.isSubLedger,
+        nature: natureInfo.nature,
+      });
+    }
+
     setLoading(true);
 
     try {
       const payload = {
         parentId: parentGroupId || null,
-        groups: validRows,
+        groups: preparedGroups,
       };
 
       const res = await accountingGroupsApi.createBulk(companyId, payload);
@@ -81,7 +161,7 @@ export default function MultipleGroupModal({
   if (!isOpen) return null;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Create Multiple Groups (Bulk Entry)" maxWidth="760px">
+    <Modal isOpen={isOpen} onClose={onClose} title="Create Multiple Groups (Bulk Entry)" maxWidth="820px">
       <form onSubmit={handleSubmit}>
         <div className="modal-body" style={{ padding: '1.25rem' }}>
           {error && (
@@ -110,14 +190,57 @@ export default function MultipleGroupModal({
             <SearchableSelect
               name="parentGroupId"
               value={parentGroupId}
-              onChange={setParentGroupId}
+              onChange={(val) => {
+                setParentGroupId(val);
+                setError('');
+              }}
               options={parentOptions}
               placeholder="Select Parent Group"
-              searchPlaceholder="Search parent..."
+              searchPlaceholder="Search parent group by name..."
             />
-            <span className="form-hint">
-              All groups entered below will be assigned under this parent group.
-            </span>
+            {selectedParent ? (
+              <div
+                style={{
+                  marginTop: 6,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: '0.78rem',
+                  color: '#047857',
+                  backgroundColor: '#ecfdf5',
+                  padding: '4px 8px',
+                  borderRadius: 4,
+                  border: '1px solid #a7f3d0',
+                }}
+              >
+                <CheckCircle2 size={14} />
+                <span>
+                  All groups below will automatically inherit nature <strong>{selectedParent.nature}</strong> from parent "
+                  {selectedParent.name}".
+                </span>
+              </div>
+            ) : (
+              <div
+                style={{
+                  marginTop: 6,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: '0.78rem',
+                  color: '#1e40af',
+                  backgroundColor: '#eff6ff',
+                  padding: '4px 8px',
+                  borderRadius: 4,
+                  border: '1px solid #bfdbfe',
+                }}
+              >
+                <Info size={14} />
+                <span>
+                  Creating Top-Level (Primary) groups. Nature is auto-inferred from accounting keywords. For ambiguous names,
+                  select a nature below.
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Dynamic Table of Rows */}
@@ -125,76 +248,152 @@ export default function MultipleGroupModal({
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
               <thead>
                 <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                  <th style={{ padding: '8px 10px', textAlign: 'left', width: 40, color: '#64748b' }}>#</th>
+                  <th style={{ padding: '8px 10px', textAlign: 'left', width: 35, color: '#64748b' }}>#</th>
                   <th style={{ padding: '8px 10px', textAlign: 'left', color: '#1e293b' }}>Group Name *</th>
-                  <th style={{ padding: '8px 10px', textAlign: 'left', width: 140, color: '#1e293b' }}>Alias</th>
-                  <th style={{ padding: '8px 10px', textAlign: 'left', width: 100, color: '#1e293b' }}>Code</th>
-                  <th style={{ padding: '8px 10px', textAlign: 'center', width: 110, color: '#1e293b' }}>Sub-Ledger?</th>
-                  <th style={{ padding: '8px 10px', textAlign: 'center', width: 45 }}></th>
+                  <th style={{ padding: '8px 10px', textAlign: 'left', width: 180, color: '#1e293b' }}>
+                    Accounting Nature
+                  </th>
+                  <th style={{ padding: '8px 10px', textAlign: 'left', width: 110, color: '#1e293b' }}>Alias</th>
+                  <th style={{ padding: '8px 10px', textAlign: 'left', width: 90, color: '#1e293b' }}>Code</th>
+                  <th style={{ padding: '8px 10px', textAlign: 'center', width: 90, color: '#1e293b' }}>Sub-Ledger</th>
+                  <th style={{ padding: '8px 10px', textAlign: 'center', width: 40 }}></th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row, idx) => (
-                  <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                    <td style={{ padding: '6px 10px', color: '#94a3b8', fontSize: '0.78rem' }}>{idx + 1}</td>
-                    <td style={{ padding: '6px 10px' }}>
-                      <input
-                        type="text"
-                        className="form-input"
-                        style={{ padding: '0.35rem 0.55rem', fontSize: '0.825rem' }}
-                        placeholder="e.g. West Coast Sales, Petty Cash Delhi"
-                        value={row.name}
-                        onChange={(e) => handleRowChange(idx, 'name', e.target.value)}
-                      />
-                    </td>
-                    <td style={{ padding: '6px 10px' }}>
-                      <input
-                        type="text"
-                        className="form-input"
-                        style={{ padding: '0.35rem 0.55rem', fontSize: '0.825rem' }}
-                        placeholder="Optional"
-                        value={row.alias}
-                        onChange={(e) => handleRowChange(idx, 'alias', e.target.value)}
-                      />
-                    </td>
-                    <td style={{ padding: '6px 10px' }}>
-                      <input
-                        type="text"
-                        className="form-input"
-                        style={{ padding: '0.35rem 0.55rem', fontSize: '0.825rem' }}
-                        placeholder="Code"
-                        value={row.code}
-                        onChange={(e) => handleRowChange(idx, 'code', e.target.value)}
-                      />
-                    </td>
-                    <td style={{ padding: '6px 10px', textAlign: 'center' }}>
-                      <input
-                        type="checkbox"
-                        checked={row.isSubLedger}
-                        onChange={(e) => handleRowChange(idx, 'isSubLedger', e.target.checked)}
-                        style={{ width: 15, height: 15, cursor: 'pointer' }}
-                      />
-                    </td>
-                    <td style={{ padding: '6px 10px', textAlign: 'center' }}>
-                      {rows.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveRow(idx)}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            color: '#94a3b8',
-                            cursor: 'pointer',
-                            padding: 2,
-                          }}
-                          title="Remove row"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {rows.map((row, idx) => {
+                  const natureInfo = getRowNatureInfo(row);
+                  const tagColor = natureInfo.nature
+                    ? NATURE_COLORS[natureInfo.nature]
+                    : { bg: '#fffbeb', text: '#b45309', border: '#fde68a' };
+
+                  return (
+                    <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={{ padding: '6px 10px', color: '#94a3b8', fontSize: '0.78rem' }}>{idx + 1}</td>
+                      <td style={{ padding: '6px 10px' }}>
+                        <input
+                          type="text"
+                          className="form-input"
+                          style={{ padding: '0.35rem 0.55rem', fontSize: '0.825rem' }}
+                          placeholder="e.g. Bank of Baroda, Travel Expenses"
+                          value={row.name}
+                          onChange={(e) => handleRowChange(idx, 'name', e.target.value)}
+                        />
+                      </td>
+
+                      {/* Nature Column (Inherited vs Inferred vs Ambiguous Dropdown) */}
+                      <td style={{ padding: '6px 10px' }}>
+                        {selectedParent ? (
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              fontSize: '0.75rem',
+                              fontWeight: 600,
+                              padding: '2px 8px',
+                              borderRadius: 4,
+                              backgroundColor: tagColor.bg,
+                              color: tagColor.text,
+                              border: `1px solid ${tagColor.border}`,
+                            }}
+                          >
+                            {selectedParent.nature}
+                          </span>
+                        ) : natureInfo.isAmbiguous ? (
+                          <select
+                            className="form-select"
+                            value={row.explicitNature || ''}
+                            onChange={(e) => handleRowChange(idx, 'explicitNature', e.target.value)}
+                            style={{
+                              padding: '0.25rem 0.45rem',
+                              fontSize: '0.78rem',
+                              height: '30px',
+                              borderColor: '#f59e0b',
+                              backgroundColor: '#fffbeb',
+                              fontWeight: 600,
+                            }}
+                          >
+                            <option value="">Select Nature *</option>
+                            <option value="Assets">Assets</option>
+                            <option value="Liabilities">Liabilities</option>
+                            <option value="Income">Income</option>
+                            <option value="Expenses">Expenses</option>
+                          </select>
+                        ) : natureInfo.nature ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <span
+                              style={{
+                                display: 'inline-block',
+                                fontSize: '0.75rem',
+                                fontWeight: 600,
+                                padding: '2px 8px',
+                                borderRadius: 4,
+                                backgroundColor: tagColor.bg,
+                                color: tagColor.text,
+                                border: `1px solid ${tagColor.border}`,
+                              }}
+                            >
+                              {natureInfo.nature}
+                            </span>
+                            <span style={{ fontSize: '0.68rem', color: '#64748b' }}>
+                              ({natureInfo.source === 'inferred' ? 'Auto' : 'User'})
+                            </span>
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>—</span>
+                        )}
+                      </td>
+
+                      <td style={{ padding: '6px 10px' }}>
+                        <input
+                          type="text"
+                          className="form-input"
+                          style={{ padding: '0.35rem 0.55rem', fontSize: '0.825rem' }}
+                          placeholder="Optional"
+                          value={row.alias}
+                          onChange={(e) => handleRowChange(idx, 'alias', e.target.value)}
+                        />
+                      </td>
+
+                      <td style={{ padding: '6px 10px' }}>
+                        <input
+                          type="text"
+                          className="form-input"
+                          style={{ padding: '0.35rem 0.55rem', fontSize: '0.825rem' }}
+                          placeholder="Code"
+                          value={row.code}
+                          onChange={(e) => handleRowChange(idx, 'code', e.target.value)}
+                        />
+                      </td>
+
+                      <td style={{ padding: '6px 10px', textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={row.isSubLedger}
+                          onChange={(e) => handleRowChange(idx, 'isSubLedger', e.target.checked)}
+                          style={{ width: 15, height: 15, cursor: 'pointer' }}
+                        />
+                      </td>
+
+                      <td style={{ padding: '6px 10px', textAlign: 'center' }}>
+                        {rows.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveRow(idx)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              color: '#94a3b8',
+                              cursor: 'pointer',
+                              padding: 2,
+                            }}
+                            title="Remove row"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

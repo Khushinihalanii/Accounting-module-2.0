@@ -6,6 +6,9 @@ import {
   createMultipleAccountingGroups,
   updateAccountingGroup,
   deleteAccountingGroup,
+  handleCopySingleGroup,
+  handlePreviewCopyMultipleGroups,
+  handleCopyMultipleGroups,
 } from '../controllers/accountingGroupController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
@@ -36,6 +39,24 @@ router.post(
   '/bulk',
   requirePermission('accounting_groups.create'),
   createMultipleAccountingGroups
+);
+
+router.post(
+  '/copy-single',
+  requirePermission('accounting_groups.create'),
+  handleCopySingleGroup
+);
+
+router.post(
+  '/copy-preview',
+  requirePermission('accounting_groups.create'),
+  handlePreviewCopyMultipleGroups
+);
+
+router.post(
+  '/copy-multiple',
+  requirePermission('accounting_groups.create'),
+  handleCopyMultipleGroups
 );
 
 router.patch(

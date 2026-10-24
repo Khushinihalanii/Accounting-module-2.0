@@ -28,6 +28,27 @@ export const accountingGroupsApi = {
     });
   },
 
+  copySingle: (destinationCompanyId, data) => {
+    return apiRequest(`/companies/${destinationCompanyId}/accounting-groups/copy-single`, {
+      method: 'POST',
+      body: data,
+    });
+  },
+
+  previewCopyMultiple: (destinationCompanyId, data) => {
+    return apiRequest(`/companies/${destinationCompanyId}/accounting-groups/copy-preview`, {
+      method: 'POST',
+      body: data,
+    });
+  },
+
+  copyMultiple: (destinationCompanyId, data) => {
+    return apiRequest(`/companies/${destinationCompanyId}/accounting-groups/copy-multiple`, {
+      method: 'POST',
+      body: data,
+    });
+  },
+
   update: (companyId, id, data) => {
     return apiRequest(`/companies/${companyId}/accounting-groups/${id}`, {
       method: 'PATCH',

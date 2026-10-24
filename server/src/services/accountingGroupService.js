@@ -173,3 +173,348 @@ export async function validateGroupDeletion(companyId, groupId) {
 
   return { canDelete: true, group };
 }
+
+/**
+ * Topologically sort groups so parents appear before children.
+ */
+export function topologicalSortGroups(groups) {
+  const groupMap = new Map(groups.map((g) => [g._id.toString(), g]));
+  const visited = new Set();
+  const sorted = [];
+
+  function visit(group) {
+    const id = group._id.toString();
+    if (visited.has(id)) return;
+
+    if (group.parent) {
+      const parentId = group.parent.toString();
+      if (groupMap.has(parentId)) {
+        visit(groupMap.get(parentId));
+      }
+    }
+
+    visited.add(id);
+    sorted.push(group);
+  }
+
+  for (const group of groups) {
+    visit(group);
+  }
+
+  return sorted;
+}
+
+/**
+ * Copy a single accounting group from source company to destination company.
+ * Strictly copies definition and configuration, not transactions or ledgers.
+ */
+export async function copySingleGroup(sourceCompanyId, destinationCompanyId, sourceGroupId, options = {}) {
+  if (sourceCompanyId.toString() === destinationCompanyId.toString()) {
+    const err = new Error('Source company and destination company must be different.');
+    err.code = 'SAME_COMPANY';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const sourceGroup = await AccountingGroup.findOne({
+    _id: sourceGroupId,
+    company: sourceCompanyId,
+  });
+
+  if (!sourceGroup) {
+    const err = new Error('Source accounting group not found.');
+    err.code = 'NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const targetName = (options.overrideName || sourceGroup.name).trim();
+
+  // Validate duplicate name in destination company
+  const existingInDest = await AccountingGroup.findOne({
+    company: destinationCompanyId,
+    name: { $regex: new RegExp(`^${targetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+  });
+
+  if (existingInDest) {
+    const err = new Error(`An accounting group named "${targetName}" already exists in the destination company.`);
+    err.code = 'DUPLICATE_GROUP_NAME';
+    err.statusCode = 400;
+    err.existingGroupId = existingInDest._id;
+    throw err;
+  }
+
+  let destinationParentId = null;
+
+  if (sourceGroup.parent) {
+    const sourceParent = await AccountingGroup.findById(sourceGroup.parent);
+
+    if (options.destinationParentId) {
+      // User explicitly mapped the destination parent
+      const destParent = await AccountingGroup.findOne({
+        _id: options.destinationParentId,
+        company: destinationCompanyId,
+      });
+      if (!destParent) {
+        const err = new Error('Specified destination parent group does not exist in destination company.');
+        err.code = 'INVALID_DESTINATION_PARENT';
+        err.statusCode = 400;
+        throw err;
+      }
+      destinationParentId = destParent._id;
+    } else if (sourceParent) {
+      // Find matching parent by name in destination company
+      const matchingDestParent = await AccountingGroup.findOne({
+        company: destinationCompanyId,
+        name: { $regex: new RegExp(`^${sourceParent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      });
+
+      if (matchingDestParent) {
+        destinationParentId = matchingDestParent._id;
+      } else {
+        const err = new Error(
+          `Parent group "${sourceParent.name}" does not exist in destination company. Please select a suitable destination parent or create "${sourceParent.name}" first in the destination company.`
+        );
+        err.code = 'MISSING_DESTINATION_PARENT';
+        err.statusCode = 400;
+        err.missingParentName = sourceParent.name;
+        err.sourceParentId = sourceParent._id;
+        throw err;
+      }
+    }
+  }
+
+  const newGroup = await AccountingGroup.create({
+    company: destinationCompanyId,
+    name: targetName,
+    alias: (sourceGroup.alias || '').trim(),
+    code: (sourceGroup.code || '').trim(),
+    parent: destinationParentId,
+    nature: sourceGroup.nature,
+    affectsGrossProfit: Boolean(sourceGroup.affectsGrossProfit),
+    isSubLedger: Boolean(sourceGroup.isSubLedger),
+    isSystem: false, // Copied groups are always custom in destination
+    description: (sourceGroup.description || '').trim(),
+  });
+
+  const populated = await AccountingGroup.findById(newGroup._id).populate('parent', 'name nature affectsGrossProfit');
+  return populated;
+}
+
+/**
+ * Preview multiple groups to be copied (dry-run).
+ */
+export async function previewCopyMultipleGroups(sourceCompanyId, destinationCompanyId, groupIds) {
+  const groups = await AccountingGroup.find({
+    _id: { $in: groupIds },
+    company: sourceCompanyId,
+  }).populate('parent', 'name nature');
+
+  const selectedIds = new Set(groups.map((g) => g._id.toString()));
+
+  const preview = [];
+
+  for (const group of groups) {
+    const trimmedName = group.name.trim();
+
+    // Check duplicate in destination
+    const existingInDest = await AccountingGroup.findOne({
+      company: destinationCompanyId,
+      name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+    });
+
+    if (existingInDest) {
+      preview.push({
+        sourceGroupId: group._id,
+        name: group.name,
+        nature: group.nature,
+        parentName: group.parent?.name || null,
+        status: 'duplicate',
+        reason: `Group "${group.name}" already exists in destination company.`,
+      });
+      continue;
+    }
+
+    // Check parent resolution
+    if (group.parent) {
+      const parentInBatch = selectedIds.has(group.parent._id.toString());
+      if (parentInBatch) {
+        preview.push({
+          sourceGroupId: group._id,
+          name: group.name,
+          nature: group.nature,
+          parentName: group.parent.name,
+          status: 'ready',
+          reason: `Parent "${group.parent.name}" will be copied in this batch.`,
+        });
+        continue;
+      }
+
+      // Check if parent exists in destination company
+      const destParent = await AccountingGroup.findOne({
+        company: destinationCompanyId,
+        name: { $regex: new RegExp(`^${group.parent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      });
+
+      if (destParent) {
+        preview.push({
+          sourceGroupId: group._id,
+          name: group.name,
+          nature: group.nature,
+          parentName: group.parent.name,
+          status: 'ready',
+          reason: `Parent "${group.parent.name}" exists in destination company.`,
+        });
+      } else {
+        preview.push({
+          sourceGroupId: group._id,
+          name: group.name,
+          nature: group.nature,
+          parentName: group.parent.name,
+          sourceParentId: group.parent._id,
+          status: 'missing_parent',
+          reason: `Parent "${group.parent.name}" does not exist in destination company.`,
+        });
+      }
+    } else {
+      preview.push({
+        sourceGroupId: group._id,
+        name: group.name,
+        nature: group.nature,
+        parentName: null,
+        status: 'ready',
+        reason: 'Top-level Primary group ready to copy.',
+      });
+    }
+  }
+
+  return preview;
+}
+
+/**
+ * Copy multiple groups with topological sorting, hierarchy preservation, and rollback on error.
+ */
+export async function copyMultipleGroups(sourceCompanyId, destinationCompanyId, groupIds, options = {}) {
+  if (sourceCompanyId.toString() === destinationCompanyId.toString()) {
+    const err = new Error('Source company and destination company must be different.');
+    err.code = 'SAME_COMPANY';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const groups = await AccountingGroup.find({
+    _id: { $in: groupIds },
+    company: sourceCompanyId,
+  });
+
+  if (!groups || groups.length === 0) {
+    const err = new Error('No valid source groups selected to copy.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Topologically sort: parents before children
+  const sortedGroups = topologicalSortGroups(groups);
+
+  const copiedIdMap = new Map(); // sourceGroupId -> destinationGroupId
+  const createdDocs = [];
+  const skippedDocs = [];
+  const parentMappings = options.parentMappings || {}; // sourceGroupId -> destinationParentId
+
+  try {
+    for (const group of sortedGroups) {
+      const trimmedName = group.name.trim();
+
+      // Check duplicate in destination
+      const existingInDest = await AccountingGroup.findOne({
+        company: destinationCompanyId,
+        name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      });
+
+      if (existingInDest) {
+        if (options.duplicateHandling === 'skip' || !options.duplicateHandling) {
+          copiedIdMap.set(group._id.toString(), existingInDest._id);
+          skippedDocs.push({
+            _id: group._id,
+            name: group.name,
+            reason: 'Already exists in destination company (skipped).',
+          });
+          continue;
+        } else {
+          const err = new Error(`Group "${group.name}" already exists in destination company.`);
+          err.code = 'DUPLICATE_GROUP_NAME';
+          err.statusCode = 400;
+          throw err;
+        }
+      }
+
+      let destinationParentId = null;
+
+      if (group.parent) {
+        const parentIdStr = group.parent.toString();
+
+        if (copiedIdMap.has(parentIdStr)) {
+          // Parent was copied or skipped earlier in this batch
+          destinationParentId = copiedIdMap.get(parentIdStr);
+        } else if (parentMappings[group._id.toString()]) {
+          destinationParentId = parentMappings[group._id.toString()];
+        } else {
+          // Find matching parent by name in destination
+          const sourceParent = await AccountingGroup.findById(group.parent);
+          if (sourceParent) {
+            const destParent = await AccountingGroup.findOne({
+              company: destinationCompanyId,
+              name: { $regex: new RegExp(`^${sourceParent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+            });
+            if (destParent) {
+              destinationParentId = destParent._id;
+            } else {
+              const err = new Error(
+                `Parent group "${sourceParent.name}" does not exist in destination company for child "${group.name}".`
+              );
+              err.code = 'MISSING_DESTINATION_PARENT';
+              err.statusCode = 400;
+              err.missingParentName = sourceParent.name;
+              throw err;
+            }
+          }
+        }
+      }
+
+      const newDoc = await AccountingGroup.create({
+        company: destinationCompanyId,
+        name: trimmedName,
+        alias: (group.alias || '').trim(),
+        code: (group.code || '').trim(),
+        parent: destinationParentId,
+        nature: group.nature,
+        affectsGrossProfit: Boolean(group.affectsGrossProfit),
+        isSubLedger: Boolean(group.isSubLedger),
+        isSystem: false,
+        description: (group.description || '').trim(),
+      });
+
+      createdDocs.push(newDoc);
+      copiedIdMap.set(group._id.toString(), newDoc._id);
+    }
+
+    return {
+      success: true,
+      copiedCount: createdDocs.length,
+      skippedCount: skippedDocs.length,
+      copied: createdDocs,
+      skipped: skippedDocs,
+    };
+  } catch (error) {
+    // Rollback: delete any groups created during this failed batch
+    if (createdDocs.length > 0) {
+      await AccountingGroup.deleteMany({
+        _id: { $in: createdDocs.map((d) => d._id) },
+        company: destinationCompanyId,
+      });
+    }
+    throw error;
+  }
+}
+

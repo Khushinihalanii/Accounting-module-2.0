@@ -5,7 +5,11 @@ import {
   buildGroupTree,
   isDescendantOrSelf,
   validateGroupDeletion,
+  copySingleGroup,
+  copyMultipleGroups,
+  previewCopyMultipleGroups,
 } from '../services/accountingGroupService.js';
+import { resolveGroupClassification } from '../utils/accountingNature.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 /**
@@ -249,8 +253,26 @@ export async function createMultipleAccountingGroups(req, res, next) {
         targetParent = await AccountingGroup.findOne({ _id: item.parentId, company: companyId });
       }
 
-      const nature = targetParent ? targetParent.nature : item.nature || 'Expenses';
-      const affectsGrossProfit = targetParent ? targetParent.affectsGrossProfit : Boolean(item.affectsGrossProfit);
+      // Resolve accounting nature and affectsGrossProfit deterministically
+      const classification = resolveGroupClassification(
+        targetParent,
+        trimmedName,
+        item.nature || null,
+        item.affectsGrossProfit || null
+      );
+
+      if (classification.isAmbiguous) {
+        errors.push({
+          row: i + 1,
+          name: trimmedName,
+          error: `Cannot automatically determine accounting nature for "${trimmedName}". Please select an explicit nature (Assets, Liabilities, Income, Expenses) or assign a suitable parent group.`,
+          code: 'AMBIGUOUS_NATURE',
+        });
+        continue;
+      }
+
+      const nature = classification.nature;
+      const affectsGrossProfit = classification.affectsGrossProfit;
 
       const doc = await AccountingGroup.create({
         company: companyId,
@@ -279,6 +301,117 @@ export async function createMultipleAccountingGroups(req, res, next) {
       201
     );
   } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Copy a single accounting group from a source company into this company (destination).
+ */
+export async function handleCopySingleGroup(req, res, next) {
+  try {
+    const destinationCompanyId = req.params.companyId;
+    const { sourceCompanyId, sourceGroupId, destinationParentId, overrideName } = req.body;
+
+    if (!sourceCompanyId || !sourceGroupId) {
+      return errorResponse(res, 'sourceCompanyId and sourceGroupId are required.', 'VALIDATION_ERROR', 400);
+    }
+
+    // Verify user has access to source company (unless Super Admin)
+    if (!req.isSuperAdmin) {
+      const hasSourceAccess = req.user.assignedCompanies?.some(
+        (id) => id.toString() === sourceCompanyId.toString()
+      );
+      if (!hasSourceAccess) {
+        return errorResponse(res, 'You do not have access to the source company.', 'FORBIDDEN', 403);
+      }
+    }
+
+    const copiedGroup = await copySingleGroup(sourceCompanyId, destinationCompanyId, sourceGroupId, {
+      destinationParentId,
+      overrideName,
+    });
+
+    return successResponse(res, {
+      group: copiedGroup,
+      message: `Group "${copiedGroup.name}" copied successfully to destination company.`,
+    }, 201);
+  } catch (error) {
+    if (error.statusCode) {
+      return errorResponse(res, error.message, error.code, error.statusCode, {
+        missingParentName: error.missingParentName,
+        sourceParentId: error.sourceParentId,
+        existingGroupId: error.existingGroupId,
+      });
+    }
+    next(error);
+  }
+}
+
+/**
+ * Preview groups to be copied from source company to destination company (dry-run).
+ */
+export async function handlePreviewCopyMultipleGroups(req, res, next) {
+  try {
+    const destinationCompanyId = req.params.companyId;
+    const { sourceCompanyId, groupIds } = req.body;
+
+    if (!sourceCompanyId || !Array.isArray(groupIds) || groupIds.length === 0) {
+      return errorResponse(res, 'sourceCompanyId and non-empty groupIds array are required.', 'VALIDATION_ERROR', 400);
+    }
+
+    if (!req.isSuperAdmin) {
+      const hasSourceAccess = req.user.assignedCompanies?.some(
+        (id) => id.toString() === sourceCompanyId.toString()
+      );
+      if (!hasSourceAccess) {
+        return errorResponse(res, 'You do not have access to the source company.', 'FORBIDDEN', 403);
+      }
+    }
+
+    const preview = await previewCopyMultipleGroups(sourceCompanyId, destinationCompanyId, groupIds);
+    return successResponse(res, { preview });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Copy multiple accounting groups from source company to destination company.
+ */
+export async function handleCopyMultipleGroups(req, res, next) {
+  try {
+    const destinationCompanyId = req.params.companyId;
+    const { sourceCompanyId, groupIds, parentMappings, duplicateHandling } = req.body;
+
+    if (!sourceCompanyId || !Array.isArray(groupIds) || groupIds.length === 0) {
+      return errorResponse(res, 'sourceCompanyId and non-empty groupIds array are required.', 'VALIDATION_ERROR', 400);
+    }
+
+    if (!req.isSuperAdmin) {
+      const hasSourceAccess = req.user.assignedCompanies?.some(
+        (id) => id.toString() === sourceCompanyId.toString()
+      );
+      if (!hasSourceAccess) {
+        return errorResponse(res, 'You do not have access to the source company.', 'FORBIDDEN', 403);
+      }
+    }
+
+    const result = await copyMultipleGroups(sourceCompanyId, destinationCompanyId, groupIds, {
+      parentMappings,
+      duplicateHandling: duplicateHandling || 'skip',
+    });
+
+    return successResponse(res, {
+      message: `Successfully copied ${result.copiedCount} groups (${result.skippedCount} skipped).`,
+      result,
+    }, 201);
+  } catch (error) {
+    if (error.statusCode) {
+      return errorResponse(res, error.message, error.code, error.statusCode, {
+        missingParentName: error.missingParentName,
+      });
+    }
     next(error);
   }
 }

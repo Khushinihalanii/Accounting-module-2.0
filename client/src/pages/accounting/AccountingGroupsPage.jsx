@@ -6,6 +6,8 @@ import GroupHierarchyTree from '../../components/accounting/GroupHierarchyTree.j
 import GroupFormModal from './GroupFormModal.jsx';
 import GroupDisplayModal from './GroupDisplayModal.jsx';
 import MultipleGroupModal from './MultipleGroupModal.jsx';
+import CopySingleGroupModal from './CopySingleGroupModal.jsx';
+import CopyMultipleGroupsModal from './CopyMultipleGroupsModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
 import {
   FolderTree,
@@ -13,6 +15,7 @@ import {
   Plus,
   Search,
   Layers,
+  Copy,
   Shield,
   Eye,
   Edit2,
@@ -29,7 +32,7 @@ const NATURE_COLORS = {
 };
 
 export default function AccountingGroupsPage() {
-  const { selectedCompany } = useCompany();
+  const { selectedCompany, companies } = useCompany();
   const { isSuperAdmin, hasPermission } = useAuth();
 
   const [viewMode, setViewMode] = useState('tree'); // 'tree' | 'table'
@@ -52,6 +55,8 @@ export default function AccountingGroupsPage() {
   const [displayGroup, setDisplayGroup] = useState(null);
 
   const [multipleModalOpen, setMultipleModalOpen] = useState(false);
+  const [copySingleModalOpen, setCopySingleModalOpen] = useState(false);
+  const [copyMultipleModalOpen, setCopyMultipleModalOpen] = useState(false);
 
   const canManage = isSuperAdmin || hasPermission('accounting_groups.create') || hasPermission('accounting_groups.update');
 
@@ -280,10 +285,28 @@ export default function AccountingGroupsPage() {
               <button
                 type="button"
                 className="btn btn-secondary"
+                onClick={() => setCopySingleModalOpen(true)}
+                style={{ padding: '0.45rem 0.75rem', fontSize: '0.825rem', display: 'flex', alignItems: 'center', gap: 5 }}
+                title="Copy a single group from another company"
+              >
+                <Copy size={14} /> Copy Group
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setCopyMultipleModalOpen(true)}
+                style={{ padding: '0.45rem 0.75rem', fontSize: '0.825rem', display: 'flex', alignItems: 'center', gap: 5 }}
+                title="Copy multiple groups from another company"
+              >
+                <Layers size={14} /> Copy Multiple
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
                 onClick={() => setMultipleModalOpen(true)}
                 style={{ padding: '0.45rem 0.8rem', fontSize: '0.825rem' }}
               >
-                <Layers size={15} /> Multiple Groups
+                Multiple Groups
               </button>
               <button
                 type="button"
@@ -589,6 +612,28 @@ export default function AccountingGroupsPage() {
         companyId={selectedCompany._id}
         existingGroups={groups}
         onSuccess={handleMultipleSuccess}
+      />
+
+      <CopySingleGroupModal
+        isOpen={copySingleModalOpen}
+        onClose={() => setCopySingleModalOpen(false)}
+        companies={companies}
+        currentCompany={selectedCompany}
+        onSuccess={(newGroup) => {
+          showNotification(`Group "${newGroup.name}" copied successfully.`);
+          fetchGroups();
+        }}
+      />
+
+      <CopyMultipleGroupsModal
+        isOpen={copyMultipleModalOpen}
+        onClose={() => setCopyMultipleModalOpen(false)}
+        companies={companies}
+        currentCompany={selectedCompany}
+        onSuccess={() => {
+          showNotification('Groups copied successfully.');
+          fetchGroups();
+        }}
       />
     </div>
   );
