@@ -26,6 +26,25 @@ export const SYSTEM_PERMISSIONS = [
   'ledgers.create',
   'ledgers.update',
   'ledgers.delete',
+  'voucher_types.read',
+  'voucher_types.create',
+  'voucher_types.update',
+  'voucher_types.delete',
+  'vouchers.read',
+  'vouchers.create',
+  'vouchers.update',
+  'vouchers.delete',
+];
+
+// Safe default view permissions inherited by new/custom roles
+export const SAFE_DEFAULT_PERMISSIONS = [
+  'companies.read',
+  'accounting_groups.read',
+  'ledgers.read',
+  'transactions.read',
+  'reports.read',
+  'voucher_types.read',
+  'vouchers.read',
 ];
 
 const roleSchema = new mongoose.Schema(
@@ -50,12 +69,15 @@ const roleSchema = new mongoose.Schema(
       maxlength: [200, 'Description cannot exceed 200 characters'],
       default: '',
     },
-    permissions: [
-      {
-        type: String,
-        enum: SYSTEM_PERMISSIONS,
-      },
-    ],
+    permissions: {
+      type: [
+        {
+          type: String,
+          enum: SYSTEM_PERMISSIONS,
+        },
+      ],
+      default: () => [...SAFE_DEFAULT_PERMISSIONS],
+    },
     isSystem: {
       type: Boolean,
       default: false,

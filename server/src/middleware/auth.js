@@ -1,5 +1,6 @@
 import { verifyToken } from '../utils/token.js';
 import User from '../models/User.js';
+import { SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
 import { errorResponse } from '../utils/response.js';
 
 export async function authenticate(req, res, next) {
@@ -47,6 +48,11 @@ export async function authenticate(req, res, next) {
     // Add manual overrides if any
     if (Array.isArray(user.permissionOverrides)) {
       user.permissionOverrides.forEach((p) => permissionSet.add(p));
+    }
+
+    // All company-authorized active users with assigned roles inherit safe view defaults
+    if (user.roles && user.roles.length > 0 && user.assignedCompanies && user.assignedCompanies.length > 0) {
+      SAFE_DEFAULT_PERMISSIONS.forEach((p) => permissionSet.add(p));
     }
 
     req.user = user;

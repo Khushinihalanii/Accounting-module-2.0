@@ -59,7 +59,7 @@ export default function LedgersPage() {
   const [multipleModalOpen, setMultipleModalOpen] = useState(false);
   const [selectedLedger, setSelectedLedger] = useState(null);
 
-  const canManage = isSuperAdmin || hasPermission('ledgers.create');
+  const canManage = isSuperAdmin || hasPermission('ledgers.create') || hasPermission('ledgers.update');
   const canDelete = isSuperAdmin || hasPermission('ledgers.delete');
 
   const fetchLedgers = async () => {

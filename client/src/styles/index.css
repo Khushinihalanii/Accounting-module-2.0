@@ -438,7 +438,7 @@ body {
   color: #ef4444;
 }
 
-.form-input, .form-select, .form-textarea {
+.form-input, .form-select, .form-textarea, .form-control {
   width: 100%;
   padding: 0.55rem 0.75rem;
   border: 1px solid var(--border-light);
@@ -451,7 +451,16 @@ body {
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.form-input:focus, .form-select:focus, .form-textarea:focus {
+.form-input, .form-select, .form-control {
+  height: 40px;
+}
+
+.form-textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.form-input:focus, .form-select:focus, .form-textarea:focus, .form-control:focus {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }

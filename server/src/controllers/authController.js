@@ -1,4 +1,5 @@
 import User from '../models/User.js';
+import { SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
 import { generateToken } from '../utils/token.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { bootstrapSuperAdmin, hasSuperAdmin } from '../services/bootstrapService.js';
@@ -103,6 +104,9 @@ export async function login(req, res, next) {
     const permissions = new Set();
     user.roles.forEach((r) => (r.permissions || []).forEach((p) => permissions.add(p)));
     (user.permissionOverrides || []).forEach((p) => permissions.add(p));
+    if (user.roles && user.roles.length > 0 && user.assignedCompanies && user.assignedCompanies.length > 0) {
+      SAFE_DEFAULT_PERMISSIONS.forEach((p) => permissions.add(p));
+    }
 
     return successResponse(res, {
       token,

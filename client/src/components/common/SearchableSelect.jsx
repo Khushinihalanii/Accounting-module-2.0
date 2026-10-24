@@ -160,8 +160,8 @@ export default function SearchableSelect({
           boxShadow: isOpen ? '0 0 0 3px rgba(37, 99, 235, 0.12)' : undefined,
           userSelect: 'none',
           textAlign: 'left',
-          height: '38px',
-          padding: '0.45rem 0.65rem',
+          height: '40px',
+          padding: '0.55rem 0.75rem',
         }}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
@@ -199,8 +199,7 @@ export default function SearchableSelect({
             position: 'absolute',
             [openUpward ? 'bottom' : 'top']: 'calc(100% + 4px)',
             left: 0,
-            width: 'max(100%, 220px)',
-            maxWidth: '300px',
+            width: '100%',
             backgroundColor: '#ffffff',
             borderRadius: '6px',
             border: '1px solid #cbd5e1',

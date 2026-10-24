@@ -32,6 +32,14 @@ export const DEFAULT_ROLES = [
       'ledgers.create',
       'ledgers.update',
       'ledgers.delete',
+      'voucher_types.read',
+      'voucher_types.create',
+      'voucher_types.update',
+      'voucher_types.delete',
+      'vouchers.read',
+      'vouchers.create',
+      'vouchers.update',
+      'vouchers.delete',
     ],
     isSystem: true,
   },
@@ -48,9 +56,17 @@ export const DEFAULT_ROLES = [
       'accounting_groups.read',
       'accounting_groups.create',
       'accounting_groups.update',
+      'accounting_groups.delete',
       'ledgers.read',
       'ledgers.create',
       'ledgers.update',
+      'ledgers.delete',
+      'voucher_types.read',
+      'voucher_types.create',
+      'voucher_types.update',
+      'vouchers.read',
+      'vouchers.create',
+      'vouchers.update',
     ],
     isSystem: true,
   },
@@ -64,6 +80,8 @@ export const DEFAULT_ROLES = [
       'reports.read',
       'accounting_groups.read',
       'ledgers.read',
+      'voucher_types.read',
+      'vouchers.read',
     ],
     isSystem: true,
   },
@@ -75,6 +93,9 @@ export async function ensureDefaultRoles() {
     if (!existing) {
       await Role.create(def);
       console.log(`[Bootstrap] Created built-in role: ${def.name} (${def.key})`);
+    } else if (existing.isSystem) {
+      existing.permissions = def.permissions;
+      await existing.save();
     }
   }
 }

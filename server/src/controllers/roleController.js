@@ -1,4 +1,4 @@
-import Role, { SYSTEM_PERMISSIONS } from '../models/Role.js';
+import Role, { SYSTEM_PERMISSIONS, SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function listRoles(req, res, next) {
@@ -27,7 +27,9 @@ export async function createRole(req, res, next) {
       return errorResponse(res, 'A role with this key already exists.', 'DUPLICATE_RECORD', 409);
     }
 
-    // Validate permissions against available permissions
+    let finalPermissions = [...SAFE_DEFAULT_PERMISSIONS];
+
+    // Validate permissions against available permissions if explicitly provided
     if (Array.isArray(permissions)) {
       const invalid = permissions.filter((p) => !SYSTEM_PERMISSIONS.includes(p));
       if (invalid.length > 0) {
@@ -38,13 +40,15 @@ export async function createRole(req, res, next) {
           400
         );
       }
+      // New custom roles inherit safe view defaults; explicit permissions augment them
+      finalPermissions = Array.from(new Set([...SAFE_DEFAULT_PERMISSIONS, ...permissions]));
     }
 
     const role = new Role({
       name: name.trim(),
       key: normalizedKey,
       description: description || '',
-      permissions: permissions || [],
+      permissions: finalPermissions,
       isSystem: false,
     });
 
