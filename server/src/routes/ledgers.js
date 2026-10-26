@@ -7,6 +7,9 @@ import {
   updateLedger,
   deleteLedger,
   getLedgerStats,
+  getChartOfAccounts,
+  previewImport,
+  executeImport,
 } from '../controllers/ledgerController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
@@ -14,6 +17,24 @@ const router = Router({ mergeParams: true });
 
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
+
+router.get(
+  '/chart-of-accounts',
+  requirePermission('accounting_groups.read', 'ledgers.read'),
+  getChartOfAccounts
+);
+
+router.post(
+  '/import-preview',
+  requirePermission('ledgers.create'),
+  previewImport
+);
+
+router.post(
+  '/import',
+  requirePermission('ledgers.create'),
+  executeImport
+);
 
 router.get(
   '/stats',

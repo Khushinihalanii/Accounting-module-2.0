@@ -45,3 +45,21 @@ export async function deleteLedger(companyId, id) {
 export async function getLedgerStats(companyId) {
   return apiRequest(`/companies/${companyId}/ledgers/stats`);
 }
+
+export async function getChartOfAccounts(companyId) {
+  return apiRequest(`/companies/${companyId}/ledgers/chart-of-accounts`);
+}
+
+export async function previewImportLedgers(companyId, rows) {
+  return apiRequest(`/companies/${companyId}/ledgers/import-preview`, {
+    method: 'POST',
+    body: { rows },
+  });
+}
+
+export async function executeImportLedgers(companyId, previewResult, options = {}) {
+  return apiRequest(`/companies/${companyId}/ledgers/import`, {
+    method: 'POST',
+    body: { previewResult, options },
+  });
+}

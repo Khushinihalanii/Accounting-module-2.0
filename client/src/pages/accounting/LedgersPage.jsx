@@ -111,6 +111,12 @@ export default function LedgersPage() {
     setAlterModalOpen(true);
   };
 
+  const handleSwitchFromDisplayToAlter = (l) => {
+    setDisplayModalOpen(false);
+    setSelectedLedger(l);
+    setAlterModalOpen(true);
+  };
+
   const formatCurrency = (amount) => {
     return new Intl.NumberFormat('en-IN', {
       style: 'currency',
@@ -590,7 +596,7 @@ export default function LedgersPage() {
         }}
         companyId={selectedCompany._id}
         ledger={selectedLedger}
-        onSwitchToAlter={canManage ? handleAlterOpen : null}
+        onSwitchToAlter={canManage ? handleSwitchFromDisplayToAlter : null}
       />
 
       <MultipleLedgerModal

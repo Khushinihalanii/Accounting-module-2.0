@@ -6,6 +6,9 @@ import {
   validateLedgerGroup,
   validateLedgerDeletion,
   calculateLedgerStats,
+  buildChartOfAccountsHierarchy,
+  previewImportLedgers,
+  executeImportLedgers,
 } from '../services/ledgerService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
@@ -198,26 +201,44 @@ export async function createLedger(req, res, next) {
       description: (description || '').trim(),
       mailingDetails: {
         name: mailingDetails?.name?.trim() || name.trim(),
+        contactPerson: mailingDetails?.contactPerson?.trim() || '',
         address: mailingDetails?.address?.trim() || '',
         country: mailingDetails?.country?.trim() || 'India',
         state: mailingDetails?.state?.trim() || '',
         city: mailingDetails?.city?.trim() || '',
         pincode: mailingDetails?.pincode?.trim() || '',
+        phone: mailingDetails?.phone?.trim() || '',
+        mobile: mailingDetails?.mobile?.trim() || '',
+        email: mailingDetails?.email?.trim()?.toLowerCase() || '',
+        website: mailingDetails?.website?.trim() || '',
       },
       bankingDetails: {
+        accountHolderName: bankingDetails?.accountHolderName?.trim() || '',
         accountNumber: bankingDetails?.accountNumber?.trim() || '',
         ifscCode: bankingDetails?.ifscCode?.trim()?.toUpperCase() || '',
         bankName: bankingDetails?.bankName?.trim() || '',
         branchName: bankingDetails?.branchName?.trim() || '',
+        bsrCode: bankingDetails?.bsrCode?.trim() || '',
+        enableChequePrinting: Boolean(bankingDetails?.enableChequePrinting),
+        chequeBookName: bankingDetails?.chequeBookName?.trim() || '',
+        chequeFrom: bankingDetails?.chequeFrom?.trim() || '',
+        chequeTo: bankingDetails?.chequeTo?.trim() || '',
       },
       taxDetails: {
         panNumber: taxDetails?.panNumber?.trim()?.toUpperCase() || '',
         gstin: taxDetails?.gstin?.trim()?.toUpperCase() || '',
         gstRegistrationType: taxDetails?.gstRegistrationType || 'Unregistered',
+        taxType: taxDetails?.taxType || 'Not Applicable',
+        taxSubtype: taxDetails?.taxSubtype?.trim() || '',
+        taxRate: Math.max(0, Number(taxDetails?.taxRate) || 0),
+        roundingMethod: taxDetails?.roundingMethod || 'Not Applicable',
+        roundingLimit: Number(taxDetails?.roundingLimit) || 1,
       },
       maintainBalancesBillByBill: Boolean(maintainBalancesBillByBill),
       defaultCreditPeriod: Math.max(0, parseInt(defaultCreditPeriod, 10) || 0),
+      creditLimit: Math.max(0, Number(req.body.creditLimit) || 0),
       costCentresApplicable: Boolean(costCentresApplicable),
+      hsnSacCode: (req.body.hsnSacCode || '').trim(),
       isSystem: false,
       isActive: Boolean(isActive),
     });
@@ -395,21 +416,32 @@ export async function updateLedger(req, res, next) {
     if (mailingDetails) {
       ledger.mailingDetails = {
         name: typeof mailingDetails.name !== 'undefined' ? mailingDetails.name.trim() : ledger.mailingDetails?.name || '',
+        contactPerson: typeof mailingDetails.contactPerson !== 'undefined' ? mailingDetails.contactPerson.trim() : ledger.mailingDetails?.contactPerson || '',
         address: typeof mailingDetails.address !== 'undefined' ? mailingDetails.address.trim() : ledger.mailingDetails?.address || '',
         country: typeof mailingDetails.country !== 'undefined' ? mailingDetails.country.trim() : ledger.mailingDetails?.country || 'India',
         state: typeof mailingDetails.state !== 'undefined' ? mailingDetails.state.trim() : ledger.mailingDetails?.state || '',
         city: typeof mailingDetails.city !== 'undefined' ? mailingDetails.city.trim() : ledger.mailingDetails?.city || '',
         pincode: typeof mailingDetails.pincode !== 'undefined' ? mailingDetails.pincode.trim() : ledger.mailingDetails?.pincode || '',
+        phone: typeof mailingDetails.phone !== 'undefined' ? mailingDetails.phone.trim() : ledger.mailingDetails?.phone || '',
+        mobile: typeof mailingDetails.mobile !== 'undefined' ? mailingDetails.mobile.trim() : ledger.mailingDetails?.mobile || '',
+        email: typeof mailingDetails.email !== 'undefined' ? mailingDetails.email.trim().toLowerCase() : ledger.mailingDetails?.email || '',
+        website: typeof mailingDetails.website !== 'undefined' ? mailingDetails.website.trim() : ledger.mailingDetails?.website || '',
       };
     }
 
     // Banking details
     if (bankingDetails) {
       ledger.bankingDetails = {
+        accountHolderName: typeof bankingDetails.accountHolderName !== 'undefined' ? bankingDetails.accountHolderName.trim() : ledger.bankingDetails?.accountHolderName || '',
         accountNumber: typeof bankingDetails.accountNumber !== 'undefined' ? bankingDetails.accountNumber.trim() : ledger.bankingDetails?.accountNumber || '',
         ifscCode: typeof bankingDetails.ifscCode !== 'undefined' ? bankingDetails.ifscCode.trim().toUpperCase() : ledger.bankingDetails?.ifscCode || '',
         bankName: typeof bankingDetails.bankName !== 'undefined' ? bankingDetails.bankName.trim() : ledger.bankingDetails?.bankName || '',
         branchName: typeof bankingDetails.branchName !== 'undefined' ? bankingDetails.branchName.trim() : ledger.bankingDetails?.branchName || '',
+        bsrCode: typeof bankingDetails.bsrCode !== 'undefined' ? bankingDetails.bsrCode.trim() : ledger.bankingDetails?.bsrCode || '',
+        enableChequePrinting: typeof bankingDetails.enableChequePrinting !== 'undefined' ? Boolean(bankingDetails.enableChequePrinting) : ledger.bankingDetails?.enableChequePrinting || false,
+        chequeBookName: typeof bankingDetails.chequeBookName !== 'undefined' ? bankingDetails.chequeBookName.trim() : ledger.bankingDetails?.chequeBookName || '',
+        chequeFrom: typeof bankingDetails.chequeFrom !== 'undefined' ? bankingDetails.chequeFrom.trim() : ledger.bankingDetails?.chequeFrom || '',
+        chequeTo: typeof bankingDetails.chequeTo !== 'undefined' ? bankingDetails.chequeTo.trim() : ledger.bankingDetails?.chequeTo || '',
       };
     }
 
@@ -419,6 +451,11 @@ export async function updateLedger(req, res, next) {
         panNumber: typeof taxDetails.panNumber !== 'undefined' ? taxDetails.panNumber.trim().toUpperCase() : ledger.taxDetails?.panNumber || '',
         gstin: typeof taxDetails.gstin !== 'undefined' ? taxDetails.gstin.trim().toUpperCase() : ledger.taxDetails?.gstin || '',
         gstRegistrationType: taxDetails.gstRegistrationType || ledger.taxDetails?.gstRegistrationType || 'Unregistered',
+        taxType: taxDetails.taxType || ledger.taxDetails?.taxType || 'Not Applicable',
+        taxSubtype: typeof taxDetails.taxSubtype !== 'undefined' ? taxDetails.taxSubtype.trim() : ledger.taxDetails?.taxSubtype || '',
+        taxRate: typeof taxDetails.taxRate !== 'undefined' ? Math.max(0, Number(taxDetails.taxRate) || 0) : ledger.taxDetails?.taxRate || 0,
+        roundingMethod: taxDetails.roundingMethod || ledger.taxDetails?.roundingMethod || 'Not Applicable',
+        roundingLimit: typeof taxDetails.roundingLimit !== 'undefined' ? Number(taxDetails.roundingLimit) || 1 : ledger.taxDetails?.roundingLimit || 1,
       };
     }
 
@@ -430,8 +467,16 @@ export async function updateLedger(req, res, next) {
       ledger.defaultCreditPeriod = Math.max(0, parseInt(defaultCreditPeriod, 10) || 0);
     }
 
+    if (typeof req.body.creditLimit !== 'undefined') {
+      ledger.creditLimit = Math.max(0, Number(req.body.creditLimit) || 0);
+    }
+
     if (typeof costCentresApplicable !== 'undefined') {
       ledger.costCentresApplicable = Boolean(costCentresApplicable);
+    }
+
+    if (typeof req.body.hsnSacCode !== 'undefined') {
+      ledger.hsnSacCode = req.body.hsnSacCode.trim();
     }
 
     if (typeof isActive !== 'undefined') {
@@ -489,6 +534,57 @@ export async function getLedgerStats(req, res, next) {
     const { companyId } = req.params;
     const stats = await calculateLedgerStats(companyId);
     return successResponse(res, { stats });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Get complete Chart of Accounts hierarchical tree (Groups with nested child Ledgers)
+ */
+export async function getChartOfAccounts(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const hierarchy = await buildChartOfAccountsHierarchy(companyId);
+    return successResponse(res, hierarchy);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Preview and validate uploaded ledger accounts for import
+ */
+export async function previewImport(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const { rows } = req.body;
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return errorResponse(res, 'An array of rows is required for import preview.', 'EMPTY_PAYLOAD', 400);
+    }
+
+    const preview = await previewImportLedgers(companyId, rows);
+    return successResponse(res, preview);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Execute import of ledgers into the company database
+ */
+export async function executeImport(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const { previewResult, options } = req.body;
+
+    if (!previewResult || !Array.isArray(previewResult.rows)) {
+      return errorResponse(res, 'Valid preview result with rows is required for import.', 'INVALID_PAYLOAD', 400);
+    }
+
+    const result = await executeImportLedgers(companyId, previewResult, options);
+    return successResponse(res, result);
   } catch (error) {
     next(error);
   }

@@ -66,25 +66,36 @@ const ledgerSchema = new mongoose.Schema(
     // ----------------------------------------------------
     mailingDetails: {
       name: { type: String, trim: true, default: '' },
+      contactPerson: { type: String, trim: true, default: '' },
       address: { type: String, trim: true, default: '' },
       country: { type: String, trim: true, default: 'India' },
       state: { type: String, trim: true, default: '' },
       city: { type: String, trim: true, default: '' },
       pincode: { type: String, trim: true, default: '' },
+      phone: { type: String, trim: true, default: '' },
+      mobile: { type: String, trim: true, default: '' },
+      email: { type: String, trim: true, lowercase: true, default: '' },
+      website: { type: String, trim: true, default: '' },
     },
 
     // ----------------------------------------------------
-    // Banking Details
+    // Banking Details (Bank Accounts, Bank OD/OCC)
     // ----------------------------------------------------
     bankingDetails: {
+      accountHolderName: { type: String, trim: true, default: '' },
       accountNumber: { type: String, trim: true, default: '' },
       ifscCode: { type: String, trim: true, uppercase: true, default: '' },
       bankName: { type: String, trim: true, default: '' },
       branchName: { type: String, trim: true, default: '' },
+      bsrCode: { type: String, trim: true, default: '' },
+      enableChequePrinting: { type: Boolean, default: false },
+      chequeBookName: { type: String, trim: true, default: '' },
+      chequeFrom: { type: String, trim: true, default: '' },
+      chequeTo: { type: String, trim: true, default: '' },
     },
 
     // ----------------------------------------------------
-    // Tax & Statutory Details (GST / PAN)
+    // Tax & Statutory Details (GST / PAN / Duties & Taxes)
     // ----------------------------------------------------
     taxDetails: {
       panNumber: { type: String, trim: true, uppercase: true, default: '' },
@@ -94,10 +105,35 @@ const ledgerSchema = new mongoose.Schema(
         enum: ['Regular', 'Composition', 'Consumer', 'Unregistered', 'Unknown'],
         default: 'Unregistered',
       },
+      // For Tax / Duties & Taxes Ledgers:
+      taxType: {
+        type: String,
+        enum: ['GST', 'TDS', 'TCS', 'Other', 'Not Applicable'],
+        default: 'Not Applicable',
+      },
+      taxSubtype: {
+        type: String,
+        trim: true,
+        default: '', // CGST, SGST, IGST, Cess
+      },
+      taxRate: {
+        type: Number,
+        default: 0,
+        min: [0, 'Tax rate cannot be negative'],
+      },
+      roundingMethod: {
+        type: String,
+        enum: ['Normal Rounding', 'Upward Rounding', 'Downward Rounding', 'Not Applicable'],
+        default: 'Not Applicable',
+      },
+      roundingLimit: {
+        type: Number,
+        default: 1,
+      },
     },
 
     // ----------------------------------------------------
-    // Tally Specific Accounting Features
+    // Tally Specific Accounting Features & Controls
     // ----------------------------------------------------
     maintainBalancesBillByBill: {
       type: Boolean,
@@ -108,9 +144,19 @@ const ledgerSchema = new mongoose.Schema(
       default: 0,
       min: [0, 'Credit period cannot be negative'],
     },
+    creditLimit: {
+      type: Number,
+      default: 0,
+      min: [0, 'Credit limit cannot be negative'],
+    },
     costCentresApplicable: {
       type: Boolean,
       default: false,
+    },
+    hsnSacCode: {
+      type: String,
+      trim: true,
+      default: '',
     },
   },
   {
