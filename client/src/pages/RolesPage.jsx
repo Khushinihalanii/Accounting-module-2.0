@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ShieldCheck,
   Shield,
@@ -15,6 +15,9 @@ import {
   Power,
   Trash2,
   Filter,
+  ChevronLeft,
+  ChevronRight,
+  Calendar,
 } from 'lucide-react';
 import { rolesApi } from '../api/roles.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -44,6 +47,10 @@ export default function RolesPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [roleTypeFilter, setRoleTypeFilter] = useState('');
 
+  // Pagination
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
   // Modals
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingRole, setEditingRole] = useState(null);
@@ -67,6 +74,7 @@ export default function RolesPage() {
       if (res.stats) {
         setStats(res.stats);
       }
+      setCurrentPage(1); // Reset to first page on filter change
     } catch (err) {
       setError(err.message || 'Failed to load roles and permissions.');
     } finally {
@@ -135,7 +143,11 @@ export default function RolesPage() {
       return;
     }
 
-    if (!window.confirm(`Are you sure you want to permanently delete the custom role "${targetRole.name}"? This action cannot be undone.`)) {
+    if (
+      !window.confirm(
+        `Are you sure you want to permanently delete the custom role "${targetRole.name}"? This action cannot be undone.`
+      )
+    ) {
       return;
     }
 
@@ -151,6 +163,13 @@ export default function RolesPage() {
   const canCreateRole = isSuperAdmin || hasPermission('roles.create');
   const canUpdateRole = isSuperAdmin || hasPermission('roles.update');
   const canDeleteRole = isSuperAdmin || hasPermission('roles.delete') || hasPermission('roles.update');
+
+  // Pagination slice
+  const totalPages = Math.max(1, Math.ceil(roles.length / pageSize));
+  const paginatedRoles = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return roles.slice(start, start + pageSize);
+  }, [roles, currentPage, pageSize]);
 
   return (
     <div>
@@ -276,7 +295,7 @@ export default function RolesPage() {
           gap: '1rem',
           alignItems: 'center',
           justifyContent: 'space-between',
-          marginBottom: '1.5rem',
+          marginBottom: '1.25rem',
           padding: '0.85rem 1.25rem',
           flexWrap: 'wrap',
         }}
@@ -286,7 +305,7 @@ export default function RolesPage() {
             type="text"
             className="form-input"
             style={{ paddingLeft: '2.5rem' }}
-            placeholder="Search roles by title, key, or description..."
+            placeholder="Search roles by name, role code, or description..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -322,7 +341,7 @@ export default function RolesPage() {
         </div>
       </div>
 
-      {/* Role Cards Grid */}
+      {/* Role Management Table View */}
       {loading ? (
         <LoadingState message="Loading roles and permissions..." />
       ) : roles.length === 0 ? (
@@ -339,204 +358,317 @@ export default function RolesPage() {
           }
         />
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: '1.25rem' }}>
-          {roles.map((role) => {
-            const isSystem = !!role.isSystem;
-            const isInactive = role.status === 'inactive';
-            const permissionsList = role.permissions || [];
-            const previewPermissions = permissionsList.slice(0, 6);
-            const remainingCount = permissionsList.length - previewPermissions.length;
+        <div className="table-container" style={{ marginBottom: '2rem' }}>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ minWidth: '180px' }}>Role Name</th>
+                  <th style={{ minWidth: '130px' }}>Role Code</th>
+                  <th style={{ minWidth: '240px' }}>Description</th>
+                  <th style={{ minWidth: '120px' }}>Role Type</th>
+                  <th style={{ minWidth: '110px' }}>Permissions</th>
+                  <th style={{ minWidth: '120px' }}>Assigned Users</th>
+                  <th style={{ minWidth: '90px' }}>Status</th>
+                  <th style={{ minWidth: '130px' }}>Last Updated</th>
+                  <th style={{ minWidth: '150px', textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedRoles.map((role) => {
+                  const isSystem = !!role.isSystem;
+                  const isInactive = role.status === 'inactive';
+                  const permissionsCount = role.permissions?.length || 0;
+                  const assignedCount = role.assignedUserCount || 0;
+                  const lastUpdated = role.updatedAt || role.createdAt;
 
-            return (
-              <div
-                key={role._id}
-                className="card"
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  borderTop: isSystem ? '4px solid #2563eb' : '4px solid #7c3aed',
-                  opacity: isInactive ? 0.78 : 1,
-                }}
-              >
-                {/* Role Header */}
-                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                    <ShieldCheck size={20} color={isSystem ? '#2563eb' : '#7c3aed'} />
-                    <div>
-                      <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-                        {role.name}
-                      </h3>
-                      <code style={{ fontSize: '0.7rem', color: '#94a3b8' }}>{role.key}</code>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-                    <span
+                  return (
+                    <tr
+                      key={role._id}
                       style={{
-                        backgroundColor: isSystem ? '#eff6ff' : '#f5f3ff',
-                        color: isSystem ? '#1d4ed8' : '#6d28d9',
-                        fontSize: '0.675rem',
-                        fontWeight: 700,
-                        padding: '0.2rem 0.45rem',
-                        borderRadius: '4px',
-                        border: `1px solid ${isSystem ? '#bfdbfe' : '#ddd6fe'}`,
+                        backgroundColor: isInactive ? '#fafafa' : '#ffffff',
                       }}
                     >
-                      {isSystem ? 'SYSTEM' : 'CUSTOM'}
-                    </span>
-                    <Badge status={role.status || 'active'} />
-                  </div>
-                </div>
-
-                {/* Role Description */}
-                <p style={{ fontSize: '0.825rem', color: '#64748b', marginBottom: '0.75rem', minHeight: '36px' }}>
-                  {role.description || 'Standard role configuration for accounting operations.'}
-                </p>
-
-                {/* Metrics Badges */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.75rem',
-                    padding: '0.45rem 0.65rem',
-                    backgroundColor: '#f8fafc',
-                    borderRadius: '6px',
-                    fontSize: '0.775rem',
-                    color: '#475569',
-                    marginBottom: '0.85rem',
-                  }}
-                >
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                    <Key size={13} color="#2563eb" />
-                    <strong>{permissionsList.length}</strong> Permissions
-                  </span>
-                  <span>•</span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                    <Users size={13} color="#7c3aed" />
-                    <strong>{role.assignedUserCount || 0}</strong> Assigned Users
-                  </span>
-                </div>
-
-                {/* Permissions Preview */}
-                <div style={{ flex: 1, borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem', marginBottom: '0.85rem' }}>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}>
-                    {previewPermissions.map((perm) => (
-                      <span
-                        key={perm}
-                        style={{
-                          backgroundColor: '#f1f5f9',
-                          color: '#334155',
-                          padding: '0.12rem 0.4rem',
-                          borderRadius: '4px',
-                          fontSize: '0.7rem',
-                          fontFamily: 'monospace',
-                        }}
-                      >
-                        {perm}
-                      </span>
-                    ))}
-                    {remainingCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handleOpenDetails(role)}
-                        style={{
-                          backgroundColor: '#eff6ff',
-                          color: '#2563eb',
-                          border: 'none',
-                          padding: '0.12rem 0.4rem',
-                          borderRadius: '4px',
-                          fontSize: '0.7rem',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        +{remainingCount} more...
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Action Toolbar */}
-                <div
-                  style={{
-                    borderTop: '1px solid #e2e8f0',
-                    paddingTop: '0.75rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ padding: '0.3rem 0.6rem', fontSize: '0.78rem' }}
-                    onClick={() => handleOpenDetails(role)}
-                  >
-                    <Eye size={13} /> View Details
-                  </button>
-
-                  <div style={{ display: 'flex', gap: '0.35rem' }}>
-                    {canCreateRole && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        style={{ padding: '0.3rem 0.5rem', fontSize: '0.78rem' }}
-                        onClick={() => handleOpenDuplicate(role)}
-                        title="Duplicate as new custom role"
-                      >
-                        <Copy size={13} />
-                      </button>
-                    )}
-
-                    {!isSystem && canUpdateRole && (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          style={{ padding: '0.3rem 0.5rem', fontSize: '0.78rem' }}
-                          onClick={() => handleOpenEdit(role)}
-                          title="Edit Custom Role"
-                        >
-                          <Edit2 size={13} />
-                        </button>
-
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
+                      {/* Role Name */}
+                      <td>
+                        <div
                           style={{
-                            padding: '0.3rem 0.5rem',
-                            fontSize: '0.78rem',
-                            color: isInactive ? '#16a34a' : '#d97706',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.55rem',
                           }}
-                          onClick={() => handleToggleStatus(role)}
-                          title={isInactive ? 'Activate Role' : 'Deactivate Role'}
                         >
-                          <Power size={13} />
-                        </button>
-                      </>
-                    )}
+                          <ShieldCheck
+                            size={18}
+                            color={isSystem ? '#2563eb' : '#7c3aed'}
+                            style={{ flexShrink: 0 }}
+                          />
+                          <div>
+                            <span
+                              onClick={() => handleOpenDetails(role)}
+                              style={{
+                                fontWeight: 700,
+                                color: '#0f172a',
+                                cursor: 'pointer',
+                              }}
+                              className="table-role-link"
+                              title="Click to view role details"
+                            >
+                              {role.name}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
 
-                    {!isSystem && canDeleteRole && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        style={{
-                          padding: '0.3rem 0.5rem',
-                          fontSize: '0.78rem',
-                          color: '#dc2626',
-                        }}
-                        onClick={() => handleDeleteRole(role)}
-                        title="Delete Custom Role"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    )}
-                  </div>
-                </div>
+                      {/* Role Code */}
+                      <td>
+                        <code
+                          style={{
+                            fontSize: '0.75rem',
+                            backgroundColor: '#f1f5f9',
+                            padding: '0.15rem 0.45rem',
+                            borderRadius: '4px',
+                            color: '#475569',
+                            fontFamily: 'monospace',
+                          }}
+                        >
+                          {role.key}
+                        </code>
+                      </td>
+
+                      {/* Description */}
+                      <td>
+                        <div
+                          style={{
+                            fontSize: '0.825rem',
+                            color: '#64748b',
+                            lineHeight: 1.4,
+                            maxWidth: '300px',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={role.description}
+                        >
+                          {role.description || 'Standard role configuration for accounting operations.'}
+                        </div>
+                      </td>
+
+                      {/* Role Type */}
+                      <td>
+                        <span
+                          style={{
+                            backgroundColor: isSystem ? '#eff6ff' : '#f5f3ff',
+                            color: isSystem ? '#1d4ed8' : '#6d28d9',
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            padding: '0.2rem 0.5rem',
+                            borderRadius: '4px',
+                            border: `1px solid ${isSystem ? '#bfdbfe' : '#ddd6fe'}`,
+                            display: 'inline-block',
+                          }}
+                        >
+                          {isSystem ? 'SYSTEM' : 'CUSTOM'}
+                        </span>
+                      </td>
+
+                      {/* Permissions */}
+                      <td>
+                        <span
+                          onClick={() => handleOpenDetails(role)}
+                          style={{
+                            fontWeight: 600,
+                            fontSize: '0.825rem',
+                            color: '#2563eb',
+                            cursor: 'pointer',
+                          }}
+                          title="View granted permissions"
+                        >
+                          {permissionsCount} perms
+                        </span>
+                      </td>
+
+                      {/* Assigned Users */}
+                      <td>
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            fontSize: '0.825rem',
+                            fontWeight: 600,
+                            color: assignedCount > 0 ? '#0f172a' : '#94a3b8',
+                          }}
+                        >
+                          <Users size={14} color={assignedCount > 0 ? '#7c3aed' : '#cbd5e1'} />
+                          <span>{assignedCount} {assignedCount === 1 ? 'user' : 'users'}</span>
+                        </div>
+                      </td>
+
+                      {/* Status */}
+                      <td>
+                        <Badge status={role.status || 'active'} />
+                      </td>
+
+                      {/* Last Updated */}
+                      <td style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                        {lastUpdated
+                          ? new Date(lastUpdated).toLocaleDateString('en-IN', {
+                              dateStyle: 'medium',
+                            })
+                          : '—'}
+                      </td>
+
+                      {/* Actions */}
+                      <td style={{ textAlign: 'right' }}>
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            gap: '0.35rem',
+                            alignItems: 'center',
+                            justifyContent: 'flex-end',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '0.3rem 0.5rem', fontSize: '0.78rem' }}
+                            onClick={() => handleOpenDetails(role)}
+                            title="View Details"
+                          >
+                            <Eye size={14} />
+                          </button>
+
+                          {canCreateRole && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{ padding: '0.3rem 0.5rem', fontSize: '0.78rem' }}
+                              onClick={() => handleOpenDuplicate(role)}
+                              title="Duplicate Role"
+                            >
+                              <Copy size={14} />
+                            </button>
+                          )}
+
+                          {!isSystem && canUpdateRole && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                style={{ padding: '0.3rem 0.5rem', fontSize: '0.78rem' }}
+                                onClick={() => handleOpenEdit(role)}
+                                title="Edit Role"
+                              >
+                                <Edit2 size={14} />
+                              </button>
+
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                style={{
+                                  padding: '0.3rem 0.5rem',
+                                  fontSize: '0.78rem',
+                                  color: isInactive ? '#16a34a' : '#d97706',
+                                }}
+                                onClick={() => handleToggleStatus(role)}
+                                title={isInactive ? 'Activate Role' : 'Deactivate Role'}
+                              >
+                                <Power size={14} />
+                              </button>
+                            </>
+                          )}
+
+                          {!isSystem && canDeleteRole && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{
+                                padding: '0.3rem 0.5rem',
+                                fontSize: '0.78rem',
+                                color: '#dc2626',
+                              }}
+                              onClick={() => handleDeleteRole(role)}
+                              title="Delete Role"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Table Footer with Pagination */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '0.75rem 1.25rem',
+              backgroundColor: '#f8fafc',
+              borderTop: '1px solid #e2e8f0',
+              fontSize: '0.825rem',
+              color: '#64748b',
+              flexWrap: 'wrap',
+              gap: '0.75rem',
+            }}
+          >
+            <div>
+              Showing{' '}
+              <strong>{(currentPage - 1) * pageSize + 1}</strong> to{' '}
+              <strong>{Math.min(currentPage * pageSize, roles.length)}</strong> of{' '}
+              <strong>{roles.length}</strong> roles
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <span>Rows:</span>
+                <select
+                  className="form-select"
+                  style={{ width: '70px', padding: '0.2rem 0.4rem', height: '28px', fontSize: '0.78rem' }}
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                >
+                  <option value={5}>5</option>
+                  <option value={10}>10</option>
+                  <option value={20}>20</option>
+                  <option value={50}>50</option>
+                </select>
               </div>
-            );
-          })}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
+                  disabled={currentPage === 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                >
+                  <ChevronLeft size={14} /> Prev
+                </button>
+                <span style={{ padding: '0 0.5rem', fontWeight: 600, color: '#334155' }}>
+                  {currentPage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  Next <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
