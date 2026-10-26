@@ -23,6 +23,7 @@ describe('Chart of Accounts & Ledger Enhancement Tests', () => {
   let dutiesTaxesGroupId;
   let directExpensesGroupId;
   let fixedAssetsGroupId;
+  let indirectExpensesGroupId;
 
   before(async () => {
     if (mongoose.connection.readyState !== 1) {
@@ -82,13 +83,14 @@ describe('Chart of Accounts & Ledger Enhancement Tests', () => {
       .set('Authorization', `Bearer ${superAdminToken}`);
 
     // Retrieve group IDs for testing
-    const [bankGroup, debtorsGroup, creditorsGroup, taxGroup, expGroup, assetGroup] = await Promise.all([
+    const [bankGroup, debtorsGroup, creditorsGroup, taxGroup, expGroup, assetGroup, indirectGroup] = await Promise.all([
       AccountingGroup.findOne({ company: companyAId, name: 'Bank Accounts' }),
       AccountingGroup.findOne({ company: companyAId, name: 'Sundry Debtors' }),
       AccountingGroup.findOne({ company: companyAId, name: 'Sundry Creditors' }),
       AccountingGroup.findOne({ company: companyAId, name: 'Duties & Taxes' }),
       AccountingGroup.findOne({ company: companyAId, name: 'Direct Expenses' }),
       AccountingGroup.findOne({ company: companyAId, name: 'Fixed Assets' }),
+      AccountingGroup.findOne({ company: companyAId, name: 'Indirect Expenses' }),
     ]);
 
     bankAccountsGroupId = bankGroup._id;
@@ -97,6 +99,7 @@ describe('Chart of Accounts & Ledger Enhancement Tests', () => {
     dutiesTaxesGroupId = taxGroup._id;
     directExpensesGroupId = expGroup._id;
     fixedAssetsGroupId = assetGroup._id;
+    indirectExpensesGroupId = indirectGroup ? indirectGroup._id : expGroup._id;
   });
 
   after(async () => {
@@ -269,7 +272,43 @@ describe('Chart of Accounts & Ledger Enhancement Tests', () => {
 
   // 5. Context-Sensitive Expense & Fixed Asset Ledgers
   test('5. Expense & Fixed Asset Ledgers: appropriate accounting settings without forced bank/party fields', async () => {
-    // Direct Expense Ledger
+    // 5A. Ordinary Expense Ledger: Office Rent without forced HSN/SAC
+    const rentRes = await request(app)
+      .post(`/api/companies/${companyAId}/ledgers`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        name: 'Office Rent',
+        group: indirectExpensesGroupId,
+        openingBalance: 0,
+        costCentresApplicable: false,
+        hsnSacCode: '',
+        taxDetails: {
+          taxType: 'Not Applicable',
+        },
+      });
+
+    assert.equal(rentRes.status, 201);
+    assert.equal(rentRes.body.data.ledger.name, 'Office Rent');
+    assert.equal(rentRes.body.data.ledger.hsnSacCode, '');
+    assert.equal(rentRes.body.data.ledger.costCentresApplicable, false);
+
+    // 5B. Duplicate Submission: Attempting to save Office Rent again must be rejected
+    const duplicateRentRes = await request(app)
+      .post(`/api/companies/${companyAId}/ledgers`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        name: 'Office Rent',
+        group: indirectExpensesGroupId,
+        openingBalance: 0,
+      });
+
+    assert.equal(duplicateRentRes.status, 400);
+
+    // 5C. Confirm Office Rent exists EXACTLY ONCE in the database
+    const matchingLedgers = await Ledger.find({ company: companyAId, name: 'Office Rent' });
+    assert.equal(matchingLedgers.length, 1, 'Office Rent must exist exactly once');
+
+    // 5D. Direct Expense Ledger with GST/HSN enabled
     const expRes = await request(app)
       .post(`/api/companies/${companyAId}/ledgers`)
       .set('Authorization', `Bearer ${superAdminToken}`)
@@ -285,7 +324,7 @@ describe('Chart of Accounts & Ledger Enhancement Tests', () => {
     assert.equal(expRes.body.data.ledger.costCentresApplicable, true);
     assert.equal(expRes.body.data.ledger.hsnSacCode, '998711');
 
-    // Fixed Asset Ledger
+    // 5E. Fixed Asset Ledger
     const assetRes = await request(app)
       .post(`/api/companies/${companyAId}/ledgers`)
       .set('Authorization', `Bearer ${superAdminToken}`)

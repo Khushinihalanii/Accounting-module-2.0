@@ -283,6 +283,8 @@ export default function LedgerFormModal({
   const [creditLimit, setCreditLimit] = useState('0');
   const [costCentresApplicable, setCostCentresApplicable] = useState(false);
   const [hsnSacCode, setHsnSacCode] = useState('');
+  const [gstApplicable, setGstApplicable] = useState('Not Applicable');
+  const [supplyType, setSupplyType] = useState('Services');
   const [isActive, setIsActive] = useState(true);
   const [description, setDescription] = useState('');
 
@@ -300,6 +302,7 @@ export default function LedgerFormModal({
   const [error, setError] = useState(null);
 
   const prevGroupIdRef = useRef(null);
+  const isSubmittingRef = useRef(false);
 
   // Available cities dependent on selected state
   const availableCities = useMemo(() => {
@@ -406,6 +409,14 @@ export default function LedgerFormModal({
       setCostCentresApplicable(Boolean(ledger.costCentresApplicable));
       setHsnSacCode(ledger.hsnSacCode || '');
 
+      const hasGstConfiguration = Boolean(
+        ledger.hsnSacCode ||
+        (ledger.taxDetails?.taxRate && ledger.taxDetails.taxRate > 0) ||
+        (ledger.taxDetails?.taxType && ledger.taxDetails.taxType !== 'Not Applicable' && ledger.taxDetails.taxType !== 'NONE')
+      );
+      setGstApplicable(hasGstConfiguration ? 'Applicable' : 'Not Applicable');
+      setSupplyType(ledger.taxDetails?.taxSubtype?.toLowerCase().includes('good') ? 'Goods' : 'Services');
+
       // Expand optional sections if data already present
       if (ledger.mailingDetails?.address || ledger.mailingDetails?.state) {
         setShowOptionalMailing(true);
@@ -464,6 +475,8 @@ export default function LedgerFormModal({
       setCreditLimit('0');
       setCostCentresApplicable(false);
       setHsnSacCode('');
+      setGstApplicable('Not Applicable');
+      setSupplyType('Services');
       setShowOptionalMailing(false);
       setShowOptionalBanking(false);
     }
@@ -539,19 +552,31 @@ export default function LedgerFormModal({
     return true;
   };
 
-  const handleNext = () => {
-    if (validateStep(currentStep)) {
-      setError(null);
-      setCurrentStep((prev) => Math.min(prev + 1, activeSteps.length - 1));
+  const handleNext = (e) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (isSubmittingRef.current || submitting) return;
+    if (currentStep < activeSteps.length - 1) {
+      if (validateStep(currentStep)) {
+        setError(null);
+        setCurrentStep((prev) => Math.min(prev + 1, activeSteps.length - 1));
+      }
     }
   };
 
-  const handlePrev = () => {
+  const handlePrev = (e) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
     setError(null);
     setCurrentStep((prev) => Math.max(prev - 1, 0));
   };
 
   const handleStepClick = (targetIndex) => {
+    if (isSubmittingRef.current || submitting) return;
     if (targetIndex === currentStep) return;
 
     if (targetIndex < currentStep) {
@@ -571,7 +596,13 @@ export default function LedgerFormModal({
   };
 
   const handleSubmit = async (e) => {
-    if (e) e.preventDefault();
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+
+    // Guard against duplicate submissions
+    if (isSubmittingRef.current || submitting) return;
     setError(null);
 
     // Validate step 0
@@ -580,61 +611,72 @@ export default function LedgerFormModal({
       return;
     }
 
-    const numBalance = parseFloat(openingBalance) || 0;
-
-    const payload = {
-      name: name.trim(),
-      alias: alias.trim(),
-      code: code.trim(),
-      group: groupId,
-      openingBalance: numBalance,
-      openingBalanceType,
-      description: description.trim(),
-      isActive,
-      mailingDetails: {
-        name: mailingName.trim() || name.trim(),
-        contactPerson: contactPerson.trim(),
-        address: address.trim(),
-        country: country.trim() || 'India',
-        state: state.trim(),
-        city: city.trim(),
-        pincode: pincode.trim(),
-        phone: phone.trim(),
-        mobile: mobile.trim(),
-        email: email.trim().toLowerCase(),
-        website: website.trim(),
-      },
-      taxDetails: {
-        panNumber: panNumber.trim().toUpperCase(),
-        gstin: gstin.trim().toUpperCase(),
-        gstRegistrationType,
-        taxType: ledgerContextType === 'TAX' ? taxType : 'Not Applicable',
-        taxSubtype: ledgerContextType === 'TAX' ? taxSubtype.trim() : '',
-        taxRate: ledgerContextType === 'TAX' ? Math.max(0, parseFloat(taxRate) || 0) : 0,
-        roundingMethod: ledgerContextType === 'TAX' ? roundingMethod : 'Not Applicable',
-        roundingLimit: ledgerContextType === 'TAX' ? Math.max(0, parseInt(roundingLimit, 10) || 1) : 1,
-      },
-      bankingDetails: {
-        accountHolderName: accountHolderName.trim(),
-        accountNumber: accountNumber.trim(),
-        ifscCode: ifscCode.trim().toUpperCase(),
-        bankName: bankName.trim(),
-        branchName: branchName.trim(),
-        bsrCode: bsrCode.trim(),
-        enableChequePrinting,
-        chequeBookName: chequeBookName.trim(),
-        chequeFrom: chequeFrom.trim(),
-        chequeTo: chequeTo.trim(),
-      },
-      maintainBalancesBillByBill,
-      defaultCreditPeriod: Math.max(0, parseInt(defaultCreditPeriod, 10) || 0),
-      creditLimit: Math.max(0, parseFloat(creditLimit) || 0),
-      costCentresApplicable,
-      hsnSacCode: hsnSacCode.trim(),
-    };
-
+    isSubmittingRef.current = true;
     setSubmitting(true);
+
     try {
+      const numBalance = parseFloat(openingBalance) || 0;
+      const isExpenseOrIncome = ledgerContextType === 'EXPENSE' || ledgerContextType === 'INCOME';
+      const isGstEnabled = isExpenseOrIncome ? gstApplicable === 'Applicable' : true;
+      const finalHsnSac = isGstEnabled ? hsnSacCode.trim() : '';
+
+      const payload = {
+        name: name.trim(),
+        alias: alias.trim(),
+        code: code.trim(),
+        group: groupId,
+        openingBalance: numBalance,
+        openingBalanceType,
+        description: description.trim(),
+        isActive,
+        mailingDetails: {
+          name: mailingName.trim() || name.trim(),
+          contactPerson: contactPerson.trim(),
+          address: address.trim(),
+          country: country.trim() || 'India',
+          state: state.trim(),
+          city: city.trim(),
+          pincode: pincode.trim(),
+          phone: phone.trim(),
+          mobile: mobile.trim(),
+          email: email.trim().toLowerCase(),
+          website: website.trim(),
+        },
+        taxDetails: {
+          panNumber: panNumber.trim().toUpperCase(),
+          gstin: gstin.trim().toUpperCase(),
+          gstRegistrationType,
+          taxType: ledgerContextType === 'TAX'
+            ? taxType
+            : (isExpenseOrIncome && isGstEnabled ? 'GST' : 'Not Applicable'),
+          taxSubtype: ledgerContextType === 'TAX'
+            ? taxSubtype.trim()
+            : (isExpenseOrIncome && isGstEnabled ? supplyType : ''),
+          taxRate: ledgerContextType === 'TAX'
+            ? Math.max(0, parseFloat(taxRate) || 0)
+            : (isExpenseOrIncome && isGstEnabled ? Math.max(0, parseFloat(taxRate) || 0) : 0),
+          roundingMethod: ledgerContextType === 'TAX' ? roundingMethod : 'Not Applicable',
+          roundingLimit: ledgerContextType === 'TAX' ? Math.max(0, parseInt(roundingLimit, 10) || 1) : 1,
+        },
+        bankingDetails: {
+          accountHolderName: accountHolderName.trim(),
+          accountNumber: accountNumber.trim(),
+          ifscCode: ifscCode.trim().toUpperCase(),
+          bankName: bankName.trim(),
+          branchName: branchName.trim(),
+          bsrCode: bsrCode.trim(),
+          enableChequePrinting,
+          chequeBookName: chequeBookName.trim(),
+          chequeFrom: chequeFrom.trim(),
+          chequeTo: chequeTo.trim(),
+        },
+        maintainBalancesBillByBill,
+        defaultCreditPeriod: Math.max(0, parseInt(defaultCreditPeriod, 10) || 0),
+        creditLimit: Math.max(0, parseFloat(creditLimit) || 0),
+        costCentresApplicable,
+        hsnSacCode: finalHsnSac,
+      };
+
       let savedLedger;
       if (isEditing) {
         const res = await updateLedger(companyId, ledger._id, payload);
@@ -650,13 +692,15 @@ export default function LedgerFormModal({
       setError(err.response?.data?.error?.message || err.message || 'Operation failed');
     } finally {
       setSubmitting(false);
+      isSubmittingRef.current = false;
     }
   };
 
   const handleFormSubmit = (e) => {
     e.preventDefault();
+    e.stopPropagation();
     if (currentStep < activeSteps.length - 1) {
-      handleNext();
+      handleNext(e);
     } else {
       handleSubmit(e);
     }
@@ -1723,6 +1767,7 @@ export default function LedgerFormModal({
           {/* ======================================================== */}
           {(ledgerContextType === 'EXPENSE' || ledgerContextType === 'INCOME') && currentStep === 1 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+              {/* Card 1: Revenue & Accounting Controls */}
               <div
                 style={{
                   padding: '1.25rem',
@@ -1754,29 +1799,131 @@ export default function LedgerFormModal({
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: '1rem' }}>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>
-                      HSN / SAC Code
-                    </label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      placeholder="e.g., 998311 for Services, 8471 for Hardware"
-                      value={hsnSacCode}
-                      onChange={(e) => setHsnSacCode(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>
-                      Trading / P&L rollup
-                    </label>
-                    <div style={{ fontSize: '0.825rem', padding: '0.55rem 0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0', color: '#334155' }}>
-                      {selectedGroupDoc?.affectsGrossProfit ? 'Affects Gross Profit (Trading A/c)' : 'Affects Net Profit (Profit & Loss A/c)'}
-                    </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>
+                    Financial Statement Rollup
+                  </label>
+                  <div style={{ fontSize: '0.825rem', padding: '0.55rem 0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0', color: '#334155' }}>
+                    {selectedGroupDoc?.affectsGrossProfit ? 'Affects Gross Profit (Trading A/c)' : 'Affects Net Profit (Profit & Loss A/c)'}
                   </div>
                 </div>
+              </div>
+
+              {/* Card 2: Statutory & GST Details (Context-Sensitive TallyPrime Style) */}
+              <div
+                style={{
+                  padding: '1.25rem',
+                  backgroundColor: '#ffffff',
+                  borderRadius: 8,
+                  border: '1px solid #e2e8f0',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '1rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e3a8a', fontWeight: 600, fontSize: '0.9rem' }}>
+                    <Shield size={18} />
+                    <span>Statutory / GST Details</span>
+                  </div>
+                  <span style={{ fontSize: '0.75rem', color: '#64748b' }}>TallyPrime Style</span>
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>
+                    Is GST Applicable?
+                  </label>
+                  <select
+                    className="form-select"
+                    value={gstApplicable}
+                    onChange={(e) => setGstApplicable(e.target.value)}
+                    style={{ height: '40px' }}
+                  >
+                    <option value="Not Applicable">Not Applicable (Standard expense — No GST/HSN required)</option>
+                    <option value="Applicable">Applicable (Configure HSN/SAC & GST Rates)</option>
+                  </select>
+                </div>
+
+                {gstApplicable === 'Not Applicable' ? (
+                  <div
+                    style={{
+                      padding: '0.75rem 1rem',
+                      backgroundColor: '#f8fafc',
+                      borderRadius: 6,
+                      border: '1px solid #e2e8f0',
+                      fontSize: '0.8rem',
+                      color: '#64748b',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <Info size={16} style={{ color: '#3b82f6', flexShrink: 0 }} />
+                    <span>
+                      GST and HSN/SAC codes are not tracked for this expense ledger. Standard accounting journal and voucher entries will apply.
+                    </span>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                      columnGap: '1rem',
+                      rowGap: '0.85rem',
+                      padding: '1rem',
+                      backgroundColor: '#f8fafc',
+                      borderRadius: 6,
+                      border: '1px solid #e2e8f0',
+                    }}
+                  >
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                        HSN / SAC Code
+                      </label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g., 998311 for Rent / Services, 8471 for Goods"
+                        value={hsnSacCode}
+                        onChange={(e) => setHsnSacCode(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                        Type of Supply
+                      </label>
+                      <select
+                        className="form-select"
+                        value={supplyType}
+                        onChange={(e) => setSupplyType(e.target.value)}
+                        style={{ height: '38px' }}
+                      >
+                        <option value="Services">Services</option>
+                        <option value="Goods">Goods</option>
+                      </select>
+                    </div>
+
+                    <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                        Applicable GST Rate (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max="100"
+                        className="form-input"
+                        placeholder="e.g., 18, 12, 5"
+                        value={taxRate}
+                        onChange={(e) => setTaxRate(e.target.value)}
+                      />
+                      <span style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4, display: 'block' }}>
+                        Auto-applied when recording expenses or purchasing services with input tax credit.
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1991,6 +2138,7 @@ export default function LedgerFormModal({
             )}
             {currentStep < activeSteps.length - 1 ? (
               <button
+                key="btn-next"
                 type="button"
                 className="btn btn-primary"
                 onClick={handleNext}
@@ -2001,8 +2149,10 @@ export default function LedgerFormModal({
               </button>
             ) : (
               <button
-                type="submit"
+                key="btn-save"
+                type="button"
                 className="btn btn-primary"
+                onClick={handleSubmit}
                 disabled={submitting}
                 style={{ display: 'flex', alignItems: 'center', gap: 6 }}
               >
