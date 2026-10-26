@@ -52,3 +52,8 @@ test('GET /api/nonexistent-route returns 404 with standard error structure', asy
   assert.strictEqual(res.body.success, false);
   assert.strictEqual(res.body.error.code, 'NOT_FOUND');
 });
+
+after(async () => {
+  await disconnectDB();
+});
+

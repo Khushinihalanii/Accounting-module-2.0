@@ -300,4 +300,15 @@ describe('Accounting Groups Module (Tally.ERP 9 Phase 1)', () => {
 
     assert.equal(createB.status, 201);
   });
+
+  after(async () => {
+    try {
+      if (mongoose.connection.readyState === 1) {
+        if (companyAId) await Company.findByIdAndDelete(companyAId);
+        if (companyBId) await Company.findByIdAndDelete(companyBId);
+      }
+    } catch (_) {}
+    await disconnectDB();
+  });
 });
+

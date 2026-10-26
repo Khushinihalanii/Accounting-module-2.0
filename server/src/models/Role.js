@@ -8,6 +8,7 @@ export const SYSTEM_PERMISSIONS = [
   'roles.read',
   'roles.create',
   'roles.update',
+  'roles.delete',
   'companies.read',
   'companies.create',
   'companies.update',
@@ -53,7 +54,7 @@ const roleSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Role name is required'],
       trim: true,
-      maxlength: [50, 'Role name cannot exceed 50 characters'],
+      maxlength: [100, 'Role name cannot exceed 100 characters'],
     },
     key: {
       type: String,
@@ -66,8 +67,13 @@ const roleSchema = new mongoose.Schema(
     description: {
       type: String,
       trim: true,
-      maxlength: [200, 'Description cannot exceed 200 characters'],
+      maxlength: [500, 'Description cannot exceed 500 characters'],
       default: '',
+    },
+    status: {
+      type: String,
+      enum: ['active', 'inactive'],
+      default: 'active',
     },
     permissions: {
       type: [
@@ -82,11 +88,31 @@ const roleSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    company: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Company',
+      default: null,
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    updatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
   },
   {
     timestamps: true,
   }
 );
+
+// Compound and auxiliary indexes
+roleSchema.index({ company: 1, name: 1 });
+roleSchema.index({ status: 1 });
+roleSchema.index({ isSystem: 1 });
 
 const Role = mongoose.model('Role', roleSchema);
 export default Role;

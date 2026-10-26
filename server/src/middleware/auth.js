@@ -30,16 +30,22 @@ export async function authenticate(req, res, next) {
       return errorResponse(res, 'User account has been disabled. Access denied.', 'ACCOUNT_DISABLED', 403);
     }
 
-    // Collect all permissions from assigned roles
+    // Collect all permissions from assigned ACTIVE roles
     const permissionSet = new Set();
     let isSuperAdmin = false;
+    let hasActiveRole = false;
 
     if (Array.isArray(user.roles)) {
       for (const role of user.roles) {
-        if (role && role.key === 'super_admin') {
+        if (!role) continue;
+        // Inactive roles must not grant access to users
+        if (role.status === 'inactive') continue;
+
+        hasActiveRole = true;
+        if (role.key === 'super_admin') {
           isSuperAdmin = true;
         }
-        if (role && Array.isArray(role.permissions)) {
+        if (Array.isArray(role.permissions)) {
           role.permissions.forEach((p) => permissionSet.add(p));
         }
       }
@@ -50,8 +56,8 @@ export async function authenticate(req, res, next) {
       user.permissionOverrides.forEach((p) => permissionSet.add(p));
     }
 
-    // All company-authorized active users with assigned roles inherit safe view defaults
-    if (user.roles && user.roles.length > 0 && user.assignedCompanies && user.assignedCompanies.length > 0) {
+    // All company-authorized active users with active assigned roles inherit safe view defaults
+    if (hasActiveRole && user.assignedCompanies && user.assignedCompanies.length > 0) {
       SAFE_DEFAULT_PERMISSIONS.forEach((p) => permissionSet.add(p));
     }
 

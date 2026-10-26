@@ -394,4 +394,11 @@ describe('Voucher Types Management Module (Tally.ERP 9 Phase 3)', () => {
       .set('Authorization', `Bearer ${companyAdminToken}`);
     assert.equal(adminDel.status, 200);
   });
+
+  after(async () => {
+    if (companyAId) await Company.findByIdAndDelete(companyAId);
+    if (companyBId) await Company.findByIdAndDelete(companyBId);
+    await disconnectDB();
+  });
 });
+

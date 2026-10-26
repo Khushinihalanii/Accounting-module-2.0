@@ -1,7 +1,21 @@
 import { apiRequest } from './client.js';
 
 export const rolesApi = {
-  list: () => apiRequest('/roles'),
+  list: (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.search) query.append('search', params.search);
+    if (params.status) query.append('status', params.status);
+    if (params.roleType) query.append('roleType', params.roleType);
+    if (params.companyId) query.append('companyId', params.companyId);
+    const queryString = query.toString();
+    return apiRequest(`/roles${queryString ? `?${queryString}` : ''}`);
+  },
+  get: (id) => apiRequest(`/roles/${id}`),
   create: (data) => apiRequest('/roles', { method: 'POST', body: data }),
   update: (id, data) => apiRequest(`/roles/${id}`, { method: 'PATCH', body: data }),
+  duplicate: (id, data) => apiRequest(`/roles/${id}/duplicate`, { method: 'POST', body: data }),
+  updateStatus: (id, status) => apiRequest(`/roles/${id}/status`, { method: 'PATCH', body: { status } }),
+  delete: (id) => apiRequest(`/roles/${id}`, { method: 'DELETE' }),
+  getUsers: (id) => apiRequest(`/roles/${id}/users`),
+  assignUsers: (id, userIds) => apiRequest(`/roles/${id}/assign-users`, { method: 'POST', body: { userIds } }),
 };

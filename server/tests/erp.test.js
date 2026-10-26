@@ -377,3 +377,8 @@ test('13. Super Admin safeguard - Cannot disable or remove last active Super Adm
   assert.strictEqual(failDisable.status, 400);
   assert.strictEqual(failDisable.body.error.code, 'LAST_SUPER_ADMIN');
 });
+
+after(async () => {
+  await disconnectDB();
+});
+

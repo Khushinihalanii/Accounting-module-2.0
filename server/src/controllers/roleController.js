@@ -1,35 +1,174 @@
 import Role, { SYSTEM_PERMISSIONS, SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
+import User from '../models/User.js';
+import AuditLog from '../models/AuditLog.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
+// Helper to escape regex special characters
+function escapeRegex(string) {
+  return string.replace(/[/\-\\^$*+?.()|[\]{}]/g, '\\$&');
+}
+
+// Helper to slugify role name to key
+function slugifyRoleName(name) {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+/**
+ * List all roles accessible to current user with stats and counts
+ */
 export async function listRoles(req, res, next) {
   try {
-    const roles = await Role.find().sort({ isSystem: -1, name: 1 });
+    const { search, status, roleType, companyId } = req.query;
+    const query = {};
+
+    if (status && ['active', 'inactive'].includes(status)) {
+      query.status = status;
+    }
+
+    if (roleType === 'system') {
+      query.isSystem = true;
+    } else if (roleType === 'custom') {
+      query.isSystem = false;
+    }
+
+    if (search && search.trim()) {
+      const reg = new RegExp(escapeRegex(search.trim()), 'i');
+      query.$or = [{ name: reg }, { description: reg }, { key: reg }];
+    }
+
+    if (companyId) {
+      query.$or = [{ company: companyId }, { company: null }];
+    }
+
+    const roles = await Role.find(query)
+      .populate('createdBy', 'name email')
+      .populate('updatedBy', 'name email')
+      .sort({ isSystem: -1, name: 1 });
+
+    // Aggregate user assignment counts for each role
+    const roleIds = roles.map((r) => r._id);
+    const userRoleCounts = await User.aggregate([
+      { $unwind: '$roles' },
+      { $match: { roles: { $in: roleIds } } },
+      { $group: { _id: '$roles', count: { $sum: 1 } } },
+    ]);
+
+    const countMap = new Map();
+    userRoleCounts.forEach((item) => {
+      countMap.set(item._id.toString(), item.count);
+    });
+
+    const enrichedRoles = roles.map((role) => {
+      const doc = role.toObject();
+      doc.assignedUserCount = countMap.get(role._id.toString()) || 0;
+      return doc;
+    });
+
+    // Calculate global stats across accessible roles
+    const [totalRoles, activeRoles, inactiveRoles, totalAssignedUsers] = await Promise.all([
+      Role.countDocuments(),
+      Role.countDocuments({ status: 'active' }),
+      Role.countDocuments({ status: 'inactive' }),
+      User.countDocuments({ roles: { $exists: true, $not: { $size: 0 } } }),
+    ]);
+
     return successResponse(res, {
-      roles,
+      roles: enrichedRoles,
       availablePermissions: SYSTEM_PERMISSIONS,
+      stats: {
+        totalRoles,
+        activeRoles,
+        inactiveRoles,
+        totalAssignedUsers,
+      },
     });
   } catch (err) {
     next(err);
   }
 }
 
+/**
+ * Retrieve one role by ID with populated assigned users
+ */
+export async function getRole(req, res, next) {
+  try {
+    const { id } = req.params;
+    const role = await Role.findById(id)
+      .populate('createdBy', 'name email')
+      .populate('updatedBy', 'name email');
+
+    if (!role) {
+      return errorResponse(res, 'Role not found.', 'NOT_FOUND', 404);
+    }
+
+    // Fetch users assigned to this role
+    const assignedUsers = await User.find({ roles: role._id })
+      .select('name email status assignedCompanies lastLoginAt')
+      .populate('assignedCompanies', 'name');
+
+    const roleDoc = role.toObject();
+    roleDoc.assignedUserCount = assignedUsers.length;
+
+    return successResponse(res, {
+      role: roleDoc,
+      assignedUsers,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Create a new custom role with strict validation and privilege escalation checks
+ */
 export async function createRole(req, res, next) {
   try {
-    const { name, key, description, permissions } = req.body;
+    const { name, description, permissions, status = 'active', company, assignedUserIds } = req.body;
 
-    if (!name || !key) {
-      return errorResponse(res, 'Role name and key are required.', 'VALIDATION_ERROR', 400);
+    if (!name || !name.trim()) {
+      return errorResponse(res, 'Role name is required.', 'VALIDATION_ERROR', 400);
     }
 
-    const normalizedKey = key.trim().toLowerCase();
-    const existing = await Role.findOne({ key: normalizedKey });
-    if (existing) {
-      return errorResponse(res, 'A role with this key already exists.', 'DUPLICATE_RECORD', 409);
+    const trimmedName = name.trim();
+    if (trimmedName.length > 100) {
+      return errorResponse(res, 'Role name cannot exceed 100 characters.', 'VALIDATION_ERROR', 400);
     }
 
+    // Validate duplicate name within scope
+    const nameQuery = {
+      name: new RegExp(`^${escapeRegex(trimmedName)}$`, 'i'),
+    };
+    if (company) {
+      nameQuery.company = company;
+    } else {
+      nameQuery.company = null;
+    }
+
+    const existingName = await Role.findOne(nameQuery);
+    if (existingName) {
+      return errorResponse(
+        res,
+        `A role with the name "${trimmedName}" already exists in this scope.`,
+        'DUPLICATE_RECORD',
+        409
+      );
+    }
+
+    // Generate unique slug key
+    let baseKey = slugifyRoleName(trimmedName);
+    if (!baseKey) baseKey = 'role';
+    let uniqueKey = baseKey;
+    let counter = 1;
+    while (await Role.findOne({ key: uniqueKey })) {
+      uniqueKey = `${baseKey}_${counter++}`;
+    }
+
+    // Validate permissions array against registry
     let finalPermissions = [...SAFE_DEFAULT_PERMISSIONS];
-
-    // Validate permissions against available permissions if explicitly provided
     if (Array.isArray(permissions)) {
       const invalid = permissions.filter((p) => !SYSTEM_PERMISSIONS.includes(p));
       if (invalid.length > 0) {
@@ -40,40 +179,133 @@ export async function createRole(req, res, next) {
           400
         );
       }
-      // New custom roles inherit safe view defaults; explicit permissions augment them
+
+      // Privilege escalation check: non-super-admins cannot grant permissions they do not possess
+      if (!req.isSuperAdmin) {
+        const unauthorized = permissions.filter((p) => !req.userPermissions.includes(p));
+        if (unauthorized.length > 0) {
+          return errorResponse(
+            res,
+            `Privilege escalation detected: You cannot grant permissions you do not possess (${unauthorized.join(', ')}).`,
+            'FORBIDDEN',
+            403
+          );
+        }
+      }
+
       finalPermissions = Array.from(new Set([...SAFE_DEFAULT_PERMISSIONS, ...permissions]));
     }
 
     const role = new Role({
-      name: name.trim(),
-      key: normalizedKey,
-      description: description || '',
+      name: trimmedName,
+      key: uniqueKey,
+      description: description ? description.trim() : '',
+      status: ['active', 'inactive'].includes(status) ? status : 'active',
       permissions: finalPermissions,
       isSystem: false,
+      company: company || null,
+      createdBy: req.user._id,
+      updatedBy: req.user._id,
     });
 
     await role.save();
-    return successResponse(res, { role }, 201);
+
+    // Assign initial users if specified
+    let assignedCount = 0;
+    if (Array.isArray(assignedUserIds) && assignedUserIds.length > 0) {
+      const updateResult = await User.updateMany(
+        { _id: { $in: assignedUserIds } },
+        { $addToSet: { roles: role._id } }
+      );
+      assignedCount = updateResult.modifiedCount || 0;
+    }
+
+    // Record audit log
+    await AuditLog.create({
+      action: 'ROLE_CREATED',
+      targetId: role._id,
+      targetName: role.name,
+      company: role.company,
+      performedBy: req.user._id,
+      details: {
+        key: role.key,
+        status: role.status,
+        permissionsCount: role.permissions.length,
+        initialAssignedUsers: assignedCount,
+      },
+    });
+
+    const roleDoc = role.toObject();
+    roleDoc.assignedUserCount = assignedCount;
+
+    return successResponse(res, { role: roleDoc }, 201);
   } catch (err) {
     next(err);
   }
 }
 
+/**
+ * Update an existing custom role with validation and assignment synchronization
+ */
 export async function updateRole(req, res, next) {
   try {
     const { id } = req.params;
-    const { name, description, permissions } = req.body;
+    const { name, description, permissions, status, assignedUserIds } = req.body;
 
     const role = await Role.findById(id);
     if (!role) {
       return errorResponse(res, 'Role not found.', 'NOT_FOUND', 404);
     }
 
-    if (name) role.name = name.trim();
-    if (description !== undefined) role.description = description;
+    // System roles protection: prevent renaming, key altering, or deactivating
+    if (role.isSystem) {
+      if (status === 'inactive') {
+        return errorResponse(res, 'System roles cannot be deactivated.', 'FORBIDDEN', 403);
+      }
+      if (name && name.trim() !== role.name) {
+        return errorResponse(res, 'System role names cannot be modified.', 'FORBIDDEN', 403);
+      }
+    }
 
-    if (permissions !== undefined) {
-      // Validate permissions
+    // Validate updated name uniqueness if provided
+    if (name && name.trim()) {
+      const trimmedName = name.trim();
+      if (trimmedName.length > 100) {
+        return errorResponse(res, 'Role name cannot exceed 100 characters.', 'VALIDATION_ERROR', 400);
+      }
+
+      if (trimmedName.toLowerCase() !== role.name.toLowerCase()) {
+        const nameQuery = {
+          _id: { $ne: role._id },
+          name: new RegExp(`^${escapeRegex(trimmedName)}$`, 'i'),
+          company: role.company,
+        };
+        const existingName = await Role.findOne(nameQuery);
+        if (existingName) {
+          return errorResponse(
+            res,
+            `A role with the name "${trimmedName}" already exists.`,
+            'DUPLICATE_RECORD',
+            409
+          );
+        }
+        role.name = trimmedName;
+      }
+    }
+
+    if (description !== undefined) {
+      role.description = description ? description.trim() : '';
+    }
+
+    if (status && ['active', 'inactive'].includes(status)) {
+      if (role.isSystem && status === 'inactive') {
+        return errorResponse(res, 'System roles cannot be deactivated.', 'FORBIDDEN', 403);
+      }
+      role.status = status;
+    }
+
+    // Validate updated permissions
+    if (permissions !== undefined && Array.isArray(permissions)) {
       const invalid = permissions.filter((p) => !SYSTEM_PERMISSIONS.includes(p));
       if (invalid.length > 0) {
         return errorResponse(
@@ -83,11 +315,333 @@ export async function updateRole(req, res, next) {
           400
         );
       }
-      role.permissions = permissions;
+
+      // Privilege escalation check
+      if (!req.isSuperAdmin) {
+        const unauthorized = permissions.filter((p) => !req.userPermissions.includes(p));
+        if (unauthorized.length > 0) {
+          return errorResponse(
+            res,
+            `Privilege escalation detected: You cannot delegate permissions you do not possess (${unauthorized.join(', ')}).`,
+            'FORBIDDEN',
+            403
+          );
+        }
+      }
+
+      role.permissions = Array.from(new Set([...SAFE_DEFAULT_PERMISSIONS, ...permissions]));
     }
 
+    role.updatedBy = req.user._id;
     await role.save();
-    return successResponse(res, { role });
+
+    // Synchronize user assignments if provided
+    if (Array.isArray(assignedUserIds)) {
+      // Protect last active super admin if updating super_admin role assignments
+      if (role.key === 'super_admin') {
+        const activeUsersCount = await User.countDocuments({
+          _id: { $in: assignedUserIds },
+          status: 'active',
+        });
+        if (activeUsersCount === 0) {
+          return errorResponse(res, 'Cannot remove all active users from Super Admin role.', 'LAST_SUPER_ADMIN', 400);
+        }
+      }
+
+      // Add role to selected users
+      await User.updateMany(
+        { _id: { $in: assignedUserIds } },
+        { $addToSet: { roles: role._id } }
+      );
+
+      // Remove role from users NOT in selected list
+      await User.updateMany(
+        { roles: role._id, _id: { $nin: assignedUserIds } },
+        { $pull: { roles: role._id } }
+      );
+    }
+
+    const assignedCount = await User.countDocuments({ roles: role._id });
+
+    // Record audit log
+    await AuditLog.create({
+      action: 'ROLE_UPDATED',
+      targetId: role._id,
+      targetName: role.name,
+      company: role.company,
+      performedBy: req.user._id,
+      details: {
+        status: role.status,
+        permissionsCount: role.permissions.length,
+        assignedUserCount: assignedCount,
+      },
+    });
+
+    const roleDoc = role.toObject();
+    roleDoc.assignedUserCount = assignedCount;
+
+    return successResponse(res, { role: roleDoc });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Duplicate an existing role into a new custom role
+ */
+export async function duplicateRole(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { name, description } = req.body;
+
+    const sourceRole = await Role.findById(id);
+    if (!sourceRole) {
+      return errorResponse(res, 'Source role not found.', 'NOT_FOUND', 404);
+    }
+
+    const newName = (name && name.trim()) || `Copy of ${sourceRole.name}`;
+    if (newName.length > 100) {
+      return errorResponse(res, 'Role name cannot exceed 100 characters.', 'VALIDATION_ERROR', 400);
+    }
+
+    // Check duplicate name
+    const existing = await Role.findOne({
+      name: new RegExp(`^${escapeRegex(newName)}$`, 'i'),
+      company: sourceRole.company,
+    });
+    if (existing) {
+      return errorResponse(
+        res,
+        `A role with the name "${newName}" already exists. Please choose a different name.`,
+        'DUPLICATE_RECORD',
+        409
+      );
+    }
+
+    let baseKey = slugifyRoleName(newName);
+    if (!baseKey) baseKey = 'role_copy';
+    let uniqueKey = baseKey;
+    let counter = 1;
+    while (await Role.findOne({ key: uniqueKey })) {
+      uniqueKey = `${baseKey}_${counter++}`;
+    }
+
+    // Clip permissions to acting user's permissions if not Super Admin
+    let allowedPermissions = [...sourceRole.permissions];
+    if (!req.isSuperAdmin) {
+      allowedPermissions = allowedPermissions.filter((p) => req.userPermissions.includes(p));
+    }
+
+    const newRole = new Role({
+      name: newName,
+      key: uniqueKey,
+      description: description !== undefined ? description.trim() : (sourceRole.description ? `Cloned from ${sourceRole.name}. ${sourceRole.description}` : ''),
+      status: 'active',
+      permissions: allowedPermissions,
+      isSystem: false,
+      company: sourceRole.company || null,
+      createdBy: req.user._id,
+      updatedBy: req.user._id,
+    });
+
+    await newRole.save();
+
+    await AuditLog.create({
+      action: 'ROLE_DUPLICATED',
+      targetId: newRole._id,
+      targetName: newRole.name,
+      company: newRole.company,
+      performedBy: req.user._id,
+      details: {
+        sourceRoleId: sourceRole._id,
+        sourceRoleName: sourceRole.name,
+      },
+    });
+
+    const roleDoc = newRole.toObject();
+    roleDoc.assignedUserCount = 0;
+
+    return successResponse(res, { role: roleDoc }, 201);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Toggle status of a custom role (Active / Inactive)
+ */
+export async function updateRoleStatus(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (!['active', 'inactive'].includes(status)) {
+      return errorResponse(res, 'Status must be either active or inactive.', 'VALIDATION_ERROR', 400);
+    }
+
+    const role = await Role.findById(id);
+    if (!role) {
+      return errorResponse(res, 'Role not found.', 'NOT_FOUND', 404);
+    }
+
+    if (role.isSystem && status === 'inactive') {
+      return errorResponse(res, 'System roles cannot be deactivated.', 'FORBIDDEN', 403);
+    }
+
+    role.status = status;
+    role.updatedBy = req.user._id;
+    await role.save();
+
+    const assignedUserCount = await User.countDocuments({ roles: role._id });
+
+    await AuditLog.create({
+      action: 'ROLE_STATUS_CHANGED',
+      targetId: role._id,
+      targetName: role.name,
+      company: role.company,
+      performedBy: req.user._id,
+      details: { status, assignedUserCount },
+    });
+
+    const roleDoc = role.toObject();
+    roleDoc.assignedUserCount = assignedUserCount;
+
+    return successResponse(res, {
+      role: roleDoc,
+      message: `Role "${role.name}" has been ${status === 'active' ? 'activated' : 'deactivated'}.`,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Delete a custom role (safeguarded against system roles and assigned users)
+ */
+export async function deleteRole(req, res, next) {
+  try {
+    const { id } = req.params;
+
+    const role = await Role.findById(id);
+    if (!role) {
+      return errorResponse(res, 'Role not found.', 'NOT_FOUND', 404);
+    }
+
+    if (role.isSystem) {
+      return errorResponse(res, 'System roles are protected and cannot be deleted.', 'FORBIDDEN', 403);
+    }
+
+    // Check if role is currently assigned to any users
+    const assignedCount = await User.countDocuments({ roles: role._id });
+    if (assignedCount > 0) {
+      return errorResponse(
+        res,
+        `Cannot delete role "${role.name}" because it is currently assigned to ${assignedCount} user(s). Please unassign the users or deactivate the role instead.`,
+        'PROTECTED_REFERENCE',
+        400
+      );
+    }
+
+    await Role.findByIdAndDelete(id);
+
+    await AuditLog.create({
+      action: 'ROLE_DELETED',
+      targetId: role._id,
+      targetName: role.name,
+      company: role.company,
+      performedBy: req.user._id,
+      details: { key: role.key },
+    });
+
+    return successResponse(res, {
+      message: `Role "${role.name}" has been permanently deleted.`,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Retrieve users assigned to a role
+ */
+export async function getRoleUsers(req, res, next) {
+  try {
+    const { id } = req.params;
+    const role = await Role.findById(id);
+    if (!role) {
+      return errorResponse(res, 'Role not found.', 'NOT_FOUND', 404);
+    }
+
+    const users = await User.find({ roles: role._id })
+      .select('name email status assignedCompanies lastLoginAt')
+      .populate('assignedCompanies', 'name');
+
+    return successResponse(res, { users, total: users.length });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Assign / update users for a role
+ */
+export async function assignUsersToRole(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { userIds } = req.body;
+
+    if (!Array.isArray(userIds)) {
+      return errorResponse(res, 'userIds array is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const role = await Role.findById(id);
+    if (!role) {
+      return errorResponse(res, 'Role not found.', 'NOT_FOUND', 404);
+    }
+
+    // If assigning Super Admin role, only Super Admin can do so
+    if (role.key === 'super_admin' && !req.isSuperAdmin) {
+      return errorResponse(res, 'Only a Super Admin can assign the Super Admin role.', 'FORBIDDEN', 403);
+    }
+
+    // Prevent removing last Super Admin
+    if (role.key === 'super_admin') {
+      const activeUsersCount = await User.countDocuments({
+        _id: { $in: userIds },
+        status: 'active',
+      });
+      if (activeUsersCount === 0) {
+        return errorResponse(res, 'Cannot remove the last active Super Admin.', 'LAST_SUPER_ADMIN', 400);
+      }
+    }
+
+    // Add role to selected users
+    await User.updateMany(
+      { _id: { $in: userIds } },
+      { $addToSet: { roles: role._id } }
+    );
+
+    // Remove role from users NOT in selected list
+    await User.updateMany(
+      { roles: role._id, _id: { $nin: userIds } },
+      { $pull: { roles: role._id } }
+    );
+
+    const assignedCount = await User.countDocuments({ roles: role._id });
+
+    await AuditLog.create({
+      action: 'ROLE_USERS_ASSIGNED',
+      targetId: role._id,
+      targetName: role.name,
+      company: role.company,
+      performedBy: req.user._id,
+      details: { newAssignedCount: assignedCount },
+    });
+
+    return successResponse(res, {
+      message: `Updated assigned users for role "${role.name}".`,
+      assignedCount,
+    });
   } catch (err) {
     next(err);
   }

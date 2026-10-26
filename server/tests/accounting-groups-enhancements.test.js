@@ -377,4 +377,15 @@ describe('Accounting Groups Improvements (Phase 1 to 4)', () => {
     const destLedgers = await Ledger.find({ company: companyBId, group: { $in: [bTier1._id, bTier2._id, bTier3._id] } });
     assert.equal(destLedgers.length, 0);
   });
+
+  after(async () => {
+    try {
+      if (mongoose.connection.readyState === 1) {
+        if (companyAId) await Company.findByIdAndDelete(companyAId);
+        if (companyBId) await Company.findByIdAndDelete(companyBId);
+      }
+    } catch (_) {}
+    await disconnectDB();
+  });
 });
+
