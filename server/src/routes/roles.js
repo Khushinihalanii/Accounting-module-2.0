@@ -2,6 +2,8 @@ import { Router } from 'express';
 import {
   listRoles,
   getRole,
+  getPermissionsRegistry,
+  getRoleTemplates,
   createRole,
   updateRole,
   duplicateRole,
@@ -16,7 +18,15 @@ const router = Router();
 
 router.use(authenticate);
 
+// Dynamic module & permission registry
+router.get(
+  '/permissions-registry',
+  requirePermission('roles.read', 'users.read', 'users.create', 'users.update'),
+  getPermissionsRegistry
+);
+
 // Role catalog & statistics
+router.get('/templates', requirePermission('roles.read', 'roles.create'), getRoleTemplates);
 router.get('/', requirePermission('roles.read'), listRoles);
 router.post('/', requirePermission('roles.create'), createRole);
 

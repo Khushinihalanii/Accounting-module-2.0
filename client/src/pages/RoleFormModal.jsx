@@ -3,301 +3,183 @@ import Modal from '../components/common/Modal.jsx';
 import Badge from '../components/common/Badge.jsx';
 import {
   ShieldCheck,
+  Shield,
   Key,
-  Users,
   Check,
-  ChevronRight,
-  ChevronDown,
-  Search,
+  ArrowLeft,
+  ArrowRight,
   AlertTriangle,
   X,
-  Lock,
   Info,
-  CheckSquare,
-  Square,
-  Filter,
+  Edit2,
+  Building2,
+  CheckCircle,
+  RotateCcw,
+  Sliders,
 } from 'lucide-react';
 import { rolesApi } from '../api/roles.js';
-import { usersApi } from '../api/users.js';
-import { PERMISSION_MODULES, ALL_REGISTERED_PERMISSIONS } from '../data/permissionRegistry.js';
+import { ROLE_TEMPLATES, getTemplatePermissions, detectTemplateKey } from '../data/roleTemplates.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useCompany } from '../context/CompanyContext.jsx';
 
 export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, onSuccess }) {
-  const { user: currentUser, isSuperAdmin, hasPermission } = useAuth();
+  const { isSuperAdmin, hasPermission } = useAuth();
   const { selectedCompany } = useCompany();
 
   const isEditing = !!role;
   const isDuplicating = !!duplicateFrom;
 
-  // Stepper state (1: Basic Info, 2: Permissions, 3: Assign Users, 4: Review)
+  // Stepper state: 1 = Basic Information & Template, 2 = Review & Save
   const [currentStep, setCurrentStep] = useState(1);
 
   // Form Fields
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState('active'); // 'active' | 'inactive'
-  const [selectedPermissions, setSelectedPermissions] = useState([]);
-  const [selectedUserIds, setSelectedUserIds] = useState([]);
+  const [selectedTemplateKey, setSelectedTemplateKey] = useState('viewer');
 
-  // Available Data
-  const [allUsers, setAllUsers] = useState([]);
-  const [existingRoles, setExistingRoles] = useState([]);
-  const [loadingUsers, setLoadingUsers] = useState(false);
+  // Existing permissions (when editing)
+  const [existingPermissions, setExistingPermissions] = useState([]);
+  const [reapplyTemplateConfirmed, setReapplyTemplateConfirmed] = useState(false);
+  const [showReapplyConfirm, setShowReapplyConfirm] = useState(false);
+  const [pendingReapplyTemplate, setPendingReapplyTemplate] = useState(null);
 
-  // UI state in Step 2 (Permissions)
-  const [permissionSearch, setPermissionSearch] = useState('');
-  const [showSelectedOnly, setShowSelectedOnly] = useState(false);
-  const [expandedModules, setExpandedModules] = useState({});
-
-  // UI state in Step 3 (Assign Users)
-  const [userSearch, setUserSearch] = useState('');
-  const [userStatusFilter, setUserStatusFilter] = useState('active');
+  // Dynamic modules registry for read-only preview
+  const [modulesRegistry, setModulesRegistry] = useState([]);
 
   // Submission & Validation
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [validationErrors, setValidationErrors] = useState({});
-  const [isDirty, setIsDirty] = useState(false);
 
-  // Initialize form state
+  // Fetch modules registry on open
+  useEffect(() => {
+    if (isOpen) {
+      rolesApi
+        .getPermissionsRegistry()
+        .then((res) => {
+          setModulesRegistry(res.modules || []);
+        })
+        .catch(() => setModulesRegistry([]));
+    }
+  }, [isOpen]);
+
+  // Initialize or reset form state
   useEffect(() => {
     if (isOpen) {
       setCurrentStep(1);
       setError('');
       setValidationErrors({});
-      setIsDirty(false);
-
-      // Load all available users and roles
-      setLoadingUsers(true);
-      Promise.all([
-        usersApi.list({ limit: 200 }).catch(() => ({ users: [] })),
-        rolesApi.list().catch(() => ({ roles: [] })),
-      ])
-        .then(([userRes, roleRes]) => {
-          setAllUsers(userRes.users || []);
-          setExistingRoles(roleRes.roles || []);
-        })
-        .finally(() => {
-          setLoadingUsers(false);
-        });
+      setReapplyTemplateConfirmed(false);
+      setShowReapplyConfirm(false);
+      setPendingReapplyTemplate(null);
 
       if (role) {
-        // Edit mode
         setName(role.name || '');
         setDescription(role.description || '');
         setStatus(role.status || 'active');
-        setSelectedPermissions(role.permissions || []);
-
-        // Load currently assigned users for this role
-        rolesApi
-          .getUsers(role._id)
-          .then((res) => {
-            setSelectedUserIds((res.users || []).map((u) => u._id));
-          })
-          .catch(() => {
-            setSelectedUserIds([]);
-          });
+        const rolePerms = role.permissions || [];
+        setExistingPermissions(rolePerms);
+        const detected = detectTemplateKey(rolePerms);
+        setSelectedTemplateKey(detected !== 'custom' ? detected : 'viewer');
       } else if (duplicateFrom) {
-        // Duplicate mode
-        setName(`Copy of ${duplicateFrom.name}`);
-        setDescription(duplicateFrom.description ? `Cloned from ${duplicateFrom.name}. ${duplicateFrom.description}` : '');
+        setName(`${duplicateFrom.name} (Copy)`);
+        setDescription(duplicateFrom.description || '');
         setStatus('active');
-        setSelectedPermissions(duplicateFrom.permissions || []);
-        setSelectedUserIds([]);
+        const rolePerms = duplicateFrom.permissions || [];
+        setExistingPermissions(rolePerms);
+        const detected = detectTemplateKey(rolePerms);
+        setSelectedTemplateKey(detected !== 'custom' ? detected : 'viewer');
       } else {
-        // Create new role
         setName('');
         setDescription('');
         setStatus('active');
-        // Default safe view permissions
-        setSelectedPermissions([
-          'companies.read',
-          'accounting_groups.read',
-          'ledgers.read',
-          'transactions.read',
-          'reports.read',
-          'voucher_types.read',
-          'vouchers.read',
-        ]);
-        setSelectedUserIds([]);
+        setSelectedTemplateKey('viewer');
+        setExistingPermissions([]);
       }
-
-      // Default all modules expanded
-      const initialExpanded = {};
-      PERMISSION_MODULES.forEach((m) => {
-        initialExpanded[m.id] = true;
-      });
-      setExpandedModules(initialExpanded);
     }
   }, [isOpen, role, duplicateFrom]);
 
-  // Handle Close with dirty check
-  const handleRequestClose = () => {
-    if (isDirty) {
-      if (!window.confirm('You have unsaved changes. Are you sure you want to discard them?')) {
-        return;
-      }
-    }
-    onClose();
-  };
+  // Selected template object
+  const selectedTemplate = useMemo(() => {
+    return ROLE_TEMPLATES.find((t) => t.key === selectedTemplateKey) || ROLE_TEMPLATES[0];
+  }, [selectedTemplateKey]);
 
-  // Inline Validation for Step 1
+  // Effective permissions that will be saved
+  const effectivePermissions = useMemo(() => {
+    if (isEditing && !reapplyTemplateConfirmed) {
+      return existingPermissions;
+    }
+    return getTemplatePermissions(selectedTemplateKey);
+  }, [isEditing, reapplyTemplateConfirmed, existingPermissions, selectedTemplateKey]);
+
+  // Group effective permissions by module for the read-only preview
+  const permissionsByModule = useMemo(() => {
+    const grantedSet = new Set(effectivePermissions);
+    return modulesRegistry.map((mod) => {
+      const actions = (mod.actions || []).map((act) => ({
+        ...act,
+        granted: grantedSet.has(act.permissionKey) || grantedSet.has(`${mod.id}.manage`),
+      }));
+      const grantedCount = actions.filter((a) => a.granted).length;
+      return {
+        id: mod.id,
+        name: mod.name,
+        category: mod.category,
+        actions,
+        grantedCount,
+        totalActions: actions.length,
+      };
+    });
+  }, [modulesRegistry, effectivePermissions]);
+
+  // Step 1 Validation
   const validateStep1 = () => {
     const errors = {};
-    const trimmed = name.trim();
-
-    if (!trimmed) {
+    if (!name.trim()) {
       errors.name = 'Role name is required.';
-    } else if (trimmed.length > 100) {
+    } else if (name.trim().length < 2) {
+      errors.name = 'Role name must be at least 2 characters.';
+    } else if (name.trim().length > 100) {
       errors.name = 'Role name cannot exceed 100 characters.';
-    } else {
-      // Check duplicate against existing roles
-      const duplicate = existingRoles.find(
-        (r) =>
-          r.name.toLowerCase() === trimmed.toLowerCase() &&
-          (!isEditing || r._id !== role._id)
-      );
-      if (duplicate) {
-        errors.name = `A role named "${trimmed}" already exists.`;
-      }
-    }
-
-    if (description && description.length > 500) {
-      errors.description = 'Description cannot exceed 500 characters.';
     }
 
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
   };
 
-  // Step 2: Permission handlers
-  const togglePermission = (permId) => {
-    setIsDirty(true);
-    setSelectedPermissions((prev) =>
-      prev.includes(permId) ? prev.filter((p) => p !== permId) : [...prev, permId]
-    );
-  };
-
-  const selectAllPermissionsInModule = (modulePermissions) => {
-    setIsDirty(true);
-    const modulePermIds = modulePermissions.map((p) => p.id);
-    setSelectedPermissions((prev) => Array.from(new Set([...prev, ...modulePermIds])));
-  };
-
-  const clearAllPermissionsInModule = (modulePermissions) => {
-    setIsDirty(true);
-    const modulePermIds = new Set(modulePermissions.map((p) => p.id));
-    setSelectedPermissions((prev) => prev.filter((p) => !modulePermIds.has(p)));
-  };
-
-  const selectAllPermissionsGlobal = () => {
-    setIsDirty(true);
-    // If not super-admin, only select permissions the user is authorized to delegate
-    if (!isSuperAdmin) {
-      const allowed = ALL_REGISTERED_PERMISSIONS.filter((p) => currentUser?.permissions?.includes(p));
-      setSelectedPermissions(allowed);
-    } else {
-      setSelectedPermissions(ALL_REGISTERED_PERMISSIONS);
-    }
-  };
-
-  const clearAllPermissionsGlobal = () => {
-    setIsDirty(true);
-    setSelectedPermissions([]);
-  };
-
-  const toggleModuleAccordion = (moduleId) => {
-    setExpandedModules((prev) => ({
-      ...prev,
-      [moduleId]: !prev[moduleId],
-    }));
-  };
-
-  // Step 3: User picker handlers
-  const toggleUserAssignment = (userId) => {
-    setIsDirty(true);
-    setSelectedUserIds((prev) =>
-      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
-    );
-  };
-
-  const selectAllFilteredUsers = (filteredUsersList) => {
-    setIsDirty(true);
-    const ids = filteredUsersList.map((u) => u._id);
-    setSelectedUserIds((prev) => Array.from(new Set([...prev, ...ids])));
-  };
-
-  const clearSelectedUsers = () => {
-    setIsDirty(true);
-    setSelectedUserIds([]);
-  };
-
-  // Filtered permissions calculation
-  const filteredModules = useMemo(() => {
-    const searchLower = permissionSearch.trim().toLowerCase();
-
-    return PERMISSION_MODULES.map((module) => {
-      let perms = module.permissions;
-
-      if (searchLower) {
-        perms = perms.filter(
-          (p) =>
-            p.name.toLowerCase().includes(searchLower) ||
-            p.id.toLowerCase().includes(searchLower) ||
-            p.action.toLowerCase().includes(searchLower) ||
-            module.name.toLowerCase().includes(searchLower)
-        );
-      }
-
-      if (showSelectedOnly) {
-        perms = perms.filter((p) => selectedPermissions.includes(p.id));
-      }
-
-      return {
-        ...module,
-        visiblePermissions: perms,
-      };
-    }).filter((m) => m.visiblePermissions.length > 0);
-  }, [permissionSearch, showSelectedOnly, selectedPermissions]);
-
-  // Filtered users calculation
-  const filteredUsers = useMemo(() => {
-    const searchLower = userSearch.trim().toLowerCase();
-
-    return allUsers.filter((u) => {
-      if (userStatusFilter && u.status !== userStatusFilter) {
-        return false;
-      }
-      if (searchLower) {
-        const nameMatch = u.name.toLowerCase().includes(searchLower);
-        const emailMatch = u.email.toLowerCase().includes(searchLower);
-        if (!nameMatch && !emailMatch) return false;
-      }
-      return true;
-    });
-  }, [allUsers, userSearch, userStatusFilter]);
-
-  // Selected user objects for chips
-  const selectedUserObjects = useMemo(() => {
-    return allUsers.filter((u) => selectedUserIds.includes(u._id));
-  }, [allUsers, selectedUserIds]);
-
-  // Stepper Navigation
+  // Navigate to Review step (does NOT save!)
   const handleNext = () => {
-    if (currentStep === 1) {
-      if (!validateStep1()) return;
+    setError('');
+    if (validateStep1()) {
+      setCurrentStep(2);
     }
-    setCurrentStep((prev) => Math.min(prev + 1, 4));
   };
 
-  const handlePrev = () => {
-    setCurrentStep((prev) => Math.max(prev - 1, 1));
+  const handleBack = () => {
+    setError('');
+    setCurrentStep(1);
   };
 
-  // Final Form Submission
+  // Initiate explicit reapply template during edit
+  const handleRequestReapplyTemplate = (newTemplateKey) => {
+    if (newTemplateKey === selectedTemplateKey && reapplyTemplateConfirmed) return;
+    setPendingReapplyTemplate(newTemplateKey);
+    setShowReapplyConfirm(true);
+  };
+
+  const handleConfirmReapplyTemplate = () => {
+    if (pendingReapplyTemplate) {
+      setSelectedTemplateKey(pendingReapplyTemplate);
+      setReapplyTemplateConfirmed(true);
+    }
+    setShowReapplyConfirm(false);
+    setPendingReapplyTemplate(null);
+  };
+
+  // Final submit handler on Step 2
   const handleSubmit = async (e) => {
-    e.preventDefault();
+    if (e) e.preventDefault();
     setError('');
 
     if (!validateStep1()) {
@@ -305,916 +187,724 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
       return;
     }
 
-    if (status === 'inactive' && selectedUserIds.length > 0) {
-      const confirmDeactive = window.confirm(
-        `Warning: This role is marked as INACTIVE but has ${selectedUserIds.length} assigned user(s). Inactive roles will NOT grant any permissions to assigned users. Do you wish to proceed?`
-      );
-      if (!confirmDeactive) return;
-    }
-
     setSaving(true);
 
     try {
-      const payload = {
-        name: name.trim(),
-        description: description.trim(),
-        status,
-        permissions: selectedPermissions,
-        assignedUserIds: selectedUserIds,
-        company: selectedCompany?._id || null,
-      };
-
       if (isEditing) {
+        const payload = {
+          name: name.trim(),
+          description: description.trim(),
+          status,
+        };
+
+        // Only reapply template if explicitly confirmed
+        if (reapplyTemplateConfirmed) {
+          payload.applyTemplate = true;
+          payload.template = selectedTemplateKey;
+        }
+
         await rolesApi.update(role._id, payload);
       } else {
+        // Create new role with automatically assigned template permissions
+        const payload = {
+          name: name.trim(),
+          description: description.trim(),
+          status,
+          company: selectedCompany?._id || null,
+          template: selectedTemplateKey,
+        };
+
         await rolesApi.create(payload);
       }
 
-      setIsDirty(false);
       onSuccess();
       onClose();
     } catch (err) {
-      setError(err.message || 'Failed to save role configuration.');
+      setError(err.message || 'Failed to save role. Please check validation requirements.');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={handleRequestClose}
-      title={
-        isEditing
-          ? `Edit Custom Role — ${role.name}`
-          : isDuplicating
-          ? `Duplicate Role — ${name || 'New Role'}`
-          : 'Create New Custom Role'
-      }
-      maxWidth="860px"
-    >
-      <form onSubmit={handleSubmit}>
-        {/* Stepper Header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            borderBottom: '1px solid #e2e8f0',
-            padding: '0.85rem 1.5rem',
-            backgroundColor: '#f8fafc',
-          }}
-        >
-          {[
-            { step: 1, label: 'Basic Info', icon: ShieldCheck },
-            { step: 2, label: 'Permissions', icon: Key },
-            { step: 3, label: 'Assign Users', icon: Users },
-            { step: 4, label: 'Review & Save', icon: Check },
-          ].map((item, idx) => {
-            const Icon = item.icon;
-            const isActive = currentStep === item.step;
-            const isCompleted = currentStep > item.step;
-
-            return (
-              <React.Fragment key={item.step}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (item.step < currentStep || validateStep1()) {
-                      setCurrentStep(item.step);
-                    }
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: isActive ? '#2563eb' : isCompleted ? '#16a34a' : '#94a3b8',
-                    fontWeight: isActive || isCompleted ? 700 : 500,
-                    fontSize: '0.85rem',
-                  }}
-                >
-                  <div
-                    style={{
-                      width: '26px',
-                      height: '26px',
-                      borderRadius: '50%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: isActive ? '#2563eb' : isCompleted ? '#dcfce7' : '#e2e8f0',
-                      color: isActive ? '#ffffff' : isCompleted ? '#16a34a' : '#64748b',
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                    }}
-                  >
-                    {isCompleted ? <Check size={14} /> : item.step}
-                  </div>
-                  <span>{item.label}</span>
-                </button>
-                {idx < 3 && <div style={{ flex: 1, height: '1px', backgroundColor: '#e2e8f0', margin: '0 0.5rem' }} />}
-              </React.Fragment>
-            );
-          })}
-        </div>
-
-        <div className="modal-body" style={{ maxHeight: '66vh', overflowY: 'auto', padding: '1.25rem 1.5rem' }}>
-          {error && (
+    <>
+      <Modal
+        isOpen={isOpen}
+        onClose={onClose}
+        title={isEditing ? `Edit Role — ${role.name}` : isDuplicating ? `Duplicate Role — ${duplicateFrom.name}` : 'Create New Role'}
+        maxWidth="780px"
+        width="90vw"
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+          {/* Stepper Progress Bar (2 Steps) */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '0.85rem 1.5rem',
+              backgroundColor: '#f8fafc',
+              borderBottom: '1px solid #e2e8f0',
+              flexShrink: 0,
+            }}
+          >
+            {/* Step 1 Pill */}
             <div
               style={{
-                backgroundColor: '#fef2f2',
-                border: '1px solid #fecaca',
-                padding: '0.75rem 1rem',
-                borderRadius: '6px',
-                color: '#b91c1c',
-                fontSize: '0.85rem',
-                marginBottom: '1rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                cursor: currentStep > 1 && !saving ? 'pointer' : 'default',
+              }}
+              onClick={() => {
+                if (currentStep > 1 && !saving) setCurrentStep(1);
+              }}
+              title={currentStep > 1 ? 'Jump back to Basic Information' : undefined}
+            >
+              <div
+                style={{
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: '50%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  backgroundColor: currentStep === 1 ? '#2563eb' : '#16a34a',
+                  color: '#ffffff',
+                  transition: 'all 0.2s',
+                }}
+              >
+                {currentStep > 1 ? <Check size={14} /> : '1'}
+              </div>
+              <span
+                style={{
+                  fontSize: '0.825rem',
+                  fontWeight: currentStep === 1 ? 700 : 500,
+                  color: currentStep === 1 ? '#0f172a' : '#16a34a',
+                }}
+              >
+                Role Information
+              </span>
+            </div>
+
+            {/* Connector Line */}
+            <div
+              style={{
+                flex: 1,
+                height: '2px',
+                backgroundColor: currentStep > 1 ? '#16a34a' : '#e2e8f0',
+                margin: '0 1rem',
+              }}
+            />
+
+            {/* Step 2 Pill */}
+            <div
+              style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: '0.5rem',
               }}
             >
-              <AlertTriangle size={16} />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {/* ================= STEP 1: BASIC INFORMATION ================= */}
-          {currentStep === 1 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div className="form-group">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <label className="form-label required">Role Name</label>
-                  <span style={{ fontSize: '0.75rem', color: name.length > 90 ? '#dc2626' : '#94a3b8' }}>
-                    {name.length} / 100
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  required
-                  maxLength={100}
-                  className={`form-input ${validationErrors.name ? 'is-invalid' : ''}`}
-                  placeholder="e.g. Senior Tax Auditor, Purchase Executive"
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setIsDirty(true);
-                    if (validationErrors.name) {
-                      setValidationErrors((prev) => ({ ...prev, name: null }));
-                    }
-                  }}
-                  onBlur={validateStep1}
-                />
-                {validationErrors.name && (
-                  <span style={{ color: '#dc2626', fontSize: '0.78rem', marginTop: '0.25rem', display: 'block' }}>
-                    {validationErrors.name}
-                  </span>
-                )}
-                <span className="form-hint">
-                  A unique, descriptive title for this security profile.
-                </span>
-              </div>
-
-              <div className="form-group">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <label className="form-label">Description</label>
-                  <span style={{ fontSize: '0.75rem', color: description.length > 450 ? '#dc2626' : '#94a3b8' }}>
-                    {description.length} / 500
-                  </span>
-                </div>
-                <textarea
-                  className="form-input"
-                  rows={3}
-                  maxLength={500}
-                  placeholder="Explain the operational purpose and authorization scope of this role..."
-                  value={description}
-                  onChange={(e) => {
-                    setDescription(e.target.value);
-                    setIsDirty(true);
-                  }}
-                />
-                <span className="form-hint">
-                  Helps administrators understand which tasks this role is designed to perform.
-                </span>
-              </div>
-
-              {/* Status and Scope Configuration */}
               <div
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 1fr',
-                  gap: '1rem',
-                  padding: '1rem',
-                  backgroundColor: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '6px',
-                }}
-              >
-                <div>
-                  <label className="form-label" style={{ marginBottom: '0.35rem' }}>Role Status</label>
-                  <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.25rem' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontSize: '0.875rem' }}>
-                      <input
-                        type="radio"
-                        name="status"
-                        value="active"
-                        checked={status === 'active'}
-                        onChange={() => {
-                          setStatus('active');
-                          setIsDirty(true);
-                        }}
-                      />
-                      <span style={{ fontWeight: 600, color: '#16a34a' }}>Active</span>
-                    </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontSize: '0.875rem' }}>
-                      <input
-                        type="radio"
-                        name="status"
-                        value="inactive"
-                        checked={status === 'inactive'}
-                        onChange={() => {
-                          setStatus('inactive');
-                          setIsDirty(true);
-                        }}
-                      />
-                      <span style={{ fontWeight: 600, color: '#64748b' }}>Inactive</span>
-                    </label>
-                  </div>
-                  <span style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.35rem', display: 'block' }}>
-                    {status === 'active'
-                      ? 'Active roles grant their permissions to assigned users.'
-                      : 'Inactive roles do NOT grant permissions, even if assigned to users.'}
-                  </span>
-                </div>
-
-                <div>
-                  <label className="form-label" style={{ marginBottom: '0.35rem' }}>Company Scope</label>
-                  <div style={{ fontSize: '0.85rem', color: '#1e293b', fontWeight: 600, marginTop: '0.25rem' }}>
-                    {selectedCompany ? selectedCompany.name : 'Global / Multi-Company Role'}
-                  </div>
-                  <span style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.35rem', display: 'block' }}>
-                    {selectedCompany
-                      ? 'This custom role is scoped to the active company workspace.'
-                      : 'Applicable across all authorized companies.'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ================= STEP 2: MODULE & ACTION PERMISSIONS ================= */}
-          {currentStep === 2 && (
-            <div>
-              {/* Permission Matrix Controls */}
-              <div
-                style={{
+                  width: '26px',
+                  height: '26px',
+                  borderRadius: '50%',
                   display: 'flex',
-                  justifyContent: 'space-between',
                   alignItems: 'center',
-                  gap: '0.75rem',
-                  marginBottom: '1rem',
-                  flexWrap: 'wrap',
+                  justifyContent: 'center',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  backgroundColor: currentStep === 2 ? '#2563eb' : '#e2e8f0',
+                  color: currentStep === 2 ? '#ffffff' : '#64748b',
+                  transition: 'all 0.2s',
                 }}
               >
-                <div style={{ position: 'relative', flex: 1, minWidth: '240px' }}>
+                2
+              </div>
+              <span
+                style={{
+                  fontSize: '0.825rem',
+                  fontWeight: currentStep === 2 ? 700 : 500,
+                  color: currentStep === 2 ? '#0f172a' : '#64748b',
+                }}
+              >
+                Review & Confirm
+              </span>
+            </div>
+          </div>
+
+          {/* Error Banner */}
+          {error && (
+            <div
+              style={{
+                margin: '0.85rem 1.5rem 0 1.5rem',
+                padding: '0.65rem 0.85rem',
+                backgroundColor: '#fef2f2',
+                border: '1px solid #fecaca',
+                borderRadius: '6px',
+                color: '#dc2626',
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <AlertTriangle size={16} />
+                <span>{error}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setError('')}
+                style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', padding: 0 }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* Modal Body */}
+          <div
+            style={{
+              padding: '1.25rem 1.5rem',
+              overflowY: 'auto',
+              maxHeight: 'calc(84vh - 160px)',
+              flex: 1,
+            }}
+          >
+            {/* ================= STEP 1: BASIC INFORMATION & TEMPLATE ================= */}
+            {currentStep === 1 && (
+              <div>
+                <div style={{ marginBottom: '1.25rem' }}>
+                  <h3 style={{ margin: '0 0 0.25rem 0', fontSize: '1rem', fontWeight: 600, color: '#0f172a' }}>
+                    {isEditing ? 'Role Details' : 'Basic Information & Permission Template'}
+                  </h3>
+                  <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748b' }}>
+                    {isEditing
+                      ? 'Modify role identification and status. Existing user assignments and permissions are preserved.'
+                      : 'Define the role profile and select a standardized permission template. Permissions are applied automatically.'}
+                  </p>
+                </div>
+
+                {/* Role Name */}
+                <div className="form-group" style={{ marginBottom: '1rem' }}>
+                  <label className="form-label required">Role Name</label>
                   <input
                     type="text"
+                    required
                     className="form-input"
-                    style={{ paddingLeft: '2.4rem', height: '36px', fontSize: '0.85rem' }}
-                    placeholder="Search permissions or modules..."
-                    value={permissionSearch}
-                    onChange={(e) => setPermissionSearch(e.target.value)}
+                    placeholder="e.g. Senior Auditor, Branch Accountant"
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      if (validationErrors.name) setValidationErrors((prev) => ({ ...prev, name: null }));
+                    }}
+                    style={{ borderColor: validationErrors.name ? '#ef4444' : undefined }}
                   />
-                  <Search
-                    size={15}
-                    color="#94a3b8"
-                    style={{ position: 'absolute', left: '0.8rem', top: '50%', transform: 'translateY(-50%)' }}
-                  />
-                  {permissionSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setPermissionSearch('')}
-                      style={{
-                        position: 'absolute',
-                        right: '0.6rem',
-                        top: '50%',
-                        transform: 'translateY(-50%)',
-                        background: 'none',
-                        border: 'none',
-                        color: '#94a3b8',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <X size={14} />
-                    </button>
+                  {validationErrors.name && (
+                    <span style={{ fontSize: '0.725rem', color: '#dc2626', marginTop: '0.25rem', display: 'block' }}>
+                      {validationErrors.name}
+                    </span>
                   )}
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}
-                    onClick={selectAllPermissionsGlobal}
-                  >
-                    <CheckSquare size={14} /> Select All
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}
-                    onClick={clearAllPermissionsGlobal}
-                  >
-                    <Square size={14} /> Clear All
-                  </button>
-                  <label
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      fontSize: '0.8rem',
-                      cursor: 'pointer',
-                      color: '#475569',
-                      marginLeft: '0.25rem',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={showSelectedOnly}
-                      onChange={(e) => setShowSelectedOnly(e.target.checked)}
-                    />
-                    <span>Selected Only</span>
-                  </label>
+                {/* Description */}
+                <div className="form-group" style={{ marginBottom: '1rem' }}>
+                  <label className="form-label">Description (Optional)</label>
+                  <textarea
+                    className="form-input"
+                    rows={2}
+                    placeholder="Describe the operational responsibilities of this role..."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    style={{ resize: 'vertical' }}
+                  />
                 </div>
-              </div>
 
-              {/* Selected Count Indicator */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '0.45rem 0.75rem',
-                  backgroundColor: '#eff6ff',
-                  border: '1px solid #bfdbfe',
-                  borderRadius: '6px',
-                  marginBottom: '1rem',
-                  fontSize: '0.8rem',
-                  color: '#1e40af',
-                }}
-              >
-                <span>
-                  <strong>{selectedPermissions.length}</strong> of{' '}
-                  <strong>{ALL_REGISTERED_PERMISSIONS.length}</strong> total system permissions granted
-                </span>
-                <span style={{ fontSize: '0.75rem', color: '#3b82f6' }}>
-                  Selecting View does not automatically grant Create / Edit / Delete
-                </span>
-              </div>
-
-              {/* Module Accordions */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                {filteredModules.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
-                    No permissions match your filter.
+                {/* Status & Scope Grid */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.25rem' }}>
+                  <div className="form-group">
+                    <label className="form-label">Role Status</label>
+                    <select
+                      className="form-select"
+                      value={status}
+                      onChange={(e) => setStatus(e.target.value)}
+                    >
+                      <option value="active">Active — Available for user assignments</option>
+                      <option value="inactive">Inactive — Suspended (temporarily revokes permissions)</option>
+                    </select>
                   </div>
-                ) : (
-                  filteredModules.map((module) => {
-                    const isExpanded = !!expandedModules[module.id];
-                    const selectedInModule = module.permissions.filter((p) =>
-                      selectedPermissions.includes(p.id)
-                    ).length;
-                    const allInModuleSelected =
-                      selectedInModule === module.permissions.length && module.permissions.length > 0;
 
-                    return (
-                      <div
-                        key={module.id}
+                  <div className="form-group">
+                    <label className="form-label">Company Scope</label>
+                    <div
+                      style={{
+                        padding: '0.55rem 0.75rem',
+                        backgroundColor: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '5px',
+                        fontSize: '0.85rem',
+                        color: '#0f172a',
+                        fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        minHeight: '38px',
+                        boxSizing: 'border-box',
+                      }}
+                    >
+                      <Building2 size={16} color="#2563eb" />
+                      <span>{selectedCompany ? selectedCompany.name : 'All Companies (Global)'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Permission Template Selection Section */}
+                <div style={{ marginTop: '1.5rem', borderTop: '1px solid #e2e8f0', paddingTop: '1.25rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                    <div>
+                      <label className="form-label required" style={{ margin: 0, fontSize: '0.9rem' }}>
+                        Default Permission Policy Template
+                      </label>
+                      <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.775rem', color: '#64748b' }}>
+                        Select the authorization archetype. Predefined permission rules are assigned automatically.
+                      </p>
+                    </div>
+
+                    {isEditing && (
+                      <span
                         style={{
-                          border: '1px solid #e2e8f0',
-                          borderRadius: '6px',
-                          overflow: 'hidden',
-                          backgroundColor: '#ffffff',
+                          fontSize: '0.7rem',
+                          fontWeight: 600,
+                          padding: '0.15rem 0.5rem',
+                          borderRadius: '4px',
+                          backgroundColor: reapplyTemplateConfirmed ? '#dcfce7' : '#eff6ff',
+                          color: reapplyTemplateConfirmed ? '#15803d' : '#1d4ed8',
+                          border: `1px solid ${reapplyTemplateConfirmed ? '#bbf7d0' : '#bfdbfe'}`,
                         }}
                       >
-                        {/* Module Accordion Header */}
+                        {reapplyTemplateConfirmed ? 'Template Applied' : 'Custom Baseline Retained'}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Template Cards */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                    {ROLE_TEMPLATES.map((tmpl) => {
+                      const isSelected = selectedTemplateKey === tmpl.key;
+
+                      return (
                         <div
+                          key={tmpl.key}
+                          onClick={() => {
+                            if (isEditing) {
+                              handleRequestReapplyTemplate(tmpl.key);
+                            } else {
+                              setSelectedTemplateKey(tmpl.key);
+                            }
+                          }}
                           style={{
+                            padding: '0.85rem 1rem',
+                            borderRadius: '6px',
+                            border: `2px solid ${isSelected ? tmpl.badgeColor : '#e2e8f0'}`,
+                            backgroundColor: isSelected ? tmpl.badgeBg : '#ffffff',
+                            cursor: 'pointer',
+                            transition: 'all 0.15s ease',
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: '0.85rem',
+                          }}
+                        >
+                          <input
+                            type="radio"
+                            name="roleTemplate"
+                            checked={isSelected}
+                            onChange={() => {
+                              if (isEditing) {
+                                handleRequestReapplyTemplate(tmpl.key);
+                              } else {
+                                setSelectedTemplateKey(tmpl.key);
+                              }
+                            }}
+                            style={{ marginTop: '0.2rem', cursor: 'pointer' }}
+                          />
+                          <div style={{ flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.2rem' }}>
+                              <strong style={{ fontSize: '0.875rem', color: '#0f172a' }}>{tmpl.name}</strong>
+                              <span
+                                style={{
+                                  fontSize: '0.675rem',
+                                  padding: '0.1rem 0.4rem',
+                                  borderRadius: '3px',
+                                  fontWeight: 700,
+                                  backgroundColor: tmpl.badgeBg,
+                                  color: tmpl.badgeColor,
+                                  border: `1px solid ${tmpl.badgeColor}40`,
+                                }}
+                              >
+                                {tmpl.key.toUpperCase()}
+                              </span>
+                            </div>
+                            <p style={{ margin: 0, fontSize: '0.78rem', color: '#475569', lineHeight: 1.4 }}>
+                              {tmpl.description}
+                            </p>
+                            <div style={{ marginTop: '0.35rem', fontSize: '0.72rem', color: '#64748b' }}>
+                              Grants <strong>{tmpl.permissions.length} standardized permissions</strong> across authorized modules.
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div
+                    style={{
+                      marginTop: '0.85rem',
+                      padding: '0.65rem 0.85rem',
+                      backgroundColor: '#f8fafc',
+                      borderRadius: '5px',
+                      border: '1px solid #e2e8f0',
+                      fontSize: '0.75rem',
+                      color: '#64748b',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                    }}
+                  >
+                    <Info size={15} color="#2563eb" style={{ flexShrink: 0 }} />
+                    <span>
+                      Manual checkbox configuration during role creation has been replaced with centralized policies. Users can be assigned to this role separately via <strong>User Management</strong>.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ================= STEP 2: REVIEW & CONFIRM ================= */}
+            {currentStep === 2 && (
+              <div>
+                <div style={{ marginBottom: '1.25rem' }}>
+                  <h3 style={{ margin: '0 0 0.25rem 0', fontSize: '1rem', fontWeight: 600, color: '#0f172a' }}>
+                    Review & Confirm Role Configuration
+                  </h3>
+                  <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748b' }}>
+                    Please review the role profile and effective permissions that will be applied before saving.
+                  </p>
+                </div>
+
+                {/* Card 1: Role Profile Summary */}
+                <div
+                  style={{
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '6px',
+                    padding: '1rem',
+                    backgroundColor: '#ffffff',
+                    marginBottom: '1rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                    <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <Shield size={16} color="#2563eb" /> Role Profile
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(1)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#2563eb',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.25rem',
+                        padding: 0,
+                      }}
+                    >
+                      <Edit2 size={13} /> Edit Basic Info
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem', fontSize: '0.825rem' }}>
+                    <div>
+                      <span style={{ color: '#64748b', fontSize: '0.725rem', display: 'block' }}>Role Name</span>
+                      <strong style={{ color: '#0f172a' }}>{name}</strong>
+                    </div>
+
+                    <div>
+                      <span style={{ color: '#64748b', fontSize: '0.725rem', display: 'block' }}>Status</span>
+                      <Badge status={status} />
+                    </div>
+
+                    <div>
+                      <span style={{ color: '#64748b', fontSize: '0.725rem', display: 'block' }}>Company Scope</span>
+                      <strong style={{ color: '#0f172a' }}>{selectedCompany ? selectedCompany.name : 'All Companies'}</strong>
+                    </div>
+
+                    <div>
+                      <span style={{ color: '#64748b', fontSize: '0.725rem', display: 'block' }}>Permission Template</span>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          fontSize: '0.725rem',
+                          fontWeight: 700,
+                          padding: '0.15rem 0.5rem',
+                          borderRadius: '4px',
+                          backgroundColor: selectedTemplate.badgeBg,
+                          color: selectedTemplate.badgeColor,
+                          border: `1px solid ${selectedTemplate.badgeColor}40`,
+                        }}
+                      >
+                        {selectedTemplate.label}
+                      </span>
+                    </div>
+
+                    {description && (
+                      <div style={{ gridColumn: '1 / -1' }}>
+                        <span style={{ color: '#64748b', fontSize: '0.725rem', display: 'block' }}>Description</span>
+                        <span style={{ color: '#334155' }}>{description}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Card 2: Permissions Preview Matrix */}
+                <div
+                  style={{
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '6px',
+                    padding: '1rem',
+                    backgroundColor: '#ffffff',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                    <div>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <Key size={16} color="#2563eb" /> Read-Only Effective Permissions Preview
+                      </span>
+                      <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.75rem', color: '#64748b' }}>
+                        Total of <strong>{effectivePermissions.length} permissions</strong> assigned automatically via the <strong>{selectedTemplate.name}</strong> template.
+                      </p>
+                    </div>
+
+                    <span
+                      style={{
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        padding: '0.15rem 0.5rem',
+                        borderRadius: '999px',
+                        backgroundColor: '#eff6ff',
+                        color: '#1d4ed8',
+                        border: '1px solid #bfdbfe',
+                      }}
+                    >
+                      {permissionsByModule.filter((m) => m.grantedCount > 0).length} of {permissionsByModule.length} Modules Accessible
+                    </span>
+                  </div>
+
+                  {/* Accessible Modules Grid */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', maxHeight: '280px', overflowY: 'auto' }}>
+                    {permissionsByModule.map((mod) => {
+                      const isAccessible = mod.grantedCount > 0;
+                      return (
+                        <div
+                          key={mod.id}
+                          style={{
+                            padding: '0.5rem 0.75rem',
+                            backgroundColor: isAccessible ? '#f8fafc' : '#ffffff',
+                            borderRadius: '5px',
+                            border: '1px solid #e2e8f0',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            padding: '0.65rem 0.85rem',
-                            backgroundColor: selectedInModule > 0 ? '#f8fafc' : '#ffffff',
-                            cursor: 'pointer',
-                            borderBottom: isExpanded ? '1px solid #e2e8f0' : 'none',
-                          }}
-                          onClick={() => toggleModuleAccordion(module.id)}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            {isExpanded ? (
-                              <ChevronDown size={16} color="#64748b" />
-                            ) : (
-                              <ChevronRight size={16} color="#64748b" />
-                            )}
-                            <div>
-                              <span style={{ fontWeight: 700, fontSize: '0.875rem', color: '#0f172a' }}>
-                                {module.name}
-                              </span>
-                              <span style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '0.5rem' }}>
-                                ({selectedInModule} / {module.permissions.length} selected)
-                              </span>
-                            </div>
-                          </div>
-
-                          <div
-                            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              style={{ padding: '0.2rem 0.5rem', fontSize: '0.725rem' }}
-                              onClick={() => selectAllPermissionsInModule(module.permissions)}
-                            >
-                              Select All
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              style={{ padding: '0.2rem 0.5rem', fontSize: '0.725rem' }}
-                              onClick={() => clearAllPermissionsInModule(module.permissions)}
-                            >
-                              Clear
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Module Permissions Grid */}
-                        {isExpanded && (
-                          <div
-                            style={{
-                              padding: '0.75rem',
-                              display: 'grid',
-                              gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-                              gap: '0.5rem',
-                              backgroundColor: '#ffffff',
-                            }}
-                          >
-                            {module.visiblePermissions.map((perm) => {
-                              const isChecked = selectedPermissions.includes(perm.id);
-                              // Privilege delegation check: non-super admin cannot delegate what they do not have
-                              const isDelegatable =
-                                isSuperAdmin || (currentUser?.permissions || []).includes(perm.id);
-
-                              return (
-                                <label
-                                  key={perm.id}
-                                  style={{
-                                    display: 'flex',
-                                    alignItems: 'flex-start',
-                                    gap: '0.5rem',
-                                    padding: '0.5rem',
-                                    borderRadius: '6px',
-                                    border: `1px solid ${isChecked ? '#bfdbfe' : '#e2e8f0'}`,
-                                    backgroundColor: isChecked ? '#eff6ff' : isDelegatable ? '#ffffff' : '#f8fafc',
-                                    cursor: isDelegatable ? 'pointer' : 'not-allowed',
-                                    opacity: isDelegatable ? 1 : 0.6,
-                                  }}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={isChecked}
-                                    disabled={!isDelegatable}
-                                    onChange={() => togglePermission(perm.id)}
-                                    style={{ marginTop: '0.2rem' }}
-                                  />
-                                  <div style={{ flex: 1 }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                      <span
-                                        style={{
-                                          fontSize: '0.825rem',
-                                          fontWeight: 600,
-                                          color: isChecked ? '#1e3a8a' : '#334155',
-                                        }}
-                                      >
-                                        {perm.name}
-                                      </span>
-                                      <span
-                                        style={{
-                                          fontSize: '0.675rem',
-                                          fontWeight: 700,
-                                          padding: '0.1rem 0.35rem',
-                                          borderRadius: '3px',
-                                          backgroundColor: '#f1f5f9',
-                                          color: '#475569',
-                                        }}
-                                      >
-                                        {perm.action}
-                                      </span>
-                                    </div>
-                                    <code style={{ fontSize: '0.7rem', color: '#64748b', display: 'block', marginTop: '0.15rem' }}>
-                                      {perm.id}
-                                    </code>
-                                    {!isDelegatable && (
-                                      <span style={{ fontSize: '0.68rem', color: '#b91c1c', display: 'flex', alignItems: 'center', gap: '0.2rem', marginTop: '0.2rem' }}>
-                                        <Lock size={10} /> Not in your permission profile
-                                      </span>
-                                    )}
-                                  </div>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ================= STEP 3: ASSIGN USERS ================= */}
-          {currentStep === 3 && (
-            <div>
-              {/* Selected Users Chips Bar */}
-              <div
-                style={{
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '6px',
-                  padding: '0.75rem',
-                  backgroundColor: '#f8fafc',
-                  marginBottom: '1rem',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#0f172a' }}>
-                    Selected Users ({selectedUserIds.length})
-                  </span>
-                  {selectedUserIds.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }}
-                      onClick={clearSelectedUsers}
-                    >
-                      Clear Selection
-                    </button>
-                  )}
-                </div>
-
-                {selectedUserObjects.length === 0 ? (
-                  <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                    No users selected yet. Select users below to assign them this role.
-                  </span>
-                ) : (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', maxHeight: '100px', overflowY: 'auto' }}>
-                    {selectedUserObjects.map((u) => (
-                      <span
-                        key={u._id}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.35rem',
-                          backgroundColor: '#ffffff',
-                          border: '1px solid #cbd5e1',
-                          borderRadius: '16px',
-                          padding: '0.2rem 0.55rem',
-                          fontSize: '0.78rem',
-                          fontWeight: 600,
-                          color: '#1e293b',
-                        }}
-                      >
-                        <span>{u.name}</span>
-                        <button
-                          type="button"
-                          onClick={() => toggleUserAssignment(u._id)}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            padding: 0,
-                            cursor: 'pointer',
-                            color: '#94a3b8',
-                            display: 'flex',
+                            opacity: isAccessible ? 1 : 0.6,
                           }}
                         >
-                          <X size={12} />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* User Search & Filter */}
-              <div
-                style={{
-                  display: 'flex',
-                  gap: '0.75rem',
-                  alignItems: 'center',
-                  marginBottom: '0.85rem',
-                }}
-              >
-                <div style={{ position: 'relative', flex: 1 }}>
-                  <input
-                    type="text"
-                    className="form-input"
-                    style={{ paddingLeft: '2.4rem', height: '36px', fontSize: '0.85rem' }}
-                    placeholder="Search users by name or email..."
-                    value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
-                  />
-                  <Search
-                    size={15}
-                    color="#94a3b8"
-                    style={{ position: 'absolute', left: '0.8rem', top: '50%', transform: 'translateY(-50%)' }}
-                  />
-                </div>
-
-                <select
-                  className="form-select"
-                  style={{ width: '150px', height: '36px', fontSize: '0.85rem' }}
-                  value={userStatusFilter}
-                  onChange={(e) => setUserStatusFilter(e.target.value)}
-                >
-                  <option value="">All Statuses</option>
-                  <option value="active">Active Only</option>
-                  <option value="disabled">Disabled Only</option>
-                </select>
-
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}
-                  onClick={() => selectAllFilteredUsers(filteredUsers)}
-                >
-                  Select All Filtered ({filteredUsers.length})
-                </button>
-              </div>
-
-              {/* User Picker List */}
-              <div
-                style={{
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '6px',
-                  maxHeight: '260px',
-                  overflowY: 'auto',
-                }}
-              >
-                {filteredUsers.length === 0 ? (
-                  <div style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
-                    No users found matching your criteria.
-                  </div>
-                ) : (
-                  filteredUsers.map((u) => {
-                    const isSelected = selectedUserIds.includes(u._id);
-                    const isDisabled = u.status === 'disabled';
-
-                    return (
-                      <div
-                        key={u._id}
-                        onClick={() => toggleUserAssignment(u._id)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '0.55rem 0.85rem',
-                          borderBottom: '1px solid #f1f5f9',
-                          backgroundColor: isSelected ? '#eff6ff' : '#ffffff',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => {}}
-                            onClick={(e) => e.stopPropagation()}
-                          />
-                          <div className="user-avatar" style={{ width: '28px', height: '28px', fontSize: '0.75rem' }}>
-                            {u.name.charAt(0).toUpperCase()}
-                          </div>
                           <div>
-                            <div style={{ fontWeight: 600, fontSize: '0.85rem', color: '#0f172a' }}>{u.name}</div>
-                            <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{u.email}</div>
+                            <span style={{ fontWeight: 600, fontSize: '0.8rem', color: isAccessible ? '#0f172a' : '#94a3b8' }}>
+                              {mod.name}
+                            </span>
+                            {mod.category && (
+                              <span style={{ fontSize: '0.675rem', color: '#94a3b8', marginLeft: '0.4rem' }}>
+                                ({mod.category})
+                              </span>
+                            )}
                           </div>
-                        </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
-                            {(u.roles || []).map((r) => (
+                          <div style={{ display: 'flex', gap: '0.35rem' }}>
+                            {mod.actions.map((act) => (
                               <span
-                                key={r._id || r}
+                                key={act.key}
                                 style={{
-                                  fontSize: '0.68rem',
+                                  fontSize: '0.65rem',
                                   padding: '0.1rem 0.35rem',
                                   borderRadius: '3px',
-                                  backgroundColor: '#f1f5f9',
-                                  color: '#475569',
                                   fontWeight: 600,
+                                  backgroundColor: act.granted ? '#dcfce7' : '#f1f5f9',
+                                  color: act.granted ? '#15803d' : '#94a3b8',
+                                  border: `1px solid ${act.granted ? '#bbf7d0' : '#e2e8f0'}`,
                                 }}
                               >
-                                {r.name || 'Role'}
+                                {act.granted ? '✓ ' : ''}{act.name || act.key}
                               </span>
                             ))}
                           </div>
-                          <Badge status={u.status} />
                         </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ================= STEP 4: REVIEW & SAVE ================= */}
-          {currentStep === 4 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {/* Summary Card */}
-              <div
-                style={{
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '8px',
-                  padding: '1.25rem',
-                  backgroundColor: '#f8fafc',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <ShieldCheck size={22} color="#2563eb" />
-                    <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700 }}>{name || 'Untitled Role'}</h3>
-                  </div>
-                  <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                    <span
-                      style={{
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        padding: '0.2rem 0.5rem',
-                        borderRadius: '4px',
-                        backgroundColor: '#f5f3ff',
-                        color: '#6d28d9',
-                        border: '1px solid #ddd6fe',
-                      }}
-                    >
-                      CUSTOM ROLE
-                    </span>
-                    <Badge status={status} />
-                  </div>
-                </div>
-
-                <p style={{ margin: 0, fontSize: '0.85rem', color: '#64748b', marginBottom: '0.85rem' }}>
-                  {description || 'No description provided.'}
-                </p>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', borderTop: '1px solid #e2e8f0', paddingTop: '0.85rem', fontSize: '0.8rem' }}>
-                  <div>
-                    <span style={{ color: '#64748b' }}>Permissions Granted:</span>{' '}
-                    <strong>{selectedPermissions.length} permissions</strong>
-                  </div>
-                  <div>
-                    <span style={{ color: '#64748b' }}>Assigned Staff:</span>{' '}
-                    <strong>{selectedUserIds.length} users</strong>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
-
-              {/* Permissions Breakdown Preview */}
-              <div
-                style={{
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '8px',
-                  padding: '1rem',
-                  backgroundColor: '#ffffff',
-                }}
-              >
-                <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.85rem', fontWeight: 700, color: '#334155' }}>
-                  Module Permissions Summary
-                </h4>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                  {PERMISSION_MODULES.map((m) => {
-                    const count = m.permissions.filter((p) => selectedPermissions.includes(p.id)).length;
-                    if (count === 0) return null;
-                    return (
-                      <span
-                        key={m.id}
-                        style={{
-                          fontSize: '0.75rem',
-                          padding: '0.25rem 0.55rem',
-                          borderRadius: '4px',
-                          backgroundColor: '#f1f5f9',
-                          border: '1px solid #e2e8f0',
-                          color: '#1e293b',
-                        }}
-                      >
-                        <strong>{m.name}:</strong> {count}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Assigned Users Preview */}
-              <div
-                style={{
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '8px',
-                  padding: '1rem',
-                  backgroundColor: '#ffffff',
-                }}
-              >
-                <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.85rem', fontWeight: 700, color: '#334155' }}>
-                  Assigned Users ({selectedUserObjects.length})
-                </h4>
-                {selectedUserObjects.length === 0 ? (
-                  <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                    No users are currently assigned to this role.
-                  </span>
-                ) : (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                    {selectedUserObjects.map((u) => (
-                      <span
-                        key={u._id}
-                        style={{
-                          fontSize: '0.78rem',
-                          padding: '0.2rem 0.55rem',
-                          borderRadius: '16px',
-                          backgroundColor: '#eff6ff',
-                          color: '#1e40af',
-                          fontWeight: 600,
-                        }}
-                      >
-                        {u.name} ({u.email})
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Modal Footer Controls */}
-        <div
-          className="modal-footer"
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            padding: '0.85rem 1.5rem',
-          }}
-        >
-          <div>
-            {currentStep > 1 && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handlePrev}
-                disabled={saving}
-              >
-                Previous
-              </button>
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleRequestClose}
-              disabled={saving}
-            >
+          {/* Stepper Footer Action Bar */}
+          <div
+            className="modal-footer"
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              padding: '0.85rem 1.5rem',
+              backgroundColor: '#f8fafc',
+              borderTop: '1px solid #e2e8f0',
+              flexShrink: 0,
+            }}
+          >
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
               Cancel
             </button>
 
-            {currentStep < 4 ? (
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              {currentStep === 2 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleBack}
+                  disabled={saving}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                >
+                  <ArrowLeft size={15} /> Back
+                </button>
+              )}
+
+              {currentStep === 1 ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleNext}
+                  disabled={saving}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                >
+                  Next <ArrowRight size={15} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleSubmit}
+                  disabled={saving}
+                >
+                  {saving ? (
+                    <span className="loading-spinner" />
+                  ) : isEditing ? (
+                    'Save Role'
+                  ) : (
+                    'Create Role'
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Reapply Template Confirmation Dialog (Edit Mode) */}
+      {showReapplyConfirm && pendingReapplyTemplate && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.65)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 10000,
+            padding: '1rem',
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: '8px',
+              maxWidth: '440px',
+              width: '100%',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
+              border: '1px solid #e2e8f0',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                padding: '1rem 1.25rem',
+                borderBottom: '1px solid #e2e8f0',
+                backgroundColor: '#f8fafc',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+              }}
+            >
+              <RotateCcw size={18} color="#d97706" />
+              <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600, color: '#0f172a' }}>
+                Reapply Permission Template
+              </h4>
+            </div>
+
+            <div style={{ padding: '1.25rem' }}>
+              <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.85rem', color: '#334155', lineHeight: 1.5 }}>
+                Are you sure you want to reapply the <strong>{pendingReapplyTemplate.toUpperCase()}</strong> template to this role?
+              </p>
+              <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b', lineHeight: 1.4 }}>
+                This will reset the role's baseline permissions to the standard rules for that template upon saving. Existing user assignments will not be removed.
+              </p>
+            </div>
+
+            <div
+              style={{
+                padding: '0.85rem 1.25rem',
+                backgroundColor: '#f8fafc',
+                borderTop: '1px solid #e2e8f0',
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: '0.65rem',
+              }}
+            >
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowReapplyConfirm(false);
+                  setPendingReapplyTemplate(null);
+                }}
+              >
+                Keep Current
+              </button>
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={handleNext}
+                onClick={handleConfirmReapplyTemplate}
+                style={{ backgroundColor: '#d97706', borderColor: '#b45309' }}
               >
-                Next <ChevronRight size={15} />
+                Confirm Template Change
               </button>
-            ) : (
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={saving}
-              >
-                {saving ? (
-                  <span className="loading-spinner" />
-                ) : isEditing ? (
-                  'Save Role Changes'
-                ) : (
-                  'Save & Create Role'
-                )}
-              </button>
-            )}
+            </div>
           </div>
         </div>
-      </form>
-    </Modal>
+      )}
+    </>
   );
 }

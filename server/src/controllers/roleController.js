@@ -1,6 +1,8 @@
 import Role, { SYSTEM_PERMISSIONS, SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
+import { ROLE_TEMPLATES, getTemplatePermissions, detectTemplateKey } from '../config/roleTemplates.js';
 import User from '../models/User.js';
 import AuditLog from '../models/AuditLog.js';
+import { getPermissionsRegistryPayload, getAllRegisteredPermissions } from '../config/modulesRegistry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 // Helper to escape regex special characters
@@ -18,8 +20,38 @@ function slugifyRoleName(name) {
 }
 
 /**
+ * Returns dynamic permissions and module registry
+ */
+export async function getPermissionsRegistry(req, res, next) {
+  try {
+    const modules = getPermissionsRegistryPayload();
+    const allPermissions = getAllRegisteredPermissions();
+    return successResponse(res, {
+      modules,
+      allPermissions,
+      totalModules: modules.length,
+      totalPermissions: allPermissions.length,
+      templates: ROLE_TEMPLATES,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
  * List all roles accessible to current user with stats and counts
  */
+
+/**
+ * Returns predefined role templates policy
+ */
+export async function getRoleTemplates(req, res, next) {
+  try {
+    return successResponse(res, { templates: ROLE_TEMPLATES });
+  } catch (err) {
+    next(err);
+  }
+}
 export async function listRoles(req, res, next) {
   try {
     const { search, status, roleType, companyId } = req.query;
@@ -79,6 +111,7 @@ export async function listRoles(req, res, next) {
     return successResponse(res, {
       roles: enrichedRoles,
       availablePermissions: SYSTEM_PERMISSIONS,
+      modules: getPermissionsRegistryPayload(),
       stats: {
         totalRoles,
         activeRoles,
@@ -127,7 +160,7 @@ export async function getRole(req, res, next) {
  */
 export async function createRole(req, res, next) {
   try {
-    const { name, description, permissions, status = 'active', company, assignedUserIds } = req.body;
+    const { name, description, template, roleTemplate, permissions, status = 'active', company, assignedUserIds } = req.body;
 
     if (!name || !name.trim()) {
       return errorResponse(res, 'Role name is required.', 'VALIDATION_ERROR', 400);
@@ -167,9 +200,9 @@ export async function createRole(req, res, next) {
       uniqueKey = `${baseKey}_${counter++}`;
     }
 
-    // Validate permissions array against registry
-    let finalPermissions = [...SAFE_DEFAULT_PERMISSIONS];
-    if (Array.isArray(permissions)) {
+    // Resolve permissions from explicit array or automatically from centralized template policy
+    let finalPermissions;
+    if (Array.isArray(permissions) && permissions.length > 0) {
       const invalid = permissions.filter((p) => !SYSTEM_PERMISSIONS.includes(p));
       if (invalid.length > 0) {
         return errorResponse(
@@ -179,21 +212,23 @@ export async function createRole(req, res, next) {
           400
         );
       }
-
-      // Privilege escalation check: non-super-admins cannot grant permissions they do not possess
-      if (!req.isSuperAdmin) {
-        const unauthorized = permissions.filter((p) => !req.userPermissions.includes(p));
-        if (unauthorized.length > 0) {
-          return errorResponse(
-            res,
-            `Privilege escalation detected: You cannot grant permissions you do not possess (${unauthorized.join(', ')}).`,
-            'FORBIDDEN',
-            403
-          );
-        }
-      }
-
       finalPermissions = Array.from(new Set([...SAFE_DEFAULT_PERMISSIONS, ...permissions]));
+    } else {
+      const chosenTemplate = template || roleTemplate || trimmedName;
+      finalPermissions = getTemplatePermissions(chosenTemplate);
+    }
+
+    // Privilege escalation check: non-super-admins cannot grant permissions they do not possess
+    if (!req.isSuperAdmin) {
+      const unauthorized = finalPermissions.filter((p) => !req.userPermissions.includes(p));
+      if (unauthorized.length > 0) {
+        return errorResponse(
+          res,
+          `Privilege escalation detected: You cannot grant permissions you do not possess (${unauthorized.join(', ')}).`,
+          'FORBIDDEN',
+          403
+        );
+      }
     }
 
     const role = new Role({
@@ -304,7 +339,7 @@ export async function updateRole(req, res, next) {
       role.status = status;
     }
 
-    // Validate updated permissions
+    // Validate updated permissions or explicit template reapplication
     if (permissions !== undefined && Array.isArray(permissions)) {
       const invalid = permissions.filter((p) => !SYSTEM_PERMISSIONS.includes(p));
       if (invalid.length > 0) {
@@ -316,7 +351,6 @@ export async function updateRole(req, res, next) {
         );
       }
 
-      // Privilege escalation check
       if (!req.isSuperAdmin) {
         const unauthorized = permissions.filter((p) => !req.userPermissions.includes(p));
         if (unauthorized.length > 0) {
@@ -330,6 +364,23 @@ export async function updateRole(req, res, next) {
       }
 
       role.permissions = Array.from(new Set([...SAFE_DEFAULT_PERMISSIONS, ...permissions]));
+    } else if (req.body.applyTemplate && (req.body.template || req.body.roleTemplate)) {
+      const chosenTemplate = req.body.template || req.body.roleTemplate;
+      const templatePerms = getTemplatePermissions(chosenTemplate);
+
+      if (!req.isSuperAdmin) {
+        const unauthorized = templatePerms.filter((p) => !req.userPermissions.includes(p));
+        if (unauthorized.length > 0) {
+          return errorResponse(
+            res,
+            `Privilege escalation detected: You cannot delegate permissions you do not possess (${unauthorized.join(', ')}).`,
+            'FORBIDDEN',
+            403
+          );
+        }
+      }
+
+      role.permissions = templatePerms;
     }
 
     role.updatedBy = req.user._id;

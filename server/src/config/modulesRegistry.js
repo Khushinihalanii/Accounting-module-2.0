@@ -1,0 +1,210 @@
+/**
+ * Centralized ERP Module & Security Permission Registry
+ * Defines all registered modules, stable identifiers, and supported actions.
+ * Adding a new module to the ERP only requires registering it here.
+ */
+
+export const ERP_MODULES = [
+  {
+    id: 'dashboard',
+    name: 'Dashboard & Analytics',
+    description: 'System overview, financial summaries, and cross-company statistical indicators',
+    category: 'General',
+    actions: [
+      { key: 'read', name: 'View Analytics', description: 'Access financial summaries and statistical charts' },
+    ],
+  },
+  {
+    id: 'companies',
+    name: 'Company Management',
+    description: 'Statutory company profiles, financial years, currency, and multi-company setup',
+    category: 'Company Administration',
+    actions: [
+      { key: 'read', name: 'View Companies', description: 'View company profiles and legal information' },
+      { key: 'create', name: 'Create Companies', description: 'Register new legal accounting entities' },
+      { key: 'update', name: 'Edit Companies', description: 'Update statutory information and configuration' },
+      { key: 'archive', name: 'Archive Companies', description: 'Decommission or restore company records' },
+    ],
+  },
+  {
+    id: 'groups',
+    name: 'Group Companies',
+    description: 'Corporate parent-child holding groupings and multi-company consolidation',
+    category: 'Company Administration',
+    actions: [
+      { key: 'manage', name: 'Manage Group Companies', description: 'Configure corporate groups and link subsidiaries' },
+    ],
+  },
+  {
+    id: 'branches',
+    name: 'Branch Management',
+    description: 'Multi-branch operations, GSTIN units, and regional branches',
+    category: 'Company Administration',
+    actions: [
+      { key: 'manage', name: 'Manage Branches', description: 'Create and administer operational branch offices' },
+    ],
+  },
+  {
+    id: 'accounting_groups',
+    name: 'Accounting Groups (Chart of Accounts)',
+    description: 'Hierarchical 28 Tally-standard primary groups and custom accounting sub-structures',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', name: 'View Accounting Groups', description: 'Inspect chart of accounts and group hierarchies' },
+      { key: 'create', name: 'Create Accounting Groups', description: 'Add custom subgroups under parent groups' },
+      { key: 'update', name: 'Edit Accounting Groups', description: 'Modify subgroup titles and parent relationships' },
+      { key: 'delete', name: 'Delete Accounting Groups', description: 'Remove unused custom accounting subgroups' },
+    ],
+  },
+  {
+    id: 'ledgers',
+    name: 'Ledgers & Accounts',
+    description: 'General ledger master accounts, debtors, creditors, bank, cash, and tax heads',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', name: 'View Ledgers', description: 'Browse ledger books, opening balances, and contact data' },
+      { key: 'create', name: 'Create Ledgers', description: 'Add new ledger accounts under parent groups' },
+      { key: 'update', name: 'Edit Ledgers', description: 'Alter ledger settings, nature, and opening figures' },
+      { key: 'delete', name: 'Delete Ledgers', description: 'Delete custom ledgers with no historical transactions' },
+    ],
+  },
+  {
+    id: 'voucher_types',
+    name: 'Voucher Types Management',
+    description: 'Core 18 Tally voucher types, automated numbering schemes, and custom types',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', name: 'View Voucher Types', description: 'View predefined and user-created voucher categories' },
+      { key: 'create', name: 'Create Voucher Types', description: 'Define custom series and specialized voucher classes' },
+      { key: 'update', name: 'Edit Voucher Types', description: 'Alter numbering formats, prefixes, and print titles' },
+      { key: 'delete', name: 'Delete Voucher Types', description: 'Remove eligible custom voucher types' },
+    ],
+  },
+  {
+    id: 'vouchers',
+    name: 'Vouchers & Financial Transactions',
+    description: 'Accounting vouchers (Payment, Receipt, Journal, Contra, Sales, Purchase)',
+    category: 'Transactions',
+    actions: [
+      { key: 'read', name: 'View Vouchers', description: 'Inspect voucher entries, dates, amounts, and narrations' },
+      { key: 'create', name: 'Post Vouchers', description: 'Create and post financial accounting vouchers' },
+      { key: 'update', name: 'Edit Vouchers', description: 'Modify unposted or adjustable voucher entries' },
+      { key: 'delete', name: 'Cancel Vouchers', description: 'Cancel or delete accounting voucher records' },
+    ],
+  },
+  {
+    id: 'transactions',
+    name: 'Journal Ledger Stream',
+    description: 'Underlying double-entry debit/credit ledger audit entries',
+    category: 'Transactions',
+    actions: [
+      { key: 'read', name: 'View Journal Transactions', description: 'Read double-entry ledger audit streams' },
+      { key: 'create', name: 'Record Transactions', description: 'Direct posting into double-entry ledger stream' },
+      { key: 'update', name: 'Adjust Transactions', description: 'Perform authorized financial balance adjustments' },
+    ],
+  },
+  {
+    id: 'reports',
+    name: 'Reports & Statements',
+    description: 'Balance Sheet, Profit & Loss, Trial Balance, Cash Flow, and Day Book',
+    category: 'Reporting',
+    actions: [
+      { key: 'read', name: 'View Financial Reports', description: 'Generate and view accounting balance statements' },
+    ],
+  },
+  {
+    id: 'users',
+    name: 'User Management',
+    description: 'User authentication credentials, status controls, and company access assignment',
+    category: 'Administration',
+    actions: [
+      { key: 'read', name: 'View Users', description: 'Browse user directory and access profiles' },
+      { key: 'create', name: 'Create Users', description: 'Provision new employee user credentials' },
+      { key: 'update', name: 'Edit Users', description: 'Update employee roles and authorized companies' },
+      { key: 'disable', name: 'Disable / Activate Users', description: 'Enable or suspend user access to ERP' },
+    ],
+  },
+  {
+    id: 'roles',
+    name: 'Role & Permission Management',
+    description: 'Role-based access control, security profiles, and custom permission matrices',
+    category: 'Administration',
+    actions: [
+      { key: 'read', name: 'View Roles', description: 'Inspect role profiles and granted permissions' },
+      { key: 'create', name: 'Create Custom Roles', description: 'Build and configure custom access roles' },
+      { key: 'update', name: 'Edit Roles', description: 'Modify custom role permissions and assign staff' },
+      { key: 'delete', name: 'Delete Custom Roles', description: 'Permanently remove unassigned custom roles' },
+    ],
+  },
+];
+
+/**
+ * Returns all permission keys supported across all modules.
+ * Includes module.action keys plus module.manage for full control over that module.
+ */
+export function getAllRegisteredPermissions() {
+  const permissions = new Set();
+  for (const mod of ERP_MODULES) {
+    for (const act of mod.actions) {
+      permissions.add(`${mod.id}.${act.key}`);
+    }
+    // Every module supports a combined 'manage' permission key
+    permissions.add(`${mod.id}.manage`);
+  }
+  return Array.from(permissions);
+}
+
+/**
+ * Maps a list of permissions, expanding any `<module>.manage` to all configured actions for that module.
+ */
+export function expandEffectivePermissions(permissions = []) {
+  const expanded = new Set();
+  const permSet = new Set(permissions);
+
+  for (const mod of ERP_MODULES) {
+    const hasManage = permSet.has(`${mod.id}.manage`);
+    for (const act of mod.actions) {
+      const specificKey = `${mod.id}.${act.key}`;
+      if (hasManage || permSet.has(specificKey)) {
+        expanded.add(specificKey);
+      }
+    }
+    if (hasManage) {
+      expanded.add(`${mod.id}.manage`);
+    }
+  }
+
+  // Preserve any custom or unrecognized keys
+  for (const p of permissions) {
+    expanded.add(p);
+  }
+
+  return Array.from(expanded);
+}
+
+/**
+ * Sensitive administrative modules excluded from custom role permission selection.
+ * These modules cannot be granted via custom roles to prevent unauthorized administrative escalation.
+ */
+export const CUSTOM_ROLE_EXCLUDED_MODULES = ['users', 'roles'];
+
+/**
+ * Returns the module registry with full metadata, action keys, and combined manage action.
+ */
+export function getPermissionsRegistryPayload() {
+  return ERP_MODULES.map((mod) => ({
+    id: mod.id,
+    name: mod.name,
+    description: mod.description,
+    category: mod.category,
+    managePermission: `${mod.id}.manage`,
+    excludeFromCustomRoles: CUSTOM_ROLE_EXCLUDED_MODULES.includes(mod.id),
+    actions: mod.actions.map((act) => ({
+      key: act.key,
+      permissionKey: `${mod.id}.${act.key}`,
+      name: act.name,
+      description: act.description,
+    })),
+  }));
+}
+

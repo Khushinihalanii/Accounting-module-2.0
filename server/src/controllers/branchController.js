@@ -1,5 +1,7 @@
 import Branch from '../models/Branch.js';
 import Company from '../models/Company.js';
+import Voucher from '../models/Voucher.js';
+import Transaction from '../models/Transaction.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function listBranches(req, res, next) {
@@ -35,7 +37,7 @@ export async function listBranches(req, res, next) {
       ];
     }
 
-    const branches = await Branch.find(query).sort({ code: 1 });
+    const branches = await Branch.find(query).sort({ isPrimary: -1, code: 1 });
     return successResponse(res, { branches, companyName: company.name });
   } catch (err) {
     next(err);
@@ -63,7 +65,7 @@ export async function createBranch(req, res, next) {
       }
     }
 
-    const { name, code, address, city, state, country, pinCode, phone, email } = req.body;
+    const { name, code, address, city, state, country, pinCode, phone, email, isPrimary, isDefault } = req.body;
 
     if (!name || !code) {
       return errorResponse(res, 'Branch name and branch code are required.', 'VALIDATION_ERROR', 400);
@@ -97,6 +99,8 @@ export async function createBranch(req, res, next) {
       phone: phone || '',
       email: email ? email.trim().toLowerCase() : '',
       status: 'active',
+      isPrimary: !!isPrimary,
+      isDefault: !!isDefault,
       createdBy: req.user._id,
       updatedBy: req.user._id,
     });
@@ -146,7 +150,7 @@ export async function updateBranch(req, res, next) {
       }
     }
 
-    const { name, code, address, city, state, country, pinCode, phone, email } = req.body;
+    const { name, code, address, city, state, country, pinCode, phone, email, isPrimary, isDefault } = req.body;
 
     if (code) {
       const normalizedCode = code.trim().toUpperCase();
@@ -176,6 +180,8 @@ export async function updateBranch(req, res, next) {
     if (pinCode !== undefined) branch.pinCode = pinCode;
     if (phone !== undefined) branch.phone = phone;
     if (email !== undefined) branch.email = email ? email.trim().toLowerCase() : '';
+    if (isPrimary !== undefined) branch.isPrimary = !!isPrimary;
+    if (isDefault !== undefined) branch.isDefault = !!isDefault;
 
     branch.updatedBy = req.user._id;
     await branch.save();
@@ -214,6 +220,90 @@ export async function updateBranchStatus(req, res, next) {
     return successResponse(res, {
       message: `Branch status updated to ${status}.`,
       branch: { id: branch._id, status: branch.status },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Permanently delete a branch with business safeguards and dependency checks:
+ * 1. Protect explicitly designated primary branch (if isPrimary === true)
+ * 2. Check relational dependencies (Vouchers, Transactions)
+ * 3. If dependencies exist, support unlinking (?unlink=true) or suggest deactivation
+ */
+export async function deleteBranch(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { unlink } = req.query;
+    const branch = await Branch.findById(id);
+
+    if (!branch) {
+      return errorResponse(res, 'Branch not found.', 'NOT_FOUND', 404);
+    }
+
+    if (!req.isSuperAdmin) {
+      const assigned = (req.user.assignedCompanies || []).map((cid) => cid.toString());
+      if (!assigned.includes(branch.company.toString())) {
+        return errorResponse(res, 'Access denied to branches of this company.', 'FORBIDDEN', 403);
+      }
+    }
+
+    // 1. Protection: Explicitly designated primary branch
+    if (branch.isPrimary) {
+      return errorResponse(
+        res,
+        `Cannot delete the designated primary branch '${branch.name}'. Please designate another branch as primary first.`,
+        'PRIMARY_BRANCH_PROTECTED',
+        400
+      );
+    }
+
+    // 2. Dependency Check: Vouchers and Transactions
+    const [voucherCount, transactionCount] = await Promise.all([
+      Voucher.countDocuments({ branch: branch._id }),
+      Transaction.countDocuments({ branch: branch._id }),
+    ]);
+
+    if (voucherCount > 0 || transactionCount > 0) {
+      // If user explicitly requests to unlink records and delete
+      if (unlink === 'true' || unlink === true) {
+        await Promise.all([
+          Voucher.updateMany({ branch: branch._id }, { $set: { branch: null } }),
+          Transaction.updateMany({ branch: branch._id }, { $set: { branch: null } }),
+        ]);
+
+        await Branch.findByIdAndDelete(branch._id);
+
+        return successResponse(res, {
+          message: `Branch '${branch.name}' (${branch.code}) has been deleted and unlinked from ${voucherCount} voucher(s) and ${transactionCount} transaction record(s).`,
+          branchId: branch._id,
+        });
+      }
+
+      const reasons = [];
+      if (voucherCount > 0) reasons.push(`${voucherCount} voucher(s)`);
+      if (transactionCount > 0) reasons.push(`${transactionCount} transaction record(s)`);
+
+      return errorResponse(
+        res,
+        `Cannot delete branch '${branch.name}'. It is actively referenced by ${reasons.join(' and ')}. You can deactivate it, or unlink records to proceed with deletion.`,
+        'DEPENDENCY_EXISTS',
+        400,
+        {
+          canDeactivate: true,
+          canUnlink: true,
+          voucherCount,
+          transactionCount,
+        }
+      );
+    }
+
+    await Branch.findByIdAndDelete(branch._id);
+
+    return successResponse(res, {
+      message: `Branch '${branch.name}' (${branch.code}) has been successfully deleted.`,
+      branchId: branch._id,
     });
   } catch (err) {
     next(err);

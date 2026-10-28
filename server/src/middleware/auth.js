@@ -1,6 +1,7 @@
 import { verifyToken } from '../utils/token.js';
 import User from '../models/User.js';
 import { SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
+import { expandEffectivePermissions } from '../config/modulesRegistry.js';
 import { errorResponse } from '../utils/response.js';
 
 export async function authenticate(req, res, next) {
@@ -31,7 +32,8 @@ export async function authenticate(req, res, next) {
     }
 
     // Collect all permissions from assigned ACTIVE roles
-    const permissionSet = new Set();
+    const rawPermissions = [];
+    const revokedPermissions = new Set();
     let isSuperAdmin = false;
     let hasActiveRole = false;
 
@@ -46,23 +48,35 @@ export async function authenticate(req, res, next) {
           isSuperAdmin = true;
         }
         if (Array.isArray(role.permissions)) {
-          role.permissions.forEach((p) => permissionSet.add(p));
+          role.permissions.forEach((p) => rawPermissions.push(p));
         }
       }
     }
 
-    // Add manual overrides if any
+    // Process manual overrides (positive additions and negative '-' revocations)
     if (Array.isArray(user.permissionOverrides)) {
-      user.permissionOverrides.forEach((p) => permissionSet.add(p));
+      user.permissionOverrides.forEach((p) => {
+        if (typeof p === 'string') {
+          if (p.startsWith('-')) {
+            revokedPermissions.add(p.slice(1).trim());
+          } else {
+            rawPermissions.push(p.trim());
+          }
+        }
+      });
     }
 
     // All company-authorized active users with active assigned roles inherit safe view defaults
     if (hasActiveRole && user.assignedCompanies && user.assignedCompanies.length > 0) {
-      SAFE_DEFAULT_PERMISSIONS.forEach((p) => permissionSet.add(p));
+      SAFE_DEFAULT_PERMISSIONS.forEach((p) => rawPermissions.push(p));
     }
 
+    // Expand effective permissions dynamically and exclude explicitly revoked permissions
+    const expanded = expandEffectivePermissions(rawPermissions);
+    const effectivePermissions = expanded.filter((p) => !revokedPermissions.has(p));
+
     req.user = user;
-    req.userPermissions = Array.from(permissionSet);
+    req.userPermissions = effectivePermissions;
     req.isSuperAdmin = isSuperAdmin;
 
     next();
@@ -85,7 +99,14 @@ export function requirePermission(...permissions) {
       return next();
     }
 
-    const hasPermission = permissions.some((perm) => req.userPermissions.includes(perm));
+    // Check if user has any of the requested permissions or the respective module.manage permission
+    const hasPermission = permissions.some((perm) => {
+      if (req.userPermissions.includes(perm)) return true;
+      const [mod] = perm.split('.');
+      if (mod && req.userPermissions.includes(`${mod}.manage`)) return true;
+      return false;
+    });
+
     if (!hasPermission) {
       return errorResponse(
         res,

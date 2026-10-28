@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import Transaction from '../models/Transaction.js';
+import Voucher from '../models/Voucher.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 
 /**
@@ -127,7 +128,7 @@ export async function validateLedgerDeletion(companyId, ledgerId) {
     $or: [{ ledger: ledgerId }, { 'entries.ledger': ledgerId }, { 'items.ledger': ledgerId }],
   });
 
-  if (referencingTransaction) {
+  if (referencingTransaction || (await Voucher.findOne({ company: companyId, 'entries.ledger': ledgerId }))) {
     const err = new Error(`Cannot delete ledger "${ledger.name}" because it is referenced in posted accounting transactions or vouchers.`);
     err.code = 'LEDGER_REFERENCED_IN_TRANSACTIONS';
     err.statusCode = 400;
@@ -350,36 +351,36 @@ export async function previewImportLedgers(companyId, rawRows) {
     const errors = [];
     const warnings = [];
 
-    const rawName = (row.name || row['Ledger Name'] || row['ledgerName'] || '').trim();
-    const rawGroup = (row.group || row['Accounting Group'] || row['Under'] || row['groupName'] || '').trim();
-    const rawAlias = (row.alias || row['Alias'] || '').trim();
-    const rawCode = (row.code || row['Ledger Code'] || row['code'] || '').trim();
+    const rawName = String(row.name ?? row['Ledger Name'] ?? row['ledgerName'] ?? '').trim();
+    const rawGroup = String(row.group ?? row['Accounting Group'] ?? row['Under'] ?? row['groupName'] ?? '').trim();
+    const rawAlias = String(row.alias ?? row['Alias'] ?? '').trim();
+    const rawCode = String(row.code ?? row['Ledger Code'] ?? row['code'] ?? '').trim();
     const rawBalance = row.openingBalance ?? row['Opening Balance'] ?? row['balance'] ?? 0;
-    const rawBalType = (row.openingBalanceType || row['Dr/Cr'] || row['Type'] || '').trim();
+    const rawBalType = String(row.openingBalanceType ?? row['Dr/Cr'] ?? row['Type'] ?? '').trim();
 
     // Mailing
-    const rawMailingName = (row.mailingName || row['Mailing Name'] || rawName).trim();
-    const rawAddress = (row.address || row['Address'] || '').trim();
-    const rawState = (row.state || row['State'] || '').trim();
-    const rawCity = (row.city || row['City'] || '').trim();
-    const rawCountry = (row.country || row['Country'] || 'India').trim();
-    const rawPincode = (row.pincode || row['Pincode'] || row['PIN Code'] || '').trim();
-    const rawPhone = (row.phone || row['Phone'] || '').trim();
-    const rawEmail = (row.email || row['Email'] || '').trim();
+    const rawMailingName = String(row.mailingName ?? row['Mailing Name'] ?? rawName ?? '').trim();
+    const rawAddress = String(row.address ?? row['Address'] ?? '').trim();
+    const rawState = String(row.state ?? row['State'] ?? '').trim();
+    const rawCity = String(row.city ?? row['City'] ?? '').trim();
+    const rawCountry = String(row.country ?? row['Country'] ?? 'India').trim();
+    const rawPincode = String(row.pincode ?? row['Pincode'] ?? row['PIN Code'] ?? '').trim();
+    const rawPhone = String(row.phone ?? row['Phone'] ?? '').trim();
+    const rawEmail = String(row.email ?? row['Email'] ?? '').trim();
 
     // Tax
-    const rawPan = (row.panNumber || row['PAN'] || row['pan'] || '').trim().toUpperCase();
-    const rawGstin = (row.gstin || row['GSTIN'] || row['GSTIN/UIN'] || '').trim().toUpperCase();
-    const rawGstType = (row.gstRegistrationType || row['GST Registration Type'] || 'Unregistered').trim();
-    const rawTaxType = (row.taxType || row['Tax Type'] || 'Not Applicable').trim();
-    const rawTaxSubtype = (row.taxSubtype || row['Tax Subtype'] || '').trim();
+    const rawPan = String(row.panNumber ?? row['PAN'] ?? row['pan'] ?? '').trim().toUpperCase();
+    const rawGstin = String(row.gstin ?? row['GSTIN'] ?? row['GSTIN/UIN'] ?? '').trim().toUpperCase();
+    const rawGstType = String(row.gstRegistrationType ?? row['GST Registration Type'] ?? 'Unregistered').trim();
+    const rawTaxType = String(row.taxType ?? row['Tax Type'] ?? 'Not Applicable').trim();
+    const rawTaxSubtype = String(row.taxSubtype ?? row['Tax Subtype'] ?? '').trim();
     const rawTaxRate = Number(row.taxRate ?? row['Tax Rate %'] ?? row['taxPercentage'] ?? 0) || 0;
 
     // Banking
-    const rawBankName = (row.bankName || row['Bank Name'] || '').trim();
-    const rawAccNum = (row.accountNumber || row['Account Number'] || row['Bank A/c No'] || '').trim();
-    const rawIfsc = (row.ifscCode || row['IFSC Code'] || row['IFSC'] || '').trim().toUpperCase();
-    const rawBranch = (row.branchName || row['Branch Name'] || row['Branch'] || '').trim();
+    const rawBankName = String(row.bankName ?? row['Bank Name'] ?? '').trim();
+    const rawAccNum = String(row.accountNumber ?? row['Account Number'] ?? row['Bank A/c No'] ?? '').trim();
+    const rawIfsc = String(row.ifscCode ?? row['IFSC Code'] ?? row['IFSC'] ?? '').trim().toUpperCase();
+    const rawBranch = String(row.branchName ?? row['Branch Name'] ?? row['Branch'] ?? '').trim();
 
     // Controls
     const rawBillByBill = Boolean(

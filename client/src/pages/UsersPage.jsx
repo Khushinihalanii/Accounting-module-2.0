@@ -44,8 +44,13 @@ export default function UsersPage() {
     setModalOpen(true);
   };
 
-  const handleOpenEdit = (targetUser) => {
-    setEditingUser(targetUser);
+  const handleOpenEdit = async (targetUser) => {
+    try {
+      const res = await usersApi.getById(targetUser._id);
+      setEditingUser(res.user || targetUser);
+    } catch {
+      setEditingUser(targetUser);
+    }
     setModalOpen(true);
   };
 

@@ -9,4 +9,8 @@ export const branchesApi = {
   getById: (id) => apiRequest(`/branches/${id}`),
   update: (id, data) => apiRequest(`/branches/${id}`, { method: 'PATCH', body: data }),
   updateStatus: (id, status) => apiRequest(`/branches/${id}/status`, { method: 'PATCH', body: { status } }),
+  delete: (id, params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return apiRequest(`/branches/${id}${qs ? `?${qs}` : ''}`, { method: 'DELETE' });
+  },
 };

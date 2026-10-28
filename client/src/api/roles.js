@@ -18,4 +18,6 @@ export const rolesApi = {
   delete: (id) => apiRequest(`/roles/${id}`, { method: 'DELETE' }),
   getUsers: (id) => apiRequest(`/roles/${id}/users`),
   assignUsers: (id, userIds) => apiRequest(`/roles/${id}/assign-users`, { method: 'POST', body: { userIds } }),
+  getPermissionsRegistry: () => apiRequest('/roles/permissions-registry'),
+  getTemplates: () => apiRequest('/roles/templates'),
 };

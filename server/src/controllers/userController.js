@@ -1,6 +1,7 @@
 import User from '../models/User.js';
-import Role from '../models/Role.js';
+import Role, { SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
 import Company from '../models/Company.js';
+import { expandEffectivePermissions } from '../config/modulesRegistry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function listUsers(req, res, next) {
@@ -76,6 +77,23 @@ export async function createUser(req, res, next) {
       }
     }
 
+    // Privilege escalation check on custom permission overrides:
+    // Non-super-admins cannot grant permissions that they themselves do not possess
+    if (Array.isArray(permissionOverrides) && permissionOverrides.length > 0 && !req.isSuperAdmin) {
+      const positiveOverrides = permissionOverrides
+        .filter((p) => typeof p === 'string' && !p.startsWith('-'))
+        .map((p) => p.trim());
+      const unauthorized = positiveOverrides.filter((p) => !req.userPermissions.includes(p));
+      if (unauthorized.length > 0) {
+        return errorResponse(
+          res,
+          `Privilege escalation detected: You cannot delegate permissions you do not possess (${unauthorized.join(', ')}).`,
+          'FORBIDDEN',
+          403
+        );
+      }
+    }
+
     // Validate assigned companies if provided
     if (Array.isArray(assignedCompanies) && assignedCompanies.length > 0) {
       const validCompanies = await Company.find({ _id: { $in: assignedCompanies } });
@@ -113,7 +131,37 @@ export async function getUser(req, res, next) {
       return errorResponse(res, 'User not found.', 'NOT_FOUND', 404);
     }
 
-    return successResponse(res, { user });
+    const rawPermissions = [];
+    const revokedPermissions = new Set();
+
+    (user.roles || []).forEach((r) => {
+      if (r && r.status !== 'inactive') {
+        (r.permissions || []).forEach((p) => rawPermissions.push(p));
+      }
+    });
+
+    (user.permissionOverrides || []).forEach((p) => {
+      if (typeof p === 'string') {
+        if (p.startsWith('-')) {
+          revokedPermissions.add(p.slice(1).trim());
+        } else {
+          rawPermissions.push(p.trim());
+        }
+      }
+    });
+
+    const isCompanyActive = user.roles && user.roles.length > 0 && user.assignedCompanies && user.assignedCompanies.length > 0;
+    if (isCompanyActive) {
+      SAFE_DEFAULT_PERMISSIONS.forEach((p) => rawPermissions.push(p));
+    }
+
+    const expanded = expandEffectivePermissions(rawPermissions);
+    const effectivePermissions = expanded.filter((p) => !revokedPermissions.has(p));
+
+    const userDoc = user.toObject();
+    userDoc.effectivePermissions = effectivePermissions;
+
+    return successResponse(res, { user: userDoc });
   } catch (err) {
     next(err);
   }
@@ -157,9 +205,27 @@ export async function updateUser(req, res, next) {
       user.roles = roles;
     }
 
+    // Privilege escalation check on permission overrides
+    if (permissionOverrides !== undefined) {
+      if (Array.isArray(permissionOverrides) && permissionOverrides.length > 0 && !req.isSuperAdmin) {
+        const positiveOverrides = permissionOverrides
+          .filter((p) => typeof p === 'string' && !p.startsWith('-'))
+          .map((p) => p.trim());
+        const unauthorized = positiveOverrides.filter((p) => !req.userPermissions.includes(p));
+        if (unauthorized.length > 0) {
+          return errorResponse(
+            res,
+            `Privilege escalation detected: You cannot delegate permissions you do not possess (${unauthorized.join(', ')}).`,
+            'FORBIDDEN',
+            403
+          );
+        }
+      }
+      user.permissionOverrides = permissionOverrides;
+    }
+
     if (name) user.name = name.trim();
     if (assignedCompanies !== undefined) user.assignedCompanies = assignedCompanies;
-    if (permissionOverrides !== undefined) user.permissionOverrides = permissionOverrides;
     if (password && password.length >= 8) {
       user.passwordHash = password;
     }

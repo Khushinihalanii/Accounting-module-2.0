@@ -12,6 +12,7 @@ import {
   Receipt,
   Layers,
   LogOut,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -35,6 +36,10 @@ export default function Sidebar() {
     { label: 'Voucher Types', path: '/accounting/voucher-types', icon: Receipt, permission: 'voucher_types.read' },
   ];
 
+  const transactionNavItems = [
+    { label: 'Voucher Entry', path: '/vouchers', icon: FileText, permission: 'vouchers.read' },
+  ];
+
   const adminNavItems = [
     { label: 'User Management', path: '/users', icon: Users, permission: 'users.read' },
     { label: 'Role & Permissions', path: '/roles', icon: ShieldCheck, permission: 'roles.read' },
@@ -49,6 +54,7 @@ export default function Sidebar() {
   const visibleGeneralNav = filterNav(generalNavItems);
   const visibleCompanyNav = filterNav(companyNavItems);
   const visibleAccountingNav = filterNav(accountingNavItems);
+  const visibleTransactionNav = filterNav(transactionNavItems);
   const visibleAdminNav = filterNav(adminNavItems);
 
   return (
@@ -78,7 +84,7 @@ export default function Sidebar() {
           );
         })}
 
-        {/* Company Management (Companies, Group Companies, Branch Management) */}
+        {/* Company Management */}
         {visibleCompanyNav.length > 0 && (
           <>
             <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
@@ -122,7 +128,29 @@ export default function Sidebar() {
           </>
         )}
 
-        {/* Administration (Strictly User Management and Role & Permissions) */}
+        {/* Transactions / Voucher Entry */}
+        {visibleTransactionNav.length > 0 && (
+          <>
+            <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
+              Transactions
+            </div>
+            {visibleTransactionNav.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                >
+                  <Icon size={18} />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </>
+        )}
+
+        {/* Administration */}
         {visibleAdminNav.length > 0 && (
           <>
             <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>

@@ -9,6 +9,7 @@ import { LoadingState } from '../components/common/Feedback.jsx';
 export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDuplicate }) {
   const [role, setRole] = useState(null);
   const [assignedUsers, setAssignedUsers] = useState([]);
+  const [dynamicModules, setDynamicModules] = useState(PERMISSION_MODULES);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('permissions'); // 'permissions' | 'users'
@@ -17,11 +18,29 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
     if (isOpen && roleId) {
       setLoading(true);
       setError(null);
-      rolesApi
-        .get(roleId)
-        .then((res) => {
-          setRole(res.role);
-          setAssignedUsers(res.assignedUsers || []);
+      Promise.all([
+        rolesApi.get(roleId),
+        rolesApi.getPermissionsRegistry().catch(() => ({ modules: [] })),
+      ])
+        .then(([roleRes, regRes]) => {
+          setRole(roleRes.role);
+          setAssignedUsers(roleRes.assignedUsers || []);
+
+          if (regRes && Array.isArray(regRes.modules) && regRes.modules.length > 0) {
+            const mapped = regRes.modules.map((m) => ({
+              id: m.id,
+              name: m.name,
+              description: m.description,
+              managePermission: m.managePermission || `${m.id}.manage`,
+              permissions: m.actions.map((act) => ({
+                id: act.permissionKey,
+                name: act.name,
+                action: act.key.charAt(0).toUpperCase() + act.key.slice(1),
+                description: act.description,
+              })),
+            }));
+            setDynamicModules(mapped);
+          }
         })
         .catch((err) => {
           setError(err.message || 'Failed to load role details.');
@@ -191,9 +210,10 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
             {/* Tab 1: Permissions Breakdown */}
             {activeTab === 'permissions' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {PERMISSION_MODULES.map((module) => {
-                  const grantedInModule = module.permissions.filter((p) => permissions.includes(p.id));
-                  if (grantedInModule.length === 0) return null;
+                {dynamicModules.map((module) => {
+                  const hasManage = permissions.includes(module.managePermission || `${module.id}.manage`);
+                  const grantedInModule = module.permissions.filter((p) => hasManage || permissions.includes(p.id));
+                  if (!hasManage && grantedInModule.length === 0) return null;
 
                   return (
                     <div
@@ -213,13 +233,28 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
                           marginBottom: '0.65rem',
                         }}
                       >
-                        <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                           <span style={{ fontWeight: 700, fontSize: '0.875rem', color: '#1e293b' }}>
                             {module.name}
                           </span>
-                          <span style={{ fontSize: '0.75rem', color: '#94a3b8', marginLeft: '0.5rem' }}>
-                            ({grantedInModule.length} of {module.permissions.length} granted)
-                          </span>
+                          {hasManage ? (
+                            <span
+                              style={{
+                                fontSize: '0.7rem',
+                                padding: '0.12rem 0.45rem',
+                                borderRadius: '4px',
+                                backgroundColor: '#dcfce7',
+                                color: '#15803d',
+                                fontWeight: 700,
+                              }}
+                            >
+                              ✓ Full Manage Access
+                            </span>
+                          ) : (
+                            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                              ({grantedInModule.length} of {module.permissions.length} granted)
+                            </span>
+                          )}
                         </div>
                       </div>
 

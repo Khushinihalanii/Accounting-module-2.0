@@ -6,6 +6,7 @@ import VoucherType, {
   RESTART_PERIODICITIES,
 } from '../models/VoucherType.js';
 import Transaction from '../models/Transaction.js';
+import Voucher from '../models/Voucher.js';
 
 /**
  * Auto-initialize standard predefined voucher types mandated by Tally.ERP 9.
@@ -101,7 +102,7 @@ export async function validateVoucherTypeDeletion(companyId, voucherTypeId) {
     ],
   });
 
-  if (referencingTransaction) {
+  if (referencingTransaction || (await Voucher.findOne({ company: companyId, voucherType: voucherTypeId }))) {
     const err = new Error(
       `Cannot delete voucher type "${voucherType.name}" because it is referenced by existing transactions.`
     );

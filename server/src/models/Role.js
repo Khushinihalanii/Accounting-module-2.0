@@ -1,41 +1,7 @@
 import mongoose from 'mongoose';
+import { getAllRegisteredPermissions } from '../config/modulesRegistry.js';
 
-export const SYSTEM_PERMISSIONS = [
-  'users.read',
-  'users.create',
-  'users.update',
-  'users.disable',
-  'roles.read',
-  'roles.create',
-  'roles.update',
-  'roles.delete',
-  'companies.read',
-  'companies.create',
-  'companies.update',
-  'companies.archive',
-  'groups.manage',
-  'branches.manage',
-  'transactions.read',
-  'transactions.create',
-  'transactions.update',
-  'reports.read',
-  'accounting_groups.read',
-  'accounting_groups.create',
-  'accounting_groups.update',
-  'accounting_groups.delete',
-  'ledgers.read',
-  'ledgers.create',
-  'ledgers.update',
-  'ledgers.delete',
-  'voucher_types.read',
-  'voucher_types.create',
-  'voucher_types.update',
-  'voucher_types.delete',
-  'vouchers.read',
-  'vouchers.create',
-  'vouchers.update',
-  'vouchers.delete',
-];
+export const SYSTEM_PERMISSIONS = getAllRegisteredPermissions();
 
 // Safe default view permissions inherited by new/custom roles
 export const SAFE_DEFAULT_PERMISSIONS = [
@@ -79,7 +45,7 @@ const roleSchema = new mongoose.Schema(
       type: [
         {
           type: String,
-          enum: SYSTEM_PERMISSIONS,
+          trim: true,
         },
       ],
       default: () => [...SAFE_DEFAULT_PERMISSIONS],

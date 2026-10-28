@@ -66,7 +66,11 @@ export function AuthProvider({ children }) {
   const hasPermission = (permission) => {
     if (!user) return false;
     if (user.isSuperAdmin) return true;
-    return (user.permissions || []).includes(permission);
+    const perms = user.permissions || [];
+    if (perms.includes(permission)) return true;
+    const [mod] = permission.split('.');
+    if (mod && (perms.includes(`${mod}.manage`) || perms.includes('*'))) return true;
+    return false;
   };
 
   return (

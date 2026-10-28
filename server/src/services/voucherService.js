@@ -1,0 +1,739 @@
+import mongoose from 'mongoose';
+import Voucher from '../models/Voucher.js';
+import VoucherType from '../models/VoucherType.js';
+import Ledger from '../models/Ledger.js';
+import Company from '../models/Company.js';
+import Transaction from '../models/Transaction.js';
+
+/**
+ * Determine the date boundary based on the restart periodicity and company's financial year.
+ */
+export function getPeriodicityBoundary(date, periodicity = 'Yearly', financialYearFrom = null) {
+  const d = new Date(date || Date.now());
+  if (isNaN(d.getTime())) {
+    throw new Error('Invalid date provided for periodicity calculation.');
+  }
+
+  if (periodicity === 'Never') {
+    return { start: null, end: null };
+  }
+
+  if (periodicity === 'Daily') {
+    const start = new Date(d);
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(d);
+    end.setHours(23, 59, 59, 999);
+    return { start, end };
+  }
+
+  if (periodicity === 'Monthly') {
+    const start = new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0);
+    const end = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
+    return { start, end };
+  }
+
+  if (periodicity === 'Weekly') {
+    const day = d.getDay();
+    const diff = d.getDate() - day + (day === 0 ? -6 : 1); // Monday start
+    const start = new Date(d.setDate(diff));
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+    end.setHours(23, 59, 59, 999);
+    return { start, end };
+  }
+
+  // Yearly (aligned with company's financial year)
+  let fyMonth = 3; // April (0-indexed 3) default for India
+  let fyDay = 1;
+  if (financialYearFrom) {
+    const fyDate = new Date(financialYearFrom);
+    if (!isNaN(fyDate.getTime())) {
+      fyMonth = fyDate.getMonth();
+      fyDay = fyDate.getDate();
+    }
+  }
+
+  const currentYear = d.getFullYear();
+  let start = new Date(currentYear, fyMonth, fyDay, 0, 0, 0, 0);
+  if (d < start) {
+    start = new Date(currentYear - 1, fyMonth, fyDay, 0, 0, 0, 0);
+  }
+  const end = new Date(start.getFullYear() + 1, fyMonth, fyDay, 0, 0, 0, 0);
+  end.setMilliseconds(end.getMilliseconds() - 1);
+
+  return { start, end };
+}
+
+/**
+ * Generate the next sequential voucher number for a company and voucher type.
+ */
+export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate = new Date()) {
+  const voucherType = await VoucherType.findOne({
+    _id: voucherTypeId,
+    company: companyId,
+  });
+
+  if (!voucherType) {
+    const err = new Error('Voucher type not found.');
+    err.code = 'VOUCHER_TYPE_NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const method = voucherType.numberingMethod || 'Automatic';
+  if (method === 'None') {
+    return {
+      nextNumber: '',
+      numericalNumber: 0,
+      numberingMethod: method,
+      preventDuplicates: false,
+      prefix: '',
+      suffix: '',
+    };
+  }
+
+  const company = await Company.findById(companyId);
+  const { start, end } = getPeriodicityBoundary(
+    targetDate,
+    voucherType.restartPeriodicity || 'Yearly',
+    company?.financialYearFrom
+  );
+
+  const filter = {
+    company: companyId,
+    voucherType: voucherTypeId,
+  };
+
+  if (start && end) {
+    filter.date = { $gte: start, $lte: end };
+  }
+
+  // Find the highest numericalNumber used in this period
+  const highestVoucher = await Voucher.findOne(filter)
+    .sort({ numericalNumber: -1 })
+    .select('numericalNumber voucherNumber');
+
+  let nextNumerical = voucherType.startingNumber || 1;
+  if (highestVoucher && typeof highestVoucher.numericalNumber === 'number' && highestVoucher.numericalNumber >= nextNumerical) {
+    nextNumerical = highestVoucher.numericalNumber + 1;
+  }
+
+  // Build the formatted string
+  const formatNumber = (num) => {
+    let numStr = String(num);
+    if (voucherType.prefillWithZero && voucherType.widthOfNumericalPart > 0) {
+      numStr = numStr.padStart(voucherType.widthOfNumericalPart, '0');
+    }
+    return `${voucherType.prefix || ''}${numStr}${voucherType.suffix || ''}`;
+  };
+
+  let candidateNumber = formatNumber(nextNumerical);
+
+  // If preventDuplicates is true, check whether candidateNumber exists, increment until unique
+  if (voucherType.preventDuplicates) {
+    let exists = await Voucher.findOne({
+      company: companyId,
+      voucherType: voucherTypeId,
+      voucherNumber: candidateNumber,
+      status: { $ne: 'cancelled' },
+    });
+
+    while (exists) {
+      nextNumerical += 1;
+      candidateNumber = formatNumber(nextNumerical);
+      exists = await Voucher.findOne({
+        company: companyId,
+        voucherType: voucherTypeId,
+        voucherNumber: candidateNumber,
+        status: { $ne: 'cancelled' },
+      });
+    }
+  }
+
+  return {
+    nextNumber: candidateNumber,
+    numericalNumber: nextNumerical,
+    numberingMethod: method,
+    preventDuplicates: voucherType.preventDuplicates,
+    prefix: voucherType.prefix || '',
+    suffix: voucherType.suffix || '',
+  };
+}
+
+/**
+ * Validate and calculate ledger entries for a voucher.
+ */
+export async function processAndValidateEntries(companyId, entries, isDraft = false, allowZero = false) {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    const err = new Error('Voucher must contain at least one ledger entry row.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (!isDraft && entries.length < 2) {
+    const err = new Error('A posted voucher must contain at least 2 debit/credit ledger entry rows.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const ledgerIds = entries.map((e) => e.ledger);
+  const foundLedgers = await Ledger.find({
+    _id: { $in: ledgerIds },
+    company: companyId,
+  });
+
+  const ledgerMap = new Map();
+  foundLedgers.forEach((l) => ledgerMap.set(l._id.toString(), l));
+
+  let totalDebit = 0;
+  let totalCredit = 0;
+  const processedEntries = [];
+
+  for (let idx = 0; idx < entries.length; idx++) {
+    const item = entries[idx];
+    const rowNum = idx + 1;
+
+    if (!item.ledger) {
+      const err = new Error(`Row #${rowNum}: Ledger account selection is required.`);
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const ledgerDoc = ledgerMap.get(item.ledger.toString());
+    if (!ledgerDoc) {
+      const err = new Error(`Row #${rowNum}: Selected ledger does not exist or does not belong to this company.`);
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (!ledgerDoc.isActive && !isDraft) {
+      const err = new Error(`Row #${rowNum}: Ledger "${ledgerDoc.name}" is inactive.`);
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (!['Dr', 'Cr'].includes(item.type)) {
+      const err = new Error(`Row #${rowNum}: Entry type must be either 'Dr' or 'Cr'.`);
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const amount = Number(item.amount) || 0;
+    if (amount < 0) {
+      const err = new Error(`Row #${rowNum}: Amount cannot be negative.`);
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (!isDraft && !allowZero && amount === 0) {
+      const err = new Error(`Row #${rowNum}: Amount must be greater than zero.`);
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (item.type === 'Dr') {
+      totalDebit += amount;
+    } else {
+      totalCredit += amount;
+    }
+
+    processedEntries.push({
+      ledger: ledgerDoc._id,
+      type: item.type,
+      amount: Math.round(amount * 100) / 100,
+      narration: (item.narration || '').trim(),
+    });
+  }
+
+  // Round totals to 2 decimal places to eliminate floating point issues
+  totalDebit = Math.round(totalDebit * 100) / 100;
+  totalCredit = Math.round(totalCredit * 100) / 100;
+  const difference = Math.round(Math.abs(totalDebit - totalCredit) * 100) / 100;
+
+  if (!isDraft) {
+    if (difference !== 0) {
+      const err = new Error(
+        `Total Debit (₹${totalDebit.toFixed(2)}) must equal Total Credit (₹${totalCredit.toFixed(2)}). Difference: ₹${difference.toFixed(2)}.`
+      );
+      err.code = 'UNBALANCED_VOUCHER';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (!allowZero && totalDebit <= 0) {
+      const err = new Error('Posted voucher must have a total transaction amount greater than zero.');
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  return {
+    processedEntries,
+    totalDebit,
+    totalCredit,
+    difference,
+  };
+}
+
+/**
+ * Create a new voucher (Posted or Draft).
+ */
+export async function createVoucher(companyId, data, userId = null) {
+  const {
+    branch,
+    voucherType: voucherTypeId,
+    voucherNumber,
+    date,
+    referenceNumber,
+    referenceDate,
+    status = 'posted',
+    entries = [],
+    narration = '',
+  } = data;
+
+  const company = await Company.findById(companyId);
+  if (!company) {
+    const err = new Error('Company not found.');
+    err.code = 'COMPANY_NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  if (!voucherTypeId) {
+    const err = new Error('Voucher type is required.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const voucherType = await VoucherType.findOne({
+    _id: voucherTypeId,
+    company: companyId,
+  });
+
+  if (!voucherType) {
+    const err = new Error('Voucher type not found.');
+    err.code = 'VOUCHER_TYPE_NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  if (!voucherType.isActive) {
+    const err = new Error(`Voucher type "${voucherType.name}" is currently disabled.`);
+    err.code = 'VOUCHER_TYPE_INACTIVE';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const voucherDate = date ? new Date(date) : new Date();
+  if (isNaN(voucherDate.getTime())) {
+    const err = new Error('Invalid voucher date provided.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Validate voucher date cannot precede company's booksBeginningFrom
+  if (company.booksBeginningFrom) {
+    const booksStart = new Date(company.booksBeginningFrom);
+    booksStart.setHours(0, 0, 0, 0);
+    const vDateOnly = new Date(voucherDate);
+    vDateOnly.setHours(0, 0, 0, 0);
+    if (vDateOnly < booksStart) {
+      const err = new Error(
+        `Voucher date (${vDateOnly.toISOString().split('T')[0]}) cannot precede company books beginning date (${booksStart.toISOString().split('T')[0]}).`
+      );
+      err.code = 'VOUCHER_DATE_BEFORE_BOOKS_BEGINNING';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  const isDraft = status === 'draft';
+  const { processedEntries, totalDebit, totalCredit, difference } =
+    await processAndValidateEntries(
+      companyId,
+      entries,
+      isDraft,
+      voucherType.allowZeroValuedTransactions
+    );
+
+  // Resolve voucher number
+  let finalVoucherNumber = (voucherNumber || '').trim();
+  let numericalNumber = 0;
+
+  if (isDraft && !finalVoucherNumber) {
+    // For drafts without number, assign temporary draft identifier
+    finalVoucherNumber = `DRAFT-${Date.now().toString().slice(-6)}`;
+  } else if (!finalVoucherNumber) {
+    const autoGen = await getNextVoucherNumber(companyId, voucherTypeId, voucherDate);
+    finalVoucherNumber = autoGen.nextNumber;
+    numericalNumber = autoGen.numericalNumber;
+  } else {
+    // If voucherNumber was supplied manually or overridden, extract numerical suffix if present
+    const match = finalVoucherNumber.match(/\d+/g);
+    if (match && match.length > 0) {
+      numericalNumber = parseInt(match[match.length - 1], 10) || 0;
+    }
+  }
+
+  // Check duplicate voucher number
+  if (!isDraft && voucherType.preventDuplicates) {
+    const duplicate = await Voucher.findOne({
+      company: companyId,
+      voucherType: voucherTypeId,
+      voucherNumber: finalVoucherNumber,
+      status: { $ne: 'cancelled' },
+    });
+
+    if (duplicate) {
+      const err = new Error(
+        `Voucher number "${finalVoucherNumber}" already exists for voucher type "${voucherType.name}". Duplicate voucher numbers are prevented.`
+      );
+      err.code = 'DUPLICATE_VOUCHER_NUMBER';
+      err.statusCode = 409;
+      throw err;
+    }
+  }
+
+  const voucher = new Voucher({
+    company: companyId,
+    branch: branch || null,
+    voucherType: voucherTypeId,
+    voucherNumber: finalVoucherNumber,
+    numericalNumber,
+    date: voucherDate,
+    referenceNumber: (referenceNumber || '').trim(),
+    referenceDate: referenceDate ? new Date(referenceDate) : null,
+    status: isDraft ? 'draft' : 'posted',
+    entries: processedEntries,
+    narration: (narration || '').trim(),
+    totalDebit,
+    totalCredit,
+    difference,
+    postedAt: isDraft ? null : new Date(),
+    createdBy: userId,
+    updatedBy: userId,
+  });
+
+  await voucher.save();
+
+  // If posted, create/sync underlying Transaction record for ledger audit stream & dashboard
+  if (!isDraft) {
+    const txType = (voucherType.category || 'journal').toLowerCase().replace(/\s+/g, '_');
+    const validTxType = ['journal', 'payment', 'receipt', 'sales', 'purchase', 'contra'].includes(txType)
+      ? txType
+      : 'journal';
+
+    await Transaction.create({
+      company: companyId,
+      branch: branch || null,
+      date: voucherDate,
+      type: validTxType,
+      voucherType: voucherTypeId,
+      status: 'posted',
+      referenceNumber: finalVoucherNumber,
+      description: voucher.narration || `${voucherType.name} #${finalVoucherNumber}`,
+      createdBy: userId,
+    });
+  }
+
+  return await Voucher.findById(voucher._id)
+    .populate('voucherType')
+    .populate('entries.ledger', 'name code alias group')
+    .populate('createdBy', 'name email');
+}
+
+/**
+ * Update an existing voucher (Edit Draft or modify unposted/posted voucher).
+ */
+export async function updateVoucher(companyId, voucherId, updateData, userId = null) {
+  const voucher = await Voucher.findOne({
+    _id: voucherId,
+    company: companyId,
+  });
+
+  if (!voucher) {
+    const err = new Error('Voucher not found.');
+    err.code = 'VOUCHER_NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  if (voucher.status === 'cancelled') {
+    const err = new Error('Cannot edit a cancelled voucher. Cancelled vouchers are permanently archived.');
+    err.code = 'CANNOT_EDIT_CANCELLED_VOUCHER';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const voucherType = await VoucherType.findOne({
+    _id: updateData.voucherType || voucher.voucherType,
+    company: companyId,
+  });
+
+  if (!voucherType) {
+    const err = new Error('Voucher type not found.');
+    err.code = 'VOUCHER_TYPE_NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const targetStatus = updateData.status || voucher.status;
+  const isDraft = targetStatus === 'draft';
+  const newDate = updateData.date ? new Date(updateData.date) : voucher.date;
+
+  const entriesToValidate = updateData.entries || voucher.entries;
+  const { processedEntries, totalDebit, totalCredit, difference } =
+    await processAndValidateEntries(
+      companyId,
+      entriesToValidate,
+      isDraft,
+      voucherType.allowZeroValuedTransactions
+    );
+
+  const newVoucherNumber = updateData.voucherNumber
+    ? updateData.voucherNumber.trim()
+    : voucher.voucherNumber;
+
+  // Validate duplicate voucher number if number or voucherType changed
+  if (!isDraft && voucherType.preventDuplicates) {
+    const duplicate = await Voucher.findOne({
+      _id: { $ne: voucher._id },
+      company: companyId,
+      voucherType: voucherType._id,
+      voucherNumber: newVoucherNumber,
+      status: { $ne: 'cancelled' },
+    });
+
+    if (duplicate) {
+      const err = new Error(
+        `Voucher number "${newVoucherNumber}" already exists for voucher type "${voucherType.name}".`
+      );
+      err.code = 'DUPLICATE_VOUCHER_NUMBER';
+      err.statusCode = 409;
+      throw err;
+    }
+  }
+
+  // Update fields
+  voucher.voucherType = voucherType._id;
+  voucher.voucherNumber = newVoucherNumber;
+  voucher.date = newDate;
+  if (updateData.branch !== undefined) voucher.branch = updateData.branch || null;
+  if (updateData.referenceNumber !== undefined) voucher.referenceNumber = updateData.referenceNumber.trim();
+  if (updateData.referenceDate !== undefined) voucher.referenceDate = updateData.referenceDate ? new Date(updateData.referenceDate) : null;
+  if (updateData.narration !== undefined) voucher.narration = updateData.narration.trim();
+  voucher.entries = processedEntries;
+  voucher.totalDebit = totalDebit;
+  voucher.totalCredit = totalCredit;
+  voucher.difference = difference;
+  voucher.status = targetStatus;
+  voucher.updatedBy = userId;
+
+  if (targetStatus === 'posted' && !voucher.postedAt) {
+    voucher.postedAt = new Date();
+  }
+
+  await voucher.save();
+
+  // If status is posted, update or create transaction
+  if (targetStatus === 'posted') {
+    const txType = (voucherType.category || 'journal').toLowerCase().replace(/\s+/g, '_');
+    const validTxType = ['journal', 'payment', 'receipt', 'sales', 'purchase', 'contra'].includes(txType)
+      ? txType
+      : 'journal';
+
+    await Transaction.findOneAndUpdate(
+      { company: companyId, referenceNumber: voucher.voucherNumber },
+      {
+        company: companyId,
+        branch: voucher.branch,
+        date: voucher.date,
+        type: validTxType,
+        voucherType: voucherType._id,
+        status: 'posted',
+        referenceNumber: voucher.voucherNumber,
+        description: voucher.narration || `${voucherType.name} #${voucher.voucherNumber}`,
+      },
+      { upsert: true, new: true }
+    );
+  }
+
+  return await Voucher.findById(voucher._id)
+    .populate('voucherType')
+    .populate('entries.ledger', 'name code alias group')
+    .populate('createdBy', 'name email')
+    .populate('updatedBy', 'name email');
+}
+
+/**
+ * Post an existing draft voucher.
+ */
+export async function postVoucher(companyId, voucherId, userId = null) {
+  const voucher = await Voucher.findOne({
+    _id: voucherId,
+    company: companyId,
+  });
+
+  if (!voucher) {
+    const err = new Error('Voucher not found.');
+    err.code = 'VOUCHER_NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  if (voucher.status === 'posted') {
+    return voucher; // already posted
+  }
+
+  if (voucher.status === 'cancelled') {
+    const err = new Error('Cannot post a cancelled voucher.');
+    err.code = 'CANNOT_POST_CANCELLED_VOUCHER';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const voucherType = await VoucherType.findOne({
+    _id: voucher.voucherType,
+    company: companyId,
+  });
+
+  // Re-run validation as posted (debit == credit required)
+  const { processedEntries, totalDebit, totalCredit, difference } =
+    await processAndValidateEntries(
+      companyId,
+      voucher.entries,
+      false, // isDraft = false
+      voucherType?.allowZeroValuedTransactions
+    );
+
+  // If voucherNumber was temporary draft number, generate real number
+  let voucherNumber = voucher.voucherNumber;
+  let numericalNumber = voucher.numericalNumber;
+  if (!voucherNumber || voucherNumber.startsWith('DRAFT-')) {
+    const autoGen = await getNextVoucherNumber(companyId, voucher.voucherType, voucher.date);
+    voucherNumber = autoGen.nextNumber;
+    numericalNumber = autoGen.numericalNumber;
+  }
+
+  voucher.voucherNumber = voucherNumber;
+  voucher.numericalNumber = numericalNumber;
+  voucher.entries = processedEntries;
+  voucher.totalDebit = totalDebit;
+  voucher.totalCredit = totalCredit;
+  voucher.difference = difference;
+  voucher.status = 'posted';
+  voucher.postedAt = new Date();
+  voucher.updatedBy = userId;
+
+  await voucher.save();
+
+  // Create transaction audit
+  const txType = (voucherType?.category || 'journal').toLowerCase().replace(/\s+/g, '_');
+  const validTxType = ['journal', 'payment', 'receipt', 'sales', 'purchase', 'contra'].includes(txType)
+    ? txType
+    : 'journal';
+
+  await Transaction.create({
+    company: companyId,
+    branch: voucher.branch,
+    date: voucher.date,
+    type: validTxType,
+    voucherType: voucher.voucherType,
+    status: 'posted',
+    referenceNumber: voucherNumber,
+    description: voucher.narration || `${voucherType?.name || 'Voucher'} #${voucherNumber}`,
+    createdBy: userId,
+  });
+
+  return await Voucher.findById(voucher._id)
+    .populate('voucherType')
+    .populate('entries.ledger', 'name code alias group');
+}
+
+/**
+ * Cancel an existing voucher with reason and audit timestamp.
+ */
+export async function cancelVoucher(companyId, voucherId, reason, userId = null) {
+  if (!reason || !reason.trim()) {
+    const err = new Error('A cancellation reason is required to cancel a voucher.');
+    err.code = 'CANCELLATION_REASON_REQUIRED';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const voucher = await Voucher.findOne({
+    _id: voucherId,
+    company: companyId,
+  });
+
+  if (!voucher) {
+    const err = new Error('Voucher not found.');
+    err.code = 'VOUCHER_NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  if (voucher.status === 'cancelled') {
+    const err = new Error('Voucher is already cancelled.');
+    err.code = 'ALREADY_CANCELLED';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  voucher.status = 'cancelled';
+  voucher.cancelledAt = new Date();
+  voucher.cancelledBy = userId;
+  voucher.cancellationReason = reason.trim();
+  voucher.updatedBy = userId;
+
+  await voucher.save();
+
+  // Update underlying Transaction if present
+  await Transaction.updateMany(
+    { company: companyId, referenceNumber: voucher.voucherNumber },
+    { $set: { status: 'cancelled' } }
+  );
+
+  return voucher;
+}
+
+/**
+ * Delete a draft voucher.
+ * Note: Only draft vouchers can be deleted. Posted or cancelled vouchers must be cancelled, not deleted.
+ */
+export async function deleteDraftVoucher(companyId, voucherId) {
+  const voucher = await Voucher.findOne({
+    _id: voucherId,
+    company: companyId,
+  });
+
+  if (!voucher) {
+    const err = new Error('Voucher not found.');
+    err.code = 'VOUCHER_NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  if (voucher.status !== 'draft') {
+    const err = new Error('Only draft vouchers can be deleted. Posted or cancelled vouchers must be cancelled to preserve financial audit trails.');
+    err.code = 'CANNOT_DELETE_POSTED_VOUCHER';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  await Voucher.deleteOne({ _id: voucherId });
+  return { deleted: true, voucherId };
+}
+

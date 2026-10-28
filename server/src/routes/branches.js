@@ -3,6 +3,7 @@ import {
   getBranch,
   updateBranch,
   updateBranchStatus,
+  deleteBranch,
 } from '../controllers/branchController.js';
 import { authenticate, requirePermission } from '../middleware/auth.js';
 
@@ -13,5 +14,6 @@ router.use(authenticate);
 router.get('/:id', requirePermission('branches.manage', 'companies.read'), getBranch);
 router.patch('/:id', requirePermission('branches.manage'), updateBranch);
 router.patch('/:id/status', requirePermission('branches.manage'), updateBranchStatus);
+router.delete('/:id', requirePermission('branches.manage'), deleteBranch);
 
 export default router;

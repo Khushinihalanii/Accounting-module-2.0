@@ -119,7 +119,19 @@ export const PERMISSION_MODULES = [
   },
 ];
 
+// Sensitive administrative modules excluded from custom role permission selection
+export const CUSTOM_ROLE_EXCLUDED_MODULES = ['users', 'roles'];
+
 // Helper to get total permission count in registry
 export const ALL_REGISTERED_PERMISSIONS = Array.from(
   new Set(PERMISSION_MODULES.flatMap((m) => m.permissions.map((p) => p.id)))
+);
+
+// Helper to get total permissions eligible for custom roles
+export const CUSTOM_ROLE_SELECTABLE_PERMISSIONS = Array.from(
+  new Set(
+    PERMISSION_MODULES
+      .filter((m) => !CUSTOM_ROLE_EXCLUDED_MODULES.includes(m.id))
+      .flatMap((m) => m.permissions.map((p) => p.id))
+  )
 );
