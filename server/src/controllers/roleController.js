@@ -2,6 +2,7 @@ import Role, { SYSTEM_PERMISSIONS, SAFE_DEFAULT_PERMISSIONS } from '../models/Ro
 import { ROLE_TEMPLATES, getTemplatePermissions, detectTemplateKey } from '../config/roleTemplates.js';
 import User from '../models/User.js';
 import AuditLog from '../models/AuditLog.js';
+import DeletedRole from '../models/DeletedRole.js';
 import { getPermissionsRegistryPayload, getAllRegisteredPermissions } from '../config/modulesRegistry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
@@ -578,22 +579,35 @@ export async function deleteRole(req, res, next) {
       return errorResponse(res, 'Role not found.', 'NOT_FOUND', 404);
     }
 
-    if (role.isSystem) {
-      return errorResponse(res, 'System roles are protected and cannot be deleted.', 'FORBIDDEN', 403);
-    }
-
     // Check if role is currently assigned to any users
-    const assignedCount = await User.countDocuments({ roles: role._id });
-    if (assignedCount > 0) {
+    const assignedUsers = await User.find({ roles: role._id }).select('name email');
+    if (assignedUsers.length > 0) {
+      const userNames = assignedUsers.map((u) => u.name || u.email).slice(0, 5).join(', ');
+      const extra = assignedUsers.length > 5 ? ` and ${assignedUsers.length - 5} more` : '';
       return errorResponse(
         res,
-        `Cannot delete role "${role.name}" because it is currently assigned to ${assignedCount} user(s). Please unassign the users or deactivate the role instead.`,
+        `Cannot delete role "${role.name}" because it is currently assigned to ${assignedUsers.length} user(s) (${userNames}${extra}). Please reassign or remove these user assignments in User Management before deleting this role.`,
         'PROTECTED_REFERENCE',
-        400
+        400,
+        {
+          assignedCount: assignedUsers.length,
+          assignedUsers: assignedUsers.map((u) => ({ id: u._id, name: u.name, email: u.email })),
+        }
       );
     }
 
-    await Role.findByIdAndDelete(id);
+    // Permanently delete role from MongoDB
+    await Role.findByIdAndDelete(role._id);
+
+    // Clean up any dangling references in User.roles
+    await User.updateMany({ roles: role._id }, { $pull: { roles: role._id } });
+
+    // Track deleted role key to prevent automatic recreation on restart/seeding
+    await DeletedRole.findOneAndUpdate(
+      { key: role.key },
+      { key: role.key, name: role.name, deletedBy: req.user._id, deletedAt: new Date() },
+      { upsert: true }
+    );
 
     await AuditLog.create({
       action: 'ROLE_DELETED',
@@ -601,11 +615,12 @@ export async function deleteRole(req, res, next) {
       targetName: role.name,
       company: role.company,
       performedBy: req.user._id,
-      details: { key: role.key },
+      details: { key: role.key, isSystem: role.isSystem },
     });
 
     return successResponse(res, {
       message: `Role "${role.name}" has been permanently deleted.`,
+      roleId: role._id,
     });
   } catch (err) {
     next(err);

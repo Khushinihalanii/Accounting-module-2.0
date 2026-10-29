@@ -256,11 +256,12 @@ describe('Complete Role Management Module (RBAC & Life-cycle)', () => {
       .send({ status: 'inactive' });
     assert.equal(deactRes.status, 403);
 
-    // Attempt to delete
+    // Attempt to delete (protected while assigned to users)
     const delRes = await request(app)
       .delete(`/api/roles/${superAdminRole._id}`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(delRes.status, 403);
+    assert.equal(delRes.status, 400);
+    assert.equal(delRes.body.error.code, 'PROTECTED_REFERENCE');
   });
 
   test('8. Duplicate Role: Create a cloned role with separate key and identity', async () => {

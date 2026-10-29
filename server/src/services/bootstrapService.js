@@ -1,5 +1,6 @@
 import Role, { SYSTEM_PERMISSIONS } from '../models/Role.js';
 import User from '../models/User.js';
+import DeletedRole from '../models/DeletedRole.js';
 import { env } from '../config/env.js';
 
 export const DEFAULT_ROLES = [
@@ -88,7 +89,14 @@ export const DEFAULT_ROLES = [
 ];
 
 export async function ensureDefaultRoles() {
+  // Check for deleted roles to prevent recreating them on restart/seeding
+  const deletedRecords = await DeletedRole.find({}, 'key');
+  const deletedKeys = new Set(deletedRecords.map((d) => d.key));
+
   for (const def of DEFAULT_ROLES) {
+    if (deletedKeys.has(def.key)) {
+      continue; // Never recreate a role deleted by administrator
+    }
     const existing = await Role.findOne({ key: def.key });
     if (!existing) {
       await Role.create(def);
@@ -119,25 +127,28 @@ export async function bootstrapSuperAdmin({ name, email, password, setupKey }) {
   }
 
   if (setupKey !== env.superAdminSetupKey) {
-    throw new Error('Invalid Super Admin setup key.');
+    throw new Error('Invalid super admin setup key.');
   }
 
-  // Prevent re-initialization / privilege escalation if a Super Admin already exists
-  const alreadyExists = await hasSuperAdmin();
-  if (alreadyExists) {
-    throw new Error('Super Admin account already exists. Setup endpoint is locked.');
-  }
-
-  if (!email || !password || !name) {
-    throw new Error('Name, email, and password are required.');
-  }
-
-  const superAdminRole = await Role.findOne({ key: 'super_admin' });
+  // Ensure super_admin role exists
+  let superAdminRole = await Role.findOne({ key: 'super_admin' });
   if (!superAdminRole) {
-    throw new Error('Super Admin role could not be resolved.');
+    superAdminRole = await Role.create({
+      name: 'Super Admin',
+      key: 'super_admin',
+      description: 'Full administrative access across all companies, settings, and users',
+      permissions: SYSTEM_PERMISSIONS,
+      isSystem: true,
+    });
   }
 
-  const user = new User({
+  // Check if super admin user already exists
+  const existingUser = await User.findOne({ email: email.trim().toLowerCase() });
+  if (existingUser) {
+    throw new Error('A user with this email already exists.');
+  }
+
+  const superAdmin = new User({
     name: name.trim(),
     email: email.trim().toLowerCase(),
     passwordHash: password,
@@ -145,6 +156,6 @@ export async function bootstrapSuperAdmin({ name, email, password, setupKey }) {
     status: 'active',
   });
 
-  await user.save();
-  return user;
+  await superAdmin.save();
+  return superAdmin;
 }

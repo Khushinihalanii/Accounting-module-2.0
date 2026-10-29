@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ShieldCheck,
@@ -18,6 +19,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Calendar,
+  AlertTriangle,
+  X,
+  Info,
+  ArrowRight,
 } from 'lucide-react';
 import { rolesApi } from '../api/roles.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -136,27 +141,51 @@ export default function RolesPage() {
     }
   };
 
-  // Delete Custom Role
-  const handleDeleteRole = async (targetRole) => {
-    if (targetRole.isSystem) {
-      alert('System roles cannot be deleted.');
-      return;
-    }
+  // Role Deletion Confirmation State
+  const [roleToDelete, setRoleToDelete] = useState(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState(null);
+  const [assignedUsersDetails, setAssignedUsersDetails] = useState([]);
+  const [loadingAssignedUsers, setLoadingAssignedUsers] = useState(false);
 
-    if (
-      !window.confirm(
-        `Are you sure you want to permanently delete the custom role "${targetRole.name}"? This action cannot be undone.`
-      )
-    ) {
-      return;
+  // Open Delete Confirmation Dialog
+  const handleOpenDelete = async (targetRole) => {
+    setRoleToDelete(targetRole);
+    setDeleteError(null);
+    setAssignedUsersDetails([]);
+
+    if (targetRole.assignedUserCount > 0) {
+      setLoadingAssignedUsers(true);
+      try {
+        const res = await rolesApi.getUsers(targetRole._id);
+        setAssignedUsersDetails(res.users || []);
+      } catch (err) {
+        console.warn('Failed to fetch assigned users:', err.message);
+      } finally {
+        setLoadingAssignedUsers(false);
+      }
     }
+  };
+
+  // Confirm and Execute Permanent Role Deletion
+  const handleConfirmDelete = async () => {
+    if (!roleToDelete) return;
+    setDeleteLoading(true);
+    setDeleteError(null);
 
     try {
-      await rolesApi.delete(targetRole._id);
-      setSuccessMessage(`Custom role "${targetRole.name}" was permanently deleted.`);
+      const res = await rolesApi.delete(roleToDelete._id);
+      const deletedName = roleToDelete.name;
+      setRoleToDelete(null);
+      setSuccessMessage(res.message || `Role "${deletedName}" was permanently deleted.`);
       await fetchRoles();
     } catch (err) {
-      alert(`Deletion failed: ${err.message}`);
+      setDeleteError(err.message || 'Failed to delete role.');
+      if (err.details && err.details.assignedUsers) {
+        setAssignedUsersDetails(err.details.assignedUsers);
+      }
+    } finally {
+      setDeleteLoading(false);
     }
   };
 
@@ -579,7 +608,7 @@ export default function RolesPage() {
                             </>
                           )}
 
-                          {!isSystem && canDeleteRole && (
+                          {canDeleteRole && (
                             <button
                               type="button"
                               className="btn btn-secondary"
@@ -588,8 +617,8 @@ export default function RolesPage() {
                                 fontSize: '0.78rem',
                                 color: '#dc2626',
                               }}
-                              onClick={() => handleDeleteRole(role)}
-                              title="Delete Role"
+                              onClick={() => handleOpenDelete(role)}
+                              title={`Delete Role "${role.name}"`}
                             >
                               <Trash2 size={14} />
                             </button>
@@ -737,6 +766,222 @@ export default function RolesPage() {
         onEdit={(targetRole) => handleOpenEdit(targetRole)}
         onDuplicate={(targetRole) => handleOpenDuplicate(targetRole)}
       />
+
+      {/* Role Delete Confirmation Dialog */}
+      {roleToDelete && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+            padding: '1rem',
+            backdropFilter: 'blur(2px)',
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: '8px',
+              maxWidth: '520px',
+              width: '100%',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
+              border: '1px solid #e2e8f0',
+              overflow: 'hidden',
+            }}
+          >
+            {/* Modal Header */}
+            <div
+              style={{
+                padding: '1rem 1.25rem',
+                borderBottom: '1px solid #e2e8f0',
+                backgroundColor: '#f8fafc',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <AlertCircle size={18} color="#dc2626" />
+                <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600, color: '#0f172a' }}>
+                  Delete Role
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRoleToDelete(null)}
+                disabled={deleteLoading}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div style={{ padding: '1.25rem' }}>
+              <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.9rem', color: '#334155', lineHeight: 1.5 }}>
+                Are you sure you want to permanently delete the role{' '}
+                <strong style={{ color: '#0f172a' }}>"{roleToDelete.name}"</strong> (Key: <code>{roleToDelete.key}</code>)?
+              </p>
+
+              {roleToDelete.isSystem && (
+                <div
+                  style={{
+                    padding: '0.65rem 0.85rem',
+                    backgroundColor: '#eff6ff',
+                    border: '1px solid #bfdbfe',
+                    borderRadius: '6px',
+                    color: '#1e40af',
+                    fontSize: '0.8rem',
+                    marginBottom: '0.85rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                  }}
+                >
+                  <Info size={15} />
+                  <span>
+                    <strong>System Role:</strong> This built-in system role will be permanently removed. It will not be automatically recreated on restart or page refresh.
+                  </span>
+                </div>
+              )}
+
+              {/* Error Banner */}
+              {deleteError && (
+                <div
+                  style={{
+                    padding: '0.75rem',
+                    backgroundColor: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    borderRadius: '6px',
+                    color: '#b91c1c',
+                    fontSize: '0.8rem',
+                    marginBottom: '0.85rem',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  <strong>Cannot Delete:</strong> {deleteError}
+                </div>
+              )}
+
+              {/* Dependency Warning when assigned users exist */}
+              {(roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0) ? (
+                <div
+                  style={{
+                    padding: '0.85rem',
+                    backgroundColor: '#fffbeb',
+                    border: '1px solid #fde68a',
+                    borderRadius: '6px',
+                    color: '#92400e',
+                    fontSize: '0.825rem',
+                    marginBottom: '0.85rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.4rem', fontWeight: 600 }}>
+                    <AlertTriangle size={16} color="#d97706" />
+                    <span>Active User Assignments Detected ({roleToDelete.assignedUserCount || assignedUsersDetails.length} Users)</span>
+                  </div>
+                  <p style={{ margin: '0 0 0.65rem 0', lineHeight: 1.4, fontSize: '0.8rem' }}>
+                    This role is currently assigned to active user accounts. To prevent orphaned accounts or broken permission references, please reassign or remove these user assignments in User Management before deleting this role:
+                  </p>
+
+                  {loadingAssignedUsers ? (
+                    <div style={{ fontSize: '0.75rem', color: '#b45309' }}>Loading assigned user details...</div>
+                  ) : assignedUsersDetails.length > 0 ? (
+                    <ul style={{ margin: '0 0 0.85rem 1.25rem', padding: 0, fontSize: '0.78rem' }}>
+                      {assignedUsersDetails.slice(0, 5).map((u) => (
+                        <li key={u._id || u.id} style={{ marginBottom: '0.2rem' }}>
+                          <strong>{u.name}</strong> ({u.email})
+                        </li>
+                      ))}
+                      {assignedUsersDetails.length > 5 && (
+                        <li style={{ fontStyle: 'italic' }}>
+                          ...and {assignedUsersDetails.length - 5} more user(s)
+                        </li>
+                      )}
+                    </ul>
+                  ) : null}
+
+                  <Link
+                    to="/users"
+                    className="btn btn-secondary"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      fontSize: '0.75rem',
+                      padding: '0.35rem 0.65rem',
+                      color: '#b45309',
+                      borderColor: '#fcd34d',
+                      backgroundColor: '#ffffff',
+                      textDecoration: 'none',
+                    }}
+                  >
+                    Go to User Management to Reassign <ArrowRight size={13} />
+                  </Link>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    padding: '0.75rem',
+                    backgroundColor: '#f0fdf4',
+                    border: '1px solid #bbf7d0',
+                    borderRadius: '6px',
+                    color: '#15803d',
+                    fontSize: '0.8rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                  }}
+                >
+                  <CheckCircle2 size={16} color="#16a34a" />
+                  <span>No active user assignments found. This role can be safely deleted.</span>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div
+              style={{
+                padding: '0.85rem 1.25rem',
+                backgroundColor: '#f8fafc',
+                borderTop: '1px solid #e2e8f0',
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: '0.65rem',
+              }}
+            >
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setRoleToDelete(null)}
+                disabled={deleteLoading}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={handleConfirmDelete}
+                disabled={deleteLoading || (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0)}
+                style={{
+                  backgroundColor: '#dc2626',
+                  color: '#ffffff',
+                  border: 'none',
+                  minWidth: '110px',
+                  opacity: (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0) ? 0.5 : 1,
+                  cursor: (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0) ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {deleteLoading ? 'Deleting...' : 'Delete Role'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
