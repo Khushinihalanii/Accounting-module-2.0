@@ -4,6 +4,7 @@ import VoucherType from '../models/VoucherType.js';
 import Ledger from '../models/Ledger.js';
 import Company from '../models/Company.js';
 import Transaction from '../models/Transaction.js';
+import AccountingGroup from '../models/AccountingGroup.js';
 
 /**
  * Determine the date boundary based on the restart periodicity and company's financial year.
@@ -162,9 +163,176 @@ export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate 
 }
 
 /**
+/**
+ * Helper to build an ancestry-aware group map for the company
+ */
+export async function getCompanyGroupMap(companyId) {
+  const groups = await AccountingGroup.find({ company: companyId }).lean();
+  const groupMap = new Map();
+  groups.forEach((g) => {
+    groupMap.set(g._id.toString(), g);
+  });
+  return groupMap;
+}
+
+/**
+ * Helper to trace group ancestors up the hierarchy
+ */
+export function getGroupAncestors(groupId, groupMap) {
+  const ancestors = [];
+  let currId = groupId ? groupId.toString() : null;
+  const visited = new Set();
+  while (currId && groupMap && groupMap.has(currId) && !visited.has(currId)) {
+    visited.add(currId);
+    const grp = groupMap.get(currId);
+    ancestors.push(grp);
+    currId = grp.parent ? grp.parent.toString() : null;
+  }
+  return ancestors;
+}
+
+/**
+ * Determine whether a ledger represents a Cash or Bank account
+ * based on system status, banking details, and accounting group lineage.
+ */
+export function isCashOrBankLedger(ledgerDoc, groupMap = null) {
+  if (!ledgerDoc) return false;
+
+  // 1. System Cash ledger check
+  if (ledgerDoc.isSystem && (ledgerDoc.name || '').trim().toLowerCase() === 'cash') {
+    return true;
+  }
+
+  // 2. Banking Details check (account number specified)
+  if (ledgerDoc.bankingDetails?.accountNumber && ledgerDoc.bankingDetails.accountNumber.trim().length > 0) {
+    return true;
+  }
+
+  // 3. Accounting Group ancestry check via groupMap
+  const groupId = ledgerDoc.group?._id ? ledgerDoc.group._id.toString() : (ledgerDoc.group ? ledgerDoc.group.toString() : null);
+
+  if (groupId && groupMap && groupMap.size > 0) {
+    const chain = getGroupAncestors(groupId, groupMap);
+    const matchesCashOrBank = chain.some((g) => {
+      const name = (g.name || '').trim().toLowerCase();
+      return (
+        name === 'cash-in-hand' ||
+        name === 'cash in hand' ||
+        name === 'bank accounts' ||
+        name === 'bank account' ||
+        name === 'bank od a/c' ||
+        name === 'bank od' ||
+        name === 'bank occ a/c' ||
+        name === 'bank occ'
+      );
+    });
+    if (matchesCashOrBank) return true;
+  }
+
+  // 4. Fallback if group is populated directly on ledgerDoc
+  if (ledgerDoc.group && typeof ledgerDoc.group === 'object') {
+    const groupName = (ledgerDoc.group.name || '').trim().toLowerCase();
+    const parentName = (ledgerDoc.group.parent?.name || '').trim().toLowerCase();
+    const checkNames = [groupName, parentName];
+    const isMatched = checkNames.some(
+      (n) =>
+        n === 'cash-in-hand' ||
+        n === 'cash in hand' ||
+        n === 'bank accounts' ||
+        n === 'bank account' ||
+        n === 'bank od a/c' ||
+        n === 'bank od' ||
+        n === 'bank occ a/c' ||
+        n === 'bank occ'
+    );
+    if (isMatched) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Validate ledger selections according to voucher-type category rules.
+ * Enforced on posted vouchers.
+ */
+export async function validateVoucherTypeLedgerRules(companyId, voucherType, entries, ledgerMap) {
+  if (!voucherType || !voucherType.category) {
+    return;
+  }
+
+  const category = (voucherType.category || '').trim().toLowerCase();
+  // Only Payment, Receipt, and Contra enforce ledger-type restrictions
+  if (!['payment', 'receipt', 'contra'].includes(category)) {
+    return;
+  }
+
+  const groupMap = await getCompanyGroupMap(companyId);
+
+  for (let idx = 0; idx < entries.length; idx++) {
+    const item = entries[idx];
+    const rowNum = idx + 1;
+    const ledgerDoc = ledgerMap.get(item.ledger.toString());
+    if (!ledgerDoc) continue;
+
+    const isCashOrBank = isCashOrBankLedger(ledgerDoc, groupMap);
+
+    if (category === 'payment') {
+      // Debit side: allow expense and party ledgers, along with other valid non-Cash/Bank debit accounts
+      if (item.type === 'Dr' && isCashOrBank) {
+        const err = new Error(
+          `Row #${rowNum}: Debit entry in a Payment voucher cannot be a Cash or Bank ledger ("${ledgerDoc.name}"). Payment voucher must be debited to an expense, party, or non-Cash/Bank account.`
+        );
+        err.code = 'INVALID_LEDGER_FOR_VOUCHER_TYPE';
+        err.statusCode = 400;
+        throw err;
+      }
+      // Credit side: allow Cash or Bank ledgers by default
+      if (item.type === 'Cr' && !isCashOrBank) {
+        const err = new Error(
+          `Row #${rowNum}: Credit entry in a Payment voucher must be a Cash or Bank ledger. Ledger "${ledgerDoc.name}" is not a Cash or Bank account.`
+        );
+        err.code = 'INVALID_LEDGER_FOR_VOUCHER_TYPE';
+        err.statusCode = 400;
+        throw err;
+      }
+    } else if (category === 'receipt') {
+      // Debit side: allow Cash or Bank ledgers by default
+      if (item.type === 'Dr' && !isCashOrBank) {
+        const err = new Error(
+          `Row #${rowNum}: Debit entry in a Receipt voucher must be a Cash or Bank ledger. Ledger "${ledgerDoc.name}" is not a Cash or Bank account.`
+        );
+        err.code = 'INVALID_LEDGER_FOR_VOUCHER_TYPE';
+        err.statusCode = 400;
+        throw err;
+      }
+      // Credit side: allow income and party ledgers, along with other valid non-Cash/Bank credit accounts
+      if (item.type === 'Cr' && isCashOrBank) {
+        const err = new Error(
+          `Row #${rowNum}: Credit entry in a Receipt voucher cannot be a Cash or Bank ledger ("${ledgerDoc.name}"). Receipt voucher must be credited to an income, party, or non-Cash/Bank account.`
+        );
+        err.code = 'INVALID_LEDGER_FOR_VOUCHER_TYPE';
+        err.statusCode = 400;
+        throw err;
+      }
+    } else if (category === 'contra') {
+      // Both Debit and Credit sides must use Cash or Bank ledgers only
+      if (!isCashOrBank) {
+        const side = item.type === 'Dr' ? 'Debit' : 'Credit';
+        const err = new Error(
+          `Row #${rowNum}: Contra voucher only allows Cash or Bank accounts. ${side} ledger "${ledgerDoc.name}" is not a Cash or Bank account.`
+        );
+        err.code = 'INVALID_LEDGER_FOR_VOUCHER_TYPE';
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+  }
+}
+
+/**
  * Validate and calculate ledger entries for a voucher.
  */
-export async function processAndValidateEntries(companyId, entries, isDraft = false, allowZero = false) {
+export async function processAndValidateEntries(companyId, entries, isDraft = false, allowZero = false, voucherType = null) {
   if (!Array.isArray(entries) || entries.length === 0) {
     const err = new Error('Voucher must contain at least one ledger entry row.');
     err.code = 'VALIDATION_ERROR';
@@ -275,6 +443,10 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
       err.statusCode = 400;
       throw err;
     }
+
+    if (voucherType) {
+      await validateVoucherTypeLedgerRules(companyId, voucherType, entries, ledgerMap);
+    }
   }
 
   return {
@@ -365,7 +537,8 @@ export async function createVoucher(companyId, data, userId = null) {
       companyId,
       entries,
       isDraft,
-      voucherType.allowZeroValuedTransactions
+      voucherType.allowZeroValuedTransactions,
+      voucherType
     );
 
   // Resolve voucher number
@@ -499,7 +672,8 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
       companyId,
       entriesToValidate,
       isDraft,
-      voucherType.allowZeroValuedTransactions
+      voucherType.allowZeroValuedTransactions,
+      voucherType
     );
 
   const newVoucherNumber = updateData.voucherNumber
@@ -615,7 +789,8 @@ export async function postVoucher(companyId, voucherId, userId = null) {
       companyId,
       voucher.entries,
       false, // isDraft = false
-      voucherType?.allowZeroValuedTransactions
+      voucherType?.allowZeroValuedTransactions,
+      voucherType
     );
 
   // If voucherNumber was temporary draft number, generate real number

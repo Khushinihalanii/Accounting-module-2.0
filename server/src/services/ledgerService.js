@@ -3,6 +3,7 @@ import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import Transaction from '../models/Transaction.js';
 import Voucher from '../models/Voucher.js';
+import Company from '../models/Company.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 
 /**
@@ -139,20 +140,196 @@ export async function validateLedgerDeletion(companyId, ledgerId) {
 }
 
 /**
+ * Calculates current debit/credit movements for ledgers within a company from posted vouchers.
+ * Strictly includes only vouchers where status = 'posted' (drafts and cancelled are excluded).
+ * Respects company isolation and optional date boundaries.
+ *
+ * @param {string|mongoose.Types.ObjectId} companyId
+ * @param {Object} options - Optional: { fromDate, toDate, ledgerIds }
+ * @returns {Promise<Map<string, { totalDebit: number, totalCredit: number }>>}
+ */
+export async function getLedgerVoucherMovements(companyId, options = {}) {
+  if (!mongoose.Types.ObjectId.isValid(companyId)) {
+    throw new Error('Invalid company ID for voucher movements calculation.');
+  }
+
+  const { fromDate, toDate, ledgerIds } = options;
+
+  const matchFilter = {
+    company: new mongoose.Types.ObjectId(companyId),
+    status: 'posted',
+  };
+
+  // Respect company booksBeginningFrom date
+  const companyDoc = await Company.findById(companyId).select('booksBeginningFrom').lean();
+  const booksBeginningFrom = companyDoc?.booksBeginningFrom ? new Date(companyDoc.booksBeginningFrom) : null;
+
+  if (booksBeginningFrom || fromDate || toDate) {
+    matchFilter.date = {};
+
+    let effectiveStartDate = fromDate ? new Date(fromDate) : booksBeginningFrom;
+    if (effectiveStartDate && !isNaN(effectiveStartDate.getTime())) {
+      effectiveStartDate.setHours(0, 0, 0, 0);
+      matchFilter.date.$gte = effectiveStartDate;
+    }
+
+    if (toDate) {
+      const effectiveEndDate = new Date(toDate);
+      if (!isNaN(effectiveEndDate.getTime())) {
+        effectiveEndDate.setHours(23, 59, 59, 999);
+        matchFilter.date.$lte = effectiveEndDate;
+      }
+    }
+  }
+
+  const pipeline = [
+    { $match: matchFilter },
+    { $unwind: '$entries' },
+  ];
+
+  if (Array.isArray(ledgerIds) && ledgerIds.length > 0) {
+    const validIds = ledgerIds
+      .filter((id) => mongoose.Types.ObjectId.isValid(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
+    if (validIds.length > 0) {
+      pipeline.push({
+        $match: { 'entries.ledger': { $in: validIds } },
+      });
+    }
+  }
+
+  pipeline.push({
+    $group: {
+      _id: '$entries.ledger',
+      totalDebit: {
+        $sum: {
+          $cond: [{ $eq: ['$entries.type', 'Dr'] }, '$entries.amount', 0],
+        },
+      },
+      totalCredit: {
+        $sum: {
+          $cond: [{ $eq: ['$entries.type', 'Cr'] }, '$entries.amount', 0],
+        },
+      },
+    },
+  });
+
+  const aggregateResults = await Voucher.aggregate(pipeline);
+  const movementsMap = new Map();
+
+  for (const row of aggregateResults) {
+    if (row._id) {
+      movementsMap.set(row._id.toString(), {
+        totalDebit: Math.round((row.totalDebit || 0) * 100) / 100,
+        totalCredit: Math.round((row.totalCredit || 0) * 100) / 100,
+      });
+    }
+  }
+
+  return movementsMap;
+}
+
+/**
+ * Calculates a ledger's closing balance using standard double-entry accounting:
+ * Opening signed balance = opening balance if Dr, or negative opening balance if Cr.
+ * Closing signed balance = opening signed balance + posted debit total - posted credit total.
+ * Display a positive result as Dr and a negative result as Cr, using the absolute amount. Handle zero safely.
+ *
+ * @param {number} openingBalance - Always non-negative
+ * @param {'Dr'|'Cr'} openingBalanceType - Default 'Dr'
+ * @param {number} totalDebit - Sum of posted debits
+ * @param {number} totalCredit - Sum of posted credits
+ * @returns {{ closingBalance: number, closingBalanceType: 'Dr'|'Cr', closingSignedBalance: number }}
+ */
+export function calculateClosingBalance(
+  openingBalance = 0,
+  openingBalanceType = 'Dr',
+  totalDebit = 0,
+  totalCredit = 0
+) {
+  const openAmt = Math.abs(Number(openingBalance) || 0);
+  const openType = openingBalanceType === 'Cr' ? 'Cr' : 'Dr';
+  const openingSigned = openType === 'Cr' ? -openAmt : openAmt;
+
+  const drMovement = Math.abs(Number(totalDebit) || 0);
+  const crMovement = Math.abs(Number(totalCredit) || 0);
+
+  const closingSigned = openingSigned + drMovement - crMovement;
+  const roundedSigned = Math.round(closingSigned * 100) / 100;
+  const closingBalance = Math.abs(roundedSigned);
+
+  let closingBalanceType = openType;
+  if (roundedSigned > 0) {
+    closingBalanceType = 'Dr';
+  } else if (roundedSigned < 0) {
+    closingBalanceType = 'Cr';
+  } else {
+    // When zero, preserve opening balance type or default to Dr
+    closingBalanceType = openType || 'Dr';
+  }
+
+  return {
+    closingBalance,
+    closingBalanceType,
+    closingSignedBalance: roundedSigned,
+  };
+}
+
+/**
+ * Enriches a ledger document with dynamically calculated closing balances and posted movements.
+ */
+export function enrichLedgerWithBalances(ledgerDoc, movementMap = null) {
+  const doc = ledgerDoc && typeof ledgerDoc.toObject === 'function'
+    ? ledgerDoc.toObject()
+    : { ...ledgerDoc };
+
+  const ledgerId = (doc._id || '').toString();
+  const movement = movementMap && ledgerId ? movementMap.get(ledgerId) : null;
+
+  const totalDebit = movement ? movement.totalDebit : 0;
+  const totalCredit = movement ? movement.totalCredit : 0;
+
+  const { closingBalance, closingBalanceType, closingSignedBalance } = calculateClosingBalance(
+    doc.openingBalance,
+    doc.openingBalanceType,
+    totalDebit,
+    totalCredit
+  );
+
+  doc.totalDebit = totalDebit;
+  doc.totalCredit = totalCredit;
+  doc.closingBalance = closingBalance;
+  doc.closingBalanceType = closingBalanceType;
+  doc.closingSignedBalance = closingSignedBalance;
+
+  return doc;
+}
+
+/**
  * Calculate financial totals and KPI metrics for ledgers within a company:
  * - Total Ledgers count
  * - Total Opening Debit sum
  * - Total Opening Credit sum
  * - Net Opening Balance difference (Total Dr - Total Cr)
+ * - Total Closing Debit & Credit sums
+ * - Total Debit & Credit Movements from posted vouchers
  */
-export async function calculateLedgerStats(companyId) {
-  const ledgers = await Ledger.find({ company: companyId }).select('openingBalance openingBalanceType isSystem isActive');
+export async function calculateLedgerStats(companyId, movementMap = null) {
+  const [ledgers, movements] = await Promise.all([
+    Ledger.find({ company: companyId }).select('openingBalance openingBalanceType isSystem isActive').lean(),
+    movementMap ? Promise.resolve(movementMap) : getLedgerVoucherMovements(companyId),
+  ]);
 
   let totalDr = 0;
   let totalCr = 0;
   let systemCount = 0;
   let customCount = 0;
   let activeCount = 0;
+
+  let totalClosingDr = 0;
+  let totalClosingCr = 0;
+  let totalDebitMovement = 0;
+  let totalCreditMovement = 0;
 
   for (const l of ledgers) {
     const bal = Number(l.openingBalance) || 0;
@@ -166,12 +343,39 @@ export async function calculateLedgerStats(companyId) {
     else customCount++;
 
     if (l.isActive) activeCount++;
+
+    const ledgerId = (l._id || '').toString();
+    const mov = movements ? movements.get(ledgerId) : null;
+    const lDr = mov ? mov.totalDebit : 0;
+    const lCr = mov ? mov.totalCredit : 0;
+    totalDebitMovement += lDr;
+    totalCreditMovement += lCr;
+
+    const { closingBalance, closingBalanceType } = calculateClosingBalance(
+      l.openingBalance,
+      l.openingBalanceType,
+      lDr,
+      lCr
+    );
+
+    if (closingBalanceType === 'Dr') {
+      totalClosingDr += closingBalance;
+    } else {
+      totalClosingCr += closingBalance;
+    }
   }
 
   // Round to 2 decimal places to avoid IEEE floating point inaccuracies
   totalDr = Math.round(totalDr * 100) / 100;
   totalCr = Math.round(totalCr * 100) / 100;
   const netDifference = Math.round((totalDr - totalCr) * 100) / 100;
+
+  totalClosingDr = Math.round(totalClosingDr * 100) / 100;
+  totalClosingCr = Math.round(totalClosingCr * 100) / 100;
+  const closingNetDifference = Math.round((totalClosingDr - totalClosingCr) * 100) / 100;
+
+  totalDebitMovement = Math.round(totalDebitMovement * 100) / 100;
+  totalCreditMovement = Math.round(totalCreditMovement * 100) / 100;
 
   return {
     total: ledgers.length,
@@ -182,6 +386,12 @@ export async function calculateLedgerStats(companyId) {
     totalCr,
     netDifference,
     isBalanced: Math.abs(netDifference) < 0.001,
+    totalClosingDr,
+    totalClosingCr,
+    closingNetDifference,
+    isClosingBalanced: Math.abs(closingNetDifference) < 0.001,
+    totalDebitMovement,
+    totalCreditMovement,
   };
 }
 
@@ -191,13 +401,14 @@ export async function calculateLedgerStats(companyId) {
  * - Child ledgers nested directly under each group
  * - Direct + recursive ledger count rollups
  * - Debit and Credit opening balance rollups
+ * - Debit and Credit closing balance rollups
  */
 export async function buildChartOfAccountsHierarchy(companyId) {
   // Ensure predefined groups and ledgers exist for this company
   await seedCompanyPredefinedGroups(companyId);
   await seedCompanyPredefinedLedgers(companyId);
 
-  const [groups, ledgers] = await Promise.all([
+  const [groups, rawLedgers, movements] = await Promise.all([
     AccountingGroup.find({ company: companyId })
       .populate('parent', 'name nature affectsGrossProfit isSystem')
       .sort({ isSystem: -1, name: 1 })
@@ -205,7 +416,10 @@ export async function buildChartOfAccountsHierarchy(companyId) {
     Ledger.find({ company: companyId })
       .sort({ isSystem: -1, name: 1 })
       .lean(),
+    getLedgerVoucherMovements(companyId),
   ]);
+
+  const ledgers = rawLedgers.map((l) => enrichLedgerWithBalances(l, movements));
 
   // Group ledgers by group ID
   const ledgersByGroup = new Map();
@@ -223,6 +437,21 @@ export async function buildChartOfAccountsHierarchy(companyId) {
 
   for (const g of groups) {
     const directLedgers = ledgersByGroup.get(g._id.toString()) || [];
+    const directDr = Math.round(
+      directLedgers.reduce((sum, l) => sum + (l.openingBalanceType === 'Dr' ? (Number(l.openingBalance) || 0) : 0), 0) * 100
+    ) / 100;
+    const directCr = Math.round(
+      directLedgers.reduce((sum, l) => sum + (l.openingBalanceType === 'Cr' ? (Number(l.openingBalance) || 0) : 0), 0) * 100
+    ) / 100;
+    const directClosingDr = Math.round(
+      directLedgers.reduce((sum, l) => sum + (l.closingBalanceType === 'Dr' ? (Number(l.closingBalance) || 0) : 0), 0) * 100
+    ) / 100;
+    const directClosingCr = Math.round(
+      directLedgers.reduce((sum, l) => sum + (l.closingBalanceType === 'Cr' ? (Number(l.closingBalance) || 0) : 0), 0) * 100
+    ) / 100;
+
+    const initialClosing = calculateClosingBalance(0, 'Dr', directClosingDr, directClosingCr);
+
     groupMap.set(g._id.toString(), {
       _id: g._id,
       name: g.name,
@@ -240,8 +469,13 @@ export async function buildChartOfAccountsHierarchy(companyId) {
       ledgers: directLedgers,
       directLedgersCount: directLedgers.length,
       totalLedgersCount: directLedgers.length,
-      totalDr: directLedgers.reduce((sum, l) => sum + (l.openingBalanceType === 'Dr' ? (Number(l.openingBalance) || 0) : 0), 0),
-      totalCr: directLedgers.reduce((sum, l) => sum + (l.openingBalanceType === 'Cr' ? (Number(l.openingBalance) || 0) : 0), 0),
+      totalDr: directDr,
+      totalCr: directCr,
+      totalClosingDr: directClosingDr,
+      totalClosingCr: directClosingCr,
+      closingBalance: initialClosing.closingBalance,
+      closingBalanceType: initialClosing.closingBalanceType,
+      closingSignedBalance: initialClosing.closingSignedBalance,
     });
   }
 
@@ -260,22 +494,33 @@ export async function buildChartOfAccountsHierarchy(companyId) {
     }
   }
 
-  // Bottom-up rollup for totalLedgersCount, totalDr, totalCr
+  // Bottom-up rollup for totalLedgersCount, totalDr, totalCr, totalClosingDr, totalClosingCr, closingBalance
   const rollup = (node) => {
     let subLedgerCount = 0;
     let subDr = 0;
     let subCr = 0;
+    let subClosingDr = 0;
+    let subClosingCr = 0;
 
     for (const child of node.subgroups) {
       rollup(child);
       subLedgerCount += child.totalLedgersCount;
       subDr += child.totalDr;
       subCr += child.totalCr;
+      subClosingDr += child.totalClosingDr;
+      subClosingCr += child.totalClosingCr;
     }
 
     node.totalLedgersCount = node.directLedgersCount + subLedgerCount;
     node.totalDr = Math.round((node.totalDr + subDr) * 100) / 100;
     node.totalCr = Math.round((node.totalCr + subCr) * 100) / 100;
+    node.totalClosingDr = Math.round((node.totalClosingDr + subClosingDr) * 100) / 100;
+    node.totalClosingCr = Math.round((node.totalClosingCr + subClosingCr) * 100) / 100;
+
+    const groupClosing = calculateClosingBalance(0, 'Dr', node.totalClosingDr, node.totalClosingCr);
+    node.closingBalance = groupClosing.closingBalance;
+    node.closingBalanceType = groupClosing.closingBalanceType;
+    node.closingSignedBalance = groupClosing.closingSignedBalance;
   };
 
   // Canonical sort: System first, then alphabetical
@@ -294,7 +539,7 @@ export async function buildChartOfAccountsHierarchy(companyId) {
   roots.forEach(rollup);
   sortTreeNodes(roots);
 
-  const stats = await calculateLedgerStats(companyId);
+  const stats = await calculateLedgerStats(companyId, movements);
 
   return {
     roots,

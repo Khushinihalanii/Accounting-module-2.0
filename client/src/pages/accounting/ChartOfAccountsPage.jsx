@@ -831,10 +831,19 @@ function AccountTreeNode({
         {/* Right side: Balances & Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
           {/* Subgroup/Direct Rollup Balances */}
-          {(node.totalDr > 0 || node.totalCr > 0) && (
+          {((node.totalClosingDr !== undefined ? node.totalClosingDr : node.totalDr) > 0 ||
+            (node.totalClosingCr !== undefined ? node.totalClosingCr : node.totalCr) > 0) && (
             <div style={{ fontSize: '0.75rem', fontWeight: 600, display: 'flex', gap: 8 }}>
-              {node.totalDr > 0 && <span style={{ color: '#1d4ed8' }}>Dr: {formatCurrency(node.totalDr)}</span>}
-              {node.totalCr > 0 && <span style={{ color: '#047857' }}>Cr: {formatCurrency(node.totalCr)}</span>}
+              {(node.totalClosingDr !== undefined ? node.totalClosingDr : node.totalDr) > 0 && (
+                <span style={{ color: '#1d4ed8' }}>
+                  Dr: {formatCurrency(node.totalClosingDr !== undefined ? node.totalClosingDr : node.totalDr)}
+                </span>
+              )}
+              {(node.totalClosingCr !== undefined ? node.totalClosingCr : node.totalCr) > 0 && (
+                <span style={{ color: '#047857' }}>
+                  Cr: {formatCurrency(node.totalClosingCr !== undefined ? node.totalClosingCr : node.totalCr)}
+                </span>
+              )}
             </div>
           )}
 
@@ -990,9 +999,9 @@ function AccountTreeNode({
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <span style={{ fontWeight: 600, color: ledger.openingBalanceType === 'Dr' ? '#1d4ed8' : '#047857' }}>
-                      {formatCurrency(ledger.openingBalance)}{' '}
-                      <span style={{ fontSize: '0.7rem' }}>{ledger.openingBalanceType}</span>
+                    <span style={{ fontWeight: 600, color: (ledger.closingBalanceType || ledger.openingBalanceType) === 'Dr' ? '#1d4ed8' : '#047857' }}>
+                      {formatCurrency(ledger.closingBalance !== undefined ? ledger.closingBalance : ledger.openingBalance)}{' '}
+                      <span style={{ fontSize: '0.7rem' }}>{ledger.closingBalanceType || ledger.openingBalanceType}</span>
                     </span>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
@@ -1241,7 +1250,7 @@ function FlatLedgersTable({
             <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Ledger Name</th>
             <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Under (Group)</th>
             <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Nature</th>
-            <th style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>Opening Balance</th>
+            <th style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>Closing Balance</th>
             <th style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>Status</th>
             <th style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>Actions</th>
           </tr>
@@ -1299,9 +1308,9 @@ function FlatLedgersTable({
                     </span>
                   </td>
                   <td style={{ padding: '0.65rem 1rem', textAlign: 'right', fontWeight: 600 }}>
-                    <span style={{ color: l.openingBalanceType === 'Dr' ? '#1d4ed8' : '#047857' }}>
-                      {formatCurrency(l.openingBalance)}{' '}
-                      <span style={{ fontSize: '0.7rem' }}>{l.openingBalanceType}</span>
+                    <span style={{ color: (l.closingBalanceType || l.openingBalanceType) === 'Dr' ? '#1d4ed8' : '#047857' }}>
+                      {formatCurrency(l.closingBalance !== undefined ? l.closingBalance : l.openingBalance)}{' '}
+                      <span style={{ fontSize: '0.7rem' }}>{l.closingBalanceType || l.openingBalanceType}</span>
                     </span>
                   </td>
                   <td style={{ padding: '0.65rem 1rem', textAlign: 'center' }}>

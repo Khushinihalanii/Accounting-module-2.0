@@ -9,6 +9,8 @@ import {
   buildChartOfAccountsHierarchy,
   previewImportLedgers,
   executeImportLedgers,
+  getLedgerVoucherMovements,
+  enrichLedgerWithBalances,
 } from '../services/ledgerService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
@@ -26,6 +28,8 @@ export async function listLedgers(req, res, next) {
       isActive,
       page,
       limit,
+      fromDate,
+      toDate,
     } = req.query;
 
     // Ensure predefined ledgers (Cash, P&L) exist for this company
@@ -105,10 +109,12 @@ export async function listLedgers(req, res, next) {
       ledgers = await query;
     }
 
-    const stats = await calculateLedgerStats(companyId);
+    const movements = await getLedgerVoucherMovements(companyId, { fromDate, toDate });
+    const enrichedLedgers = ledgers.map((l) => enrichLedgerWithBalances(l, movements));
+    const stats = await calculateLedgerStats(companyId, movements);
 
     return successResponse(res, {
-      ledgers,
+      ledgers: enrichedLedgers,
       total,
       stats,
     });
@@ -141,7 +147,10 @@ export async function getLedger(req, res, next) {
       return errorResponse(res, 'Ledger not found.', 'NOT_FOUND', 404);
     }
 
-    return successResponse(res, { ledger });
+    const movements = await getLedgerVoucherMovements(companyId, { ledgerIds: [id] });
+    const enriched = enrichLedgerWithBalances(ledger, movements);
+
+    return successResponse(res, { ledger: enriched });
   } catch (error) {
     next(error);
   }

@@ -5,6 +5,7 @@ import { getNextVoucherNumber, createVoucher, updateVoucher } from '../../api/vo
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { branchesApi } from '../../api/branches.js';
+import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import {
   Plus,
   Trash2,
@@ -43,6 +44,7 @@ export default function VoucherFormModal({
   const [voucherTypes, setVoucherTypes] = useState([]);
   const [ledgers, setLedgers] = useState([]);
   const [branches, setBranches] = useState([]);
+  const [accountingGroups, setAccountingGroups] = useState([]);
   const [loadingData, setLoadingData] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
@@ -82,16 +84,19 @@ export default function VoucherFormModal({
     Promise.all([
       listVoucherTypes(companyId, { limit: 100 }),
       listLedgers(companyId, { limit: 1000 }),
+      accountingGroupsApi.list(companyId, { limit: 500 }).catch(() => ({ groups: [] })),
       branchesApi.listByCompany(companyId).catch(() => ({ branches: [] })),
     ])
-      .then(([vtRes, lRes, bRes]) => {
+      .then(([vtRes, lRes, gRes, bRes]) => {
         if (!isMounted) return;
         const vtList = (vtRes.data?.voucherTypes || vtRes.voucherTypes || []).filter((v) => v.isActive);
         const lList = (lRes.data?.ledgers || lRes.ledgers || []).filter((l) => l.isActive);
+        const gList = gRes.data?.groups || gRes.groups || [];
         const bList = bRes.branches || bRes.data?.branches || [];
 
         setVoucherTypes(vtList);
         setLedgers(lList);
+        setAccountingGroups(gList);
         setBranches(bList);
 
         if (initialVoucher) {
@@ -194,9 +199,16 @@ export default function VoucherFormModal({
         setVoucherTypeId(matched._id);
         setIsManualNumberOverride(false);
         fetchNextNumber(matched._id, date);
+        setEntries((prev) =>
+          prev.map((row) => {
+            if (!row.ledger) return row;
+            const allowed = isLedgerAllowedForRow(row.ledger, row.type, categoryName);
+            return allowed ? row : { ...row, ledger: '' };
+          })
+        );
       }
     },
-    [voucherTypes, date, fetchNextNumber]
+    [voucherTypes, date, fetchNextNumber, isLedgerAllowedForRow]
   );
 
   useEffect(() => {
@@ -224,6 +236,104 @@ export default function VoucherFormModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, handleSelectShortcut]);
 
+  // Ancestry-aware group map
+  const groupMap = useMemo(() => {
+    const map = new Map();
+    accountingGroups.forEach((g) => {
+      map.set(g._id, g);
+    });
+    return map;
+  }, [accountingGroups]);
+
+  // Check if ledger is Cash or Bank
+  const isCashOrBankLedger = useCallback(
+    (ledger) => {
+      if (!ledger) return false;
+      if (ledger.isSystem && (ledger.name || '').trim().toLowerCase() === 'cash') {
+        return true;
+      }
+      if (ledger.bankingDetails?.accountNumber && ledger.bankingDetails.accountNumber.trim().length > 0) {
+        return true;
+      }
+
+      const groupId = typeof ledger.group === 'object' ? ledger.group?._id : ledger.group;
+      let currId = groupId;
+      const visited = new Set();
+      while (currId && groupMap.has(currId) && !visited.has(currId)) {
+        visited.add(currId);
+        const grp = groupMap.get(currId);
+        const name = (grp.name || '').trim().toLowerCase();
+        if (
+          name === 'cash-in-hand' ||
+          name === 'cash in hand' ||
+          name === 'bank accounts' ||
+          name === 'bank account' ||
+          name === 'bank od a/c' ||
+          name === 'bank od' ||
+          name === 'bank occ a/c' ||
+          name === 'bank occ'
+        ) {
+          return true;
+        }
+        currId = grp.parent ? (typeof grp.parent === 'object' ? grp.parent._id : grp.parent) : null;
+      }
+
+      if (typeof ledger.group === 'object' && ledger.group) {
+        const gName = (ledger.group.name || '').trim().toLowerCase();
+        const pName = (ledger.group.parent?.name || '').trim().toLowerCase();
+        if (
+          gName === 'cash-in-hand' ||
+          gName === 'cash in hand' ||
+          gName === 'bank accounts' ||
+          gName === 'bank account' ||
+          gName === 'bank od a/c' ||
+          gName === 'bank od' ||
+          gName === 'bank occ a/c' ||
+          gName === 'bank occ' ||
+          pName === 'cash-in-hand' ||
+          pName === 'cash in hand' ||
+          pName === 'bank accounts' ||
+          pName === 'bank account' ||
+          pName === 'bank od a/c' ||
+          pName === 'bank od' ||
+          pName === 'bank occ a/c' ||
+          pName === 'bank occ'
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    },
+    [groupMap]
+  );
+
+  // Validate ledger compatibility for a specific row type & voucher category
+  const isLedgerAllowedForRow = useCallback(
+    (ledgerId, rowType, category) => {
+      if (!ledgerId) return true;
+      if (!category) return true;
+      const cat = category.toLowerCase();
+      if (!['payment', 'receipt', 'contra'].includes(cat)) return true;
+
+      const ledgerDoc = ledgers.find((l) => l._id === ledgerId);
+      if (!ledgerDoc) return true;
+
+      const isCashOrBank = isCashOrBankLedger(ledgerDoc);
+      if (cat === 'payment') {
+        return rowType === 'Dr' ? !isCashOrBank : isCashOrBank;
+      }
+      if (cat === 'receipt') {
+        return rowType === 'Dr' ? isCashOrBank : !isCashOrBank;
+      }
+      if (cat === 'contra') {
+        return isCashOrBank;
+      }
+      return true;
+    },
+    [ledgers, isCashOrBankLedger]
+  );
+
   // Format ledger options for SearchableSelect
   const ledgerOptions = useMemo(() => {
     return ledgers.map((l) => {
@@ -237,6 +347,68 @@ export default function VoucherFormModal({
       };
     });
   }, [ledgers]);
+
+  // Options filtered by voucher type and row type
+  const getOptionsForRow = useCallback(
+    (rowType, currentSelectedLedgerId) => {
+      const category = currentVoucherType?.category?.toLowerCase();
+      if (!category || !['payment', 'receipt', 'contra'].includes(category)) {
+        return ledgerOptions;
+      }
+
+      const filtered = ledgers.filter((l) => {
+        if (currentSelectedLedgerId && l._id === currentSelectedLedgerId) {
+          return true;
+        }
+
+        const isCashOrBank = isCashOrBankLedger(l);
+        if (category === 'payment') {
+          return rowType === 'Dr' ? !isCashOrBank : isCashOrBank;
+        }
+        if (category === 'receipt') {
+          return rowType === 'Dr' ? isCashOrBank : !isCashOrBank;
+        }
+        if (category === 'contra') {
+          return isCashOrBank;
+        }
+        return true;
+      });
+
+      return filtered.map((l) => {
+        const groupName = l.group?.name || 'Primary';
+        const codeStr = l.code ? ' [' + l.code + ']' : '';
+        return {
+          value: l._id,
+          label: l.name + codeStr + ' (' + groupName + ')',
+          ledgerName: l.name,
+          groupName,
+        };
+      });
+    },
+    [currentVoucherType, ledgerOptions, ledgers, isCashOrBankLedger]
+  );
+
+  // Dynamic placeholder for ledger SearchableSelect
+  const getPlaceholderForRow = useCallback(
+    (rowType) => {
+      const category = currentVoucherType?.category?.toLowerCase();
+      if (category === 'payment') {
+        return rowType === 'Dr'
+          ? 'Search & Select Expense / Party / Account...'
+          : 'Search & Select Cash or Bank Account...';
+      }
+      if (category === 'receipt') {
+        return rowType === 'Dr'
+          ? 'Search & Select Cash or Bank Account...'
+          : 'Search & Select Income / Party / Account...';
+      }
+      if (category === 'contra') {
+        return 'Search & Select Cash or Bank Account...';
+      }
+      return 'Search & Select Ledger Account...';
+    },
+    [currentVoucherType]
+  );
 
   // Real-time calculations: Total Debit, Total Credit, Difference
   const { totalDebit, totalCredit, difference, isBalanced } = useMemo(() => {
@@ -265,14 +437,33 @@ export default function VoucherFormModal({
   }, [entries]);
 
   // Handle row changes
+  const handleVoucherTypeChange = (newTypeId) => {
+    setVoucherTypeId(newTypeId);
+    setIsManualNumberOverride(false);
+    const newType = voucherTypes.find((vt) => vt._id === newTypeId);
+    const category = newType?.category;
+    if (category) {
+      setEntries((prev) =>
+        prev.map((row) => {
+          if (!row.ledger) return row;
+          const allowed = isLedgerAllowedForRow(row.ledger, row.type, category);
+          return allowed ? row : { ...row, ledger: '' };
+        })
+      );
+    }
+  };
+
   const handleRowTypeChange = (id, newType) => {
+    const category = currentVoucherType?.category;
     setEntries((prev) =>
       prev.map((row) => {
         if (row.id !== id) return row;
         const currentAmount = row.type === 'Dr' ? row.debit : row.credit;
+        const keepLedger = isLedgerAllowedForRow(row.ledger, newType, category);
         return {
           ...row,
           type: newType,
+          ledger: keepLedger ? row.ledger : '',
           debit: newType === 'Dr' ? currentAmount : '',
           credit: newType === 'Cr' ? currentAmount : '',
         };
@@ -393,12 +584,56 @@ export default function VoucherFormModal({
 
       for (const item of cleanedEntries) {
         if (!item.ledger) {
-          setError(`Row #${item.rowNumber}: Please select a ledger account.`);
+          setError('Row #' + item.rowNumber + ': Please select a ledger account.');
           return;
         }
         if (item.amount <= 0 && !currentVoucherType?.allowZeroValuedTransactions) {
-          setError(`Row #${item.rowNumber}: Amount must be greater than zero.`);
+          setError('Row #' + item.rowNumber + ': Amount must be greater than zero.');
           return;
+        }
+
+        // Voucher-type specific ledger selection validation
+        const category = currentVoucherType?.category?.toLowerCase();
+        if (category && ['payment', 'receipt', 'contra'].includes(category)) {
+          const ledgerDoc = ledgers.find((l) => l._id === item.ledger);
+          if (ledgerDoc) {
+            const isCashOrBank = isCashOrBankLedger(ledgerDoc);
+            if (category === 'payment') {
+              if (item.type === 'Dr' && isCashOrBank) {
+                setError(
+                  'Row #' + item.rowNumber + ': Debit entry in a Payment voucher cannot be a Cash or Bank ledger ("' + ledgerDoc.name + '"). Payment voucher must be debited to an expense, party, or non-Cash/Bank account.'
+                );
+                return;
+              }
+              if (item.type === 'Cr' && !isCashOrBank) {
+                setError(
+                  'Row #' + item.rowNumber + ': Credit entry in a Payment voucher must be a Cash or Bank ledger. Ledger "' + ledgerDoc.name + '" is not a Cash or Bank account.'
+                );
+                return;
+              }
+            } else if (category === 'receipt') {
+              if (item.type === 'Dr' && !isCashOrBank) {
+                setError(
+                  'Row #' + item.rowNumber + ': Debit entry in a Receipt voucher must be a Cash or Bank ledger. Ledger "' + ledgerDoc.name + '" is not a Cash or Bank account.'
+                );
+                return;
+              }
+              if (item.type === 'Cr' && isCashOrBank) {
+                setError(
+                  'Row #' + item.rowNumber + ': Credit entry in a Receipt voucher cannot be a Cash or Bank ledger ("' + ledgerDoc.name + '"). Receipt voucher must be credited to an income, party, or non-Cash/Bank account.'
+                );
+                return;
+              }
+            } else if (category === 'contra') {
+              if (!isCashOrBank) {
+                const side = item.type === 'Dr' ? 'Debit' : 'Credit';
+                setError(
+                  'Row #' + item.rowNumber + ': Contra voucher only allows Cash or Bank accounts. ' + side + ' ledger "' + ledgerDoc.name + '" is not a Cash or Bank account.'
+                );
+                return;
+              }
+            }
+          }
         }
       }
 
@@ -617,8 +852,7 @@ export default function VoucherFormModal({
                 className="voucher-input-styled"
                 value={voucherTypeId}
                 onChange={(e) => {
-                  setVoucherTypeId(e.target.value);
-                  setIsManualNumberOverride(false);
+                  handleVoucherTypeChange(e.target.value);
                 }}
                 disabled={submitting || (initialVoucher && initialVoucher.status !== 'draft')}
               >
@@ -802,10 +1036,10 @@ export default function VoucherFormModal({
                       {/* Ledger Account Selection */}
                       <td>
                         <SearchableSelect
-                          options={ledgerOptions}
+                          options={getOptionsForRow(row.type, row.ledger)}
                           value={row.ledger}
                           onChange={(val) => handleRowLedgerChange(row.id, val)}
-                          placeholder="Search & Select Ledger Account..."
+                          placeholder={getPlaceholderForRow(row.type)}
                         />
                         {currentVoucherType?.allowNarrationPerLedger && (
                           <input

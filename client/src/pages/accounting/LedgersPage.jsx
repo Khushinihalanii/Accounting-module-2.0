@@ -404,17 +404,18 @@ export default function LedgersPage() {
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{ width: '28%' }}>Ledger Name</th>
-                <th style={{ width: '25%' }}>Under (Group)</th>
-                <th style={{ width: '20%', textAlign: 'right' }}>Opening Balance</th>
-                <th style={{ width: '15%' }}>Accounting Details</th>
-                <th style={{ width: '12%', textAlign: 'right' }}>Actions</th>
+                <th style={{ width: '25%' }}>Ledger Name</th>
+                <th style={{ width: '20%' }}>Under (Group)</th>
+                <th style={{ width: '16%', textAlign: 'right' }}>Opening Balance</th>
+                <th style={{ width: '16%', textAlign: 'right' }}>Closing Balance</th>
+                <th style={{ width: '13%' }}>Accounting Details</th>
+                <th style={{ width: '10%', textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {filteredLedgers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
+                  <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
                     No accounting ledgers match the selected filters.
                   </td>
                 </tr>
@@ -471,7 +472,7 @@ export default function LedgersPage() {
 
                       {/* Opening Balance */}
                       <td style={{ textAlign: 'right' }}>
-                        <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                        <div style={{ fontWeight: 600, color: '#334155' }}>
                           {formatCurrency(l.openingBalance)}
                           <span
                             style={{
@@ -488,6 +489,41 @@ export default function LedgersPage() {
                             {l.openingBalanceType}
                           </span>
                         </div>
+                      </td>
+
+                      {/* Closing Balance */}
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                          {formatCurrency(l.closingBalance !== undefined ? l.closingBalance : l.openingBalance)}
+                          <span
+                            style={{
+                              marginLeft: 6,
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              padding: '1px 5px',
+                              borderRadius: 4,
+                              backgroundColor: (l.closingBalanceType || l.openingBalanceType) === 'Dr' ? '#eff6ff' : '#ecfdf5',
+                              color: (l.closingBalanceType || l.openingBalanceType) === 'Dr' ? '#1d4ed8' : '#047857',
+                              border: `1px solid ${(l.closingBalanceType || l.openingBalanceType) === 'Dr' ? '#bfdbfe' : '#a7f3d0'}`,
+                            }}
+                          >
+                            {l.closingBalanceType || l.openingBalanceType}
+                          </span>
+                        </div>
+                        {(Number(l.totalDebit || 0) > 0 || Number(l.totalCredit || 0) > 0) && (
+                          <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: 2 }}>
+                            {Number(l.totalDebit || 0) > 0 && (
+                              <span style={{ color: '#1d4ed8', marginRight: 4 }}>
+                                +Dr {formatCurrency(l.totalDebit)}
+                              </span>
+                            )}
+                            {Number(l.totalCredit || 0) > 0 && (
+                              <span style={{ color: '#047857' }}>
+                                -Cr {formatCurrency(l.totalCredit)}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       {/* Tax & Bill-by-Bill info */}

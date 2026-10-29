@@ -28,7 +28,9 @@ describe('Voucher Entry Module (Tally.ERP 9 Phase 4)', () => {
   let paymentVoucherType;
   let receiptVoucherType;
   let journalVoucherType;
+  let contraVoucherType;
   let cashLedger;
+  let iciciBankLedger;
   let bankLedger;
   let rentLedger;
   let salesLedger;
@@ -88,6 +90,7 @@ describe('Voucher Entry Module (Tally.ERP 9 Phase 4)', () => {
     paymentVoucherType = await VoucherType.findOne({ company: companyAId, name: 'Payment' });
     receiptVoucherType = await VoucherType.findOne({ company: companyAId, name: 'Receipt' });
     journalVoucherType = await VoucherType.findOne({ company: companyAId, name: 'Journal' });
+    contraVoucherType = await VoucherType.findOne({ company: companyAId, name: 'Contra' });
 
     // Fetch Cash ledger
     cashLedger = await Ledger.findOne({ company: companyAId, name: 'Cash' });
@@ -104,6 +107,18 @@ describe('Voucher Entry Module (Tally.ERP 9 Phase 4)', () => {
         openingBalanceType: 'Dr',
       });
     bankLedger = bankRes.body.data.ledger;
+
+    // Create a second Bank ledger (ICICI) for Contra inter-bank transfers
+    const iciciRes = await request(app)
+      .post(`/api/companies/${companyAId}/ledgers`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        name: 'ICICI Bank Current A/c',
+        group: bankGroup._id,
+        openingBalance: 50000,
+        openingBalanceType: 'Dr',
+      });
+    iciciBankLedger = iciciRes.body.data.ledger;
 
     // Create Indirect Expenses ledger (Rent Expenses)
     const expGroup = await mongoose.model('AccountingGroup').findOne({ company: companyAId, name: 'Indirect Expenses' });
@@ -504,5 +519,282 @@ describe('Voucher Entry Module (Tally.ERP 9 Phase 4)', () => {
 
     assert.equal(res.status, 403);
     assert.equal(res.body.error.code, 'FORBIDDEN');
+  });
+
+  test('15. Payment Voucher Ledger Rules: reject Payment when Dr is Cash or Bank', async () => {
+    const res = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: paymentVoucherType._id,
+        date: '2026-05-26',
+        narration: 'Invalid payment: Dr is Bank',
+        status: 'posted',
+        entries: [
+          { ledger: bankLedger._id, type: 'Dr', amount: 5000 },
+          { ledger: cashLedger._id, type: 'Cr', amount: 5000 },
+        ],
+      });
+
+    assert.equal(res.status, 400);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.error.code, 'INVALID_LEDGER_FOR_VOUCHER_TYPE');
+    assert.ok(res.body.error.message.includes('Debit entry in a Payment voucher cannot be a Cash or Bank ledger'));
+  });
+
+  test('16. Payment Voucher Ledger Rules: reject Payment when Cr is not Cash or Bank', async () => {
+    const res = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: paymentVoucherType._id,
+        date: '2026-05-26',
+        narration: 'Invalid payment: Cr is Sales revenue',
+        status: 'posted',
+        entries: [
+          { ledger: rentLedger._id, type: 'Dr', amount: 5000 },
+          { ledger: salesLedger._id, type: 'Cr', amount: 5000 },
+        ],
+      });
+
+    assert.equal(res.status, 400);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.error.code, 'INVALID_LEDGER_FOR_VOUCHER_TYPE');
+    assert.ok(res.body.error.message.includes('Credit entry in a Payment voucher must be a Cash or Bank ledger'));
+  });
+
+  test('17. Payment Voucher Ledger Rules: accept Payment with valid Non-Cash/Bank Dr and Bank/Cash Cr', async () => {
+    const res = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: paymentVoucherType._id,
+        date: '2026-05-26',
+        narration: 'Valid payment: Office rent via Cash',
+        status: 'posted',
+        entries: [
+          { ledger: rentLedger._id, type: 'Dr', amount: 2000 },
+          { ledger: cashLedger._id, type: 'Cr', amount: 2000 },
+        ],
+      });
+
+    assert.equal(res.status, 201);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.data.voucher.status, 'posted');
+  });
+
+  test('18. Receipt Voucher Ledger Rules: reject Receipt when Dr is not Cash or Bank', async () => {
+    const res = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: receiptVoucherType._id,
+        date: '2026-05-27',
+        narration: 'Invalid receipt: Dr is Expense',
+        status: 'posted',
+        entries: [
+          { ledger: rentLedger._id, type: 'Dr', amount: 10000 },
+          { ledger: salesLedger._id, type: 'Cr', amount: 10000 },
+        ],
+      });
+
+    assert.equal(res.status, 400);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.error.code, 'INVALID_LEDGER_FOR_VOUCHER_TYPE');
+    assert.ok(res.body.error.message.includes('Debit entry in a Receipt voucher must be a Cash or Bank ledger'));
+  });
+
+  test('19. Receipt Voucher Ledger Rules: reject Receipt when Cr is Cash or Bank', async () => {
+    const res = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: receiptVoucherType._id,
+        date: '2026-05-27',
+        narration: 'Invalid receipt: Cr is Cash',
+        status: 'posted',
+        entries: [
+          { ledger: bankLedger._id, type: 'Dr', amount: 10000 },
+          { ledger: cashLedger._id, type: 'Cr', amount: 10000 },
+        ],
+      });
+
+    assert.equal(res.status, 400);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.error.code, 'INVALID_LEDGER_FOR_VOUCHER_TYPE');
+    assert.ok(res.body.error.message.includes('Credit entry in a Receipt voucher cannot be a Cash or Bank ledger'));
+  });
+
+  test('20. Receipt Voucher Ledger Rules: accept Receipt with Cash/Bank Dr and Non-Cash/Bank Cr', async () => {
+    const res = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: receiptVoucherType._id,
+        date: '2026-05-27',
+        narration: 'Valid receipt: Revenue received in HDFC Bank',
+        status: 'posted',
+        entries: [
+          { ledger: bankLedger._id, type: 'Dr', amount: 25000 },
+          { ledger: salesLedger._id, type: 'Cr', amount: 25000 },
+        ],
+      });
+
+    assert.equal(res.status, 201);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.data.voucher.status, 'posted');
+  });
+
+  test('21. Contra Voucher Ledger Rules: accept Contra between Cash and Bank, and between Bank and Bank', async () => {
+    // 1. Cash to Bank deposit
+    const cashToBankRes = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: contraVoucherType._id,
+        date: '2026-05-28',
+        narration: 'Cash deposit into HDFC Bank',
+        status: 'posted',
+        entries: [
+          { ledger: bankLedger._id, type: 'Dr', amount: 12000 },
+          { ledger: cashLedger._id, type: 'Cr', amount: 12000 },
+        ],
+      });
+
+    assert.equal(cashToBankRes.status, 201);
+    assert.equal(cashToBankRes.body.success, true);
+    assert.equal(cashToBankRes.body.data.voucher.status, 'posted');
+
+    // 2. Inter-bank fund transfer: ICICI to HDFC
+    const bankToBankRes = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: contraVoucherType._id,
+        date: '2026-05-28',
+        narration: 'NEFT transfer from ICICI to HDFC',
+        status: 'posted',
+        entries: [
+          { ledger: bankLedger._id, type: 'Dr', amount: 15000 },
+          { ledger: iciciBankLedger._id, type: 'Cr', amount: 15000 },
+        ],
+      });
+
+    assert.equal(bankToBankRes.status, 201);
+    assert.equal(bankToBankRes.body.success, true);
+    assert.equal(bankToBankRes.body.data.voucher.status, 'posted');
+  });
+
+  test('22. Contra Voucher Ledger Rules: reject Contra when Dr is not Cash or Bank', async () => {
+    const res = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: contraVoucherType._id,
+        date: '2026-05-28',
+        narration: 'Invalid contra: Dr is Rent expense',
+        status: 'posted',
+        entries: [
+          { ledger: rentLedger._id, type: 'Dr', amount: 5000 },
+          { ledger: cashLedger._id, type: 'Cr', amount: 5000 },
+        ],
+      });
+
+    assert.equal(res.status, 400);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.error.code, 'INVALID_LEDGER_FOR_VOUCHER_TYPE');
+    assert.ok(res.body.error.message.includes('Contra voucher only allows Cash or Bank accounts'));
+  });
+
+  test('23. Contra Voucher Ledger Rules: reject Contra when Cr is not Cash or Bank', async () => {
+    const res = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: contraVoucherType._id,
+        date: '2026-05-28',
+        narration: 'Invalid contra: Cr is Revenue account',
+        status: 'posted',
+        entries: [
+          { ledger: bankLedger._id, type: 'Dr', amount: 5000 },
+          { ledger: salesLedger._id, type: 'Cr', amount: 5000 },
+        ],
+      });
+
+    assert.equal(res.status, 400);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.error.code, 'INVALID_LEDGER_FOR_VOUCHER_TYPE');
+    assert.ok(res.body.error.message.includes('Contra voucher only allows Cash or Bank accounts'));
+  });
+
+  test('24. Incomplete Draft Allowed: saving draft does not reject incomplete selections, but posting draft enforces validation', async () => {
+    // 1. Create a draft Contra with partial/invalid entries
+    const draftRes = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: contraVoucherType._id,
+        date: '2026-05-29',
+        narration: 'Draft contra in progress',
+        status: 'draft',
+        entries: [
+          { ledger: rentLedger._id, type: 'Dr', amount: 1000 }, // rent is invalid for Contra, but draft is allowed
+          { ledger: cashLedger._id, type: 'Cr', amount: 1000 },
+        ],
+      });
+
+    assert.equal(draftRes.status, 201);
+    assert.equal(draftRes.body.success, true);
+    assert.equal(draftRes.body.data.voucher.status, 'draft');
+    const draftId = draftRes.body.data.voucher._id;
+
+    // 2. Attempting to post the invalid draft must fail
+    const postInvalidRes = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers/${draftId}/post`)
+      .set('Authorization', `Bearer ${accountantToken}`);
+
+    assert.equal(postInvalidRes.status, 400);
+    assert.equal(postInvalidRes.body.error.code, 'INVALID_LEDGER_FOR_VOUCHER_TYPE');
+
+    // 3. Correct the draft to use valid Cash/Bank ledgers
+    const updateRes = await request(app)
+      .patch(`/api/companies/${companyAId}/vouchers/${draftId}`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        entries: [
+          { ledger: bankLedger._id, type: 'Dr', amount: 1000 },
+          { ledger: cashLedger._id, type: 'Cr', amount: 1000 },
+        ],
+      });
+    assert.equal(updateRes.status, 200);
+
+    // 4. Post corrected draft succeeds
+    const postCorrectRes = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers/${draftId}/post`)
+      .set('Authorization', `Bearer ${accountantToken}`);
+
+    assert.equal(postCorrectRes.status, 200);
+    assert.equal(postCorrectRes.body.data.voucher.status, 'posted');
+  });
+
+  test('25. Journal Voucher preserves unrestricted ledger selection', async () => {
+    // Journal allows non-cash to non-cash, or cash to expense, etc.
+    const res = await request(app)
+      .post(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        voucherType: journalVoucherType._id,
+        date: '2026-05-30',
+        narration: 'Prepaid expenses adjustment',
+        status: 'posted',
+        entries: [
+          { ledger: rentLedger._id, type: 'Dr', amount: 4000 },
+          { ledger: salesLedger._id, type: 'Cr', amount: 4000 },
+        ],
+      });
+
+    assert.equal(res.status, 201);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.data.voucher.status, 'posted');
   });
 });

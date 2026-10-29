@@ -116,11 +116,39 @@ export default function LedgerDisplayModal({ isOpen, onClose, ledger, companyId,
             </div>
           </div>
 
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '0.7rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 600 }}>Opening Balance</div>
-            <div style={{ fontSize: '1.25rem', fontWeight: 700, color: activeLedger.openingBalanceType === 'Dr' ? '#1d4ed8' : '#047857' }}>
-              {formatCurrency(activeLedger.openingBalance)}{' '}
-              <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>{activeLedger.openingBalanceType}</span>
+          <div style={{ display: 'flex', gap: '1.25rem', textAlign: 'right', alignItems: 'center' }}>
+            <div>
+              <div style={{ fontSize: '0.7rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 600 }}>Opening Balance</div>
+              <div style={{ fontSize: '1.1rem', fontWeight: 700, color: activeLedger.openingBalanceType === 'Dr' ? '#1d4ed8' : '#047857' }}>
+                {formatCurrency(activeLedger.openingBalance)}{' '}
+                <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>{activeLedger.openingBalanceType}</span>
+              </div>
+            </div>
+
+            <div style={{ borderLeft: '1px solid #cbd5e1', paddingLeft: '1.25rem' }}>
+              <div style={{ fontSize: '0.7rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 600 }}>Closing Balance</div>
+              <div
+                style={{
+                  fontSize: '1.1rem',
+                  fontWeight: 700,
+                  color: (activeLedger.closingBalanceType || activeLedger.openingBalanceType) === 'Dr' ? '#1d4ed8' : '#047857',
+                }}
+              >
+                {formatCurrency(activeLedger.closingBalance !== undefined ? activeLedger.closingBalance : activeLedger.openingBalance)}{' '}
+                <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                  {activeLedger.closingBalanceType || activeLedger.openingBalanceType}
+                </span>
+              </div>
+              {(Number(activeLedger.totalDebit || 0) > 0 || Number(activeLedger.totalCredit || 0) > 0) && (
+                <div style={{ fontSize: '0.68rem', color: '#64748b', marginTop: 1 }}>
+                  {Number(activeLedger.totalDebit || 0) > 0 && (
+                    <span style={{ color: '#1d4ed8', marginRight: 4 }}>+Dr {formatCurrency(activeLedger.totalDebit)}</span>
+                  )}
+                  {Number(activeLedger.totalCredit || 0) > 0 && (
+                    <span style={{ color: '#047857' }}>-Cr {formatCurrency(activeLedger.totalCredit)}</span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

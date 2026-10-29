@@ -180,7 +180,7 @@ export default function VouchersPage() {
             style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.6rem 1.25rem' }}
           >
             <Plus size={18} />
-            <span>+ New Voucher Entry</span>
+            <span>New Voucher Entry</span>
           </button>
         )}
       </div>
