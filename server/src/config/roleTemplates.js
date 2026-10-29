@@ -31,6 +31,8 @@ export const ROLE_TEMPLATES = [
     permissions: [
       'companies.read',
       'reports.read',
+      'reports.export',
+      'reports.print',
       'accounting_groups.read',
       'accounting_groups.create',
       'accounting_groups.update',
@@ -39,15 +41,37 @@ export const ROLE_TEMPLATES = [
       'ledgers.create',
       'ledgers.update',
       'ledgers.delete',
+      'ledgers.export',
       'voucher_types.read',
       'voucher_types.create',
       'voucher_types.update',
       'vouchers.read',
       'vouchers.create',
       'vouchers.update',
+      'vouchers.print',
       'transactions.read',
       'transactions.create',
       'transactions.update',
+    ],
+  },
+  {
+    key: 'sales_manager',
+    name: 'Sales Manager',
+    label: 'Sales Manager (Sales & Customer Accounts)',
+    badgeColor: '#d97706',
+    badgeBg: '#fef3c7',
+    description: 'Sales and customer operations — view company profiles, customer ledgers, voucher types; post and print sales/receipt vouchers; view and export sales reports.',
+    permissions: [
+      'companies.read',
+      'ledgers.read',
+      'ledgers.export',
+      'voucher_types.read',
+      'vouchers.read',
+      'vouchers.create',
+      'vouchers.update',
+      'vouchers.print',
+      'reports.read',
+      'reports.export',
     ],
   },
   {
@@ -71,6 +95,7 @@ export const ROLE_TEMPLATES = [
       'ledgers.create',
       'ledgers.update',
       'ledgers.delete',
+      'ledgers.export',
       'voucher_types.read',
       'voucher_types.create',
       'voucher_types.update',
@@ -79,10 +104,14 @@ export const ROLE_TEMPLATES = [
       'vouchers.create',
       'vouchers.update',
       'vouchers.delete',
+      'vouchers.approve',
+      'vouchers.print',
       'transactions.read',
       'transactions.create',
       'transactions.update',
       'reports.read',
+      'reports.export',
+      'reports.print',
     ],
   },
 ];
@@ -104,6 +133,9 @@ export function getTemplatePermissions(templateKeyOrRoleName) {
   }
   if (normalized === 'accountant') {
     return [...ROLE_TEMPLATES.find((t) => t.key === 'accountant').permissions];
+  }
+  if (normalized === 'salesmanager' || normalized === 'sales') {
+    return [...ROLE_TEMPLATES.find((t) => t.key === 'sales_manager').permissions];
   }
   if (normalized === 'viewer') {
     return [...ROLE_TEMPLATES.find((t) => t.key === 'viewer').permissions];
@@ -130,4 +162,3 @@ export function detectTemplateKey(permissions = []) {
   }
   return 'custom';
 }
-

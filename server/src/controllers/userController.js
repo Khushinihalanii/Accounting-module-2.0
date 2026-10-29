@@ -150,10 +150,7 @@ export async function getUser(req, res, next) {
       }
     });
 
-    const isCompanyActive = user.roles && user.roles.length > 0 && user.assignedCompanies && user.assignedCompanies.length > 0;
-    if (isCompanyActive) {
-      SAFE_DEFAULT_PERMISSIONS.forEach((p) => rawPermissions.push(p));
-    }
+    // Role permissions are source of truth
 
     const expanded = expandEffectivePermissions(rawPermissions);
     const effectivePermissions = expanded.filter((p) => !revokedPermissions.has(p));

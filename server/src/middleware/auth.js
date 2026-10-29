@@ -1,6 +1,5 @@
 import { verifyToken } from '../utils/token.js';
 import User from '../models/User.js';
-import { SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
 import { expandEffectivePermissions } from '../config/modulesRegistry.js';
 import { errorResponse } from '../utils/response.js';
 
@@ -53,7 +52,7 @@ export async function authenticate(req, res, next) {
       }
     }
 
-    // Process manual overrides (positive additions and negative '-' revocations)
+    // Process manual overrides (positive additions and negative '-' revocations) if present
     if (Array.isArray(user.permissionOverrides)) {
       user.permissionOverrides.forEach((p) => {
         if (typeof p === 'string') {
@@ -66,11 +65,6 @@ export async function authenticate(req, res, next) {
       });
     }
 
-    // All company-authorized active users with active assigned roles inherit safe view defaults
-    if (hasActiveRole && user.assignedCompanies && user.assignedCompanies.length > 0) {
-      SAFE_DEFAULT_PERMISSIONS.forEach((p) => rawPermissions.push(p));
-    }
-
     // Expand effective permissions dynamically and exclude explicitly revoked permissions
     const expanded = expandEffectivePermissions(rawPermissions);
     const effectivePermissions = expanded.filter((p) => !revokedPermissions.has(p));
@@ -78,6 +72,7 @@ export async function authenticate(req, res, next) {
     req.user = user;
     req.userPermissions = effectivePermissions;
     req.isSuperAdmin = isSuperAdmin;
+    req.hasActiveRole = hasActiveRole;
 
     next();
   } catch (error) {

@@ -11,7 +11,7 @@ export const ERP_MODULES = [
     description: 'System overview, financial summaries, and cross-company statistical indicators',
     category: 'General',
     actions: [
-      { key: 'read', name: 'View Analytics', description: 'Access financial summaries and statistical charts' },
+      { key: 'read', actionType: 'view', name: 'View Analytics', description: 'Access financial summaries and statistical charts' },
     ],
   },
   {
@@ -20,10 +20,10 @@ export const ERP_MODULES = [
     description: 'Statutory company profiles, financial years, currency, and multi-company setup',
     category: 'Company Administration',
     actions: [
-      { key: 'read', name: 'View Companies', description: 'View company profiles and legal information' },
-      { key: 'create', name: 'Create Companies', description: 'Register new legal accounting entities' },
-      { key: 'update', name: 'Edit Companies', description: 'Update statutory information and configuration' },
-      { key: 'archive', name: 'Archive Companies', description: 'Decommission or restore company records' },
+      { key: 'read', actionType: 'view', name: 'View Companies', description: 'View company profiles and legal information' },
+      { key: 'create', actionType: 'create', name: 'Create Companies', description: 'Register new legal accounting entities' },
+      { key: 'update', actionType: 'edit', name: 'Edit Companies', description: 'Update statutory information and configuration' },
+      { key: 'archive', actionType: 'delete', name: 'Archive Companies', description: 'Decommission or restore company records' },
     ],
   },
   {
@@ -32,7 +32,8 @@ export const ERP_MODULES = [
     description: 'Corporate parent-child holding groupings and multi-company consolidation',
     category: 'Company Administration',
     actions: [
-      { key: 'manage', name: 'Manage Group Companies', description: 'Configure corporate groups and link subsidiaries' },
+      { key: 'read', actionType: 'view', name: 'View Group Companies', description: 'View corporate groups and member company lists' },
+      { key: 'manage', actionType: 'edit', name: 'Manage Group Companies', description: 'Configure corporate groups and link subsidiaries' },
     ],
   },
   {
@@ -41,19 +42,23 @@ export const ERP_MODULES = [
     description: 'Multi-branch operations, GSTIN units, and regional branches',
     category: 'Company Administration',
     actions: [
-      { key: 'manage', name: 'Manage Branches', description: 'Create and administer operational branch offices' },
+      { key: 'read', actionType: 'view', name: 'View Branches', description: 'View operational branch offices' },
+      { key: 'create', actionType: 'create', name: 'Create Branches', description: 'Register new branch office locations' },
+      { key: 'update', actionType: 'edit', name: 'Edit Branches', description: 'Update branch contact and address details' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Branches', description: 'Decommission or delete operational branch records' },
+      { key: 'manage', actionType: 'edit', name: 'Manage Branches', description: 'Administer branch operations' },
     ],
   },
   {
     id: 'accounting_groups',
-    name: 'Accounting Groups (Chart of Accounts)',
+    name: 'Chart of Accounts (Groups)',
     description: 'Hierarchical 28 Tally-standard primary groups and custom accounting sub-structures',
     category: 'Accounting Masters',
     actions: [
-      { key: 'read', name: 'View Accounting Groups', description: 'Inspect chart of accounts and group hierarchies' },
-      { key: 'create', name: 'Create Accounting Groups', description: 'Add custom subgroups under parent groups' },
-      { key: 'update', name: 'Edit Accounting Groups', description: 'Modify subgroup titles and parent relationships' },
-      { key: 'delete', name: 'Delete Accounting Groups', description: 'Remove unused custom accounting subgroups' },
+      { key: 'read', actionType: 'view', name: 'View Accounting Groups', description: 'Inspect chart of accounts and group hierarchies' },
+      { key: 'create', actionType: 'create', name: 'Create Accounting Groups', description: 'Add custom subgroups under parent groups' },
+      { key: 'update', actionType: 'edit', name: 'Edit Accounting Groups', description: 'Modify subgroup titles and parent relationships' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Accounting Groups', description: 'Remove unused custom accounting subgroups' },
     ],
   },
   {
@@ -62,10 +67,11 @@ export const ERP_MODULES = [
     description: 'General ledger master accounts, debtors, creditors, bank, cash, and tax heads',
     category: 'Accounting Masters',
     actions: [
-      { key: 'read', name: 'View Ledgers', description: 'Browse ledger books, opening balances, and contact data' },
-      { key: 'create', name: 'Create Ledgers', description: 'Add new ledger accounts under parent groups' },
-      { key: 'update', name: 'Edit Ledgers', description: 'Alter ledger settings, nature, and opening figures' },
-      { key: 'delete', name: 'Delete Ledgers', description: 'Delete custom ledgers with no historical transactions' },
+      { key: 'read', actionType: 'view', name: 'View Ledgers', description: 'Browse ledger books, opening balances, and contact data' },
+      { key: 'create', actionType: 'create', name: 'Create Ledgers', description: 'Add new ledger accounts under parent groups' },
+      { key: 'update', actionType: 'edit', name: 'Edit Ledgers', description: 'Alter ledger settings, nature, and opening figures' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Ledgers', description: 'Delete custom ledgers with no historical transactions' },
+      { key: 'export', actionType: 'export', name: 'Export Ledgers', description: 'Export ledger master accounts and contact sheets' },
     ],
   },
   {
@@ -74,22 +80,24 @@ export const ERP_MODULES = [
     description: 'Core 18 Tally voucher types, automated numbering schemes, and custom types',
     category: 'Accounting Masters',
     actions: [
-      { key: 'read', name: 'View Voucher Types', description: 'View predefined and user-created voucher categories' },
-      { key: 'create', name: 'Create Voucher Types', description: 'Define custom series and specialized voucher classes' },
-      { key: 'update', name: 'Edit Voucher Types', description: 'Alter numbering formats, prefixes, and print titles' },
-      { key: 'delete', name: 'Delete Voucher Types', description: 'Remove eligible custom voucher types' },
+      { key: 'read', actionType: 'view', name: 'View Voucher Types', description: 'View predefined and user-created voucher categories' },
+      { key: 'create', actionType: 'create', name: 'Create Voucher Types', description: 'Define custom series and specialized voucher classes' },
+      { key: 'update', actionType: 'edit', name: 'Edit Voucher Types', description: 'Alter numbering formats, prefixes, and print titles' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Voucher Types', description: 'Remove eligible custom voucher types' },
     ],
   },
   {
     id: 'vouchers',
-    name: 'Vouchers & Financial Transactions',
+    name: 'Voucher Management',
     description: 'Accounting vouchers (Payment, Receipt, Journal, Contra, Sales, Purchase)',
     category: 'Transactions',
     actions: [
-      { key: 'read', name: 'View Vouchers', description: 'Inspect voucher entries, dates, amounts, and narrations' },
-      { key: 'create', name: 'Post Vouchers', description: 'Create and post financial accounting vouchers' },
-      { key: 'update', name: 'Edit Vouchers', description: 'Modify unposted or adjustable voucher entries' },
-      { key: 'delete', name: 'Cancel Vouchers', description: 'Cancel or delete accounting voucher records' },
+      { key: 'read', actionType: 'view', name: 'View Vouchers', description: 'Inspect voucher entries, dates, amounts, and narrations' },
+      { key: 'create', actionType: 'create', name: 'Post Vouchers', description: 'Create and post financial accounting vouchers' },
+      { key: 'update', actionType: 'edit', name: 'Edit Vouchers', description: 'Modify unposted or adjustable voucher entries' },
+      { key: 'delete', actionType: 'delete', name: 'Cancel Vouchers', description: 'Cancel or delete accounting voucher records' },
+      { key: 'approve', actionType: 'approve', name: 'Approve Vouchers', description: 'Approve draft or pending vouchers for formal posting' },
+      { key: 'print', actionType: 'print', name: 'Print Vouchers', description: 'Generate and print official accounting voucher slips' },
     ],
   },
   {
@@ -98,18 +106,20 @@ export const ERP_MODULES = [
     description: 'Underlying double-entry debit/credit ledger audit entries',
     category: 'Transactions',
     actions: [
-      { key: 'read', name: 'View Journal Transactions', description: 'Read double-entry ledger audit streams' },
-      { key: 'create', name: 'Record Transactions', description: 'Direct posting into double-entry ledger stream' },
-      { key: 'update', name: 'Adjust Transactions', description: 'Perform authorized financial balance adjustments' },
+      { key: 'read', actionType: 'view', name: 'View Journal Transactions', description: 'Read double-entry ledger audit streams' },
+      { key: 'create', actionType: 'create', name: 'Record Transactions', description: 'Direct posting into double-entry ledger stream' },
+      { key: 'update', actionType: 'edit', name: 'Adjust Transactions', description: 'Perform authorized financial balance adjustments' },
     ],
   },
   {
     id: 'reports',
-    name: 'Reports & Statements',
+    name: 'Financial Reports',
     description: 'Balance Sheet, Profit & Loss, Trial Balance, Cash Flow, and Day Book',
     category: 'Reporting',
     actions: [
-      { key: 'read', name: 'View Financial Reports', description: 'Generate and view accounting balance statements' },
+      { key: 'read', actionType: 'view', name: 'View Financial Reports', description: 'Generate and view accounting balance statements' },
+      { key: 'export', actionType: 'export', name: 'Export Reports', description: 'Export balance sheets and financial statements to Excel/CSV' },
+      { key: 'print', actionType: 'print', name: 'Print Reports', description: 'Print formal audit reports and financial summaries' },
     ],
   },
   {
@@ -118,10 +128,10 @@ export const ERP_MODULES = [
     description: 'User authentication credentials, status controls, and company access assignment',
     category: 'Administration',
     actions: [
-      { key: 'read', name: 'View Users', description: 'Browse user directory and access profiles' },
-      { key: 'create', name: 'Create Users', description: 'Provision new employee user credentials' },
-      { key: 'update', name: 'Edit Users', description: 'Update employee roles and authorized companies' },
-      { key: 'disable', name: 'Disable / Activate Users', description: 'Enable or suspend user access to ERP' },
+      { key: 'read', actionType: 'view', name: 'View Users', description: 'Browse user directory and access profiles' },
+      { key: 'create', actionType: 'create', name: 'Create Users', description: 'Provision new employee user credentials' },
+      { key: 'update', actionType: 'edit', name: 'Edit Users', description: 'Update employee roles and authorized companies' },
+      { key: 'disable', actionType: 'delete', name: 'Disable / Activate Users', description: 'Enable or suspend user access to ERP' },
     ],
   },
   {
@@ -130,10 +140,10 @@ export const ERP_MODULES = [
     description: 'Role-based access control, security profiles, and custom permission matrices',
     category: 'Administration',
     actions: [
-      { key: 'read', name: 'View Roles', description: 'Inspect role profiles and granted permissions' },
-      { key: 'create', name: 'Create Custom Roles', description: 'Build and configure custom access roles' },
-      { key: 'update', name: 'Edit Roles', description: 'Modify custom role permissions and assign staff' },
-      { key: 'delete', name: 'Delete Custom Roles', description: 'Permanently remove unassigned custom roles' },
+      { key: 'read', actionType: 'view', name: 'View Roles', description: 'Inspect role profiles and granted permissions' },
+      { key: 'create', actionType: 'create', name: 'Create Custom Roles', description: 'Build and configure custom access roles' },
+      { key: 'update', actionType: 'edit', name: 'Edit Roles', description: 'Modify custom role permissions and assign staff' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Custom Roles', description: 'Permanently remove unassigned custom roles' },
     ],
   },
 ];
@@ -201,10 +211,10 @@ export function getPermissionsRegistryPayload() {
     excludeFromCustomRoles: CUSTOM_ROLE_EXCLUDED_MODULES.includes(mod.id),
     actions: mod.actions.map((act) => ({
       key: act.key,
+      actionType: act.actionType || act.key,
       permissionKey: `${mod.id}.${act.key}`,
       name: act.name,
       description: act.description,
     })),
   }));
 }
-

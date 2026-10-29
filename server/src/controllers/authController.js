@@ -1,5 +1,4 @@
 import User from '../models/User.js';
-import { SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
 import { expandEffectivePermissions } from '../config/modulesRegistry.js';
 import { generateToken } from '../utils/token.js';
 import { successResponse, errorResponse } from '../utils/response.js';
@@ -98,11 +97,16 @@ export async function login(req, res, next) {
       maxAge: 24 * 60 * 60 * 1000,
     });
 
-    const isSuperAdmin = user.roles.some((r) => r.key === 'super_admin');
+    const isSuperAdmin = (user.roles || []).some((r) => r.key === 'super_admin' && r.status !== 'inactive');
     const rawPermissions = [];
     const revokedPermissions = new Set();
 
-    user.roles.forEach((r) => (r.permissions || []).forEach((p) => rawPermissions.push(p)));
+    (user.roles || []).forEach((r) => {
+      if (r && r.status !== 'inactive') {
+        (r.permissions || []).forEach((p) => rawPermissions.push(p));
+      }
+    });
+
     (user.permissionOverrides || []).forEach((p) => {
       if (typeof p === 'string') {
         if (p.startsWith('-')) {
@@ -113,9 +117,6 @@ export async function login(req, res, next) {
       }
     });
 
-    if (user.roles && user.roles.length > 0 && user.assignedCompanies && user.assignedCompanies.length > 0) {
-      SAFE_DEFAULT_PERMISSIONS.forEach((p) => rawPermissions.push(p));
-    }
     const permissions = expandEffectivePermissions(rawPermissions).filter((p) => !revokedPermissions.has(p));
 
     return successResponse(res, {

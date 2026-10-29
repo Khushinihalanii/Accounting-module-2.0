@@ -212,7 +212,7 @@ export async function createRole(req, res, next) {
           400
         );
       }
-      finalPermissions = Array.from(new Set([...SAFE_DEFAULT_PERMISSIONS, ...permissions]));
+      finalPermissions = Array.from(new Set(permissions));
     } else {
       const chosenTemplate = template || roleTemplate || trimmedName;
       finalPermissions = getTemplatePermissions(chosenTemplate);
@@ -363,7 +363,7 @@ export async function updateRole(req, res, next) {
         }
       }
 
-      role.permissions = Array.from(new Set([...SAFE_DEFAULT_PERMISSIONS, ...permissions]));
+      role.permissions = Array.from(new Set(permissions));
     } else if (req.body.applyTemplate && (req.body.template || req.body.roleTemplate)) {
       const chosenTemplate = req.body.template || req.body.roleTemplate;
       const templatePerms = getTemplatePermissions(chosenTemplate);
