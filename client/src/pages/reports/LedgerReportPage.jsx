@@ -303,22 +303,7 @@ export default function LedgerReportPage() {
       {/* Page Header */}
       <div className="page-header" style={{ marginBottom: '1.25rem' }}>
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <h1 className="page-title">Ledger Report</h1>
-            <span
-              style={{
-                fontSize: '0.75rem',
-                fontWeight: 700,
-                padding: '0.2rem 0.6rem',
-                borderRadius: '9999px',
-                background: '#eff6ff',
-                color: '#2563eb',
-                border: '1px solid #bfdbfe',
-              }}
-            >
-              TallyPrime Ledger Vouchers
-            </span>
-          </div>
+          <h1 className="page-title">Ledger Report</h1>
           <p className="page-subtitle">
             Account statement, running balances, and posted voucher entries for {selectedCompany.name}
           </p>
