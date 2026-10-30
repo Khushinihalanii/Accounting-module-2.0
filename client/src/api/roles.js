@@ -15,7 +15,13 @@ export const rolesApi = {
   update: (id, data) => apiRequest(`/roles/${id}`, { method: 'PATCH', body: data }),
   duplicate: (id, data) => apiRequest(`/roles/${id}/duplicate`, { method: 'POST', body: data }),
   updateStatus: (id, status) => apiRequest(`/roles/${id}/status`, { method: 'PATCH', body: { status } }),
-  delete: (id) => apiRequest(`/roles/${id}`, { method: 'DELETE' }),
+  delete: (id, params = {}) => {
+    const query = new URLSearchParams();
+    if (params.force) query.append('force', 'true');
+    if (params.unassign) query.append('unassign', 'true');
+    const queryString = query.toString();
+    return apiRequest(`/roles/${id}${queryString ? `?${queryString}` : ''}`, { method: 'DELETE' });
+  },
   getUsers: (id) => apiRequest(`/roles/${id}/users`),
   assignUsers: (id, userIds) => apiRequest(`/roles/${id}/assign-users`, { method: 'POST', body: { userIds } }),
   getPermissionsRegistry: () => apiRequest('/roles/permissions-registry'),

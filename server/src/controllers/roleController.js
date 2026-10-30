@@ -573,6 +573,7 @@ export async function updateRoleStatus(req, res, next) {
 export async function deleteRole(req, res, next) {
   try {
     const { id } = req.params;
+    const { force, unassign } = req.query;
 
     const role = await Role.findById(id);
     if (!role) {
@@ -581,26 +582,31 @@ export async function deleteRole(req, res, next) {
 
     // Check if role is currently assigned to any users
     const assignedUsers = await User.find({ roles: role._id }).select('name email');
-    if (assignedUsers.length > 0) {
+    const isForced = force === 'true' || force === true || unassign === 'true' || unassign === true;
+
+    if (assignedUsers.length > 0 && !isForced) {
       const userNames = assignedUsers.map((u) => u.name || u.email).slice(0, 5).join(', ');
       const extra = assignedUsers.length > 5 ? ` and ${assignedUsers.length - 5} more` : '';
       return errorResponse(
         res,
-        `Cannot delete role "${role.name}" because it is currently assigned to ${assignedUsers.length} user(s) (${userNames}${extra}). Please reassign or remove these user assignments in User Management before deleting this role.`,
+        `Cannot delete role "${role.name}" because it is currently assigned to ${assignedUsers.length} user(s) (${userNames}${extra}). Please reassign or remove these user assignments in User Management before deleting this role, or confirm unassignment to delete.`,
         'PROTECTED_REFERENCE',
         400,
         {
           assignedCount: assignedUsers.length,
           assignedUsers: assignedUsers.map((u) => ({ id: u._id, name: u.name, email: u.email })),
+          canForce: true,
         }
       );
     }
 
+    // Clean up any references in User.roles (unassigns all users from this role)
+    if (assignedUsers.length > 0) {
+      await User.updateMany({ roles: role._id }, { $pull: { roles: role._id } });
+    }
+
     // Permanently delete role from MongoDB
     await Role.findByIdAndDelete(role._id);
-
-    // Clean up any dangling references in User.roles
-    await User.updateMany({ roles: role._id }, { $pull: { roles: role._id } });
 
     // Track deleted role key to prevent automatic recreation on restart/seeding
     await DeletedRole.findOneAndUpdate(
@@ -615,12 +621,21 @@ export async function deleteRole(req, res, next) {
       targetName: role.name,
       company: role.company,
       performedBy: req.user._id,
-      details: { key: role.key, isSystem: role.isSystem },
+      details: {
+        key: role.key,
+        isSystem: role.isSystem,
+        unassignedUsersCount: assignedUsers.length,
+      },
     });
 
+    const unassignMsg = assignedUsers.length > 0
+      ? ` and automatically unassigned from ${assignedUsers.length} user account(s)`
+      : '';
+
     return successResponse(res, {
-      message: `Role "${role.name}" has been permanently deleted.`,
+      message: `Role "${role.name}" has been permanently deleted${unassignMsg}.`,
       roleId: role._id,
+      unassignedCount: assignedUsers.length,
     });
   } catch (err) {
     next(err);

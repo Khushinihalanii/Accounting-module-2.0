@@ -168,15 +168,19 @@ export default function RolesPage() {
   };
 
   // Confirm and Execute Permanent Role Deletion
-  const handleConfirmDelete = async () => {
+  const handleConfirmDelete = async (force = false) => {
     if (!roleToDelete) return;
     setDeleteLoading(true);
     setDeleteError(null);
 
+    const hasAssigned = (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0);
+    const shouldForce = force || hasAssigned;
+
     try {
-      const res = await rolesApi.delete(roleToDelete._id);
+      const res = await rolesApi.delete(roleToDelete._id, { force: shouldForce });
       const deletedName = roleToDelete.name;
       setRoleToDelete(null);
+      setAssignedUsersDetails([]);
       setSuccessMessage(res.message || `Role "${deletedName}" was permanently deleted.`);
       await fetchRoles();
     } catch (err) {
@@ -885,7 +889,7 @@ export default function RolesPage() {
                     <span>Active User Assignments Detected ({roleToDelete.assignedUserCount || assignedUsersDetails.length} Users)</span>
                   </div>
                   <p style={{ margin: '0 0 0.65rem 0', lineHeight: 1.4, fontSize: '0.8rem' }}>
-                    This role is currently assigned to active user accounts. To prevent orphaned accounts or broken permission references, please reassign or remove these user assignments in User Management before deleting this role:
+                    This role is currently assigned to active user accounts. Deleting this role will automatically unassign it from these users to prevent orphaned accounts or broken permission references:
                   </p>
 
                   {loadingAssignedUsers ? (
@@ -965,18 +969,23 @@ export default function RolesPage() {
               <button
                 type="button"
                 className="btn btn-danger"
-                onClick={handleConfirmDelete}
-                disabled={deleteLoading || (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0)}
+                onClick={() => handleConfirmDelete(true)}
+                disabled={deleteLoading}
                 style={{
                   backgroundColor: '#dc2626',
                   color: '#ffffff',
                   border: 'none',
                   minWidth: '110px',
-                  opacity: (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0) ? 0.5 : 1,
-                  cursor: (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0) ? 'not-allowed' : 'pointer',
+                  cursor: deleteLoading ? 'wait' : 'pointer',
                 }}
               >
-                {deleteLoading ? 'Deleting...' : 'Delete Role'}
+                {deleteLoading ? (
+                  'Deleting...'
+                ) : (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0) ? (
+                  'Unassign & Delete Role'
+                ) : (
+                  'Delete Role'
+                )}
               </button>
             </div>
           </div>

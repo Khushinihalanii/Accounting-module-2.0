@@ -195,5 +195,43 @@ describe('System and Custom Role Deletion with Dependency Safeguards', () => {
     // Clean up DeletedRole record
     await DeletedRole.deleteOne({ key: 'test_deletable_default_key' });
   });
+
+  test('6. Role assigned to users can be deleted with ?force=true, cleanly unassigning affected users', async () => {
+    const roleWithUsers = await Role.create({
+      name: 'Operations Manager _test_del',
+      key: 'operations_manager_del',
+      permissions: ['companies.read'],
+      isSystem: false,
+      status: 'active',
+    });
+
+    const assignedUser = await User.create({
+      name: 'Ops Staff',
+      email: 'ops_staff_del@fids.local',
+      passwordHash: 'Password123!',
+      roles: [roleWithUsers._id],
+      status: 'active',
+    });
+
+    // Delete with force=true
+    const res = await request(app)
+      .delete(`/api/roles/${roleWithUsers._id}?force=true`)
+      .set('Authorization', `Bearer ${superAdminToken}`);
+
+    assert.equal(res.status, 200);
+    assert.ok(res.body.data.message.includes('permanently deleted'));
+    assert.equal(res.body.data.unassignedCount, 1);
+
+    // Verify role is deleted
+    const checkRole = await Role.findById(roleWithUsers._id);
+    assert.equal(checkRole, null);
+
+    // Verify user role array was updated and no longer has this role ID
+    const updatedUser = await User.findById(assignedUser._id);
+    assert.ok(!updatedUser.roles.map((r) => r.toString()).includes(roleWithUsers._id.toString()));
+
+    // Clean up user
+    await User.findByIdAndDelete(assignedUser._id);
+  });
 });
 
