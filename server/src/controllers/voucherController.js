@@ -94,7 +94,9 @@ export async function listVouchers(req, res, next) {
         .skip(skip)
         .limit(limitNum)
         .populate('voucherType', 'name category nature numberingMethod prefix suffix')
-        .populate('entries.ledger', 'name code alias group')
+        .populate('entries.ledger', 'name code alias group costCentresApplicable')
+        .populate('entries.costCentreAllocations.costCategory', 'name code')
+        .populate('entries.costCentreAllocations.costCentre', 'name code parent')
         .populate('createdBy', 'name email'),
       Voucher.countDocuments(filter),
       Voucher.aggregate([
@@ -152,9 +154,11 @@ export async function getVoucher(req, res, next) {
       .populate('voucherType')
       .populate({
         path: 'entries.ledger',
-        select: 'name code alias group openingBalance openingBalanceType',
+        select: 'name code alias group openingBalance openingBalanceType costCentresApplicable',
         populate: { path: 'group', select: 'name nature classification' },
       })
+      .populate('entries.costCentreAllocations.costCategory', 'name code')
+      .populate('entries.costCentreAllocations.costCentre', 'name code parent')
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email')
       .populate('cancelledBy', 'name email');

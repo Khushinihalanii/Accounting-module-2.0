@@ -5,6 +5,8 @@ import Ledger from '../models/Ledger.js';
 import Company from '../models/Company.js';
 import Transaction from '../models/Transaction.js';
 import AccountingGroup from '../models/AccountingGroup.js';
+import CostCategory from '../models/CostCategory.js';
+import CostCentre from '../models/CostCentre.js';
 
 /**
  * Determine the date boundary based on the restart periodicity and company's financial year.
@@ -356,6 +358,33 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
   const ledgerMap = new Map();
   foundLedgers.forEach((l) => ledgerMap.set(l._id.toString(), l));
 
+  // Collect any referenced cost category & centre IDs across entries
+  const categoryIds = [];
+  const centreIds = [];
+  entries.forEach((e) => {
+    if (Array.isArray(e.costCentreAllocations)) {
+      e.costCentreAllocations.forEach((a) => {
+        if (a && a.costCategory) categoryIds.push(a.costCategory);
+        if (a && a.costCentre) centreIds.push(a.costCentre);
+      });
+    }
+  });
+
+  const [foundCategories, foundCentres] = await Promise.all([
+    categoryIds.length > 0
+      ? CostCategory.find({ _id: { $in: categoryIds }, company: companyId })
+      : [],
+    centreIds.length > 0
+      ? CostCentre.find({ _id: { $in: centreIds }, company: companyId })
+      : [],
+  ]);
+
+  const categoryMap = new Map();
+  foundCategories.forEach((c) => categoryMap.set(c._id.toString(), c));
+
+  const centreMap = new Map();
+  foundCentres.forEach((c) => centreMap.set(c._id.toString(), c));
+
   let totalDebit = 0;
   let totalCredit = 0;
   const processedEntries = [];
@@ -414,11 +443,149 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
       totalCredit += amount;
     }
 
+    // Cost Centre Allocation handling
+    let validatedAllocations = [];
+    const isContra = (voucherType?.category || '').trim().toLowerCase() === 'contra';
+    const isCostCentresApplicable = ledgerDoc.costCentresApplicable === true && !isContra;
+
+    if (isCostCentresApplicable && Array.isArray(item.costCentreAllocations) && item.costCentreAllocations.length > 0) {
+      let allocatedTotal = 0;
+      const seenCentres = new Set();
+
+      for (let aIdx = 0; aIdx < item.costCentreAllocations.length; aIdx++) {
+        const alloc = item.costCentreAllocations[aIdx];
+        const allocNum = aIdx + 1;
+
+        if (!alloc.costCategory) {
+          const err = new Error(`Row #${rowNum}, Allocation #${allocNum}: Cost category selection is required.`);
+          err.code = 'VALIDATION_ERROR';
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const catDoc = categoryMap.get(alloc.costCategory.toString());
+        if (!catDoc) {
+          const err = new Error(
+            `Row #${rowNum}, Allocation #${allocNum}: Selected Cost Category does not exist or does not belong to this company.`
+          );
+          err.code = 'VALIDATION_ERROR';
+          err.statusCode = 400;
+          throw err;
+        }
+
+        if (!alloc.costCentre) {
+          const err = new Error(`Row #${rowNum}, Allocation #${allocNum}: Cost centre selection is required.`);
+          err.code = 'VALIDATION_ERROR';
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const centreDoc = centreMap.get(alloc.costCentre.toString());
+        if (!centreDoc) {
+          const err = new Error(
+            `Row #${rowNum}, Allocation #${allocNum}: Selected Cost Centre does not exist or does not belong to this company.`
+          );
+          err.code = 'VALIDATION_ERROR';
+          err.statusCode = 400;
+          throw err;
+        }
+
+        // Verify the centre belongs to that category
+        const centreCatId = centreDoc.category?._id
+          ? centreDoc.category._id.toString()
+          : centreDoc.category.toString();
+        if (centreCatId !== catDoc._id.toString()) {
+          const err = new Error(
+            `Row #${rowNum}, Allocation #${allocNum}: Cost Centre "${centreDoc.name}" does not belong to Cost Category "${catDoc.name}".`
+          );
+          err.code = 'VALIDATION_ERROR';
+          err.statusCode = 400;
+          throw err;
+        }
+
+        if (!isDraft && (catDoc.status === 'inactive' || centreDoc.status === 'inactive')) {
+          const inactiveName =
+            catDoc.status === 'inactive'
+              ? `Cost Category "${catDoc.name}"`
+              : `Cost Centre "${centreDoc.name}"`;
+          const err = new Error(
+            `Row #${rowNum}, Allocation #${allocNum}: ${inactiveName} is inactive and cannot be used in a posted voucher.`
+          );
+          err.code = 'VALIDATION_ERROR';
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const allocCentreId = centreDoc._id.toString();
+        if (seenCentres.has(allocCentreId)) {
+          const err = new Error(
+            `Row #${rowNum}: Duplicate allocation detected for Cost Centre "${centreDoc.name}".`
+          );
+          err.code = 'VALIDATION_ERROR';
+          err.statusCode = 400;
+          throw err;
+        }
+        seenCentres.add(allocCentreId);
+
+        const allocAmount = Number(alloc.amount) || 0;
+        if (allocAmount <= 0) {
+          const err = new Error(
+            `Row #${rowNum}, Allocation #${allocNum}: Allocation amount must be greater than zero.`
+          );
+          err.code = 'VALIDATION_ERROR';
+          err.statusCode = 400;
+          throw err;
+        }
+
+        allocatedTotal += allocAmount;
+        const roundedAllocAmount = Math.round(allocAmount * 100) / 100;
+        const percentage =
+          amount > 0 ? Math.round((roundedAllocAmount / amount) * 10000) / 100 : 0;
+
+        validatedAllocations.push({
+          costCategory: catDoc._id,
+          costCentre: centreDoc._id,
+          amount: roundedAllocAmount,
+          percentage: Number(alloc.percentage) || percentage,
+          narration: (alloc.narration || '').trim(),
+        });
+      }
+
+      allocatedTotal = Math.round(allocatedTotal * 100) / 100;
+
+      // On posted vouchers, allocation must strictly match the ledger row amount
+      if (!isDraft) {
+        const roundedRowAmount = Math.round(amount * 100) / 100;
+        const diff = Math.round(Math.abs(allocatedTotal - roundedRowAmount) * 100) / 100;
+        if (diff > 0.01) {
+          const err = new Error(
+            `Row #${rowNum} ("${ledgerDoc.name}"): Total Cost Centre allocation (₹${allocatedTotal.toFixed(
+              2
+            )}) must match the ledger amount (₹${roundedRowAmount.toFixed(2)}). Difference: ₹${diff.toFixed(2)}.`
+          );
+          err.code = 'COST_CENTRE_ALLOCATION_MISMATCH';
+          err.statusCode = 400;
+          throw err;
+        }
+      }
+    } else if (isCostCentresApplicable && !isDraft && amount > 0) {
+      // Ledger has Cost Centres enabled, but user provided zero allocations on a posted voucher
+      const err = new Error(
+        `Row #${rowNum} ("${ledgerDoc.name}"): Cost Centre Allocation is required for this ledger. Please allocate ₹${amount.toFixed(
+          2
+        )} across relevant cost centres.`
+      );
+      err.code = 'COST_CENTRE_ALLOCATION_REQUIRED';
+      err.statusCode = 400;
+      throw err;
+    }
+
     processedEntries.push({
       ledger: ledgerDoc._id,
       type: item.type,
       amount: Math.round(amount * 100) / 100,
       narration: (item.narration || '').trim(),
+      costCentreAllocations: validatedAllocations,
     });
   }
 
@@ -623,7 +790,9 @@ export async function createVoucher(companyId, data, userId = null) {
 
   return await Voucher.findById(voucher._id)
     .populate('voucherType')
-    .populate('entries.ledger', 'name code alias group')
+    .populate('entries.ledger', 'name code alias group costCentresApplicable')
+    .populate('entries.costCentreAllocations.costCategory', 'name code')
+    .populate('entries.costCentreAllocations.costCentre', 'name code parent')
     .populate('createdBy', 'name email');
 }
 
@@ -746,7 +915,9 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
 
   return await Voucher.findById(voucher._id)
     .populate('voucherType')
-    .populate('entries.ledger', 'name code alias group')
+    .populate('entries.ledger', 'name code alias group costCentresApplicable')
+    .populate('entries.costCentreAllocations.costCategory', 'name code')
+    .populate('entries.costCentreAllocations.costCentre', 'name code parent')
     .populate('createdBy', 'name email')
     .populate('updatedBy', 'name email');
 }
@@ -834,7 +1005,9 @@ export async function postVoucher(companyId, voucherId, userId = null) {
 
   return await Voucher.findById(voucher._id)
     .populate('voucherType')
-    .populate('entries.ledger', 'name code alias group');
+    .populate('entries.ledger', 'name code alias group costCentresApplicable')
+    .populate('entries.costCentreAllocations.costCategory', 'name code')
+    .populate('entries.costCentreAllocations.costCentre', 'name code parent');
 }
 
 /**

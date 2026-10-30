@@ -1,5 +1,38 @@
 import mongoose from 'mongoose';
 
+const costCentreAllocationSchema = new mongoose.Schema(
+  {
+    costCategory: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CostCategory',
+      required: [true, 'Cost category reference is required'],
+    },
+    costCentre: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CostCentre',
+      required: [true, 'Cost centre reference is required'],
+    },
+    amount: {
+      type: Number,
+      required: [true, 'Allocation amount is required'],
+      min: [0.01, 'Allocation amount must be greater than zero'],
+    },
+    percentage: {
+      type: Number,
+      default: 0,
+      min: [0, 'Percentage cannot be negative'],
+      max: [100, 'Percentage cannot exceed 100%'],
+    },
+    narration: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [200, 'Allocation narration cannot exceed 200 characters'],
+    },
+  },
+  { _id: true }
+);
+
 const voucherEntrySchema = new mongoose.Schema(
   {
     ledger: {
@@ -25,6 +58,10 @@ const voucherEntrySchema = new mongoose.Schema(
       trim: true,
       default: '',
       maxlength: [500, 'Row narration cannot exceed 500 characters'],
+    },
+    costCentreAllocations: {
+      type: [costCentreAllocationSchema],
+      default: [],
     },
   },
   { _id: true }
@@ -155,6 +192,8 @@ voucherSchema.index({ company: 1, date: -1 });
 voucherSchema.index({ company: 1, status: 1, date: -1 });
 voucherSchema.index({ company: 1, voucherType: 1, date: -1 });
 voucherSchema.index({ company: 1, 'entries.ledger': 1 });
+voucherSchema.index({ company: 1, 'entries.costCentreAllocations.costCentre': 1 });
+voucherSchema.index({ company: 1, 'entries.costCentreAllocations.costCategory': 1 });
 
 // Ensure unique voucher number within company and voucher type for active (non-cancelled) vouchers
 voucherSchema.index(

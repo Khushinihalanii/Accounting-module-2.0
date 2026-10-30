@@ -6,6 +6,8 @@ import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { branchesApi } from '../../api/branches.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
+import { costCategoriesApi } from '../../api/costCategories.js';
+import { costCentresApi } from '../../api/costCentres.js';
 import {
   Plus,
   Trash2,
@@ -22,6 +24,9 @@ import {
   Scale,
   AlignLeft,
   Sparkles,
+  Target,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 
 const TALLY_SHORTCUTS = [
@@ -45,6 +50,8 @@ export default function VoucherFormModal({
   const [ledgers, setLedgers] = useState([]);
   const [branches, setBranches] = useState([]);
   const [accountingGroups, setAccountingGroups] = useState([]);
+  const [costCategories, setCostCategories] = useState([]);
+  const [costCentres, setCostCentres] = useState([]);
   const [loadingData, setLoadingData] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
@@ -69,8 +76,8 @@ export default function VoucherFormModal({
 
   // Entry rows
   const [entries, setEntries] = useState([
-    { id: '1', type: 'Dr', ledger: '', debit: '', credit: '', narration: '' },
-    { id: '2', type: 'Cr', ledger: '', debit: '', credit: '', narration: '' },
+    { id: '1', type: 'Dr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
+    { id: '2', type: 'Cr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
   ]);
 
   // Load masters on open
@@ -86,18 +93,24 @@ export default function VoucherFormModal({
       listLedgers(companyId, { limit: 1000 }),
       accountingGroupsApi.list(companyId, { limit: 500 }).catch(() => ({ groups: [] })),
       branchesApi.listByCompany(companyId).catch(() => ({ branches: [] })),
+      costCategoriesApi.list(companyId, { status: 'active' }).catch(() => ({ categories: [] })),
+      costCentresApi.list(companyId, { status: 'active' }).catch(() => ({ centres: [] })),
     ])
-      .then(([vtRes, lRes, gRes, bRes]) => {
+      .then(([vtRes, lRes, gRes, bRes, catRes, centreRes]) => {
         if (!isMounted) return;
         const vtList = (vtRes.data?.voucherTypes || vtRes.voucherTypes || []).filter((v) => v.isActive);
         const lList = (lRes.data?.ledgers || lRes.ledgers || []).filter((l) => l.isActive);
         const gList = gRes.data?.groups || gRes.groups || [];
         const bList = bRes.branches || bRes.data?.branches || [];
+        const catList = catRes.categories || catRes.data?.categories || [];
+        const cList = centreRes.centres || centreRes.data?.centres || [];
 
         setVoucherTypes(vtList);
         setLedgers(lList);
         setAccountingGroups(gList);
         setBranches(bList);
+        setCostCategories(catList);
+        setCostCentres(cList);
 
         if (initialVoucher) {
           // Edit mode
@@ -120,6 +133,18 @@ export default function VoucherFormModal({
                 debit: e.type === 'Dr' ? String(e.amount) : '',
                 credit: e.type === 'Cr' ? String(e.amount) : '',
                 narration: e.narration || '',
+                costCentreAllocations: Array.isArray(e.costCentreAllocations)
+                  ? e.costCentreAllocations.map((a, aIdx) => ({
+                      id: a._id || String(aIdx + 1),
+                      costCategory: typeof a.costCategory === 'object' ? a.costCategory?._id : a.costCategory,
+                      costCentre: typeof a.costCentre === 'object' ? a.costCentre?._id : a.costCentre,
+                      amount: a.amount !== undefined ? String(a.amount) : '',
+                      percentage: a.percentage !== undefined ? String(a.percentage) : '',
+                      narration: a.narration || '',
+                    }))
+                  : [],
+                isAllocationsExpanded:
+                  Array.isArray(e.costCentreAllocations) && e.costCentreAllocations.length > 0,
               }))
             );
           }
@@ -136,8 +161,8 @@ export default function VoucherFormModal({
           setNarration('');
           setBranchId(bList.length > 0 ? bList[0]._id : '');
           setEntries([
-            { id: '1', type: 'Dr', ledger: '', debit: '', credit: '', narration: '' },
-            { id: '2', type: 'Cr', ledger: '', debit: '', credit: '', narration: '' },
+            { id: '1', type: 'Dr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
+            { id: '2', type: 'Cr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
           ]);
         }
       })
@@ -530,6 +555,8 @@ export default function VoucherFormModal({
           debit: nextType === 'Dr' ? suggestedAmount : '',
           credit: nextType === 'Cr' ? suggestedAmount : '',
           narration: '',
+          costCentreAllocations: [],
+          isAllocationsExpanded: true,
         },
       ];
     });
@@ -538,6 +565,119 @@ export default function VoucherFormModal({
   const handleRemoveRow = (id) => {
     if (entries.length <= 1) return;
     setEntries((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  // Cost Centre Allocation Handlers
+  const handleToggleAllocationExpand = (rowId) => {
+    setEntries((prev) =>
+      prev.map((r) => (r.id === rowId ? { ...r, isAllocationsExpanded: !r.isAllocationsExpanded } : r))
+    );
+  };
+
+  const handleAddAllocation = (rowId) => {
+    setEntries((prev) =>
+      prev.map((row) => {
+        if (row.id !== rowId) return row;
+        const currentAllocations = row.costCentreAllocations || [];
+        const isDr = row.type === 'Dr';
+        const rowAmount = parseFloat(isDr ? row.debit : row.credit) || 0;
+
+        let currentAllocated = 0;
+        currentAllocations.forEach((a) => {
+          currentAllocated += parseFloat(a.amount) || 0;
+        });
+
+        const remainingAmount = Math.max(0, Math.round((rowAmount - currentAllocated) * 100) / 100);
+        const remainingPercent =
+          rowAmount > 0 && remainingAmount > 0 ? ((remainingAmount / rowAmount) * 100).toFixed(1) : '';
+
+        // Default to first active category if available
+        const defaultCat = costCategories.length > 0 ? costCategories[0]._id : '';
+
+        const newAlloc = {
+          id: String(Date.now() + Math.random()),
+          costCategory: defaultCat,
+          costCentre: '',
+          amount: remainingAmount > 0 ? String(remainingAmount) : '',
+          percentage: remainingPercent ? String(remainingPercent) : '',
+          narration: '',
+        };
+
+        return {
+          ...row,
+          isAllocationsExpanded: true,
+          costCentreAllocations: [...currentAllocations, newAlloc],
+        };
+      })
+    );
+  };
+
+  const handleRemoveAllocation = (rowId, allocId) => {
+    setEntries((prev) =>
+      prev.map((row) => {
+        if (row.id !== rowId) return row;
+        return {
+          ...row,
+          costCentreAllocations: (row.costCentreAllocations || []).filter((a) => a.id !== allocId),
+        };
+      })
+    );
+  };
+
+  const handleAllocationChange = (rowId, allocId, field, value) => {
+    setEntries((prev) =>
+      prev.map((row) => {
+        if (row.id !== rowId) return row;
+        const isDr = row.type === 'Dr';
+        const rowAmount = parseFloat(isDr ? row.debit : row.credit) || 0;
+
+        const updatedAllocations = (row.costCentreAllocations || []).map((alloc) => {
+          if (alloc.id !== allocId) return alloc;
+
+          const updated = { ...alloc, [field]: value };
+
+          // If costCategory changes, reset costCentre if it does not belong to the new category
+          if (field === 'costCategory') {
+            const currentCentreDoc = costCentres.find((c) => c._id === alloc.costCentre);
+            const centreCatId = currentCentreDoc?.category?._id || currentCentreDoc?.category;
+            if (centreCatId !== value) {
+              updated.costCentre = '';
+            }
+          }
+
+          // If amount changes, recompute percentage
+          if (field === 'amount') {
+            if (value === '') {
+              updated.percentage = '';
+            } else {
+              const numVal = parseFloat(value);
+              if (!isNaN(numVal) && rowAmount > 0) {
+                updated.percentage = ((numVal / rowAmount) * 100).toFixed(1);
+              }
+            }
+          }
+
+          // If percentage changes, recompute amount
+          if (field === 'percentage') {
+            if (value === '') {
+              updated.amount = '';
+            } else {
+              const pctVal = parseFloat(value);
+              if (!isNaN(pctVal) && rowAmount > 0) {
+                updated.amount = ((pctVal / 100) * rowAmount).toFixed(2);
+              }
+            }
+          }
+
+          return updated;
+        });
+
+        return {
+          ...row,
+          costCentreAllocations: updatedAllocations,
+        };
+      })
+    );
   };
 
   // Submit handler (Draft or Posted)
@@ -565,13 +705,32 @@ export default function VoucherFormModal({
       }
     }
 
+    const isContra = currentVoucherType?.category?.toLowerCase() === 'contra';
+
     const cleanedEntries = entries.map((r, i) => {
       const amountVal = parseFloat(r.type === 'Dr' ? r.debit : r.credit) || 0;
+      const ledgerDoc = ledgers.find((l) => l._id === r.ledger);
+      const isCCApplicable = ledgerDoc?.costCentresApplicable === true && !isContra;
+
+      const validAllocations =
+        isCCApplicable && Array.isArray(r.costCentreAllocations)
+          ? r.costCentreAllocations
+              .filter((a) => a.costCategory && a.costCentre && parseFloat(a.amount) > 0)
+              .map((a) => ({
+                costCategory: a.costCategory,
+                costCentre: a.costCentre,
+                amount: Math.round(parseFloat(a.amount) * 100) / 100,
+                percentage: parseFloat(a.percentage) || 0,
+                narration: (a.narration || '').trim(),
+              }))
+          : [];
+
       return {
         ledger: r.ledger,
         type: r.type,
         amount: Math.round(amountVal * 100) / 100,
         narration: r.narration || '',
+        costCentreAllocations: validAllocations,
         rowNumber: i + 1,
       };
     });
@@ -633,6 +792,35 @@ export default function VoucherFormModal({
                 return;
               }
             }
+          }
+        }
+
+        // Cost Centre Allocation validation for applicable rows
+        const ledgerDoc = ledgers.find((l) => l._id === item.ledger);
+        const isCCApplicable = ledgerDoc?.costCentresApplicable === true && !isContra;
+
+        if (isCCApplicable && item.amount > 0) {
+          if (item.costCentreAllocations.length === 0) {
+            setError(
+              `Row #${item.rowNumber} ("${ledgerDoc.name}"): Cost Centre Allocation is required for this ledger. Please add at least one cost centre allocation.`
+            );
+            return;
+          }
+
+          let allocatedTotal = 0;
+          for (const a of item.costCentreAllocations) {
+            allocatedTotal += a.amount;
+          }
+          allocatedTotal = Math.round(allocatedTotal * 100) / 100;
+
+          const diff = Math.round(Math.abs(allocatedTotal - item.amount) * 100) / 100;
+          if (diff > 0.01) {
+            setError(
+              `Row #${item.rowNumber} ("${ledgerDoc.name}"): Total Cost Centre allocation (₹${allocatedTotal.toFixed(
+                2
+              )}) must match the ledger amount (₹${item.amount.toFixed(2)}). Difference: ₹${diff.toFixed(2)}.`
+            );
+            return;
           }
         }
       }
@@ -996,119 +1184,526 @@ export default function VoucherFormModal({
               <tbody>
                 {entries.map((row, idx) => {
                   const isDr = row.type === 'Dr';
-                  return (
-                    <tr key={row.id}>
-                      {/* Row Index */}
-                      <td
-                        style={{
-                          textAlign: 'center',
-                          fontSize: '0.82rem',
-                          color: '#94a3b8',
-                          fontWeight: 700,
-                        }}
-                      >
-                        {idx + 1}
-                      </td>
+                  const selectedLedger = ledgers.find((l) => l._id === row.ledger);
+                  const isContra = currentVoucherType?.category?.toLowerCase() === 'contra';
+                  const isCCApplicable = selectedLedger?.costCentresApplicable === true && !isContra;
+                  const rowAmount = parseFloat(isDr ? row.debit : row.credit) || 0;
 
-                      {/* By / To (Dr / Cr) Selector */}
-                      <td>
-                        <select
-                          value={row.type}
-                          onChange={(e) => handleRowTypeChange(row.id, e.target.value)}
+                  const currentAllocations = row.costCentreAllocations || [];
+                  let allocatedTotal = 0;
+                  currentAllocations.forEach((a) => {
+                    allocatedTotal += parseFloat(a.amount) || 0;
+                  });
+                  allocatedTotal = Math.round(allocatedTotal * 100) / 100;
+                  const allocationDiff = Math.round((rowAmount - allocatedTotal) * 100) / 100;
+                  const isAllocationBalanced = rowAmount > 0 && Math.abs(allocationDiff) < 0.01;
+
+                  return (
+                    <React.Fragment key={row.id}>
+                      <tr>
+                        {/* Row Index */}
+                        <td
                           style={{
-                            width: '100%',
-                            height: '38px',
-                            padding: '0.35rem 0.5rem',
-                            borderRadius: '6px',
-                            border: isDr ? '1px solid #bfdbfe' : '1px solid #fed7aa',
-                            background: isDr ? '#eff6ff' : '#fff7ed',
-                            color: isDr ? '#1d4ed8' : '#c2410c',
+                            textAlign: 'center',
+                            fontSize: '0.82rem',
+                            color: '#94a3b8',
                             fontWeight: 700,
-                            fontSize: '0.84rem',
-                            cursor: 'pointer',
                           }}
                         >
-                          <option value="Dr">Dr (By)</option>
-                          <option value="Cr">Cr (To)</option>
-                        </select>
-                      </td>
+                          {idx + 1}
+                        </td>
 
-                      {/* Ledger Account Selection */}
-                      <td>
-                        <SearchableSelect
-                          options={getOptionsForRow(row.type, row.ledger)}
-                          value={row.ledger}
-                          onChange={(val) => handleRowLedgerChange(row.id, val)}
-                          placeholder={getPlaceholderForRow(row.type)}
-                        />
-                        {currentVoucherType?.allowNarrationPerLedger && (
-                          <input
-                            type="text"
-                            placeholder="Line item remarks / narration..."
-                            value={row.narration}
-                            onChange={(e) => handleRowNarrationChange(row.id, e.target.value)}
+                        {/* By / To (Dr / Cr) Selector */}
+                        <td>
+                          <select
+                            value={row.type}
+                            onChange={(e) => handleRowTypeChange(row.id, e.target.value)}
                             style={{
                               width: '100%',
-                              marginTop: '0.35rem',
-                              padding: '0.3rem 0.55rem',
-                              fontSize: '0.75rem',
-                              border: '1px solid #e2e8f0',
-                              borderRadius: '4px',
-                              color: '#64748b',
+                              height: '38px',
+                              padding: '0.35rem 0.5rem',
+                              borderRadius: '6px',
+                              border: isDr ? '1px solid #bfdbfe' : '1px solid #fed7aa',
+                              background: isDr ? '#eff6ff' : '#fff7ed',
+                              color: isDr ? '#1d4ed8' : '#c2410c',
+                              fontWeight: 700,
+                              fontSize: '0.84rem',
+                              cursor: 'pointer',
                             }}
+                          >
+                            <option value="Dr">Dr (By)</option>
+                            <option value="Cr">Cr (To)</option>
+                          </select>
+                        </td>
+
+                        {/* Ledger Account Selection */}
+                        <td>
+                          <SearchableSelect
+                            options={getOptionsForRow(row.type, row.ledger)}
+                            value={row.ledger}
+                            onChange={(val) => handleRowLedgerChange(row.id, val)}
+                            placeholder={getPlaceholderForRow(row.type)}
                           />
-                        )}
-                      </td>
 
-                      {/* Debit Amount */}
-                      <td>
-                        <input
-                          type="text"
-                          disabled={!isDr}
-                          value={isDr ? row.debit : ''}
-                          onChange={(e) => handleRowAmountChange(row.id, 'Dr', e.target.value)}
-                          placeholder={isDr ? '0.00' : '—'}
-                          className="voucher-amount-input debit"
-                        />
-                      </td>
+                          {/* Dynamic Cost Centre Indicator and Toggle */}
+                          {isCCApplicable && (
+                            <div
+                              style={{
+                                marginTop: '0.35rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.45rem',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.25rem',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 600,
+                                  backgroundColor: '#eef2ff',
+                                  color: '#4338ca',
+                                  border: '1px solid #c7d2fe',
+                                  padding: '0.15rem 0.45rem',
+                                  borderRadius: '4px',
+                                }}
+                              >
+                                <Target size={11} color="#4f46e5" />
+                                Cost Centres Applicable
+                              </span>
 
-                      {/* Credit Amount */}
-                      <td>
-                        <input
-                          type="text"
-                          disabled={isDr}
-                          value={!isDr ? row.credit : ''}
-                          onChange={(e) => handleRowAmountChange(row.id, 'Cr', e.target.value)}
-                          placeholder={!isDr ? '0.00' : '—'}
-                          className="voucher-amount-input credit"
-                        />
-                      </td>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleAllocationExpand(row.id)}
+                                style={{
+                                  background: 'none',
+                                  border: 'none',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 600,
+                                  color: isAllocationBalanced
+                                    ? '#16a34a'
+                                    : allocationDiff > 0
+                                    ? '#b45309'
+                                    : '#dc2626',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.2rem',
+                                  padding: '0.1rem 0.35rem',
+                                  borderRadius: '4px',
+                                  backgroundColor: isAllocationBalanced
+                                    ? '#f0fdf4'
+                                    : allocationDiff > 0
+                                    ? '#fffbeb'
+                                    : '#fef2f2',
+                                }}
+                              >
+                                {row.isAllocationsExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                <span>
+                                  {isAllocationBalanced
+                                    ? `Allocated: ₹${allocatedTotal.toLocaleString('en-IN', {
+                                        minimumFractionDigits: 2,
+                                      })} (100%)`
+                                    : allocationDiff > 0
+                                    ? `Remaining: ₹${allocationDiff.toLocaleString('en-IN', {
+                                        minimumFractionDigits: 2,
+                                      })}`
+                                    : `Exceeded by: ₹${Math.abs(allocationDiff).toLocaleString('en-IN', {
+                                        minimumFractionDigits: 2,
+                                      })}`}
+                                </span>
+                              </button>
+                            </div>
+                          )}
 
-                      {/* Remove Row Button */}
-                      <td style={{ textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveRow(row.id)}
-                          disabled={entries.length <= 1}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: entries.length <= 1 ? '#cbd5e1' : '#ef4444',
-                            cursor: entries.length <= 1 ? 'not-allowed' : 'pointer',
-                            padding: '0.4rem',
-                            borderRadius: '4px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            margin: '0 auto',
-                          }}
-                          title="Remove entry line"
-                          aria-label={`Remove row ${idx + 1}`}
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </td>
-                    </tr>
+                          {currentVoucherType?.allowNarrationPerLedger && (
+                            <input
+                              type="text"
+                              placeholder="Line item remarks / narration..."
+                              value={row.narration}
+                              onChange={(e) => handleRowNarrationChange(row.id, e.target.value)}
+                              style={{
+                                width: '100%',
+                                marginTop: '0.35rem',
+                                padding: '0.3rem 0.55rem',
+                                fontSize: '0.75rem',
+                                border: '1px solid #e2e8f0',
+                                borderRadius: '4px',
+                                color: '#64748b',
+                              }}
+                            />
+                          )}
+                        </td>
+
+                        {/* Debit Amount */}
+                        <td>
+                          <input
+                            type="text"
+                            disabled={!isDr}
+                            value={isDr ? row.debit : ''}
+                            onChange={(e) => handleRowAmountChange(row.id, 'Dr', e.target.value)}
+                            placeholder={isDr ? '0.00' : '—'}
+                            className="voucher-amount-input debit"
+                          />
+                        </td>
+
+                        {/* Credit Amount */}
+                        <td>
+                          <input
+                            type="text"
+                            disabled={isDr}
+                            value={!isDr ? row.credit : ''}
+                            onChange={(e) => handleRowAmountChange(row.id, 'Cr', e.target.value)}
+                            placeholder={!isDr ? '0.00' : '—'}
+                            className="voucher-amount-input credit"
+                          />
+                        </td>
+
+                        {/* Remove Row Button */}
+                        <td style={{ textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveRow(row.id)}
+                            disabled={entries.length <= 1}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: entries.length <= 1 ? '#cbd5e1' : '#ef4444',
+                              cursor: entries.length <= 1 ? 'not-allowed' : 'pointer',
+                              padding: '0.4rem',
+                              borderRadius: '4px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              margin: '0 auto',
+                            }}
+                            title="Remove entry line"
+                            aria-label={`Remove row ${idx + 1}`}
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </td>
+                      </tr>
+
+                      {/* Expandable Cost Centre Allocation Sub-row */}
+                      {isCCApplicable && row.isAllocationsExpanded && (
+                        <tr style={{ backgroundColor: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
+                          <td colSpan={6} style={{ padding: '0.75rem 1.25rem 1rem 2rem' }}>
+                            <div
+                              style={{
+                                backgroundColor: '#ffffff',
+                                border: '1px solid #e2e8f0',
+                                borderRadius: '8px',
+                                padding: '0.85rem 1rem',
+                                boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+                              }}
+                            >
+                              {/* Header Bar */}
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  paddingBottom: '0.65rem',
+                                  borderBottom: '1px solid #f1f5f9',
+                                  marginBottom: '0.75rem',
+                                  flexWrap: 'wrap',
+                                  gap: '0.5rem',
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                  <div
+                                    style={{
+                                      width: '26px',
+                                      height: '26px',
+                                      borderRadius: '6px',
+                                      backgroundColor: '#e0f2fe',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      color: '#0284c7',
+                                    }}
+                                  >
+                                    <Target size={14} />
+                                  </div>
+                                  <div>
+                                    <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0f172a' }}>
+                                      Cost Centre Allocation: {selectedLedger.name}
+                                    </span>
+                                    <span style={{ fontSize: '0.74rem', color: '#64748b', marginLeft: '0.5rem' }}>
+                                      (Ledger Amount: ₹{rowAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })})
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                                  <span
+                                    style={{
+                                      fontSize: '0.74rem',
+                                      fontWeight: 600,
+                                      padding: '0.2rem 0.55rem',
+                                      borderRadius: '12px',
+                                      backgroundColor: isAllocationBalanced
+                                        ? '#dcfce7'
+                                        : allocationDiff > 0
+                                        ? '#fef3c7'
+                                        : '#fee2e2',
+                                      color: isAllocationBalanced
+                                        ? '#15803d'
+                                        : allocationDiff > 0
+                                        ? '#b45309'
+                                        : '#b91c1c',
+                                      border: `1px solid ${
+                                        isAllocationBalanced
+                                          ? '#bbf7d0'
+                                          : allocationDiff > 0
+                                          ? '#fde68a'
+                                          : '#fecaca'
+                                      }`,
+                                    }}
+                                  >
+                                    {isAllocationBalanced
+                                      ? '✓ Fully Allocated'
+                                      : allocationDiff > 0
+                                      ? `Unallocated: ₹${allocationDiff.toLocaleString('en-IN', {
+                                          minimumFractionDigits: 2,
+                                        })}`
+                                      : `Exceeded by: ₹${Math.abs(allocationDiff).toLocaleString('en-IN', {
+                                          minimumFractionDigits: 2,
+                                        })}`}
+                                  </span>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddAllocation(row.id)}
+                                    className="btn btn-secondary"
+                                    style={{
+                                      padding: '0.3rem 0.65rem',
+                                      fontSize: '0.74rem',
+                                      fontWeight: 600,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '0.3rem',
+                                      color: '#4f46e5',
+                                      borderColor: '#c7d2fe',
+                                      backgroundColor: '#eef2ff',
+                                    }}
+                                  >
+                                    <Plus size={13} /> Add Allocation
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Allocation List */}
+                              {currentAllocations.length === 0 ? (
+                                <div
+                                  style={{
+                                    padding: '0.85rem',
+                                    textAlign: 'center',
+                                    backgroundColor: '#fafafa',
+                                    border: '1px dashed #cbd5e1',
+                                    borderRadius: '6px',
+                                    color: '#64748b',
+                                    fontSize: '0.78rem',
+                                  }}
+                                >
+                                  Cost Centre allocation is enabled for this ledger. Click{' '}
+                                  <strong>"+ Add Allocation"</strong> to distribute this ledger's ₹
+                                  {rowAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} across
+                                  departments or projects.
+                                </div>
+                              ) : (
+                                <div style={{ overflowX: 'auto' }}>
+                                  <table
+                                    style={{
+                                      width: '100%',
+                                      borderCollapse: 'collapse',
+                                      textAlign: 'left',
+                                      fontSize: '0.78rem',
+                                    }}
+                                  >
+                                    <thead>
+                                      <tr style={{ borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                                        <th style={{ padding: '0.4rem 0.5rem', width: '28%' }}>Cost Category *</th>
+                                        <th style={{ padding: '0.4rem 0.5rem', width: '32%' }}>Cost Centre *</th>
+                                        <th style={{ padding: '0.4rem 0.5rem', width: '20%', textAlign: 'right' }}>
+                                          Amount (₹) *
+                                        </th>
+                                        <th style={{ padding: '0.4rem 0.5rem', width: '14%', textAlign: 'right' }}>
+                                          Share (%)
+                                        </th>
+                                        <th style={{ padding: '0.4rem 0.5rem', width: '6%', textAlign: 'center' }}></th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {currentAllocations.map((alloc, aIdx) => {
+                                        const availableCentresForCat = costCentres.filter((c) => {
+                                          const cCatId = c.category?._id || c.category;
+                                          return !alloc.costCategory || cCatId === alloc.costCategory;
+                                        });
+
+                                        return (
+                                          <tr key={alloc.id || aIdx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                            {/* Cost Category */}
+                                            <td style={{ padding: '0.4rem 0.5rem' }}>
+                                              <select
+                                                className="form-select"
+                                                value={alloc.costCategory}
+                                                onChange={(e) =>
+                                                  handleAllocationChange(
+                                                    row.id,
+                                                    alloc.id,
+                                                    'costCategory',
+                                                    e.target.value
+                                                  )
+                                                }
+                                                style={{
+                                                  height: '32px',
+                                                  fontSize: '0.78rem',
+                                                  padding: '0.2rem 0.45rem',
+                                                }}
+                                              >
+                                                <option value="">-- Select Category --</option>
+                                                {costCategories.map((cat) => (
+                                                  <option key={cat._id} value={cat._id}>
+                                                    {cat.name} ({cat.code})
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </td>
+
+                                            {/* Cost Centre */}
+                                            <td style={{ padding: '0.4rem 0.5rem' }}>
+                                              <select
+                                                className="form-select"
+                                                value={alloc.costCentre}
+                                                onChange={(e) =>
+                                                  handleAllocationChange(
+                                                    row.id,
+                                                    alloc.id,
+                                                    'costCentre',
+                                                    e.target.value
+                                                  )
+                                                }
+                                                style={{
+                                                  height: '32px',
+                                                  fontSize: '0.78rem',
+                                                  padding: '0.2rem 0.45rem',
+                                                }}
+                                              >
+                                                <option value="">-- Select Cost Centre --</option>
+                                                {availableCentresForCat.map((c) => (
+                                                  <option key={c._id} value={c._id}>
+                                                    {c.name} ({c.code})
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            </td>
+
+                                            {/* Amount */}
+                                            <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right' }}>
+                                              <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder="0.00"
+                                                value={alloc.amount}
+                                                onChange={(e) => {
+                                                  const val = e.target.value;
+                                                  if (val === '' || /^\d*\.?\d*$/.test(val)) {
+                                                    handleAllocationChange(row.id, alloc.id, 'amount', val);
+                                                  }
+                                                }}
+                                                style={{
+                                                  height: '32px',
+                                                  fontSize: '0.78rem',
+                                                  textAlign: 'right',
+                                                  fontWeight: 600,
+                                                  color: '#0f172a',
+                                                  padding: '0.2rem 0.45rem',
+                                                }}
+                                              />
+                                            </td>
+
+                                            {/* Percentage */}
+                                            <td style={{ padding: '0.4rem 0.5rem', textAlign: 'right' }}>
+                                              <input
+                                                type="text"
+                                                className="form-input"
+                                                placeholder="%"
+                                                value={alloc.percentage}
+                                                onChange={(e) => {
+                                                  const val = e.target.value;
+                                                  if (val === '' || /^\d*\.?\d*$/.test(val)) {
+                                                    handleAllocationChange(row.id, alloc.id, 'percentage', val);
+                                                  }
+                                                }}
+                                                style={{
+                                                  height: '32px',
+                                                  fontSize: '0.78rem',
+                                                  textAlign: 'right',
+                                                  padding: '0.2rem 0.45rem',
+                                                  color: '#475569',
+                                                }}
+                                              />
+                                            </td>
+
+                                            {/* Remove button */}
+                                            <td style={{ padding: '0.4rem 0.5rem', textAlign: 'center' }}>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleRemoveAllocation(row.id, alloc.id)}
+                                                style={{
+                                                  border: 'none',
+                                                  background: 'transparent',
+                                                  color: '#ef4444',
+                                                  cursor: 'pointer',
+                                                  padding: '0.25rem',
+                                                  borderRadius: '4px',
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  justifyContent: 'center',
+                                                  margin: '0 auto',
+                                                }}
+                                                title="Remove allocation"
+                                              >
+                                                <Trash2 size={14} />
+                                              </button>
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
+                                    </tbody>
+                                    <tfoot>
+                                      <tr style={{ borderTop: '2px solid #e2e8f0', fontWeight: 700, color: '#1e293b' }}>
+                                        <td colSpan={2} style={{ padding: '0.5rem 0.5rem', textAlign: 'right' }}>
+                                          Total Allocated:
+                                        </td>
+                                        <td
+                                          style={{
+                                            padding: '0.5rem 0.5rem',
+                                            textAlign: 'right',
+                                            color: isAllocationBalanced ? '#16a34a' : '#dc2626',
+                                            fontSize: '0.85rem',
+                                          }}
+                                        >
+                                          ₹{allocatedTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                        </td>
+                                        <td style={{ padding: '0.5rem 0.5rem', textAlign: 'right', color: '#64748b' }}>
+                                          {rowAmount > 0 ? ((allocatedTotal / rowAmount) * 100).toFixed(1) : '0.0'}%
+                                        </td>
+                                        <td></td>
+                                      </tr>
+                                    </tfoot>
+                                  </table>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

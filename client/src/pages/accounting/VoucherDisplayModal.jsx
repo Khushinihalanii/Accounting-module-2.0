@@ -14,6 +14,7 @@ import {
   Send,
   Edit2,
   Layers,
+  Target,
 } from 'lucide-react';
 import { postVoucher, cancelVoucher } from '../../api/vouchers.js';
 
@@ -229,6 +230,65 @@ export default function VoucherDisplayModal({
                         {row.narration && (
                           <div style={{ fontSize: '0.75rem', color: '#94a3b8', fontStyle: 'italic', marginTop: '2px' }}>
                             {row.narration}
+                          </div>
+                        )}
+                        {Array.isArray(row.costCentreAllocations) && row.costCentreAllocations.length > 0 && (
+                          <div
+                            style={{
+                              marginTop: '0.45rem',
+                              padding: '0.45rem 0.65rem',
+                              backgroundColor: '#f8fafc',
+                              border: '1px solid #e2e8f0',
+                              borderRadius: '6px',
+                            }}
+                          >
+                            <div
+                              style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                color: '#4338ca',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.3rem',
+                                marginBottom: '0.25rem',
+                              }}
+                            >
+                              <Target size={12} color="#4f46e5" />
+                              <span>Cost Centre Allocations:</span>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                              {row.costCentreAllocations.map((alloc, aIdx) => (
+                                <div
+                                  key={alloc._id || aIdx}
+                                  style={{
+                                    display: 'flex',
+                                    justifyContent: 'space-between',
+                                    alignItems: 'center',
+                                    fontSize: '0.74rem',
+                                    color: '#334155',
+                                  }}
+                                >
+                                  <span>
+                                    • {alloc.costCentre?.name || 'Cost Centre'}
+                                    {alloc.costCategory?.name && (
+                                      <span style={{ color: '#64748b' }}> ({alloc.costCategory.name})</span>
+                                    )}
+                                  </span>
+                                  <span style={{ fontWeight: 600, color: '#0f172a' }}>
+                                    ₹
+                                    {Number(alloc.amount).toLocaleString('en-IN', {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                    })}
+                                    {alloc.percentage !== undefined && alloc.percentage !== null && (
+                                      <span style={{ color: '#64748b', fontWeight: 400, marginLeft: '0.35rem' }}>
+                                        ({alloc.percentage}%)
+                                      </span>
+                                    )}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </td>
