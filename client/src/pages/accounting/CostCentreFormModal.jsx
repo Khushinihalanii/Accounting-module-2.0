@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Target, X, AlertCircle } from 'lucide-react';
+import { Target, AlertCircle, Save, Plus, Tag, HelpCircle } from 'lucide-react';
 import Modal from '../../components/common/Modal.jsx';
 import { costCentresApi } from '../../api/costCentres.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
+import CostCategoryFormModal from './CostCategoryFormModal.jsx';
 
 export default function CostCentreFormModal({
   isOpen,
@@ -30,27 +31,41 @@ export default function CostCentreFormModal({
   const [error, setError] = useState(null);
   const [errors, setErrors] = useState({});
 
-  // Fetch categories and existing centres when opening modal
+  // Quick category creation modal from inside cost centre modal
+  const [quickCategoryOpen, setQuickCategoryOpen] = useState(false);
+
+  const loadDropdownOptions = (preferredCategoryId = null) => {
+    if (!companyId) return;
+    setLoadingOptions(true);
+    Promise.all([
+      costCategoriesApi.list(companyId, { status: 'active' }),
+      costCentresApi.list(companyId, { status: 'active' }),
+    ])
+      .then(([catRes, centreRes]) => {
+        const catList = catRes.categories || [];
+        setCategories(catList);
+        setExistingCentres(centreRes.centres || []);
+        if (preferredCategoryId) {
+          setCategory(preferredCategoryId);
+          if (errors.category) setErrors((prev) => ({ ...prev, category: null }));
+        } else if (!centre && catList.length > 0 && !category) {
+          // Auto-select first category if creating and none selected yet
+          setCategory(catList[0]._id);
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to load categories or centres:', err);
+      })
+      .finally(() => {
+        setLoadingOptions(false);
+      });
+  };
+
   useEffect(() => {
     if (isOpen && companyId) {
       setError(null);
       setErrors({});
-      setLoadingOptions(true);
-
-      Promise.all([
-        costCategoriesApi.list(companyId, { status: 'active' }),
-        costCentresApi.list(companyId, { status: 'active' }),
-      ])
-        .then(([catRes, centreRes]) => {
-          setCategories(catRes.categories || []);
-          setExistingCentres(centreRes.centres || []);
-        })
-        .catch((err) => {
-          console.warn('Failed to load categories or centres:', err);
-        })
-        .finally(() => {
-          setLoadingOptions(false);
-        });
+      loadDropdownOptions();
 
       if (centre) {
         setName(centre.name || '');
@@ -136,215 +151,317 @@ export default function CostCentreFormModal({
     }
   };
 
-  const title = isView
-    ? 'View Cost Centre'
-    : isEdit
-    ? 'Edit Cost Centre'
-    : 'Create Cost Centre';
+  const modalTitle = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+      <div
+        style={{
+          width: '36px',
+          height: '36px',
+          borderRadius: '8px',
+          backgroundColor: '#e0f2fe',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: '#0284c7',
+        }}
+      >
+        <Target size={18} />
+      </div>
+      <div>
+        <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0f172a' }}>
+          {isView ? 'Cost Centre Details' : isEdit ? 'Edit Cost Centre' : 'Create Cost Centre'}
+        </div>
+        <div style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b', marginTop: '0.1rem' }}>
+          {isView
+            ? 'View allocation parameters and parent linkage'
+            : isEdit
+            ? 'Update cost centre attributes and hierarchical placement'
+            : 'Define a new project, branch, or department allocation unit'}
+        </div>
+      </div>
+    </div>
+  );
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={title} maxWidth="580px">
-      <form onSubmit={handleSubmit}>
-        {error && (
-          <div
-            style={{
-              padding: '0.75rem 1rem',
-              backgroundColor: '#fef2f2',
-              border: '1px solid #fecaca',
-              borderRadius: '6px',
-              color: '#b91c1c',
-              fontSize: '0.85rem',
-              marginBottom: '1rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-            }}
-          >
-            <AlertCircle size={16} />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {/* Cost Centre Name */}
-          <div>
-            <label className="form-label" style={{ fontWeight: 600, color: '#1e293b' }}>
-              Cost Centre Name <span style={{ color: '#dc2626' }}>*</span>
-            </label>
-            <input
-              type="text"
-              className="form-input"
-              placeholder="e.g. Mumbai Head Office, Sales North, Project Apollo"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                if (errors.name) setErrors((prev) => ({ ...prev, name: null }));
-              }}
-              disabled={isView || loading}
-              style={{
-                borderColor: errors.name ? '#fca5a5' : undefined,
-                backgroundColor: isView ? '#f8fafc' : undefined,
-              }}
-            />
-            {errors.name && (
-              <span style={{ fontSize: '0.75rem', color: '#dc2626', marginTop: '0.25rem', display: 'block' }}>
-                {errors.name}
-              </span>
+    <>
+      <Modal isOpen={isOpen} onClose={onClose} title={modalTitle} maxWidth="620px">
+        <form onSubmit={handleSubmit}>
+          <div className="modal-body" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            {error && (
+              <div
+                style={{
+                  padding: '0.75rem 1rem',
+                  backgroundColor: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  borderRadius: '6px',
+                  color: '#b91c1c',
+                  fontSize: '0.85rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                }}
+              >
+                <AlertCircle size={16} />
+                <span>{error}</span>
+              </div>
             )}
+
+            {/* Row 1: Centre Name & Code */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label required" style={{ fontWeight: 600, color: '#1e293b' }}>
+                  Cost Centre Name
+                </label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g. Mumbai Head Office, Sales North"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (errors.name) setErrors((prev) => ({ ...prev, name: null }));
+                  }}
+                  disabled={isView || loading}
+                  style={{
+                    borderColor: errors.name ? '#fca5a5' : undefined,
+                    backgroundColor: isView ? '#f8fafc' : undefined,
+                  }}
+                />
+                {errors.name ? (
+                  <span className="form-error">{errors.name}</span>
+                ) : (
+                  <span className="form-hint">Operational unit or project title</span>
+                )}
+              </div>
+
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label required" style={{ fontWeight: 600, color: '#1e293b' }}>
+                  Cost Centre Code
+                </label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g. CC-001, DEPT-MUM"
+                  value={code}
+                  onChange={(e) => {
+                    setCode(e.target.value.toUpperCase());
+                    if (errors.code) setErrors((prev) => ({ ...prev, code: null }));
+                  }}
+                  disabled={isView || loading}
+                  style={{
+                    borderColor: errors.code ? '#fca5a5' : undefined,
+                    backgroundColor: isView ? '#f8fafc' : undefined,
+                    textTransform: 'uppercase',
+                    fontWeight: 600,
+                    letterSpacing: '0.03em',
+                  }}
+                />
+                {errors.code ? (
+                  <span className="form-error">{errors.code}</span>
+                ) : (
+                  <span className="form-hint">Unique alphanumeric code within company</span>
+                )}
+              </div>
+            </div>
+
+            {/* Row 2: Cost Category & Parent Cost Centre */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
+              {/* Cost Category */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
+                  <label className="form-label required" style={{ margin: 0, fontWeight: 600, color: '#1e293b' }}>
+                    Cost Category
+                  </label>
+                  {!isView && (
+                    <button
+                      type="button"
+                      onClick={() => setQuickCategoryOpen(true)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#4f46e5',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.25rem',
+                        padding: 0,
+                      }}
+                    >
+                      <Plus size={13} /> New Category
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  className="form-select"
+                  value={category}
+                  onChange={(e) => {
+                    setCategory(e.target.value);
+                    if (errors.category) setErrors((prev) => ({ ...prev, category: null }));
+                  }}
+                  disabled={isView || loading || loadingOptions}
+                  style={{
+                    borderColor: errors.category ? '#fca5a5' : undefined,
+                    backgroundColor: isView ? '#f8fafc' : undefined,
+                  }}
+                >
+                  <option value="">-- Select Cost Category --</option>
+                  {categories.map((cat) => (
+                    <option key={cat._id} value={cat._id}>
+                      {cat.name} ({cat.code})
+                    </option>
+                  ))}
+                </select>
+
+                {errors.category && <span className="form-error">{errors.category}</span>}
+
+                {categories.length === 0 && !loadingOptions && (
+                  <div
+                    style={{
+                      marginTop: '0.5rem',
+                      padding: '0.65rem 0.85rem',
+                      backgroundColor: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      borderRadius: '6px',
+                      fontSize: '0.78rem',
+                      color: '#92400e',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.35rem',
+                    }}
+                  >
+                    <div>No active cost categories found. A cost centre must belong to a cost category.</div>
+                    <button
+                      type="button"
+                      onClick={() => setQuickCategoryOpen(true)}
+                      className="btn btn-secondary"
+                      style={{
+                        alignSelf: 'flex-start',
+                        fontSize: '0.72rem',
+                        padding: '0.25rem 0.6rem',
+                        borderColor: '#fcd34d',
+                        backgroundColor: '#ffffff',
+                        color: '#b45309',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <Plus size={12} /> Create Cost Category Now
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Parent Cost Centre (Hierarchy) */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600, color: '#1e293b' }}>
+                  Parent Cost Centre <span style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}>(Optional)</span>
+                </label>
+                <select
+                  className="form-select"
+                  value={parent}
+                  onChange={(e) => {
+                    setParent(e.target.value);
+                    if (errors.parent) setErrors((prev) => ({ ...prev, parent: null }));
+                  }}
+                  disabled={isView || loading || loadingOptions}
+                  style={{
+                    borderColor: errors.parent ? '#fca5a5' : undefined,
+                    backgroundColor: isView ? '#f8fafc' : undefined,
+                  }}
+                >
+                  <option value="">-- None (Primary Top-Level Centre) --</option>
+                  {availableParents.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name} ({p.code})
+                    </option>
+                  ))}
+                </select>
+                {errors.parent ? (
+                  <span className="form-error">{errors.parent}</span>
+                ) : (
+                  <span className="form-hint">Build hierarchical multi-level sub-centres</span>
+                )}
+              </div>
+            </div>
+
+            {/* Description */}
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label" style={{ fontWeight: 600, color: '#1e293b' }}>
+                Description <span style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}>(Optional)</span>
+              </label>
+              <textarea
+                className="form-input"
+                rows={2}
+                placeholder="Provide cost allocation or location notes..."
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                disabled={isView || loading}
+                style={{ backgroundColor: isView ? '#f8fafc' : undefined, resize: 'vertical' }}
+              />
+            </div>
+
+            {/* Status */}
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label" style={{ fontWeight: 600, color: '#1e293b' }}>
+                Centre Status
+              </label>
+              <select
+                className="form-select"
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+                disabled={isView || loading}
+                style={{ backgroundColor: isView ? '#f8fafc' : undefined, width: '100%', maxWidth: '240px' }}
+              >
+                <option value="active">Active (Available for Vouchers)</option>
+                <option value="inactive">Inactive (Disabled)</option>
+              </select>
+            </div>
           </div>
 
-          {/* Cost Centre Code */}
-          <div>
-            <label className="form-label" style={{ fontWeight: 600, color: '#1e293b' }}>
-              Cost Centre Code <span style={{ color: '#dc2626' }}>*</span>
-            </label>
-            <input
-              type="text"
-              className="form-input"
-              placeholder="e.g. CC-001, DEPT-MUM, PRJ-01"
-              value={code}
-              onChange={(e) => {
-                setCode(e.target.value.toUpperCase());
-                if (errors.code) setErrors((prev) => ({ ...prev, code: null }));
-              }}
-              disabled={isView || loading}
-              style={{
-                borderColor: errors.code ? '#fca5a5' : undefined,
-                backgroundColor: isView ? '#f8fafc' : undefined,
-                textTransform: 'uppercase',
-                fontWeight: 600,
-                letterSpacing: '0.02em',
-              }}
-            />
-            {errors.code && (
-              <span style={{ fontSize: '0.75rem', color: '#dc2626', marginTop: '0.25rem', display: 'block' }}>
-                {errors.code}
-              </span>
-            )}
-            <span style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem', display: 'block' }}>
-              Unique alphanumeric code within this company.
-            </span>
-          </div>
-
-          {/* Cost Category Dropdown */}
-          <div>
-            <label className="form-label" style={{ fontWeight: 600, color: '#1e293b' }}>
-              Cost Category <span style={{ color: '#dc2626' }}>*</span>
-            </label>
-            <select
-              className="form-select"
-              value={category}
-              onChange={(e) => {
-                setCategory(e.target.value);
-                if (errors.category) setErrors((prev) => ({ ...prev, category: null }));
-              }}
-              disabled={isView || loading || loadingOptions}
-              style={{
-                borderColor: errors.category ? '#fca5a5' : undefined,
-                backgroundColor: isView ? '#f8fafc' : undefined,
-              }}
-            >
-              <option value="">-- Select Cost Category --</option>
-              {categories.map((cat) => (
-                <option key={cat._id} value={cat._id}>
-                  {cat.name} ({cat.code})
-                </option>
-              ))}
-            </select>
-            {errors.category && (
-              <span style={{ fontSize: '0.75rem', color: '#dc2626', marginTop: '0.25rem', display: 'block' }}>
-                {errors.category}
-              </span>
-            )}
-            {categories.length === 0 && !loadingOptions && (
-              <span style={{ fontSize: '0.72rem', color: '#b45309', marginTop: '0.2rem', display: 'block' }}>
-                No active cost categories available. Please create a cost category first.
-              </span>
-            )}
-          </div>
-
-          {/* Parent Cost Centre (Optional for Hierarchy) */}
-          <div>
-            <label className="form-label" style={{ fontWeight: 600, color: '#1e293b' }}>
-              Parent Cost Centre <span style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}>(Optional - for hierarchy)</span>
-            </label>
-            <select
-              className="form-select"
-              value={parent}
-              onChange={(e) => {
-                setParent(e.target.value);
-                if (errors.parent) setErrors((prev) => ({ ...prev, parent: null }));
-              }}
-              disabled={isView || loading || loadingOptions}
-              style={{
-                borderColor: errors.parent ? '#fca5a5' : undefined,
-                backgroundColor: isView ? '#f8fafc' : undefined,
-              }}
-            >
-              <option value="">-- None (Top-Level Primary Centre) --</option>
-              {availableParents.map((p) => (
-                <option key={p._id} value={p._id}>
-                  {p.name} ({p.code})
-                </option>
-              ))}
-            </select>
-            {errors.parent && (
-              <span style={{ fontSize: '0.75rem', color: '#dc2626', marginTop: '0.25rem', display: 'block' }}>
-                {errors.parent}
-              </span>
-            )}
-            <span style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem', display: 'block' }}>
-              Select a parent cost centre to build sub-centre structures (e.g., Regional Sales under Corporate Sales).
-            </span>
-          </div>
-
-          {/* Description */}
-          <div>
-            <label className="form-label" style={{ fontWeight: 600, color: '#1e293b' }}>
-              Description <span style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}>(Optional)</span>
-            </label>
-            <textarea
-              className="form-input"
-              rows={3}
-              placeholder="Provide cost allocation or location notes..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={isView || loading}
-              style={{ backgroundColor: isView ? '#f8fafc' : undefined, resize: 'vertical' }}
-            />
-          </div>
-
-          {/* Status */}
-          <div>
-            <label className="form-label" style={{ fontWeight: 600, color: '#1e293b' }}>
-              Status
-            </label>
-            <select
-              className="form-select"
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              disabled={isView || loading}
-              style={{ backgroundColor: isView ? '#f8fafc' : undefined }}
-            >
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Modal Footer */}
-        <div className="modal-footer" style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end', gap: '0.65rem' }}>
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
-            {isView ? 'Close' : 'Cancel'}
-          </button>
-          {!isView && (
-            <button type="submit" className="btn btn-primary" disabled={loading}>
-              {loading ? <span className="loading-spinner" /> : isEdit ? 'Save Changes' : 'Create Cost Centre'}
+          {/* Modal Footer */}
+          <div className="modal-footer" style={{ padding: '1rem 1.5rem', backgroundColor: '#f8fafc' }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
+              {isView ? 'Close' : 'Cancel'}
             </button>
-          )}
-        </div>
-      </form>
-    </Modal>
+            {!isView && (
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={loading}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
+              >
+                {loading ? (
+                  <span className="loading-spinner" />
+                ) : isEdit ? (
+                  <>
+                    <Save size={15} /> Save Changes
+                  </>
+                ) : (
+                  <>
+                    <Plus size={15} /> Create Cost Centre
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        </form>
+      </Modal>
+
+      {/* Quick Category Creation Modal */}
+      {quickCategoryOpen && (
+        <CostCategoryFormModal
+          isOpen={quickCategoryOpen}
+          onClose={() => setQuickCategoryOpen(false)}
+          companyId={companyId}
+          mode="create"
+          onSuccess={(newCat) => {
+            loadDropdownOptions(newCat?._id);
+            setQuickCategoryOpen(false);
+          }}
+        />
+      )}
+    </>
   );
 }
-

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Target,
   Plus,
@@ -11,6 +12,7 @@ import {
   X,
   Power,
   GitBranch,
+  Tag,
 } from 'lucide-react';
 import { costCentresApi } from '../../api/costCentres.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
@@ -31,10 +33,20 @@ export default function CostCentresPage() {
   const [error, setError] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
 
+  const [searchParams] = useSearchParams();
+
   // Filters
   const [search, setSearch] = useState('');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+
+  // Handle category filter passed via URL query
+  useEffect(() => {
+    const catQuery = searchParams.get('category');
+    if (catQuery) {
+      setSelectedCategoryFilter(catQuery);
+    }
+  }, [searchParams]);
 
   // Modal State
   const [modalOpen, setModalOpen] = useState(false);
@@ -171,11 +183,20 @@ export default function CostCentresPage() {
           </p>
         </div>
 
-        {canCreate && (
-          <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
-            <Plus size={16} /> Add New Cost Centre
-          </button>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <Link
+            to="/accounting/cost-categories"
+            className="btn btn-secondary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
+          >
+            <Tag size={16} /> Cost Categories
+          </Link>
+          {canCreate && (
+            <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
+              <Plus size={16} /> Add New Cost Centre
+            </button>
+          )}
+        </div>
       </div>
 
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
@@ -213,27 +234,92 @@ export default function CostCentresPage() {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
           gap: '1rem',
           marginBottom: '1.25rem',
         }}
       >
-        <div className="card" style={{ padding: '1rem 1.25rem' }}>
-          <div style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 500 }}>Total Cost Centres</div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 700, color: '#0f172a', marginTop: '0.2rem' }}>
+        <div className="card" style={{ padding: '1.1rem 1.25rem', borderLeft: '4px solid #0284c7' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Total Cost Centres
+            </span>
+            <div
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '8px',
+                backgroundColor: '#e0f2fe',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#0284c7',
+              }}
+            >
+              <Target size={16} />
+            </div>
+          </div>
+          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#0f172a', marginTop: '0.35rem' }}>
             {stats.total}
           </div>
-        </div>
-        <div className="card" style={{ padding: '1rem 1.25rem' }}>
-          <div style={{ fontSize: '0.8rem', color: '#15803d', fontWeight: 500 }}>Active Centres</div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 700, color: '#15803d', marginTop: '0.2rem' }}>
-            {stats.active}
+          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.25rem' }}>
+            Departments, projects & operational units
           </div>
         </div>
-        <div className="card" style={{ padding: '1rem 1.25rem' }}>
-          <div style={{ fontSize: '0.8rem', color: '#dc2626', fontWeight: 500 }}>Inactive Centres</div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 700, color: '#dc2626', marginTop: '0.2rem' }}>
+
+        <div className="card" style={{ padding: '1.1rem 1.25rem', borderLeft: '4px solid #16a34a' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '0.8rem', color: '#166534', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Active Centres
+            </span>
+            <div
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '8px',
+                backgroundColor: '#dcfce7',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#16a34a',
+              }}
+            >
+              <CheckCircle size={16} />
+            </div>
+          </div>
+          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#16a34a', marginTop: '0.35rem' }}>
+            {stats.active}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: '#166534', marginTop: '0.25rem' }}>
+            Ready for voucher allocations
+          </div>
+        </div>
+
+        <div className="card" style={{ padding: '1.1rem 1.25rem', borderLeft: '4px solid #94a3b8' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '0.8rem', color: '#475569', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Inactive Centres
+            </span>
+            <div
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '8px',
+                backgroundColor: '#f1f5f9',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#64748b',
+              }}
+            >
+              <Power size={16} />
+            </div>
+          </div>
+          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#475569', marginTop: '0.35rem' }}>
             {stats.inactive}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.25rem' }}>
+            Suspended from transaction allocation
           </div>
         </div>
       </div>
@@ -269,7 +355,7 @@ export default function CostCentresPage() {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <span style={{ fontSize: '0.85rem', color: '#64748b' }}>Category:</span>
+            <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 500 }}>Category:</span>
             <select
               className="form-select"
               value={selectedCategoryFilter}
@@ -286,7 +372,7 @@ export default function CostCentresPage() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <span style={{ fontSize: '0.85rem', color: '#64748b' }}>Status:</span>
+            <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 500 }}>Status:</span>
             <select
               className="form-select"
               value={statusFilter}
@@ -298,6 +384,21 @@ export default function CostCentresPage() {
               <option value="inactive">Inactive</option>
             </select>
           </div>
+
+          {(search || selectedCategoryFilter || statusFilter) && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setSearch('');
+                setSelectedCategoryFilter('');
+                setStatusFilter('');
+              }}
+              style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
+            >
+              Clear Filters
+            </button>
+          )}
         </div>
       </div>
 
@@ -363,30 +464,57 @@ export default function CostCentresPage() {
                     </code>
                   </td>
                   <td>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        backgroundColor: '#f0fdf4',
-                        color: '#15803d',
-                        border: '1px solid #bbf7d0',
-                        padding: '0.15rem 0.55rem',
-                        borderRadius: '12px',
-                        fontSize: '0.75rem',
-                        fontWeight: 500,
-                      }}
-                    >
-                      {c.category?.name || '—'}
-                    </span>
+                    {c.category ? (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          backgroundColor: '#eef2ff',
+                          color: '#4338ca',
+                          border: '1px solid #c7d2fe',
+                          padding: '0.2rem 0.6rem',
+                          borderRadius: '12px',
+                          fontSize: '0.78rem',
+                          fontWeight: 500,
+                        }}
+                      >
+                        <Tag size={12} color="#4f46e5" />
+                        {c.category.name}
+                      </span>
+                    ) : (
+                      <span style={{ color: '#94a3b8' }}>—</span>
+                    )}
                   </td>
                   <td>
                     {c.parent ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.825rem', color: '#334155' }}>
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          fontSize: '0.8rem',
+                          color: '#1e293b',
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          padding: '0.2rem 0.55rem',
+                          borderRadius: '6px',
+                        }}
+                      >
                         <GitBranch size={13} color="#64748b" />
                         <span>{c.parent.name}</span>
                       </div>
                     ) : (
-                      <span style={{ fontSize: '0.75rem', color: '#94a3b8', fontStyle: 'italic' }}>
+                      <span
+                        style={{
+                          fontSize: '0.75rem',
+                          color: '#64748b',
+                          backgroundColor: '#f1f5f9',
+                          padding: '0.15rem 0.5rem',
+                          borderRadius: '4px',
+                          fontWeight: 500,
+                        }}
+                      >
                         Primary (Top-level)
                       </span>
                     )}

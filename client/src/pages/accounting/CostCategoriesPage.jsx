@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Tag,
   Plus,
@@ -11,6 +12,7 @@ import {
   X,
   Power,
   FolderTree,
+  Target,
 } from 'lucide-react';
 import { costCategoriesApi } from '../../api/costCategories.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -157,11 +159,20 @@ export default function CostCategoriesPage() {
           </p>
         </div>
 
-        {canCreate && (
-          <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
-            <Plus size={16} /> Add New Category
-          </button>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <Link
+            to="/accounting/cost-centres"
+            className="btn btn-secondary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
+          >
+            <Target size={16} /> Cost Centres
+          </Link>
+          {canCreate && (
+            <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
+              <Plus size={16} /> Add New Category
+            </button>
+          )}
+        </div>
       </div>
 
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
@@ -199,27 +210,92 @@ export default function CostCategoriesPage() {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
           gap: '1rem',
           marginBottom: '1.25rem',
         }}
       >
-        <div className="card" style={{ padding: '1rem 1.25rem' }}>
-          <div style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 500 }}>Total Categories</div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 700, color: '#0f172a', marginTop: '0.2rem' }}>
+        <div className="card" style={{ padding: '1.1rem 1.25rem', borderLeft: '4px solid #4f46e5' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Total Categories
+            </span>
+            <div
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '8px',
+                backgroundColor: '#eef2ff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#4f46e5',
+              }}
+            >
+              <Tag size={16} />
+            </div>
+          </div>
+          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#0f172a', marginTop: '0.35rem' }}>
             {stats.total}
           </div>
-        </div>
-        <div className="card" style={{ padding: '1rem 1.25rem' }}>
-          <div style={{ fontSize: '0.8rem', color: '#15803d', fontWeight: 500 }}>Active Categories</div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 700, color: '#15803d', marginTop: '0.2rem' }}>
-            {stats.active}
+          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.25rem' }}>
+            Expenditure & revenue classifications
           </div>
         </div>
-        <div className="card" style={{ padding: '1rem 1.25rem' }}>
-          <div style={{ fontSize: '0.8rem', color: '#dc2626', fontWeight: 500 }}>Inactive Categories</div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 700, color: '#dc2626', marginTop: '0.2rem' }}>
+
+        <div className="card" style={{ padding: '1.1rem 1.25rem', borderLeft: '4px solid #16a34a' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '0.8rem', color: '#166534', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Active Categories
+            </span>
+            <div
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '8px',
+                backgroundColor: '#dcfce7',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#16a34a',
+              }}
+            >
+              <CheckCircle size={16} />
+            </div>
+          </div>
+          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#16a34a', marginTop: '0.35rem' }}>
+            {stats.active}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: '#166534', marginTop: '0.25rem' }}>
+            Available for cost centre assignment
+          </div>
+        </div>
+
+        <div className="card" style={{ padding: '1.1rem 1.25rem', borderLeft: '4px solid #94a3b8' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '0.8rem', color: '#475569', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Inactive Categories
+            </span>
+            <div
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '8px',
+                backgroundColor: '#f1f5f9',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#64748b',
+              }}
+            >
+              <Power size={16} />
+            </div>
+          </div>
+          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#475569', marginTop: '0.35rem' }}>
             {stats.inactive}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.25rem' }}>
+            Archived or disabled classifications
           </div>
         </div>
       </div>
@@ -253,18 +329,34 @@ export default function CostCategoriesPage() {
           />
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.85rem', color: '#64748b' }}>Status:</span>
-          <select
-            className="form-select"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            style={{ width: '140px' }}
-          >
-            <option value="">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-          </select>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 500 }}>Status:</span>
+            <select
+              className="form-select"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              style={{ width: '150px' }}
+            >
+              <option value="">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </div>
+
+          {(search || statusFilter) && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setSearch('');
+                setStatusFilter('');
+              }}
+              style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
+            >
+              Clear Filters
+            </button>
+          )}
         </div>
       </div>
 
@@ -328,21 +420,25 @@ export default function CostCategoriesPage() {
                     {cat.description || <span style={{ color: '#94a3b8' }}>—</span>}
                   </td>
                   <td style={{ textAlign: 'center' }}>
-                    <span
+                    <Link
+                      to={`/accounting/cost-centres?category=${cat._id}`}
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        backgroundColor: cat.costCentresCount > 0 ? '#e0e7ff' : '#f1f5f9',
-                        color: cat.costCentresCount > 0 ? '#4338ca' : '#64748b',
+                        backgroundColor: cat.costCentresCount > 0 ? '#eef2ff' : '#f8fafc',
+                        border: cat.costCentresCount > 0 ? '1px solid #c7d2fe' : '1px solid #e2e8f0',
+                        color: cat.costCentresCount > 0 ? '#4338ca' : '#94a3b8',
                         fontWeight: 600,
-                        fontSize: '0.78rem',
-                        padding: '0.15rem 0.6rem',
+                        fontSize: '0.8rem',
+                        padding: '0.2rem 0.65rem',
                         borderRadius: '12px',
+                        textDecoration: 'none',
                       }}
+                      title={cat.costCentresCount > 0 ? `View ${cat.costCentresCount} cost centres in this category` : 'No centres linked'}
                     >
                       {cat.costCentresCount} centre{cat.costCentresCount === 1 ? '' : 's'}
-                    </span>
+                    </Link>
                   </td>
                   <td>
                     <Badge status={cat.status} />
