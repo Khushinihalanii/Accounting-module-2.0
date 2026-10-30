@@ -85,3 +85,4 @@ costCentreSchema.index({ company: 1, parent: 1 });
 
 const CostCentre = mongoose.model('CostCentre', costCentreSchema);
 export default CostCentre;
+

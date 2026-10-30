@@ -87,6 +87,30 @@ export default function AppRoutes() {
           }
         />
         <Route
+          path="accounting/cost-categories"
+          element={
+            <ProtectedRoute permission="cost_categories.read">
+              <CostCategoriesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="cost-categories"
+          element={<Navigate to="/accounting/cost-categories" replace />}
+        />
+        <Route
+          path="accounting/cost-centres"
+          element={
+            <ProtectedRoute permission="cost_centres.read">
+              <CostCentresPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="cost-centres"
+          element={<Navigate to="/accounting/cost-centres" replace />}
+        />
+        <Route
           path="accounting/voucher-types"
           element={
             <ProtectedRoute permission="voucher_types.read">

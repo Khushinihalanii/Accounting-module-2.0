@@ -70,6 +70,7 @@ export function AuthProvider({ children }) {
     if (perms.includes(permission)) return true;
     const [mod] = permission.split('.');
     if (mod && (perms.includes(`${mod}.manage`) || perms.includes('*'))) return true;
+    if ((permission.startsWith('cost_categories.') || permission.startsWith('cost_centres.')) && perms.includes('ledgers.read')) return true;
     return false;
   };
 

@@ -386,3 +386,4 @@ export async function deleteCostCategory(req, res, next) {
     next(err);
   }
 }
+

@@ -68,3 +68,4 @@ costCategorySchema.index(
 
 const CostCategory = mongoose.model('CostCategory', costCategorySchema);
 export default CostCategory;
+
