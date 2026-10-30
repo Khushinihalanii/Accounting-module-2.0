@@ -15,6 +15,7 @@ import {
   Layers,
   LogOut,
   FileText,
+  CalendarDays,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -44,6 +45,21 @@ export default function Sidebar() {
     { label: 'Voucher Entry', path: '/vouchers', icon: FileText, permission: 'vouchers.read' },
   ];
 
+  const reportNavItems = [
+    {
+      label: 'Day Book',
+      path: '/reports/daybook',
+      icon: CalendarDays,
+      permission: ['reports.read', 'vouchers.read'],
+    },
+    {
+      label: 'Ledger Report',
+      path: '/reports/ledger',
+      icon: BookOpen,
+      permission: ['reports.read', 'ledgers.read'],
+    },
+  ];
+
   const adminNavItems = [
     { label: 'User Management', path: '/users', icon: Users, permission: 'users.read' },
     { label: 'Role & Permissions', path: '/roles', icon: ShieldCheck, permission: 'roles.read' },
@@ -52,6 +68,9 @@ export default function Sidebar() {
   const filterNav = (items) =>
     items.filter((item) => {
       if (!item.permission) return true;
+      if (Array.isArray(item.permission)) {
+        return isSuperAdmin || item.permission.some((p) => hasPermission(p));
+      }
       return isSuperAdmin || hasPermission(item.permission);
     });
 
@@ -59,6 +78,7 @@ export default function Sidebar() {
   const visibleCompanyNav = filterNav(companyNavItems);
   const visibleAccountingNav = filterNav(accountingNavItems);
   const visibleTransactionNav = filterNav(transactionNavItems);
+  const visibleReportNav = filterNav(reportNavItems);
   const visibleAdminNav = filterNav(adminNavItems);
 
   return (
@@ -139,6 +159,28 @@ export default function Sidebar() {
               Transactions
             </div>
             {visibleTransactionNav.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                >
+                  <Icon size={18} />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </>
+        )}
+
+        {/* Accounting Reports */}
+        {visibleReportNav.length > 0 && (
+          <>
+            <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
+              Reports
+            </div>
+            {visibleReportNav.map((item) => {
               const Icon = item.icon;
               return (
                 <NavLink

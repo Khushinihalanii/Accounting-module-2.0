@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
@@ -31,6 +32,7 @@ import {
   Layers,
   Sparkles,
   RotateCcw,
+  CalendarDays,
 } from 'lucide-react';
 
 const CATEGORY_STYLES = {

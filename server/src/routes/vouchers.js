@@ -9,6 +9,7 @@ import {
   cancelVoucher,
   deleteDraftVoucher,
 } from '../controllers/voucherController.js';
+import { getDayBookReport } from '../controllers/reportController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
 const router = Router({ mergeParams: true });
@@ -20,6 +21,12 @@ router.get(
   '/next-number',
   requirePermission('vouchers.read'),
   getNextVoucherNumber
+);
+
+router.get(
+  '/day-book',
+  requirePermission('reports.read', 'vouchers.read'),
+  getDayBookReport
 );
 
 router.get(
@@ -65,4 +72,3 @@ router.delete(
 );
 
 export default router;
-

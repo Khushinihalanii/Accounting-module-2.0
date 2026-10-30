@@ -10,6 +10,7 @@ export default function SearchableSelect({
   placeholder = 'Select an option...',
   disabledPlaceholder = 'Select state first',
   searchPlaceholder = 'Search...',
+  noResultsText = 'No matching options found',
   disabled = false,
   className = '',
 }) {
@@ -29,15 +30,15 @@ export default function SearchableSelect({
 
   // Filter options based on search query
   const filteredOptions = normalizedOptions.filter((opt) =>
-    opt.label.toLowerCase().includes(searchQuery.trim().toLowerCase())
+    (opt.label || '').toLowerCase().includes(searchQuery.trim().toLowerCase())
   );
 
   // Find currently selected option
   const selectedOption = normalizedOptions.find(
     (opt) =>
-      opt.value === value ||
-      opt.value.toLowerCase() === (value || '').toLowerCase() ||
-      opt.label.toLowerCase() === (value || '').toLowerCase()
+      String(opt.value) === String(value) ||
+      (opt.value && value && String(opt.value).toLowerCase() === String(value).toLowerCase()) ||
+      (opt.label && value && String(opt.label).toLowerCase() === String(value).toLowerCase())
   );
 
   // Close on outside click
@@ -92,12 +93,16 @@ export default function SearchableSelect({
   };
 
   const handleSelect = (val) => {
-    if (onChange) {
-      onChange(val);
-    }
     setIsOpen(false);
     setSearchQuery('');
     setHighlightedIndex(-1);
+    if (onChange) {
+      try {
+        onChange(val);
+      } catch (err) {
+        console.error('Error in SearchableSelect onChange:', err);
+      }
+    }
   };
 
   const handleKeyDown = (e) => {
@@ -280,14 +285,16 @@ export default function SearchableSelect({
                   fontSize: '0.8rem',
                 }}
               >
-                No matching locations found
+                {noResultsText}
               </div>
             ) : (
               filteredOptions.map((opt, idx) => {
                 const isSelected =
                   selectedOption &&
-                  (selectedOption.value === opt.value ||
-                    selectedOption.value.toLowerCase() === opt.value.toLowerCase());
+                  (String(selectedOption.value) === String(opt.value) ||
+                    (selectedOption.value &&
+                      opt.value &&
+                      String(selectedOption.value).toLowerCase() === String(opt.value).toLowerCase()));
                 const isHighlighted = idx === highlightedIndex;
 
                 return (
@@ -297,6 +304,10 @@ export default function SearchableSelect({
                     role="option"
                     aria-selected={isSelected}
                     onClick={() => handleSelect(opt.value)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      handleSelect(opt.value);
+                    }}
                     onMouseEnter={() => setHighlightedIndex(idx)}
                     style={{
                       padding: '0.45rem 0.65rem',

@@ -10,6 +10,7 @@ import {
   Coins,
   ArrowUpRight,
   PlusCircle,
+  CalendarDays,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useCompany } from '../context/CompanyContext.jsx';
@@ -118,10 +119,12 @@ export default function DashboardPage() {
   }
 
   const fyDisplay = selectedCompany?.financialYearFrom
-    ? `${new Date(selectedCompany.financialYearFrom).getFullYear()} - ${
+    ? `FY: ${new Date(selectedCompany.financialYearFrom).getFullYear()}-${(
         new Date(selectedCompany.financialYearFrom).getFullYear() + 1
-      }`
-    : 'Not configured';
+      )
+        .toString()
+        .slice(-2)}`
+    : 'Not Set';
 
   const booksBeginningDisplay = selectedCompany?.booksBeginningFrom
     ? new Date(selectedCompany.booksBeginningFrom).toLocaleDateString('en-IN', {
@@ -129,74 +132,49 @@ export default function DashboardPage() {
         month: 'short',
         year: 'numeric',
       })
-    : 'Not configured';
+    : 'Not Set';
 
   return (
-    <div>
+    <div className="content-scrollable">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Executive Dashboard</h1>
+          <h1 className="page-title">Enterprise Dashboard</h1>
           <p className="page-subtitle">
-            Welcome back, {user?.name}. Overview of active business entities and configurations.
+            Welcome back, {user?.name}. Here is an overview of your organization and active accounts.
           </p>
         </div>
-        {hasPermission('companies.create') && (
-          <Link to="/companies" className="btn btn-primary">
-            <PlusCircle size={16} /> Manage Companies
-          </Link>
-        )}
+
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          {(isSuperAdmin || hasPermission('reports.read') || hasPermission('vouchers.read')) && selectedCompany && (
+            <Link
+              to="/reports/daybook"
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+            >
+              <CalendarDays size={16} />
+              <span>Day Book</span>
+            </Link>
+          )}
+
+          {(isSuperAdmin || hasPermission('companies.create')) && (
+            <Link
+              to="/companies"
+              className="btn btn-primary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+            >
+              <PlusCircle size={16} />
+              <span>New Company</span>
+            </Link>
+          )}
+        </div>
       </div>
 
-      {/* Real Statistics Grid */}
-      <div className="stat-grid">
-        <div className="stat-card">
-          <div className="stat-icon" style={{ backgroundColor: '#eff6ff', color: '#2563eb' }}>
-            <Building2 size={24} />
-          </div>
-          <div>
-            <div className="stat-value">{stats.companiesCount}</div>
-            <div className="stat-label">Accessible Companies</div>
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-icon" style={{ backgroundColor: '#f0fdf4', color: '#16a34a' }}>
-            <Network size={24} />
-          </div>
-          <div>
-            <div className="stat-value">{stats.groupsCount}</div>
-            <div className="stat-label">Company Groups</div>
-          </div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-icon" style={{ backgroundColor: '#faf5ff', color: '#9333ea' }}>
-            <GitBranch size={24} />
-          </div>
-          <div>
-            <div className="stat-value">{stats.branchesCount}</div>
-            <div className="stat-label">Branches (Active Company)</div>
-          </div>
-        </div>
-
-        {stats.usersCount !== null && (
-          <div className="stat-card">
-            <div className="stat-icon" style={{ backgroundColor: '#fff7ed', color: '#ea580c' }}>
-              <Users size={24} />
-            </div>
-            <div>
-              <div className="stat-value">{stats.usersCount}</div>
-              <div className="stat-label">Active Users</div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Selected Company Profile Banner */}
+      {/* Active Company Hero Card */}
       {selectedCompany ? (
         <div
           className="card"
           style={{
+            padding: '1.5rem',
             marginBottom: '1.75rem',
             background: 'linear-gradient(to right, #ffffff, #f8fafc)',
             borderLeft: '4px solid #2563eb',
@@ -216,13 +194,22 @@ export default function DashboardPage() {
               </p>
             </div>
 
-            <Link
-              to="/companies"
-              className="btn btn-secondary"
-              style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
-            >
-              Alter Company Details <ArrowUpRight size={14} />
-            </Link>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <Link
+                to="/reports/daybook"
+                className="btn btn-secondary"
+                style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <CalendarDays size={14} /> Open Day Book
+              </Link>
+              <Link
+                to="/companies"
+                className="btn btn-secondary"
+                style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
+              >
+                Alter Company Details <ArrowUpRight size={14} />
+              </Link>
+            </div>
           </div>
 
           <div
@@ -263,8 +250,15 @@ export default function DashboardPage() {
             </div>
 
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#64748b', fontSize: '0.78rem', fontWeight: 600 }}>
-                <Clock size={14} /> LAST ENTRY DATE
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '0.78rem', fontWeight: 600 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <Clock size={14} /> LAST ENTRY DATE
+                </div>
+                {lastEntryInfo.date && (
+                  <Link to="/reports/daybook" style={{ fontSize: '0.72rem', color: '#2563eb', textDecoration: 'none' }}>
+                    View Day Book →
+                  </Link>
+                )}
               </div>
               <div
                 style={{

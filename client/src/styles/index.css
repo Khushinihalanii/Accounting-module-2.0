@@ -872,3 +872,46 @@ body {
   flex-shrink: 0;
   gap: 1rem;
 }
+
+/* Reports page container (Day Book & Ledger Report) */
+.report-page-container {
+  width: 100%;
+  margin-top: -0.5rem;
+}
+
+/* Print media styling for accounting reports & Day Book */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .sidebar,
+  .topbar,
+  .btn,
+  button,
+  .no-print {
+    display: none !important;
+  }
+  .app-container,
+  .app-content,
+  .content-scrollable,
+  .report-page-container {
+    overflow: visible !important;
+    height: auto !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .card {
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    margin-bottom: 1rem !important;
+  }
+  table {
+    page-break-inside: auto;
+  }
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+}

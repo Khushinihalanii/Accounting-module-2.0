@@ -17,6 +17,8 @@ import CostCategoriesPage from '../pages/accounting/CostCategoriesPage.jsx';
 import CostCentresPage from '../pages/accounting/CostCentresPage.jsx';
 import ChartOfAccountsPage from '../pages/accounting/ChartOfAccountsPage.jsx';
 import VouchersPage from '../pages/accounting/VouchersPage.jsx';
+import DayBookPage from '../pages/reports/DayBookPage.jsx';
+import LedgerReportPage from '../pages/reports/LedgerReportPage.jsx';
 import { LoadingState } from '../components/common/Feedback.jsx';
 
 function ProtectedRoute({ children, permission }) {
@@ -30,8 +32,13 @@ function ProtectedRoute({ children, permission }) {
     return <Navigate to="/login" replace />;
   }
 
-  if (permission && !isSuperAdmin && !hasPermission(permission)) {
-    return <Navigate to="/" replace />;
+  if (permission && !isSuperAdmin) {
+    const hasAccess = Array.isArray(permission)
+      ? permission.some((p) => hasPermission(p))
+      : hasPermission(permission);
+    if (!hasAccess) {
+      return <Navigate to="/" replace />;
+    }
   }
 
   return children;
@@ -125,6 +132,30 @@ export default function AppRoutes() {
               <VouchersPage />
             </ProtectedRoute>
           }
+        />
+        <Route
+          path="reports/daybook"
+          element={
+            <ProtectedRoute permission={['reports.read', 'vouchers.read']}>
+              <DayBookPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/daybook"
+          element={<Navigate to="/reports/daybook" replace />}
+        />
+        <Route
+          path="reports/ledger"
+          element={
+            <ProtectedRoute permission={['reports.read', 'ledgers.read']}>
+              <LedgerReportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/ledger"
+          element={<Navigate to="/reports/ledger" replace />}
         />
         <Route
           path="companies"

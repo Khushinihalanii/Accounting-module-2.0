@@ -11,6 +11,17 @@ export async function listVouchers(companyId, params = {}) {
   return apiRequest(`/companies/${companyId}/vouchers${qs}`);
 }
 
+export async function getDayBook(companyId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      query.append(k, v);
+    }
+  });
+  const qs = query.toString() ? `?${query.toString()}` : '';
+  return apiRequest(`/companies/${companyId}/reports/day-book${qs}`);
+}
+
 export async function getVoucher(companyId, id) {
   return apiRequest(`/companies/${companyId}/vouchers/${id}`);
 }
@@ -54,4 +65,3 @@ export async function deleteDraftVoucher(companyId, id) {
     method: 'DELETE',
   });
 }
-

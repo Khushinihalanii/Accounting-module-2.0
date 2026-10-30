@@ -11,6 +11,7 @@ import {
   previewImport,
   executeImport,
 } from '../controllers/ledgerController.js';
+import { getLedgerReport } from '../controllers/reportController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
 const router = Router({ mergeParams: true });
@@ -46,6 +47,15 @@ router.get(
   '/',
   requirePermission('ledgers.read', 'companies.read'),
   listLedgers
+);
+
+router.get(
+  '/:id/report',
+  requirePermission('ledgers.read', 'reports.read'),
+  (req, res, next) => {
+    req.params.ledgerId = req.params.id;
+    return getLedgerReport(req, res, next);
+  }
 );
 
 router.get(

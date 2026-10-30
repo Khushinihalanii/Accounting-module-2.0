@@ -63,3 +63,14 @@ export async function executeImportLedgers(companyId, previewResult, options = {
     body: { previewResult, options },
   });
 }
+
+export async function getLedgerReport(companyId, ledgerId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      query.append(k, v);
+    }
+  });
+  const qs = query.toString() ? `?${query.toString()}` : '';
+  return apiRequest(`/companies/${companyId}/reports/ledger/${ledgerId}${qs}`);
+}
