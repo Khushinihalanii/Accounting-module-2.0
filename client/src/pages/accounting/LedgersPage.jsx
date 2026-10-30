@@ -539,6 +539,22 @@ export default function LedgersPage() {
                             {l.maintainBalancesBillByBill && (
                               <span style={{ color: '#0369a1', fontWeight: 600 }}>• Bill-Wise</span>
                             )}
+                            {l.costCentresApplicable && (
+                              <span
+                                style={{
+                                  color: '#4f46e5',
+                                  backgroundColor: '#eef2ff',
+                                  border: '1px solid #c7d2fe',
+                                  borderRadius: '4px',
+                                  padding: '1px 6px',
+                                  fontWeight: 600,
+                                  fontSize: '0.68rem',
+                                }}
+                                title="Cost Centres are Applicable"
+                              >
+                                Cost Centres
+                              </span>
+                            )}
                             {!l.isActive && (
                               <span style={{ color: '#b91c1c', fontWeight: 600 }}>• Inactive</span>
                             )}

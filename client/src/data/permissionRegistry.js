@@ -63,6 +63,28 @@ export const PERMISSION_MODULES = [
     ],
   },
   {
+    id: 'cost_categories',
+    name: 'Cost Categories',
+    description: 'Cost categories for multi-dimensional revenue and expenditure classification',
+    permissions: [
+      { id: 'cost_categories.read', name: 'View Cost Categories', action: 'View', description: 'Browse and inspect cost categories' },
+      { id: 'cost_categories.create', name: 'Create Cost Categories', action: 'Create', description: 'Add new cost categories' },
+      { id: 'cost_categories.update', name: 'Edit Cost Categories', action: 'Edit', description: 'Alter cost category details and status' },
+      { id: 'cost_categories.delete', name: 'Delete Cost Categories', action: 'Delete', description: 'Remove unused cost categories' },
+    ],
+  },
+  {
+    id: 'cost_centres',
+    name: 'Cost Centres',
+    description: 'Hierarchical cost centres for departmental, project, and unit expenditure tracking',
+    permissions: [
+      { id: 'cost_centres.read', name: 'View Cost Centres', action: 'View', description: 'Browse cost centres and parent-child hierarchies' },
+      { id: 'cost_centres.create', name: 'Create Cost Centres', action: 'Create', description: 'Create new cost centres under cost categories' },
+      { id: 'cost_centres.update', name: 'Edit Cost Centres', action: 'Edit', description: 'Alter cost centre details and relationships' },
+      { id: 'cost_centres.delete', name: 'Delete Cost Centres', action: 'Delete', description: 'Remove eligible cost centres' },
+    ],
+  },
+  {
     id: 'voucher_types',
     name: 'Voucher Types Management',
     description: 'Core 18 Tally voucher types, automated numbering schemes, and custom types',

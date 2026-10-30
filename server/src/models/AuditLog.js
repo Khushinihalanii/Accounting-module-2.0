@@ -13,15 +13,20 @@ const auditLogSchema = new mongoose.Schema(
         'ROLE_DELETED',
         'ROLE_USERS_ASSIGNED',
         'ROLE_USERS_REMOVED',
+        'COST_CATEGORY_CREATED',
+        'COST_CATEGORY_UPDATED',
+        'COST_CATEGORY_DELETED',
+        'COST_CENTRE_CREATED',
+        'COST_CENTRE_UPDATED',
+        'COST_CENTRE_DELETED',
       ],
     },
     targetType: {
       type: String,
-      default: 'Role',
+      default: 'General',
     },
     targetId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Role',
       default: null,
     },
     targetName: {

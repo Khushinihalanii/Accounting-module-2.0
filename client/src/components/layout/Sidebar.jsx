@@ -2,6 +2,8 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
+  Tag,
+  Target,
   Building2,
   Network,
   GitBranch,
@@ -33,6 +35,8 @@ export default function Sidebar() {
     { label: 'Chart of Accounts', path: '/accounting/chart-of-accounts', icon: FolderTree, permission: 'accounting_groups.read' },
     { label: 'Accounting Groups', path: '/accounting/groups', icon: Layers, permission: 'accounting_groups.read' },
     { label: 'Ledgers', path: '/accounting/ledgers', icon: BookOpen, permission: 'ledgers.read' },
+    { label: 'Cost Categories', path: '/accounting/cost-categories', icon: Tag, permission: 'cost_categories.read' },
+    { label: 'Cost Centres', path: '/accounting/cost-centres', icon: Target, permission: 'cost_centres.read' },
     { label: 'Voucher Types', path: '/accounting/voucher-types', icon: Receipt, permission: 'voucher_types.read' },
   ];
 

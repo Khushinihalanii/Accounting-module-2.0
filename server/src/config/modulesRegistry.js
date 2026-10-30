@@ -75,6 +75,30 @@ export const ERP_MODULES = [
     ],
   },
   {
+    id: 'cost_categories',
+    name: 'Cost Categories',
+    description: 'Cost categories for multi-dimensional revenue and expenditure classification',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Cost Categories', description: 'Browse and inspect cost categories' },
+      { key: 'create', actionType: 'create', name: 'Create Cost Categories', description: 'Add new cost categories' },
+      { key: 'update', actionType: 'edit', name: 'Edit Cost Categories', description: 'Alter cost category details and status' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Cost Categories', description: 'Remove unused cost categories' },
+    ],
+  },
+  {
+    id: 'cost_centres',
+    name: 'Cost Centres',
+    description: 'Hierarchical cost centres for departmental, project, and unit expenditure tracking',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Cost Centres', description: 'Browse cost centres and parent-child hierarchies' },
+      { key: 'create', actionType: 'create', name: 'Create Cost Centres', description: 'Create new cost centres under cost categories' },
+      { key: 'update', actionType: 'edit', name: 'Edit Cost Centres', description: 'Alter cost centre details and relationships' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Cost Centres', description: 'Remove eligible cost centres' },
+    ],
+  },
+  {
     id: 'voucher_types',
     name: 'Voucher Types Management',
     description: 'Core 18 Tally voucher types, automated numbering schemes, and custom types',

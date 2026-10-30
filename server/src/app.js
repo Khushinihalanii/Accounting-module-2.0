@@ -20,6 +20,8 @@ import accountingGroupRoutes from './routes/accountingGroups.js';
 import ledgerRoutes from './routes/ledgers.js';
 import voucherTypeRoutes from './routes/voucherTypes.js';
 import voucherRoutes from './routes/vouchers.js';
+import costCategoryRoutes from './routes/costCategories.js';
+import costCentreRoutes from './routes/costCentres.js';
 
 const app = express();
 
@@ -81,6 +83,10 @@ app.use('/api/companies/:companyId/accounting-groups', accountingGroupRoutes);
 app.use('/api/companies/:companyId/ledgers', ledgerRoutes);
 app.use('/api/companies/:companyId/voucher-types', voucherTypeRoutes);
 app.use('/api/companies/:companyId/vouchers', voucherRoutes);
+app.use('/api/companies/:companyId/cost-categories', costCategoryRoutes);
+app.use('/api/companies/:companyId/cost-centres', costCentreRoutes);
+app.use('/api/cost-categories', costCategoryRoutes);
+app.use('/api/cost-centres', costCentreRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {

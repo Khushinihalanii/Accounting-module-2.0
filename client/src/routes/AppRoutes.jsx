@@ -13,6 +13,8 @@ import RolesPage from '../pages/RolesPage.jsx';
 import AccountingGroupsPage from '../pages/accounting/AccountingGroupsPage.jsx';
 import LedgersPage from '../pages/accounting/LedgersPage.jsx';
 import VoucherTypesPage from '../pages/accounting/VoucherTypesPage.jsx';
+import CostCategoriesPage from '../pages/accounting/CostCategoriesPage.jsx';
+import CostCentresPage from '../pages/accounting/CostCentresPage.jsx';
 import ChartOfAccountsPage from '../pages/accounting/ChartOfAccountsPage.jsx';
 import VouchersPage from '../pages/accounting/VouchersPage.jsx';
 import { LoadingState } from '../components/common/Feedback.jsx';

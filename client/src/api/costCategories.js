@@ -1,0 +1,40 @@
+import { apiRequest } from './client.js';
+
+export const costCategoriesApi = {
+  list: (companyId, params = {}) => {
+    const query = new URLSearchParams();
+    if (params.search) query.append('search', params.search);
+    if (params.status) query.append('status', params.status);
+    const qs = query.toString();
+    return apiRequest(`/companies/${companyId}/cost-categories${qs ? `?${qs}` : ''}`);
+  },
+  getStats: (companyId) => {
+    return apiRequest(`/companies/${companyId}/cost-categories/stats`);
+  },
+  get: (companyId, id) => {
+    return apiRequest(`/companies/${companyId}/cost-categories/${id}`);
+  },
+  create: (companyId, data) => {
+    return apiRequest(`/companies/${companyId}/cost-categories`, {
+      method: 'POST',
+      body: data,
+    });
+  },
+  update: (companyId, id, data) => {
+    return apiRequest(`/companies/${companyId}/cost-categories/${id}`, {
+      method: 'PATCH',
+      body: data,
+    });
+  },
+  updateStatus: (companyId, id, status) => {
+    return apiRequest(`/companies/${companyId}/cost-categories/${id}/status`, {
+      method: 'PATCH',
+      body: { status },
+    });
+  },
+  delete: (companyId, id) => {
+    return apiRequest(`/companies/${companyId}/cost-categories/${id}`, {
+      method: 'DELETE',
+    });
+  },
+};

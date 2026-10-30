@@ -1,0 +1,388 @@
+import mongoose from 'mongoose';
+import CostCategory from '../models/CostCategory.js';
+import CostCentre from '../models/CostCentre.js';
+import Company from '../models/Company.js';
+import AuditLog from '../models/AuditLog.js';
+import { successResponse, errorResponse } from '../utils/response.js';
+
+function resolveCompanyId(req) {
+  return (
+    req.params.companyId ||
+    req.query.companyId ||
+    req.body.company ||
+    req.headers['x-company-id']
+  );
+}
+
+/**
+ * List cost categories for a company with stats and cost centre counts
+ */
+export async function listCostCategories(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const { search, status } = req.query;
+    const filter = { company: companyId };
+
+    if (status && ['active', 'inactive'].includes(status.toLowerCase())) {
+      filter.status = status.toLowerCase();
+    }
+
+    if (search && search.trim()) {
+      const q = search.trim();
+      filter.$or = [
+        { name: { $regex: q, $options: 'i' } },
+        { code: { $regex: q, $options: 'i' } },
+        { description: { $regex: q, $options: 'i' } },
+      ];
+    }
+
+    const categories = await CostCategory.find(filter)
+      .sort({ name: 1 })
+      .populate('createdBy', 'name email')
+      .populate('updatedBy', 'name email');
+
+    // Aggregate cost centre counts per category for this company
+    const counts = await CostCentre.aggregate([
+      { $match: { company: new mongoose.Types.ObjectId(companyId) } },
+      { $group: { _id: '$category', count: { $sum: 1 } } },
+    ]);
+
+    const countMap = new Map();
+    counts.forEach((c) => {
+      countMap.set(c._id.toString(), c.count);
+    });
+
+    const enriched = categories.map((cat) => {
+      const obj = cat.toObject();
+      obj.costCentresCount = countMap.get(cat._id.toString()) || 0;
+      return obj;
+    });
+
+    // Stats
+    const [totalCategories, activeCategories, inactiveCategories] = await Promise.all([
+      CostCategory.countDocuments({ company: companyId }),
+      CostCategory.countDocuments({ company: companyId, status: 'active' }),
+      CostCategory.countDocuments({ company: companyId, status: 'inactive' }),
+    ]);
+
+    return successResponse(res, {
+      categories: enriched,
+      stats: {
+        total: totalCategories,
+        active: activeCategories,
+        inactive: inactiveCategories,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Get category statistics
+ */
+export async function getCostCategoryStats(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const [total, active, inactive] = await Promise.all([
+      CostCategory.countDocuments({ company: companyId }),
+      CostCategory.countDocuments({ company: companyId, status: 'active' }),
+      CostCategory.countDocuments({ company: companyId, status: 'inactive' }),
+    ]);
+
+    return successResponse(res, { stats: { total, active, inactive } });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Get single cost category by ID
+ */
+export async function getCostCategory(req, res, next) {
+  try {
+    const { id } = req.params;
+    const category = await CostCategory.findById(id)
+      .populate('createdBy', 'name email')
+      .populate('updatedBy', 'name email');
+
+    if (!category) {
+      return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
+    }
+
+    const costCentresCount = await CostCentre.countDocuments({ category: category._id });
+    const obj = category.toObject();
+    obj.costCentresCount = costCentresCount;
+
+    return successResponse(res, { category: obj });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Create a new cost category
+ */
+export async function createCostCategory(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const company = await Company.findById(companyId);
+    if (!company) {
+      return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
+    }
+
+    const { name, code, description, status } = req.body;
+
+    if (!name || !name.trim()) {
+      return errorResponse(res, 'Cost category name is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    if (!code || !code.trim()) {
+      return errorResponse(res, 'Cost category code is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const normalizedName = name.trim();
+    const normalizedCode = code.trim().toUpperCase();
+
+    // Check code uniqueness per company
+    const existingCode = await CostCategory.findOne({
+      company: companyId,
+      code: normalizedCode,
+    });
+    if (existingCode) {
+      return errorResponse(
+        res,
+        `A cost category with code '${normalizedCode}' already exists for this company.`,
+        'DUPLICATE_CODE',
+        409
+      );
+    }
+
+    // Check name uniqueness per company (case-insensitive)
+    const existingName = await CostCategory.findOne({
+      company: companyId,
+      name: { $regex: `^${normalizedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' },
+    });
+    if (existingName) {
+      return errorResponse(
+        res,
+        `A cost category with name '${normalizedName}' already exists for this company.`,
+        'DUPLICATE_NAME',
+        409
+      );
+    }
+
+    const category = new CostCategory({
+      company: companyId,
+      name: normalizedName,
+      code: normalizedCode,
+      description: (description || '').trim(),
+      status: status === 'inactive' ? 'inactive' : 'active',
+      createdBy: req.user?._id || null,
+      updatedBy: req.user?._id || null,
+    });
+
+    await category.save();
+
+    await AuditLog.create({
+      action: 'COST_CATEGORY_CREATED',
+      targetId: category._id,
+      targetName: category.name,
+      company: companyId,
+      performedBy: req.user?._id || null,
+      details: { code: category.code, status: category.status },
+    });
+
+    return successResponse(res, {
+      message: `Cost category '${category.name}' created successfully.`,
+      category,
+    }, 201);
+  } catch (err) {
+    if (err.code === 11000) {
+      return errorResponse(res, 'A cost category with this name or code already exists.', 'DUPLICATE_RECORD', 409);
+    }
+    next(err);
+  }
+}
+
+/**
+ * Update an existing cost category
+ */
+export async function updateCostCategory(req, res, next) {
+  try {
+    const { id } = req.params;
+    const category = await CostCategory.findById(id);
+
+    if (!category) {
+      return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
+    }
+
+    const { name, code, description, status } = req.body;
+
+    if (code) {
+      const normalizedCode = code.trim().toUpperCase();
+      if (normalizedCode !== category.code) {
+        const existingCode = await CostCategory.findOne({
+          company: category.company,
+          code: normalizedCode,
+          _id: { $ne: category._id },
+        });
+        if (existingCode) {
+          return errorResponse(
+            res,
+            `A cost category with code '${normalizedCode}' already exists for this company.`,
+            'DUPLICATE_CODE',
+            409
+          );
+        }
+        category.code = normalizedCode;
+      }
+    }
+
+    if (name) {
+      const normalizedName = name.trim();
+      if (normalizedName.toLowerCase() !== category.name.toLowerCase()) {
+        const existingName = await CostCategory.findOne({
+          company: category.company,
+          name: { $regex: `^${normalizedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' },
+          _id: { $ne: category._id },
+        });
+        if (existingName) {
+          return errorResponse(
+            res,
+            `A cost category with name '${normalizedName}' already exists for this company.`,
+            'DUPLICATE_NAME',
+            409
+          );
+        }
+      }
+      category.name = normalizedName;
+    }
+
+    if (description !== undefined) {
+      category.description = (description || '').trim();
+    }
+
+    if (status && ['active', 'inactive'].includes(status)) {
+      category.status = status;
+    }
+
+    category.updatedBy = req.user?._id || null;
+    await category.save();
+
+    await AuditLog.create({
+      action: 'COST_CATEGORY_UPDATED',
+      targetId: category._id,
+      targetName: category.name,
+      company: category.company,
+      performedBy: req.user?._id || null,
+      details: { code: category.code, status: category.status },
+    });
+
+    return successResponse(res, {
+      message: `Cost category '${category.name}' updated successfully.`,
+      category,
+    });
+  } catch (err) {
+    if (err.code === 11000) {
+      return errorResponse(res, 'A cost category with this name or code already exists.', 'DUPLICATE_RECORD', 409);
+    }
+    next(err);
+  }
+}
+
+/**
+ * Update status (active/inactive)
+ */
+export async function updateCostCategoryStatus(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (!['active', 'inactive'].includes(status)) {
+      return errorResponse(res, "Status must be 'active' or 'inactive'.", 'VALIDATION_ERROR', 400);
+    }
+
+    const category = await CostCategory.findById(id);
+    if (!category) {
+      return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
+    }
+
+    category.status = status;
+    category.updatedBy = req.user?._id || null;
+    await category.save();
+
+    return successResponse(res, {
+      message: `Cost category '${category.name}' status changed to ${status}.`,
+      category,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Delete a cost category with safety checks
+ * Prevents deleting if associated cost centres exist
+ */
+export async function deleteCostCategory(req, res, next) {
+  try {
+    const { id } = req.params;
+    const category = await CostCategory.findById(id);
+
+    if (!category) {
+      return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
+    }
+
+    // Dependency check: count cost centres belonging to this category
+    const associatedCentres = await CostCentre.find({ category: category._id })
+      .select('name code')
+      .limit(5);
+    const count = await CostCentre.countDocuments({ category: category._id });
+
+    if (count > 0) {
+      const centreNames = associatedCentres.map((c) => `${c.name} (${c.code})`).join(', ');
+      const extra = count > 5 ? ` and ${count - 5} more` : '';
+      return errorResponse(
+        res,
+        `Cannot delete cost category '${category.name}' because it contains ${count} associated cost centre(s) (${centreNames}${extra}). Please reassign or delete these cost centres first, or deactivate the category instead.`,
+        'DEPENDENCY_EXISTS',
+        400,
+        {
+          costCentresCount: count,
+          canDeactivate: true,
+        }
+      );
+    }
+
+    await CostCategory.findByIdAndDelete(category._id);
+
+    await AuditLog.create({
+      action: 'COST_CATEGORY_DELETED',
+      targetId: category._id,
+      targetName: category.name,
+      company: category.company,
+      performedBy: req.user?._id || null,
+      details: { code: category.code },
+    });
+
+    return successResponse(res, {
+      message: `Cost category '${category.name}' has been permanently deleted.`,
+      categoryId: category._id,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
