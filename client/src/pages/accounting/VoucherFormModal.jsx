@@ -191,51 +191,6 @@ export default function VoucherFormModal({
     return voucherTypes.find((vt) => vt._id === voucherTypeId) || null;
   }, [voucherTypes, voucherTypeId]);
 
-  // Tally keyboard shortcuts listener (F4 - F9)
-  const handleSelectShortcut = useCallback(
-    (categoryName) => {
-      const matched = voucherTypes.find((vt) => vt.category === categoryName);
-      if (matched) {
-        setVoucherTypeId(matched._id);
-        setIsManualNumberOverride(false);
-        fetchNextNumber(matched._id, date);
-        setEntries((prev) =>
-          prev.map((row) => {
-            if (!row.ledger) return row;
-            const allowed = isLedgerAllowedForRow(row.ledger, row.type, categoryName);
-            return allowed ? row : { ...row, ledger: '' };
-          })
-        );
-      }
-    },
-    [voucherTypes, date, fetchNextNumber, isLedgerAllowedForRow]
-  );
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e) => {
-      const shortcutMap = {
-        F4: 'Contra',
-        F5: 'Payment',
-        F6: 'Receipt',
-        F7: 'Journal',
-        F8: 'Sales',
-        F9: 'Purchase',
-      };
-
-      if (shortcutMap[e.key]) {
-        // Prevent default browser behavior (e.g. F5 page refresh, F6 address bar)
-        e.preventDefault();
-        e.stopPropagation();
-        handleSelectShortcut(shortcutMap[e.key]);
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, handleSelectShortcut]);
-
   // Ancestry-aware group map
   const groupMap = useMemo(() => {
     const map = new Map();
@@ -333,6 +288,51 @@ export default function VoucherFormModal({
     },
     [ledgers, isCashOrBankLedger]
   );
+
+  // Tally keyboard shortcuts listener (F4 - F9)
+  const handleSelectShortcut = useCallback(
+    (categoryName) => {
+      const matched = voucherTypes.find((vt) => vt.category === categoryName);
+      if (matched) {
+        setVoucherTypeId(matched._id);
+        setIsManualNumberOverride(false);
+        fetchNextNumber(matched._id, date);
+        setEntries((prev) =>
+          prev.map((row) => {
+            if (!row.ledger) return row;
+            const allowed = isLedgerAllowedForRow(row.ledger, row.type, categoryName);
+            return allowed ? row : { ...row, ledger: '' };
+          })
+        );
+      }
+    },
+    [voucherTypes, date, fetchNextNumber, isLedgerAllowedForRow]
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e) => {
+      const shortcutMap = {
+        F4: 'Contra',
+        F5: 'Payment',
+        F6: 'Receipt',
+        F7: 'Journal',
+        F8: 'Sales',
+        F9: 'Purchase',
+      };
+
+      if (shortcutMap[e.key]) {
+        // Prevent default browser behavior (e.g. F5 page refresh, F6 address bar)
+        e.preventDefault();
+        e.stopPropagation();
+        handleSelectShortcut(shortcutMap[e.key]);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, handleSelectShortcut]);
 
   // Format ledger options for SearchableSelect
   const ledgerOptions = useMemo(() => {
