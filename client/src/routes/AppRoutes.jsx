@@ -13,6 +13,7 @@ import RolesPage from '../pages/RolesPage.jsx';
 import AccountingGroupsPage from '../pages/accounting/AccountingGroupsPage.jsx';
 import AccountsMasterPage from '../pages/accounting/AccountsMasterPage.jsx';
 import AccountBranchMappingPage from '../pages/accounting/AccountBranchMappingPage.jsx';
+import TdsConfigurationPage from '../pages/accounting/TdsConfigurationPage.jsx';
 import LedgersPage from '../pages/accounting/LedgersPage.jsx';
 import VoucherTypesPage from '../pages/accounting/VoucherTypesPage.jsx';
 import CostCategoriesPage from '../pages/accounting/CostCategoriesPage.jsx';
@@ -94,6 +95,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission={['branches.manage', 'branches.read', 'ledgers.read']}>
               <AccountBranchMappingPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="master-records/tds-configuration"
+          element={
+            <ProtectedRoute permission={['ledgers.read', 'accounting_groups.read', 'companies.read']}>
+              <TdsConfigurationPage />
             </ProtectedRoute>
           }
         />

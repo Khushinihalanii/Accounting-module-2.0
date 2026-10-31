@@ -111,6 +111,18 @@ export const ERP_MODULES = [
     ],
   },
   {
+    id: 'tds_configuration',
+    name: 'TDS Configuration Master',
+    description: 'TDS rules, section 194Q/194C/194J thresholds, GST calculation treatment, and accounting mappings',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View TDS Rules', description: 'Inspect configured TDS sections and thresholds' },
+      { key: 'create', actionType: 'create', name: 'Create TDS Rules', description: 'Define new TDS deduction rules and parameters' },
+      { key: 'update', actionType: 'edit', name: 'Edit TDS Rules', description: 'Modify TDS rates, thresholds, and GST treatments' },
+      { key: 'delete', actionType: 'delete', name: 'Delete TDS Rules', description: 'Decommission or delete TDS rules' },
+    ],
+  },
+  {
     id: 'vouchers',
     name: 'Voucher Management',
     description: 'Accounting vouchers (Payment, Receipt, Journal, Contra, Sales, Purchase)',

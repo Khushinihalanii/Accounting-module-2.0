@@ -15,6 +15,7 @@ import {
   Layers,
   BookOpenCheck,
   GitFork,
+  BadgePercent,
   LogOut,
   FileText,
   CalendarDays,
@@ -50,6 +51,12 @@ export default function Sidebar() {
       path: '/master-records/account-branch-mapping',
       icon: GitFork,
       permission: ['branches.manage', 'branches.read', 'ledgers.read'],
+    },
+    {
+      label: 'TDS Configuration',
+      path: '/master-records/tds-configuration',
+      icon: BadgePercent,
+      permission: ['ledgers.read', 'accounting_groups.read', 'companies.read'],
     },
   ];
 
