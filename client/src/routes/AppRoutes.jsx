@@ -19,6 +19,7 @@ import ChartOfAccountsPage from '../pages/accounting/ChartOfAccountsPage.jsx';
 import VouchersPage from '../pages/accounting/VouchersPage.jsx';
 import DayBookPage from '../pages/reports/DayBookPage.jsx';
 import LedgerReportPage from '../pages/reports/LedgerReportPage.jsx';
+import TrialBalancePage from '../pages/reports/TrialBalancePage.jsx';
 import { LoadingState } from '../components/common/Feedback.jsx';
 
 function ProtectedRoute({ children, permission }) {
@@ -156,6 +157,18 @@ export default function AppRoutes() {
         <Route
           path="accounting/reports/ledger"
           element={<Navigate to="/reports/ledger" replace />}
+        />
+        <Route
+          path="reports/trial-balance"
+          element={
+            <ProtectedRoute permission={['reports.read', 'ledgers.read']}>
+              <TrialBalancePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/trial-balance"
+          element={<Navigate to="/reports/trial-balance" replace />}
         />
         <Route
           path="companies"

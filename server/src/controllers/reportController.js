@@ -1,5 +1,6 @@
 import { getDayBook as serviceGetDayBook } from '../services/dayBookService.js';
 import { getLedgerReport as serviceGetLedgerReport } from '../services/ledgerReportService.js';
+import { getTrialBalance as serviceGetTrialBalance } from '../services/trialBalanceService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function getDayBookReport(req, res, next) {
@@ -22,6 +23,16 @@ export async function getLedgerReport(req, res, next) {
     }
 
     const reportData = await serviceGetLedgerReport(companyId, effectiveLedgerId, req.query);
+    return successResponse(res, reportData);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getTrialBalanceReport(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const reportData = await serviceGetTrialBalance(companyId, req.query);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);

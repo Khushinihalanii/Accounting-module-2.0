@@ -16,6 +16,7 @@ import {
   LogOut,
   FileText,
   CalendarDays,
+  Scale,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -46,6 +47,12 @@ export default function Sidebar() {
   ];
 
   const reportNavItems = [
+    {
+      label: 'Trial Balance',
+      path: '/reports/trial-balance',
+      icon: Scale,
+      permission: ['reports.read', 'ledgers.read'],
+    },
     {
       label: 'Day Book',
       path: '/reports/daybook',
