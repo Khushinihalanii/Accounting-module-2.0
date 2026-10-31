@@ -22,6 +22,7 @@ import voucherTypeRoutes from './routes/voucherTypes.js';
 import voucherRoutes from './routes/vouchers.js';
 import costCategoryRoutes from './routes/costCategories.js';
 import costCentreRoutes from './routes/costCentres.js';
+import accountBranchMappingRoutes from './routes/accountBranchMappings.js';
 import reportRoutes from './routes/reports.js';
 
 const app = express();
@@ -88,6 +89,7 @@ app.use('/api/companies/:companyId/voucher-types', voucherTypeRoutes);
 app.use('/api/companies/:companyId/vouchers', voucherRoutes);
 app.use('/api/companies/:companyId/cost-categories', costCategoryRoutes);
 app.use('/api/companies/:companyId/cost-centres', costCentreRoutes);
+app.use('/api/companies/:companyId/account-branch-mappings', accountBranchMappingRoutes);
 app.use('/api/cost-categories', costCategoryRoutes);
 app.use('/api/cost-centres', costCentreRoutes);
 app.use('/api/companies/:companyId/reports', reportRoutes);

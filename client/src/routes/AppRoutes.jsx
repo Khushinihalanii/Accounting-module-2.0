@@ -12,6 +12,7 @@ import UsersPage from '../pages/UsersPage.jsx';
 import RolesPage from '../pages/RolesPage.jsx';
 import AccountingGroupsPage from '../pages/accounting/AccountingGroupsPage.jsx';
 import AccountsMasterPage from '../pages/accounting/AccountsMasterPage.jsx';
+import AccountBranchMappingPage from '../pages/accounting/AccountBranchMappingPage.jsx';
 import LedgersPage from '../pages/accounting/LedgersPage.jsx';
 import VoucherTypesPage from '../pages/accounting/VoucherTypesPage.jsx';
 import CostCategoriesPage from '../pages/accounting/CostCategoriesPage.jsx';
@@ -85,6 +86,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="ledgers.read">
               <AccountsMasterPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="master-records/account-branch-mapping"
+          element={
+            <ProtectedRoute permission={['branches.manage', 'branches.read', 'ledgers.read']}>
+              <AccountBranchMappingPage />
             </ProtectedRoute>
           }
         />

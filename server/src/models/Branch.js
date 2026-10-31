@@ -61,6 +61,16 @@ const branchSchema = new mongoose.Schema(
       enum: ['active', 'inactive'],
       default: 'active',
     },
+    division: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Division',
+      default: null,
+    },
+    zone: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Zone',
+      default: null,
+    },
     isPrimary: {
       type: Boolean,
       default: false,
