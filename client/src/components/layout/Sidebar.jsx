@@ -13,6 +13,7 @@ import {
   BookOpen,
   Receipt,
   Layers,
+  BookOpenCheck,
   LogOut,
   FileText,
   CalendarDays,
@@ -42,6 +43,7 @@ export default function Sidebar() {
 
   const masterRecordsNavItems = [
     { label: 'Group Master', path: '/master-records/groups', icon: Layers, permission: 'accounting_groups.read' },
+    { label: 'Accounts Master', path: '/master-records/accounts', icon: BookOpenCheck, permission: 'ledgers.read' },
   ];
 
   const accountingNavItems = [

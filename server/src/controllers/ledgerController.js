@@ -11,6 +11,7 @@ import {
   executeImportLedgers,
   getLedgerVoucherMovements,
   enrichLedgerWithBalances,
+  getNextLedgerCode,
 } from '../services/ledgerService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
@@ -24,6 +25,9 @@ export async function listLedgers(req, res, next) {
       search = '',
       groupId = '',
       nature = '',
+      accountType = '',
+      branch = '',
+      status = '',
       isSystem,
       isActive,
       page,
@@ -54,6 +58,23 @@ export async function listLedgers(req, res, next) {
 
     if (groupId && mongoose.Types.ObjectId.isValid(groupId)) {
       filter.group = groupId;
+    }
+
+    if (accountType && accountType !== 'All') {
+      filter.accountType = accountType;
+    }
+
+    if (branch) {
+      if (branch === 'none' || branch === 'null') {
+        filter.branch = null;
+      } else if (mongoose.Types.ObjectId.isValid(branch)) {
+        filter.branch = branch;
+      }
+    }
+
+    if (status) {
+      if (status === 'active') filter.isActive = true;
+      else if (status === 'inactive') filter.isActive = false;
     }
 
     if (typeof isSystem !== 'undefined') {
@@ -95,6 +116,11 @@ export async function listLedgers(req, res, next) {
           select: 'name nature',
         },
       })
+      .populate('branch', 'name code city state')
+      .populate('groupMapping.creditGroup', 'name code')
+      .populate('groupMapping.debitGroup', 'name code')
+      .populate('groupMapping.consolidationDebitGroup', 'name code')
+      .populate('groupMapping.consolidationCreditGroup', 'name code')
       .sort({ name: 1 })
       .collation({ locale: 'en', strength: 2 });
 
@@ -134,14 +160,20 @@ export async function getLedger(req, res, next) {
       return errorResponse(res, 'Invalid ledger ID format.', 'INVALID_LEDGER_ID', 400);
     }
 
-    const ledger = await Ledger.findOne({ _id: id, company: companyId }).populate({
-      path: 'group',
-      select: 'name alias code nature affectsGrossProfit isSubLedger isSystem parent',
-      populate: {
-        path: 'parent',
-        select: 'name nature',
-      },
-    });
+    const ledger = await Ledger.findOne({ _id: id, company: companyId })
+      .populate({
+        path: 'group',
+        select: 'name alias code nature affectsGrossProfit isSubLedger isSystem parent',
+        populate: {
+          path: 'parent',
+          select: 'name nature',
+        },
+      })
+      .populate('branch', 'name code city state')
+      .populate('groupMapping.creditGroup', 'name code')
+      .populate('groupMapping.debitGroup', 'name code')
+      .populate('groupMapping.consolidationDebitGroup', 'name code')
+      .populate('groupMapping.consolidationCreditGroup', 'name code');
 
     if (!ledger) {
       return errorResponse(res, 'Ledger not found.', 'NOT_FOUND', 404);
@@ -166,6 +198,10 @@ export async function createLedger(req, res, next) {
       name,
       alias,
       code,
+      accountType = 'General Ledger',
+      branch,
+      paymentTerms,
+      groupMapping,
       group: groupId,
       openingBalance = 0,
       openingBalanceType = 'Dr',
@@ -187,6 +223,26 @@ export async function createLedger(req, res, next) {
       return errorResponse(res, 'Accounting group reference is required.', 'GROUP_REQUIRED', 400);
     }
 
+    // Ensure predefined ledgers (Cash, P&L) exist for this company
+    const count = await Ledger.countDocuments({ company: companyId, isSystem: true });
+    if (count === 0) {
+      await seedCompanyPredefinedLedgers(companyId);
+    }
+
+    // Duplicate name check within company (case-insensitive)
+    const existing = await Ledger.findOne({
+      company: companyId,
+      name: { $regex: new RegExp(`^${name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+    });
+    if (existing) {
+      return errorResponse(
+        res,
+        `A ledger named "${name.trim()}" already exists in this company.`,
+        'DUPLICATE_LEDGER_NAME',
+        400
+      );
+    }
+
     // Validate that group belongs to the company
     const groupDoc = await validateLedgerGroup(companyId, groupId);
 
@@ -199,11 +255,27 @@ export async function createLedger(req, res, next) {
       return errorResponse(res, 'Opening balance type must be either "Dr" or "Cr".', 'INVALID_BALANCE_TYPE', 400);
     }
 
+    let finalCode = (code || '').trim();
+    if (!finalCode) {
+      finalCode = await getNextLedgerCode(companyId, accountType);
+    }
+
     const ledger = await Ledger.create({
       company: companyId,
       name: name.trim(),
       alias: (alias || '').trim(),
-      code: (code || '').trim(),
+      code: finalCode,
+      accountType: ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(accountType)
+        ? accountType
+        : 'General Ledger',
+      branch: branch && mongoose.Types.ObjectId.isValid(branch) ? branch : null,
+      paymentTerms: (paymentTerms || '').trim(),
+      groupMapping: {
+        creditGroup: groupMapping?.creditGroup && mongoose.Types.ObjectId.isValid(groupMapping.creditGroup) ? groupMapping.creditGroup : null,
+        debitGroup: groupMapping?.debitGroup && mongoose.Types.ObjectId.isValid(groupMapping.debitGroup) ? groupMapping.debitGroup : null,
+        consolidationDebitGroup: groupMapping?.consolidationDebitGroup && mongoose.Types.ObjectId.isValid(groupMapping.consolidationDebitGroup) ? groupMapping.consolidationDebitGroup : null,
+        consolidationCreditGroup: groupMapping?.consolidationCreditGroup && mongoose.Types.ObjectId.isValid(groupMapping.consolidationCreditGroup) ? groupMapping.consolidationCreditGroup : null,
+      },
       group: groupDoc._id,
       openingBalance: numBalance,
       openingBalanceType,
@@ -212,12 +284,14 @@ export async function createLedger(req, res, next) {
         name: mailingDetails?.name?.trim() || name.trim(),
         contactPerson: mailingDetails?.contactPerson?.trim() || '',
         address: mailingDetails?.address?.trim() || '',
+        addressLine2: mailingDetails?.addressLine2?.trim() || '',
         country: mailingDetails?.country?.trim() || 'India',
         state: mailingDetails?.state?.trim() || '',
         city: mailingDetails?.city?.trim() || '',
         pincode: mailingDetails?.pincode?.trim() || '',
         phone: mailingDetails?.phone?.trim() || '',
         mobile: mailingDetails?.mobile?.trim() || '',
+        alternateNumber: mailingDetails?.alternateNumber?.trim() || '',
         email: mailingDetails?.email?.trim()?.toLowerCase() || '',
         website: mailingDetails?.website?.trim() || '',
       },
@@ -228,15 +302,20 @@ export async function createLedger(req, res, next) {
         bankName: bankingDetails?.bankName?.trim() || '',
         branchName: bankingDetails?.branchName?.trim() || '',
         bsrCode: bankingDetails?.bsrCode?.trim() || '',
+        bankAccountType: bankingDetails?.bankAccountType || '',
         enableChequePrinting: Boolean(bankingDetails?.enableChequePrinting),
         chequeBookName: bankingDetails?.chequeBookName?.trim() || '',
         chequeFrom: bankingDetails?.chequeFrom?.trim() || '',
         chequeTo: bankingDetails?.chequeTo?.trim() || '',
       },
       taxDetails: {
+        legalName: taxDetails?.legalName?.trim() || '',
+        tradeName: taxDetails?.tradeName?.trim() || '',
         panNumber: taxDetails?.panNumber?.trim()?.toUpperCase() || '',
         gstin: taxDetails?.gstin?.trim()?.toUpperCase() || '',
         gstRegistrationType: taxDetails?.gstRegistrationType || 'Unregistered',
+        isTdsApplicable: Boolean(taxDetails?.isTdsApplicable),
+        tdsSection: taxDetails?.tdsSection?.trim() || '',
         taxType: taxDetails?.taxType || 'Not Applicable',
         taxSubtype: taxDetails?.taxSubtype?.trim() || '',
         taxRate: Math.max(0, Number(taxDetails?.taxRate) || 0),
@@ -252,10 +331,18 @@ export async function createLedger(req, res, next) {
       isActive: Boolean(isActive),
     });
 
-    const populated = await Ledger.findById(ledger._id).populate({
-      path: 'group',
-      select: 'name nature affectsGrossProfit isSubLedger',
-    });
+    const populated = await Ledger.findById(ledger._id)
+      .populate({
+        path: 'group',
+        select: 'name nature affectsGrossProfit isSubLedger',
+      })
+      .populate('branch', 'name code city state')
+      .populate('groupMapping.creditGroup', 'name code')
+      .populate('groupMapping.debitGroup', 'name code')
+      .populate('groupMapping.consolidationDebitGroup', 'name code')
+      .populate('groupMapping.consolidationCreditGroup', 'name code');
+
+    return successResponse(res, { ledger: populated }, 201);
 
     return successResponse(res, { ledger: populated }, 201);
   } catch (error) {
@@ -362,6 +449,10 @@ export async function updateLedger(req, res, next) {
       name,
       alias,
       code,
+      accountType,
+      branch,
+      paymentTerms,
+      groupMapping,
       group: groupId,
       openingBalance,
       openingBalanceType,
@@ -395,12 +486,46 @@ export async function updateLedger(req, res, next) {
     }
 
     if (name && name.trim()) {
-      ledger.name = name.trim();
+      const trimmedName = name.trim();
+      if (trimmedName.toLowerCase() !== ledger.name.toLowerCase()) {
+        const dup = await Ledger.findOne({
+          company: companyId,
+          _id: { $ne: ledger._id },
+          name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+        });
+        if (dup) {
+          return errorResponse(
+            res,
+            `A ledger named "${trimmedName}" already exists in this company.`,
+            'DUPLICATE_LEDGER_NAME',
+            400
+          );
+        }
+      }
+      ledger.name = trimmedName;
     }
 
     if (typeof alias !== 'undefined') ledger.alias = alias.trim();
     if (typeof code !== 'undefined') ledger.code = code.trim();
     if (typeof description !== 'undefined') ledger.description = description.trim();
+    if (typeof paymentTerms !== 'undefined') ledger.paymentTerms = paymentTerms.trim();
+
+    if (accountType && ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(accountType)) {
+      ledger.accountType = accountType;
+    }
+
+    if (typeof branch !== 'undefined') {
+      ledger.branch = branch && mongoose.Types.ObjectId.isValid(branch) ? branch : null;
+    }
+
+    if (groupMapping) {
+      ledger.groupMapping = {
+        creditGroup: groupMapping.creditGroup && mongoose.Types.ObjectId.isValid(groupMapping.creditGroup) ? groupMapping.creditGroup : null,
+        debitGroup: groupMapping.debitGroup && mongoose.Types.ObjectId.isValid(groupMapping.debitGroup) ? groupMapping.debitGroup : null,
+        consolidationDebitGroup: groupMapping.consolidationDebitGroup && mongoose.Types.ObjectId.isValid(groupMapping.consolidationDebitGroup) ? groupMapping.consolidationDebitGroup : null,
+        consolidationCreditGroup: groupMapping.consolidationCreditGroup && mongoose.Types.ObjectId.isValid(groupMapping.consolidationCreditGroup) ? groupMapping.consolidationCreditGroup : null,
+      };
+    }
 
     // Group alteration
     if (groupId && groupId.toString() !== ledger.group.toString()) {
@@ -427,12 +552,14 @@ export async function updateLedger(req, res, next) {
         name: typeof mailingDetails.name !== 'undefined' ? mailingDetails.name.trim() : ledger.mailingDetails?.name || '',
         contactPerson: typeof mailingDetails.contactPerson !== 'undefined' ? mailingDetails.contactPerson.trim() : ledger.mailingDetails?.contactPerson || '',
         address: typeof mailingDetails.address !== 'undefined' ? mailingDetails.address.trim() : ledger.mailingDetails?.address || '',
+        addressLine2: typeof mailingDetails.addressLine2 !== 'undefined' ? mailingDetails.addressLine2.trim() : ledger.mailingDetails?.addressLine2 || '',
         country: typeof mailingDetails.country !== 'undefined' ? mailingDetails.country.trim() : ledger.mailingDetails?.country || 'India',
         state: typeof mailingDetails.state !== 'undefined' ? mailingDetails.state.trim() : ledger.mailingDetails?.state || '',
         city: typeof mailingDetails.city !== 'undefined' ? mailingDetails.city.trim() : ledger.mailingDetails?.city || '',
         pincode: typeof mailingDetails.pincode !== 'undefined' ? mailingDetails.pincode.trim() : ledger.mailingDetails?.pincode || '',
         phone: typeof mailingDetails.phone !== 'undefined' ? mailingDetails.phone.trim() : ledger.mailingDetails?.phone || '',
         mobile: typeof mailingDetails.mobile !== 'undefined' ? mailingDetails.mobile.trim() : ledger.mailingDetails?.mobile || '',
+        alternateNumber: typeof mailingDetails.alternateNumber !== 'undefined' ? mailingDetails.alternateNumber.trim() : ledger.mailingDetails?.alternateNumber || '',
         email: typeof mailingDetails.email !== 'undefined' ? mailingDetails.email.trim().toLowerCase() : ledger.mailingDetails?.email || '',
         website: typeof mailingDetails.website !== 'undefined' ? mailingDetails.website.trim() : ledger.mailingDetails?.website || '',
       };
@@ -447,6 +574,7 @@ export async function updateLedger(req, res, next) {
         bankName: typeof bankingDetails.bankName !== 'undefined' ? bankingDetails.bankName.trim() : ledger.bankingDetails?.bankName || '',
         branchName: typeof bankingDetails.branchName !== 'undefined' ? bankingDetails.branchName.trim() : ledger.bankingDetails?.branchName || '',
         bsrCode: typeof bankingDetails.bsrCode !== 'undefined' ? bankingDetails.bsrCode.trim() : ledger.bankingDetails?.bsrCode || '',
+        bankAccountType: typeof bankingDetails.bankAccountType !== 'undefined' ? bankingDetails.bankAccountType : ledger.bankingDetails?.bankAccountType || '',
         enableChequePrinting: typeof bankingDetails.enableChequePrinting !== 'undefined' ? Boolean(bankingDetails.enableChequePrinting) : ledger.bankingDetails?.enableChequePrinting || false,
         chequeBookName: typeof bankingDetails.chequeBookName !== 'undefined' ? bankingDetails.chequeBookName.trim() : ledger.bankingDetails?.chequeBookName || '',
         chequeFrom: typeof bankingDetails.chequeFrom !== 'undefined' ? bankingDetails.chequeFrom.trim() : ledger.bankingDetails?.chequeFrom || '',
@@ -457,9 +585,13 @@ export async function updateLedger(req, res, next) {
     // Tax details
     if (taxDetails) {
       ledger.taxDetails = {
+        legalName: typeof taxDetails.legalName !== 'undefined' ? taxDetails.legalName.trim() : ledger.taxDetails?.legalName || '',
+        tradeName: typeof taxDetails.tradeName !== 'undefined' ? taxDetails.tradeName.trim() : ledger.taxDetails?.tradeName || '',
         panNumber: typeof taxDetails.panNumber !== 'undefined' ? taxDetails.panNumber.trim().toUpperCase() : ledger.taxDetails?.panNumber || '',
         gstin: typeof taxDetails.gstin !== 'undefined' ? taxDetails.gstin.trim().toUpperCase() : ledger.taxDetails?.gstin || '',
         gstRegistrationType: taxDetails.gstRegistrationType || ledger.taxDetails?.gstRegistrationType || 'Unregistered',
+        isTdsApplicable: typeof taxDetails.isTdsApplicable !== 'undefined' ? Boolean(taxDetails.isTdsApplicable) : ledger.taxDetails?.isTdsApplicable || false,
+        tdsSection: typeof taxDetails.tdsSection !== 'undefined' ? taxDetails.tdsSection.trim() : ledger.taxDetails?.tdsSection || '',
         taxType: taxDetails.taxType || ledger.taxDetails?.taxType || 'Not Applicable',
         taxSubtype: typeof taxDetails.taxSubtype !== 'undefined' ? taxDetails.taxSubtype.trim() : ledger.taxDetails?.taxSubtype || '',
         taxRate: typeof taxDetails.taxRate !== 'undefined' ? Math.max(0, Number(taxDetails.taxRate) || 0) : ledger.taxDetails?.taxRate || 0,
@@ -494,10 +626,16 @@ export async function updateLedger(req, res, next) {
 
     await ledger.save();
 
-    const updated = await Ledger.findById(ledger._id).populate({
-      path: 'group',
-      select: 'name nature affectsGrossProfit isSubLedger',
-    });
+    const updated = await Ledger.findById(ledger._id)
+      .populate({
+        path: 'group',
+        select: 'name nature affectsGrossProfit isSubLedger',
+      })
+      .populate('branch', 'name code city state')
+      .populate('groupMapping.creditGroup', 'name code')
+      .populate('groupMapping.debitGroup', 'name code')
+      .populate('groupMapping.consolidationDebitGroup', 'name code')
+      .populate('groupMapping.consolidationCreditGroup', 'name code');
 
     return successResponse(res, { ledger: updated });
   } catch (error) {
@@ -509,6 +647,20 @@ export async function updateLedger(req, res, next) {
         400
       );
     }
+    next(error);
+  }
+}
+
+/**
+ * Get next sequential ledger code for a company
+ */
+export async function getNextCode(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const { accountType = 'General Ledger' } = req.query;
+    const nextCode = await getNextLedgerCode(companyId, accountType);
+    return successResponse(res, { nextCode });
+  } catch (error) {
     next(error);
   }
 }

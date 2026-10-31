@@ -1,0 +1,1442 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import Modal from '../../components/common/Modal.jsx';
+import SearchableSelect from '../../components/common/SearchableSelect.jsx';
+import { createLedger, updateLedger, getNextLedgerCode } from '../../api/ledgers.js';
+import { accountingGroupsApi } from '../../api/accountingGroups.js';
+import { branchesApi } from '../../api/branches.js';
+import {
+  FileText,
+  FolderTree,
+  Coins,
+  Mail,
+  Receipt,
+  Landmark,
+  Sparkles,
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  ChevronLeft,
+  Shield,
+  HelpCircle,
+  Building,
+  CreditCard,
+  User,
+  Info,
+} from 'lucide-react';
+
+const ACCOUNT_TYPES = [
+  'General Ledger',
+  'Customer',
+  'Vendor',
+  'Bank',
+  'Cash',
+  'Employee',
+  'Other',
+];
+
+const GST_REG_TYPES = [
+  'Regular',
+  'Composition',
+  'Consumer',
+  'Unregistered',
+  'Unknown',
+];
+
+const BANK_ACCOUNT_TYPES = [
+  'Savings',
+  'Current',
+  'Cash Credit',
+  'Overdraft',
+  'Other',
+];
+
+const TABS = [
+  { id: 1, key: 'general', title: 'General Info', icon: FileText, subtitle: 'Name, Type & Group' },
+  { id: 2, key: 'mapping', title: 'Group Mapping', icon: FolderTree, subtitle: 'Featzsoft Consolidation' },
+  { id: 3, key: 'accounting', title: 'Balances & Terms', icon: Coins, subtitle: 'Limits & Balances' },
+  { id: 4, key: 'communication', title: 'Communication', icon: Mail, subtitle: 'Contact & Addresses' },
+  { id: 5, key: 'tax', title: 'Tax & Statutory', icon: Receipt, subtitle: 'GST, PAN & TDS' },
+  { id: 6, key: 'banking', title: 'Banking Details', icon: Landmark, subtitle: 'Account & Cheques' },
+];
+
+export default function AccountMasterModal({
+  isOpen,
+  onClose,
+  companyId,
+  account = null,
+  onSuccess,
+}) {
+  const isEditing = !!account;
+  const isSystem = Boolean(account?.isSystem);
+
+  const [activeTab, setActiveTab] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [loadingCode, setLoadingCode] = useState(false);
+  const [error, setError] = useState('');
+
+  // Dropdown lists
+  const [groups, setGroups] = useState([]);
+  const [branches, setBranches] = useState([]);
+
+  // ----------------------------------------------------
+  // TAB 1: GENERAL INFORMATION
+  // ----------------------------------------------------
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [alias, setAlias] = useState('');
+  const [accountType, setAccountType] = useState('General Ledger');
+  const [group, setGroup] = useState('');
+  const [branch, setBranch] = useState('');
+  const [isActive, setIsActive] = useState(true);
+
+  // ----------------------------------------------------
+  // TAB 2: GROUP MAPPING (FEATZSOFT)
+  // ----------------------------------------------------
+  const [creditGroup, setCreditGroup] = useState('');
+  const [debitGroup, setDebitGroup] = useState('');
+  const [consolidationDebitGroup, setConsolidationDebitGroup] = useState('');
+  const [consolidationCreditGroup, setConsolidationCreditGroup] = useState('');
+
+  // ----------------------------------------------------
+  // TAB 3: ACCOUNT INFORMATION (BALANCES & TERMS)
+  // ----------------------------------------------------
+  const [openingBalance, setOpeningBalance] = useState('0');
+  const [openingBalanceType, setOpeningBalanceType] = useState('Dr');
+  const [maintainBalancesBillByBill, setMaintainBalancesBillByBill] = useState(false);
+  const [creditLimit, setCreditLimit] = useState('0');
+  const [defaultCreditPeriod, setDefaultCreditPeriod] = useState('0');
+  const [paymentTerms, setPaymentTerms] = useState('');
+  const [costCentresApplicable, setCostCentresApplicable] = useState(false);
+  const [description, setDescription] = useState('');
+
+  // ----------------------------------------------------
+  // TAB 4: COMMUNICATION DETAILS
+  // ----------------------------------------------------
+  const [contactPerson, setContactPerson] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [alternateNumber, setAlternateNumber] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [website, setWebsite] = useState('');
+  const [address, setAddress] = useState('');
+  const [addressLine2, setAddressLine2] = useState('');
+  const [country, setCountry] = useState('India');
+  const [state, setState] = useState('');
+  const [city, setCity] = useState('');
+  const [pincode, setPincode] = useState('');
+
+  // ----------------------------------------------------
+  // TAB 5: TAX & STATUTORY
+  // ----------------------------------------------------
+  const [gstRegistrationType, setGstRegistrationType] = useState('Unregistered');
+  const [gstin, setGstin] = useState('');
+  const [panNumber, setPanNumber] = useState('');
+  const [legalName, setLegalName] = useState('');
+  const [tradeName, setTradeName] = useState('');
+  const [isTdsApplicable, setIsTdsApplicable] = useState(false);
+  const [tdsSection, setTdsSection] = useState('');
+  const [hsnSacCode, setHsnSacCode] = useState('');
+  const [taxType, setTaxType] = useState('Not Applicable');
+  const [taxSubtype, setTaxSubtype] = useState('');
+  const [taxRate, setTaxRate] = useState('0');
+
+  // ----------------------------------------------------
+  // TAB 6: BANKING DETAILS
+  // ----------------------------------------------------
+  const [bankName, setBankName] = useState('');
+  const [accountHolderName, setAccountHolderName] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const [ifscCode, setIfscCode] = useState('');
+  const [branchName, setBranchName] = useState('');
+  const [bsrCode, setBsrCode] = useState('');
+  const [bankAccountType, setBankAccountType] = useState('');
+  const [enableChequePrinting, setEnableChequePrinting] = useState(false);
+  const [chequeBookName, setChequeBookName] = useState('');
+  const [chequeFrom, setChequeFrom] = useState('');
+  const [chequeTo, setChequeTo] = useState('');
+
+  // Load Groups and Branches
+  useEffect(() => {
+    if (!companyId || !isOpen) return;
+
+    accountingGroupsApi.list(companyId, { limit: 1000 })
+      .then((res) => {
+        if (res?.groups) setGroups(res.groups);
+      })
+      .catch((err) => console.warn('Failed to load accounting groups:', err.message));
+
+    branchesApi.listByCompany(companyId)
+      .then((res) => {
+        if (res?.branches) setBranches(res.branches);
+      })
+      .catch((err) => console.warn('Failed to load branches:', err.message));
+  }, [companyId, isOpen]);
+
+  // Auto fetch next sequential code
+  const fetchNextCode = async (targetType = accountType) => {
+    if (!companyId) return;
+    setLoadingCode(true);
+    try {
+      const res = await getNextLedgerCode(companyId, { accountType: targetType });
+      if (res?.nextCode) {
+        setCode(res.nextCode);
+      }
+    } catch (err) {
+      console.warn('Could not auto-fetch ledger code:', err.message);
+    } finally {
+      setLoadingCode(false);
+    }
+  };
+
+  // Populate or reset form state
+  useEffect(() => {
+    if (!isOpen) return;
+
+    setActiveTab(1);
+    setError('');
+
+    if (account) {
+      setCode(account.code || '');
+      setName(account.name || '');
+      setAlias(account.alias || '');
+      setAccountType(account.accountType || 'General Ledger');
+      setGroup(account.group?._id || account.group || '');
+      setBranch(account.branch?._id || account.branch || '');
+      setIsActive(account.isActive !== false);
+
+      // Group Mapping
+      setCreditGroup(account.groupMapping?.creditGroup?._id || account.groupMapping?.creditGroup || '');
+      setDebitGroup(account.groupMapping?.debitGroup?._id || account.groupMapping?.debitGroup || '');
+      setConsolidationDebitGroup(account.groupMapping?.consolidationDebitGroup?._id || account.groupMapping?.consolidationDebitGroup || '');
+      setConsolidationCreditGroup(account.groupMapping?.consolidationCreditGroup?._id || account.groupMapping?.consolidationCreditGroup || '');
+
+      // Account Info
+      setOpeningBalance(String(account.openingBalance ?? 0));
+      setOpeningBalanceType(account.openingBalanceType || 'Dr');
+      setMaintainBalancesBillByBill(Boolean(account.maintainBalancesBillByBill));
+      setCreditLimit(String(account.creditLimit ?? 0));
+      setDefaultCreditPeriod(String(account.defaultCreditPeriod ?? 0));
+      setPaymentTerms(account.paymentTerms || '');
+      setCostCentresApplicable(Boolean(account.costCentresApplicable));
+      setDescription(account.description || '');
+
+      // Communication
+      setContactPerson(account.mailingDetails?.contactPerson || '');
+      setMobile(account.mailingDetails?.mobile || '');
+      setAlternateNumber(account.mailingDetails?.alternateNumber || '');
+      setPhone(account.mailingDetails?.phone || '');
+      setEmail(account.mailingDetails?.email || '');
+      setWebsite(account.mailingDetails?.website || '');
+      setAddress(account.mailingDetails?.address || '');
+      setAddressLine2(account.mailingDetails?.addressLine2 || '');
+      setCountry(account.mailingDetails?.country || 'India');
+      setState(account.mailingDetails?.state || '');
+      setCity(account.mailingDetails?.city || '');
+      setPincode(account.mailingDetails?.pincode || '');
+
+      // Tax
+      setGstRegistrationType(account.taxDetails?.gstRegistrationType || 'Unregistered');
+      setGstin(account.taxDetails?.gstin || '');
+      setPanNumber(account.taxDetails?.panNumber || '');
+      setLegalName(account.taxDetails?.legalName || '');
+      setTradeName(account.taxDetails?.tradeName || '');
+      setIsTdsApplicable(Boolean(account.taxDetails?.isTdsApplicable));
+      setTdsSection(account.taxDetails?.tdsSection || '');
+      setHsnSacCode(account.hsnSacCode || '');
+      setTaxType(account.taxDetails?.taxType || 'Not Applicable');
+      setTaxSubtype(account.taxDetails?.taxSubtype || '');
+      setTaxRate(String(account.taxDetails?.taxRate ?? 0));
+
+      // Banking
+      setBankName(account.bankingDetails?.bankName || '');
+      setAccountHolderName(account.bankingDetails?.accountHolderName || '');
+      setAccountNumber(account.bankingDetails?.accountNumber || '');
+      setIfscCode(account.bankingDetails?.ifscCode || '');
+      setBranchName(account.bankingDetails?.branchName || '');
+      setBsrCode(account.bankingDetails?.bsrCode || '');
+      setBankAccountType(account.bankingDetails?.bankAccountType || '');
+      setEnableChequePrinting(Boolean(account.bankingDetails?.enableChequePrinting));
+      setChequeBookName(account.bankingDetails?.chequeBookName || '');
+      setChequeFrom(account.bankingDetails?.chequeFrom || '');
+      setChequeTo(account.bankingDetails?.chequeTo || '');
+    } else {
+      // New account form default
+      setCode('');
+      setName('');
+      setAlias('');
+      setAccountType('General Ledger');
+      setGroup('');
+      setBranch('');
+      setIsActive(true);
+
+      setCreditGroup('');
+      setDebitGroup('');
+      setConsolidationDebitGroup('');
+      setConsolidationCreditGroup('');
+
+      setOpeningBalance('0');
+      setOpeningBalanceType('Dr');
+      setMaintainBalancesBillByBill(false);
+      setCreditLimit('0');
+      setDefaultCreditPeriod('0');
+      setPaymentTerms('');
+      setCostCentresApplicable(false);
+      setDescription('');
+
+      setContactPerson('');
+      setMobile('');
+      setAlternateNumber('');
+      setPhone('');
+      setEmail('');
+      setWebsite('');
+      setAddress('');
+      setAddressLine2('');
+      setCountry('India');
+      setState('');
+      setCity('');
+      setPincode('');
+
+      setGstRegistrationType('Unregistered');
+      setGstin('');
+      setPanNumber('');
+      setLegalName('');
+      setTradeName('');
+      setIsTdsApplicable(false);
+      setTdsSection('');
+      setHsnSacCode('');
+      setTaxType('Not Applicable');
+      setTaxSubtype('');
+      setTaxRate('0');
+
+      setBankName('');
+      setAccountHolderName('');
+      setAccountNumber('');
+      setIfscCode('');
+      setBranchName('');
+      setBsrCode('');
+      setBankAccountType('');
+      setEnableChequePrinting(false);
+      setChequeBookName('');
+      setChequeFrom('');
+      setChequeTo('');
+
+      // Auto generate code for new account
+      fetchNextCode('General Ledger');
+    }
+  }, [isOpen, account, companyId]);
+
+  // Suggest Default Group based on Account Type
+  const handleAccountTypeChange = (newType) => {
+    setAccountType(newType);
+    if (!isEditing && !code) {
+      fetchNextCode(newType);
+    }
+
+    // Default group heuristic if not already chosen
+    if (!group && groups.length > 0) {
+      if (newType === 'Customer') {
+        const debtorsGroup = groups.find((g) => g.name.toLowerCase().includes('debtor'));
+        if (debtorsGroup) setGroup(debtorsGroup._id);
+      } else if (newType === 'Vendor') {
+        const creditorsGroup = groups.find((g) => g.name.toLowerCase().includes('creditor'));
+        if (creditorsGroup) setGroup(creditorsGroup._id);
+      } else if (newType === 'Bank') {
+        const bankGroup = groups.find((g) => g.name.toLowerCase().includes('bank accounts'));
+        if (bankGroup) setGroup(bankGroup._id);
+      } else if (newType === 'Cash') {
+        const cashGroup = groups.find((g) => g.name.toLowerCase().includes('cash-in-hand'));
+        if (cashGroup) setGroup(cashGroup._id);
+      }
+    }
+
+    if (newType === 'Customer' || newType === 'Vendor') {
+      setMaintainBalancesBillByBill(true);
+    }
+  };
+
+  // Auto extract PAN from GSTIN if applicable
+  const handleGstinChange = (val) => {
+    const formatted = val.toUpperCase().trim();
+    setGstin(formatted);
+    if (formatted.length >= 12 && /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}/.test(formatted)) {
+      const extractedPan = formatted.substring(2, 12);
+      if (!panNumber || panNumber === formatted.substring(2, 12)) {
+        setPanNumber(extractedPan);
+      }
+    }
+  };
+
+  // Options for SearchableSelect
+  const groupSelectOptions = useMemo(() => {
+    return groups.map((g) => ({
+      value: g._id,
+      label: `${g.name} (${g.nature || 'Group'})`,
+    }));
+  }, [groups]);
+
+  const branchSelectOptions = useMemo(() => {
+    return [
+      { value: '', label: 'Head Office / Global (All Branches)' },
+      ...branches.map((b) => ({
+        value: b._id,
+        label: `${b.name} (${b.code || 'BR'})`,
+      })),
+    ];
+  }, [branches]);
+
+  // Validation
+  const validateCurrent = () => {
+    if (!name.trim()) {
+      setActiveTab(1);
+      setError('Account Name is required.');
+      return false;
+    }
+    if (!group) {
+      setActiveTab(1);
+      setError('Under Group is required. Please select an accounting group.');
+      return false;
+    }
+    const bal = parseFloat(openingBalance);
+    if (isNaN(bal) || bal < 0) {
+      setActiveTab(3);
+      setError('Opening balance must be a non-negative number.');
+      return false;
+    }
+    setError('');
+    return true;
+  };
+
+  const handleSubmit = async (e) => {
+    if (e) e.preventDefault();
+    if (!validateCurrent()) return;
+
+    setLoading(true);
+    setError('');
+
+    const payload = {
+      name: name.trim(),
+      alias: alias.trim(),
+      code: code.trim(),
+      accountType,
+      branch: branch || null,
+      group,
+      openingBalance: parseFloat(openingBalance) || 0,
+      openingBalanceType,
+      maintainBalancesBillByBill: Boolean(maintainBalancesBillByBill),
+      creditLimit: parseFloat(creditLimit) || 0,
+      defaultCreditPeriod: parseInt(defaultCreditPeriod, 10) || 0,
+      paymentTerms: paymentTerms.trim(),
+      costCentresApplicable: Boolean(costCentresApplicable),
+      description: description.trim(),
+      isActive: Boolean(isActive),
+      groupMapping: {
+        creditGroup: creditGroup || null,
+        debitGroup: debitGroup || null,
+        consolidationDebitGroup: consolidationDebitGroup || null,
+        consolidationCreditGroup: consolidationCreditGroup || null,
+      },
+      mailingDetails: {
+        name: name.trim(),
+        contactPerson: contactPerson.trim(),
+        mobile: mobile.trim(),
+        alternateNumber: alternateNumber.trim(),
+        phone: phone.trim(),
+        email: email.trim().toLowerCase(),
+        website: website.trim(),
+        address: address.trim(),
+        addressLine2: addressLine2.trim(),
+        country: country.trim() || 'India',
+        state: state.trim(),
+        city: city.trim(),
+        pincode: pincode.trim(),
+      },
+      taxDetails: {
+        legalName: legalName.trim(),
+        tradeName: tradeName.trim(),
+        gstRegistrationType,
+        gstin: gstin.trim().toUpperCase(),
+        panNumber: panNumber.trim().toUpperCase(),
+        isTdsApplicable: Boolean(isTdsApplicable),
+        tdsSection: tdsSection.trim(),
+        taxType,
+        taxSubtype: taxSubtype.trim(),
+        taxRate: parseFloat(taxRate) || 0,
+      },
+      bankingDetails: {
+        bankName: bankName.trim(),
+        accountHolderName: accountHolderName.trim(),
+        accountNumber: accountNumber.trim(),
+        ifscCode: ifscCode.trim().toUpperCase(),
+        branchName: branchName.trim(),
+        bsrCode: bsrCode.trim(),
+        bankAccountType,
+        enableChequePrinting: Boolean(enableChequePrinting),
+        chequeBookName: chequeBookName.trim(),
+        chequeFrom: chequeFrom.trim(),
+        chequeTo: chequeTo.trim(),
+      },
+      hsnSacCode: hsnSacCode.trim(),
+    };
+
+    try {
+      if (isEditing) {
+        await updateLedger(companyId, account._id, payload);
+      } else {
+        await createLedger(companyId, payload);
+      }
+      onSuccess?.();
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Failed to save account master.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={isEditing ? `Edit Account: ${account?.name || ''}` : 'Create Account Master'}
+      maxWidth="840px"
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', minHeight: '520px' }}>
+        {/* ======================================================== */}
+        {/* TAB NAVIGATION BAR */}
+        {/* ======================================================== */}
+        <div
+          style={{
+            display: 'flex',
+            borderBottom: '1px solid #e2e8f0',
+            backgroundColor: '#f8fafc',
+            overflowX: 'auto',
+            padding: '0 0.5rem',
+          }}
+        >
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isCurrent = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setActiveTab(tab.id);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '0.75rem 1rem',
+                  fontSize: '0.82rem',
+                  fontWeight: isCurrent ? 700 : 500,
+                  color: isCurrent ? '#2563eb' : '#64748b',
+                  border: 'none',
+                  borderBottom: isCurrent ? '2px solid #2563eb' : '2px solid transparent',
+                  backgroundColor: isCurrent ? '#ffffff' : 'transparent',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <Icon size={15} color={isCurrent ? '#2563eb' : '#64748b'} />
+                <span>{tab.title}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* ======================================================== */}
+        {/* MODAL BODY */}
+        {/* ======================================================== */}
+        <div style={{ padding: '1.25rem 1.5rem', flex: 1, overflowY: 'auto' }}>
+          {error && (
+            <div
+              style={{
+                backgroundColor: '#fef2f2',
+                border: '1px solid #fecaca',
+                padding: '0.65rem 0.85rem',
+                borderRadius: 6,
+                color: '#b91c1c',
+                fontSize: '0.84rem',
+                marginBottom: '1rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {isSystem && (
+            <div
+              style={{
+                backgroundColor: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                padding: '0.65rem 0.85rem',
+                borderRadius: 6,
+                color: '#1e40af',
+                fontSize: '0.825rem',
+                marginBottom: '1rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <Shield size={16} style={{ flexShrink: 0, color: '#2563eb' }} />
+              <div>
+                <strong>System Defined Ledger:</strong> Standard Tally ledger essential for statutory reporting. Core identity is protected.
+              </div>
+            </div>
+          )}
+
+          {/* ---------------------------------------------------- */}
+          {/* TAB 1: GENERAL INFORMATION */}
+          {/* ---------------------------------------------------- */}
+          {activeTab === 1 && (
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 2fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label className="form-label required">Account Code</label>
+                    {!isEditing && (
+                      <button
+                        type="button"
+                        onClick={() => fetchNextCode(accountType)}
+                        disabled={loadingCode}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#4f46e5',
+                          fontSize: '0.72rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          padding: 0,
+                        }}
+                      >
+                        <Sparkles size={11} />
+                        {loadingCode ? 'Generating...' : 'Auto Code'}
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. CUST-001"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.toUpperCase())}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label required">Account Name *</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    required
+                    placeholder="e.g. Acme Corporation Pvt Ltd"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    disabled={isSystem}
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.5fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Alias / Abbreviation</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. ACME"
+                    value={alias}
+                    onChange={(e) => setAlias(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label required">Account Classification *</label>
+                  <select
+                    className="form-input"
+                    value={accountType}
+                    onChange={(e) => handleAccountTypeChange(e.target.value)}
+                  >
+                    {ACCOUNT_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1.8fr 1.2fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label required">Under Group (Parent) *</label>
+                  <SearchableSelect
+                    options={groupSelectOptions}
+                    value={group}
+                    onChange={setGroup}
+                    placeholder="Search Accounting Group..."
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Branch Mapping</label>
+                  <select
+                    className="form-input"
+                    value={branch}
+                    onChange={(e) => setBranch(e.target.value)}
+                  >
+                    {branchSelectOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ marginTop: '1rem', padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={isActive}
+                    onChange={(e) => setIsActive(e.target.checked)}
+                    style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                  />
+                  <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#1e293b' }}>
+                    Active Account Status
+                  </span>
+                </label>
+                <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.2rem', marginLeft: 24 }}>
+                  Inactive accounts cannot be selected in new voucher postings but preserve all historic records.
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ---------------------------------------------------- */}
+          {/* TAB 2: GROUP MAPPING (FEATZSOFT) */}
+          {/* ---------------------------------------------------- */}
+          {activeTab === 2 && (
+            <div>
+              <div
+                style={{
+                  backgroundColor: '#f0fdf4',
+                  border: '1px solid #bbf7d0',
+                  padding: '0.75rem 1rem',
+                  borderRadius: 6,
+                  color: '#166534',
+                  fontSize: '0.82rem',
+                  marginBottom: '1.25rem',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                }}
+              >
+                <Info size={16} style={{ flexShrink: 0, marginTop: 2, color: '#15803d' }} />
+                <div>
+                  <strong>Featzsoft Consolidation Mapping:</strong> Use these fields to route debit/credit side balances or multi-branch consolidation rollups to specific parent heads. Leave blank to inherit directly from the primary <strong>Under Group</strong>.
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
+                <div className="form-group">
+                  <label className="form-label">Credit Group</label>
+                  <SearchableSelect
+                    options={groupSelectOptions}
+                    value={creditGroup}
+                    onChange={setCreditGroup}
+                    placeholder="Select Credit Group (Optional)..."
+                  />
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4 }}>
+                    Routes balance when account position is on the Credit side.
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Debit Group</label>
+                  <SearchableSelect
+                    options={groupSelectOptions}
+                    value={debitGroup}
+                    onChange={setDebitGroup}
+                    placeholder="Select Debit Group (Optional)..."
+                  />
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4 }}>
+                    Routes balance when account position is on the Debit side.
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div className="form-group">
+                  <label className="form-label">Consolidation Debit Group</label>
+                  <SearchableSelect
+                    options={groupSelectOptions}
+                    value={consolidationDebitGroup}
+                    onChange={setConsolidationDebitGroup}
+                    placeholder="Select Consolidation Debit Group (Optional)..."
+                  />
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4 }}>
+                    Used during multi-entity balance sheet consolidation.
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Consolidation Credit Group</label>
+                  <SearchableSelect
+                    options={groupSelectOptions}
+                    value={consolidationCreditGroup}
+                    onChange={setConsolidationCreditGroup}
+                    placeholder="Select Consolidation Credit Group (Optional)..."
+                  />
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4 }}>
+                    Used during multi-entity balance sheet consolidation.
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ---------------------------------------------------- */}
+          {/* TAB 3: ACCOUNT INFORMATION (BALANCES & TERMS) */}
+          {/* ---------------------------------------------------- */}
+          {activeTab === 3 && (
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Opening Balance</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    className="form-input"
+                    placeholder="0.00"
+                    value={openingBalance}
+                    onChange={(e) => setOpeningBalance(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Balance Type</label>
+                  <select
+                    className="form-input"
+                    value={openingBalanceType}
+                    onChange={(e) => setOpeningBalanceType(e.target.value)}
+                  >
+                    <option value="Dr">Dr (Debit)</option>
+                    <option value="Cr">Cr (Credit)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1.5fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Credit Limit (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    className="form-input"
+                    placeholder="e.g. 100000"
+                    value={creditLimit}
+                    onChange={(e) => setCreditLimit(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Credit Period (Days)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    className="form-input"
+                    placeholder="e.g. 30"
+                    value={defaultCreditPeriod}
+                    onChange={(e) => setDefaultCreditPeriod(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Payment Terms</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. Net 30 Days, 50% Advance"
+                    value={paymentTerms}
+                    onChange={(e) => setPaymentTerms(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={maintainBalancesBillByBill}
+                      onChange={(e) => setMaintainBalancesBillByBill(e.target.checked)}
+                      style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                    />
+                    <span style={{ fontSize: '0.83rem', fontWeight: 600, color: '#1e293b' }}>
+                      Maintain Balances Bill-by-Bill?
+                    </span>
+                  </label>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem', marginLeft: 24 }}>
+                    Tracks bill references, overdue aging, and payment reconciliation.
+                  </div>
+                </div>
+
+                <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={costCentresApplicable}
+                      onChange={(e) => setCostCentresApplicable(e.target.checked)}
+                      style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                    />
+                    <span style={{ fontSize: '0.83rem', fontWeight: 600, color: '#1e293b' }}>
+                      Cost Centres Applicable?
+                    </span>
+                  </label>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem', marginLeft: 24 }}>
+                    Enables dynamic cost centre breakdown in vouchers.
+                  </div>
+                </div>
+              </div>
+
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Account Description / Notes</label>
+                <textarea
+                  className="form-input"
+                  rows={2}
+                  placeholder="Optional operational notes or remarks..."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ---------------------------------------------------- */}
+          {/* TAB 4: COMMUNICATION DETAILS */}
+          {/* ---------------------------------------------------- */}
+          {activeTab === 4 && (
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Contact Person</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. Rajesh Kumar"
+                    value={contactPerson}
+                    onChange={(e) => setContactPerson(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Mobile Number</label>
+                  <input
+                    type="tel"
+                    className="form-input"
+                    placeholder="e.g. 9876543210"
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Alternate Number</label>
+                  <input
+                    type="tel"
+                    className="form-input"
+                    placeholder="e.g. 9876500000"
+                    value={alternateNumber}
+                    onChange={(e) => setAlternateNumber(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Email Address</label>
+                  <input
+                    type="email"
+                    className="form-input"
+                    placeholder="e.g. accounts@acme.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Website</label>
+                  <input
+                    type="url"
+                    className="form-input"
+                    placeholder="e.g. https://www.acme.com"
+                    value={website}
+                    onChange={(e) => setWebsite(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Telephone</label>
+                  <input
+                    type="tel"
+                    className="form-input"
+                    placeholder="e.g. 022-2839281"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="form-group" style={{ marginBottom: '0.85rem' }}>
+                <label className="form-label">Address Line 1</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Plot/Building No, Industrial Area"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group" style={{ marginBottom: '0.85rem' }}>
+                <label className="form-label">Address Line 2</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Street, Landmark"
+                  value={addressLine2}
+                  onChange={(e) => setAddressLine2(e.target.value)}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.2fr 1fr 1fr', gap: '0.75rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">City</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. Mumbai"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">State</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. Maharashtra"
+                    value={state}
+                    onChange={(e) => setState(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Pincode</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. 400001"
+                    value={pincode}
+                    onChange={(e) => setPincode(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Country</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="India"
+                    value={country}
+                    onChange={(e) => setCountry(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ---------------------------------------------------- */}
+          {/* TAB 5: TAX & STATUTORY INFORMATION */}
+          {/* ---------------------------------------------------- */}
+          {activeTab === 5 && (
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.5fr 1.3fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">GST Registration Type</label>
+                  <select
+                    className="form-input"
+                    value={gstRegistrationType}
+                    onChange={(e) => setGstRegistrationType(e.target.value)}
+                  >
+                    {GST_REG_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">GSTIN / UIN</label>
+                  <input
+                    type="text"
+                    maxLength={15}
+                    className="form-input"
+                    placeholder="e.g. 27AAAAA0000A1Z5"
+                    value={gstin}
+                    onChange={(e) => handleGstinChange(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">PAN Number</label>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    className="form-input"
+                    placeholder="e.g. AAAAA0000A"
+                    value={panNumber}
+                    onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Legal Name (as per GST)</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Registered business entity name"
+                    value={legalName}
+                    onChange={(e) => setLegalName(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Trade Name</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="DBA or brand name"
+                    value={tradeName}
+                    onChange={(e) => setTradeName(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div style={{ padding: '0.65rem 0.85rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={isTdsApplicable}
+                    onChange={(e) => setIsTdsApplicable(e.target.checked)}
+                    style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                  />
+                  <div>
+                    <span style={{ fontSize: '0.83rem', fontWeight: 600, color: '#1e293b' }}>
+                      Is TDS Applicable?
+                    </span>
+                  </div>
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">TDS Section Code</label>
+                  <input
+                    type="text"
+                    disabled={!isTdsApplicable}
+                    className="form-input"
+                    placeholder="e.g. 194C, 194J"
+                    value={tdsSection}
+                    onChange={(e) => setTdsSection(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">HSN / SAC Code</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. 998311"
+                    value={hsnSacCode}
+                    onChange={(e) => setHsnSacCode(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {/* Duty / Tax Ledger specifics */}
+              <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.5rem' }}>
+                  Duties & Taxes Configuration (Applicable for GST/TDS Head Accounts)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: '0.75rem' }}>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Tax Type</label>
+                    <select
+                      className="form-input"
+                      value={taxType}
+                      onChange={(e) => setTaxType(e.target.value)}
+                    >
+                      <option value="Not Applicable">Not Applicable</option>
+                      <option value="GST">GST</option>
+                      <option value="TDS">TDS</option>
+                      <option value="TCS">TCS</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Tax Subtype</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="e.g. CGST, SGST, IGST"
+                      value={taxSubtype}
+                      onChange={(e) => setTaxSubtype(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Tax Rate (%)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="form-input"
+                      placeholder="0.00"
+                      value={taxRate}
+                      onChange={(e) => setTaxRate(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ---------------------------------------------------- */}
+          {/* TAB 6: BANKING DETAILS */}
+          {/* ---------------------------------------------------- */}
+          {activeTab === 6 && (
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.5fr 1.2fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Bank Name</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. HDFC Bank"
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Account Holder Name</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. Acme Corporation Pvt Ltd"
+                    value={accountHolderName}
+                    onChange={(e) => setAccountHolderName(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Account Type</label>
+                  <select
+                    className="form-input"
+                    value={bankAccountType}
+                    onChange={(e) => setBankAccountType(e.target.value)}
+                  >
+                    <option value="">Select Account Type...</option>
+                    {BANK_ACCOUNT_TYPES.map((bt) => (
+                      <option key={bt} value={bt}>
+                        {bt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.2fr 1.3fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Account Number</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. 50200012345678"
+                    value={accountNumber}
+                    onChange={(e) => setAccountNumber(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">IFSC Code</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. HDFC0000123"
+                    value={ifscCode}
+                    onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Branch Name</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. Nariman Point"
+                    value={branchName}
+                    onChange={(e) => setBranchName(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">BSR Code</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. 0210001"
+                    value={bsrCode}
+                    onChange={(e) => setBsrCode(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginTop: '1rem', padding: '0.85rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0, marginBottom: '0.75rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={enableChequePrinting}
+                    onChange={(e) => setEnableChequePrinting(e.target.checked)}
+                    style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                  />
+                  <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#1e293b' }}>
+                    Enable Cheque Printing & Cheque Book Management
+                  </span>
+                </label>
+
+                {enableChequePrinting && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr', gap: '0.75rem', marginTop: '0.5rem' }}>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Cheque Book Name</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. Chq Book #1"
+                        value={chequeBookName}
+                        onChange={(e) => setChequeBookName(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Cheque Number From</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. 000101"
+                        value={chequeFrom}
+                        onChange={(e) => setChequeFrom(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Cheque Number To</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. 000150"
+                        value={chequeTo}
+                        onChange={(e) => setChequeTo(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ======================================================== */}
+        {/* MODAL FOOTER */}
+        {/* ======================================================== */}
+        <div
+          style={{
+            padding: '1rem 1.5rem',
+            borderTop: '1px solid #e2e8f0',
+            backgroundColor: '#ffffff',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <div>
+            {activeTab > 1 ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setError('');
+                  setActiveTab((prev) => Math.max(1, prev - 1));
+                }}
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                <ChevronLeft size={16} />
+                Previous Tab
+              </button>
+            ) : (
+              <button type="button" className="btn btn-secondary" onClick={onClose}>
+                Cancel
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {activeTab < 6 ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  if (activeTab === 1 && !validateCurrent()) return;
+                  setError('');
+                  setActiveTab((prev) => Math.min(6, prev + 1));
+                }}
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                Next Tab
+                <ChevronRight size={16} />
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleSubmit}
+              disabled={loading}
+              style={{
+                backgroundColor: '#2563eb',
+                borderColor: '#2563eb',
+                fontWeight: 600,
+                minWidth: '130px',
+              }}
+            >
+              {loading ? 'Saving...' : isEditing ? 'Update Account' : 'Create Account'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}

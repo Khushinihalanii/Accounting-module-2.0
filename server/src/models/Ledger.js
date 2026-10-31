@@ -26,6 +26,18 @@ const ledgerSchema = new mongoose.Schema(
       default: '',
       maxlength: [30, 'Ledger code cannot exceed 30 characters'],
     },
+    accountType: {
+      type: String,
+      enum: ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'],
+      default: 'General Ledger',
+      index: true,
+    },
+    branch: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Branch',
+      default: null,
+      index: true,
+    },
     group: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'AccountingGroup',
@@ -60,6 +72,38 @@ const ledgerSchema = new mongoose.Schema(
       default: '',
       maxlength: [500, 'Description cannot exceed 500 characters'],
     },
+    paymentTerms: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [200, 'Payment terms cannot exceed 200 characters'],
+    },
+
+    // ----------------------------------------------------
+    // Featzsoft Group Mapping & Consolidation References
+    // ----------------------------------------------------
+    groupMapping: {
+      creditGroup: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'AccountingGroup',
+        default: null,
+      },
+      debitGroup: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'AccountingGroup',
+        default: null,
+      },
+      consolidationDebitGroup: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'AccountingGroup',
+        default: null,
+      },
+      consolidationCreditGroup: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'AccountingGroup',
+        default: null,
+      },
+    },
 
     // ----------------------------------------------------
     // Mailing & Contact Details (Applicable for Debtors, Creditors, Banks, etc.)
@@ -68,12 +112,14 @@ const ledgerSchema = new mongoose.Schema(
       name: { type: String, trim: true, default: '' },
       contactPerson: { type: String, trim: true, default: '' },
       address: { type: String, trim: true, default: '' },
+      addressLine2: { type: String, trim: true, default: '' },
       country: { type: String, trim: true, default: 'India' },
       state: { type: String, trim: true, default: '' },
       city: { type: String, trim: true, default: '' },
       pincode: { type: String, trim: true, default: '' },
       phone: { type: String, trim: true, default: '' },
       mobile: { type: String, trim: true, default: '' },
+      alternateNumber: { type: String, trim: true, default: '' },
       email: { type: String, trim: true, lowercase: true, default: '' },
       website: { type: String, trim: true, default: '' },
     },
@@ -88,6 +134,11 @@ const ledgerSchema = new mongoose.Schema(
       bankName: { type: String, trim: true, default: '' },
       branchName: { type: String, trim: true, default: '' },
       bsrCode: { type: String, trim: true, default: '' },
+      bankAccountType: {
+        type: String,
+        enum: ['Savings', 'Current', 'Cash Credit', 'Overdraft', 'Other', ''],
+        default: '',
+      },
       enableChequePrinting: { type: Boolean, default: false },
       chequeBookName: { type: String, trim: true, default: '' },
       chequeFrom: { type: String, trim: true, default: '' },
@@ -98,6 +149,8 @@ const ledgerSchema = new mongoose.Schema(
     // Tax & Statutory Details (GST / PAN / Duties & Taxes)
     // ----------------------------------------------------
     taxDetails: {
+      legalName: { type: String, trim: true, default: '' },
+      tradeName: { type: String, trim: true, default: '' },
       panNumber: { type: String, trim: true, uppercase: true, default: '' },
       gstin: { type: String, trim: true, uppercase: true, default: '' },
       gstRegistrationType: {
@@ -105,6 +158,8 @@ const ledgerSchema = new mongoose.Schema(
         enum: ['Regular', 'Composition', 'Consumer', 'Unregistered', 'Unknown'],
         default: 'Unregistered',
       },
+      isTdsApplicable: { type: Boolean, default: false },
+      tdsSection: { type: String, trim: true, default: '' },
       // For Tax / Duties & Taxes Ledgers:
       taxType: {
         type: String,
@@ -173,6 +228,8 @@ ledgerSchema.index(
 // Fast search indexes
 ledgerSchema.index({ company: 1, group: 1 });
 ledgerSchema.index({ company: 1, isActive: 1 });
+ledgerSchema.index({ company: 1, accountType: 1 });
+ledgerSchema.index({ company: 1, branch: 1 });
 
 const Ledger = mongoose.model('Ledger', ledgerSchema);
 export default Ledger;

@@ -15,6 +15,17 @@ export async function getLedger(companyId, id) {
   return apiRequest(`/companies/${companyId}/ledgers/${id}`);
 }
 
+export async function getNextLedgerCode(companyId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      query.append(k, v);
+    }
+  });
+  const qs = query.toString() ? `?${query.toString()}` : '';
+  return apiRequest(`/companies/${companyId}/ledgers/next-code${qs}`);
+}
+
 export async function createLedger(companyId, data) {
   return apiRequest(`/companies/${companyId}/ledgers`, {
     method: 'POST',

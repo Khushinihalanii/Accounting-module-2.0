@@ -323,7 +323,7 @@ export function enrichLedgerWithBalances(ledgerDoc, movementMap = null) {
  */
 export async function calculateLedgerStats(companyId, movementMap = null) {
   const [ledgers, movements] = await Promise.all([
-    Ledger.find({ company: companyId }).select('openingBalance openingBalanceType isSystem isActive').lean(),
+    Ledger.find({ company: companyId }).select('openingBalance openingBalanceType isSystem isActive accountType').lean(),
     movementMap ? Promise.resolve(movementMap) : getLedgerVoucherMovements(companyId),
   ]);
 
@@ -332,6 +332,10 @@ export async function calculateLedgerStats(companyId, movementMap = null) {
   let systemCount = 0;
   let customCount = 0;
   let activeCount = 0;
+  let customerCount = 0;
+  let vendorCount = 0;
+  let bankCount = 0;
+  let cashCount = 0;
 
   let totalClosingDr = 0;
   let totalClosingCr = 0;
@@ -350,6 +354,11 @@ export async function calculateLedgerStats(companyId, movementMap = null) {
     else customCount++;
 
     if (l.isActive) activeCount++;
+
+    if (l.accountType === 'Customer') customerCount++;
+    else if (l.accountType === 'Vendor') vendorCount++;
+    else if (l.accountType === 'Bank') bankCount++;
+    else if (l.accountType === 'Cash') cashCount++;
 
     const ledgerId = (l._id || '').toString();
     const mov = movements ? movements.get(ledgerId) : null;
@@ -389,6 +398,10 @@ export async function calculateLedgerStats(companyId, movementMap = null) {
     active: activeCount,
     system: systemCount,
     custom: customCount,
+    customerCount,
+    vendorCount,
+    bankCount,
+    cashCount,
     totalDr,
     totalCr,
     netDifference,
@@ -400,6 +413,43 @@ export async function calculateLedgerStats(companyId, movementMap = null) {
     totalDebitMovement,
     totalCreditMovement,
   };
+}
+
+/**
+ * Generates the next sequential ledger/account code for a company based on account type.
+ */
+export async function getNextLedgerCode(companyId, accountType = 'General Ledger') {
+  let prefix = 'ACC';
+  if (accountType === 'Customer') prefix = 'CUST';
+  else if (accountType === 'Vendor') prefix = 'VEND';
+  else if (accountType === 'Bank') prefix = 'BANK';
+  else if (accountType === 'Cash') prefix = 'CASH';
+  else if (accountType === 'Employee') prefix = 'EMP';
+
+  const regex = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+  const ledgers = await Ledger.find(
+    { company: companyId, code: { $regex: regex } },
+    { code: 1 }
+  ).lean();
+
+  let maxNum = 0;
+  for (const l of ledgers) {
+    const match = l.code?.match(regex);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (!isNaN(num) && num > maxNum) maxNum = num;
+    }
+  }
+
+  if (maxNum === 0) {
+    // If no existing code with this prefix, count ledgers of this accountType
+    const count = await Ledger.countDocuments({ company: companyId, accountType });
+    maxNum = count;
+  }
+
+  const nextNum = maxNum + 1;
+  const padded = String(nextNum).padStart(3, '0');
+  return `${prefix}-${padded}`;
 }
 
 /**

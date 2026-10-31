@@ -10,6 +10,7 @@ import {
   getChartOfAccounts,
   previewImport,
   executeImport,
+  getNextCode,
 } from '../controllers/ledgerController.js';
 import { getLedgerReport } from '../controllers/reportController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
@@ -35,6 +36,12 @@ router.post(
   '/import',
   requirePermission('ledgers.create'),
   executeImport
+);
+
+router.get(
+  '/next-code',
+  requirePermission('ledgers.read', 'companies.read'),
+  getNextCode
 );
 
 router.get(
