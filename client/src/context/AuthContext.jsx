@@ -71,6 +71,7 @@ export function AuthProvider({ children }) {
     const [mod] = permission.split('.');
     if (mod && (perms.includes(`${mod}.manage`) || perms.includes('*'))) return true;
     if ((permission.startsWith('cost_categories.') || permission.startsWith('cost_centres.')) && perms.includes('ledgers.read')) return true;
+    if ((permission.startsWith('tds_configuration.') || permission === 'tds_configuration') && (perms.includes('ledgers.read') || perms.includes('companies.read'))) return true;
     return false;
   };
 

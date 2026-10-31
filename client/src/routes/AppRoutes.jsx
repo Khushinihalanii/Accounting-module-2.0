@@ -103,7 +103,7 @@ export default function AppRoutes() {
         <Route
           path="master-records/tds-configuration"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'accounting_groups.read', 'companies.read']}>
+            <ProtectedRoute permission="companies.read">
               <TdsConfigurationPage />
             </ProtectedRoute>
           }

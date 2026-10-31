@@ -58,7 +58,7 @@ export default function Sidebar() {
       label: 'TDS Configuration',
       path: '/master-records/tds-configuration',
       icon: BadgePercent,
-      permission: ['ledgers.read', 'accounting_groups.read', 'companies.read'],
+      permission: 'companies.read',
     },
   ];
 

@@ -25,27 +25,27 @@ router.get(
 
 router.get(
   '/next-document-number',
-  requirePermission('ledgers.read', 'accounting_groups.read'),
+  requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read'),
   getNextDocNumber
 );
 
 // TDS Simulation & Calculation Engine endpoint
 router.post(
   '/simulate-calculation',
-  requirePermission('ledgers.read', 'accounting_groups.read'),
+  requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read'),
   simulateCalculation
 );
 
 // Listing & Details
 router.get(
   '/',
-  requirePermission('ledgers.read', 'accounting_groups.read', 'companies.read'),
+  requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read'),
   listRules
 );
 
 router.get(
   '/:id',
-  requirePermission('ledgers.read', 'accounting_groups.read'),
+  requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read'),
   getRuleById
 );
 
