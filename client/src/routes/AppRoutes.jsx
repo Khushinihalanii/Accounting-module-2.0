@@ -93,11 +93,7 @@ export default function AppRoutes() {
         />
         <Route
           path="accounting/groups"
-          element={
-            <ProtectedRoute permission="accounting_groups.read">
-              <AccountingGroupsPage />
-            </ProtectedRoute>
-          }
+          element={<Navigate to="/master-records/groups" replace />}
         />
         <Route
           path="accounting/ledgers"
