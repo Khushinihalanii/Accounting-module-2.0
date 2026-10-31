@@ -42,3 +42,4 @@ divisionSchema.index({ company: 1, code: 1 }, { unique: true });
 
 const Division = mongoose.model('Division', divisionSchema);
 export default Division;
+

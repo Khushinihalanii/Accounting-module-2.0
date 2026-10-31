@@ -60,10 +60,52 @@ export async function seedCompanyDefaultZones(companyId) {
 }
 
 /**
+ * Ensures a company has at least a primary Head Office branch and main branch for mapping.
+ */
+export async function seedCompanyDefaultBranches(companyId) {
+  const count = await Branch.countDocuments({ company: companyId });
+  if (count > 0) return;
+
+  const comp = await Company.findById(companyId).lean();
+  const compName = comp?.name || 'Company';
+  const city = comp?.city || 'Corporate';
+  const state = comp?.state || '';
+
+  await Branch.create([
+    {
+      company: companyId,
+      name: `${compName} - Head Office`,
+      code: 'HO',
+      city,
+      state,
+      country: 'India',
+      isPrimary: true,
+      isDefault: true,
+      status: 'active',
+    },
+    {
+      company: companyId,
+      name: 'Branch Office - Main',
+      code: 'BR-01',
+      city,
+      state,
+      country: 'India',
+      isPrimary: false,
+      isDefault: false,
+      status: 'active',
+    },
+  ]);
+}
+
+/**
  * Get all eligible branches for mapping based on company, division, and zone.
  * Also checks whether each branch already has an existing mapping for the target account.
  */
 export async function getEligibleBranchesForScope(companyId, { divisionId, zoneId, accountId } = {}) {
+  await seedCompanyDefaultDivisions(companyId);
+  await seedCompanyDefaultZones(companyId);
+  await seedCompanyDefaultBranches(companyId);
+
   const branchFilter = { company: companyId, status: 'active' };
 
   if (divisionId && mongoose.Types.ObjectId.isValid(divisionId)) {
@@ -146,3 +188,4 @@ export async function calculateMappingStats(companyId) {
     mappedBranches: distinctBranches.length,
   };
 }
+

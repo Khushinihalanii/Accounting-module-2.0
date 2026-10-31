@@ -135,7 +135,7 @@ export default function AccountBranchMappingModal({
     }
   }, [isOpen, mapping, companyId]);
 
-  // Fetch eligible branches when user clicks "View Branches" or selects scope
+  // Fetch eligible branches when user clicks "View Branches" or automatically when scope changes
   const handleViewBranches = async () => {
     const targetCompId = selectedCompanyId || companyId;
     if (!targetCompId) {
@@ -163,7 +163,13 @@ export default function AccountBranchMappingModal({
 
       list.forEach((b) => {
         const idStr = b._id.toString();
-        if (b.isMapped || (selectedBranchId && selectedBranchId === idStr)) {
+        // If mapped, or specific branch selected, or budgetApplicableToAll, or none selected yet:
+        if (
+          b.isMapped ||
+          (selectedBranchId && selectedBranchId === idStr) ||
+          budgetApplicableToAll ||
+          (!selectedBranchId && initialSelected.size === 0)
+        ) {
           initialSelected.add(idStr);
         }
         if (initialBudgets[idStr] === undefined) {
@@ -184,7 +190,90 @@ export default function AccountBranchMappingModal({
     }
   };
 
+  // Auto-fetch branches when modal opens or when company, division, zone, or account changes
+  useEffect(() => {
+    if (!isOpen) return;
+    const targetCompId = selectedCompanyId || companyId;
+    if (!targetCompId) return;
+
+    let cancelled = false;
+    setLoadingBranches(true);
+
+    accountBranchMappingsApi
+      .getEligibleBranches(targetCompId, {
+        divisionId: selectedDivisionId,
+        zoneId: selectedZoneId,
+        accountId: selectedAccountId,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const list = res?.branches || [];
+        setBranches(list);
+
+        setSelectedBranchIds((prevSelected) => {
+          const next = new Set(prevSelected);
+          list.forEach((b) => {
+            const idStr = b._id.toString();
+            if (
+              b.isMapped ||
+              (selectedBranchId && selectedBranchId === idStr) ||
+              budgetApplicableToAll ||
+              (!selectedBranchId && next.size === 0)
+            ) {
+              next.add(idStr);
+            }
+          });
+          return next;
+        });
+
+        setBranchBudgets((prev) => {
+          const next = { ...prev };
+          list.forEach((b) => {
+            const idStr = b._id.toString();
+            if (next[idStr] === undefined) {
+              next[idStr] = String(b.budget || (budgetApplicableToAll ? globalBudget : 0));
+            }
+          });
+          return next;
+        });
+
+        setBranchStatuses((prev) => {
+          const next = { ...prev };
+          list.forEach((b) => {
+            const idStr = b._id.toString();
+            if (next[idStr] === undefined) {
+              next[idStr] = b.status !== 'inactive';
+            }
+          });
+          return next;
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) console.warn('Failed to load eligible branches:', err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingBranches(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, selectedCompanyId, companyId, selectedDivisionId, selectedZoneId, selectedAccountId]);
+
   // If budgetApplicableToAll is toggled, update all selected branch budgets
+  const handleBudgetApplicableToAllToggle = (checked) => {
+    setBudgetApplicableToAll(checked);
+    if (checked) {
+      const allIds = new Set(branches.map((b) => b._id.toString()));
+      setSelectedBranchIds(allIds);
+      const updated = { ...branchBudgets };
+      allIds.forEach((id) => {
+        updated[id] = globalBudget;
+      });
+      setBranchBudgets(updated);
+    }
+  };
+
   const handleGlobalBudgetChange = (newVal) => {
     setGlobalBudget(newVal);
     if (budgetApplicableToAll) {
@@ -313,34 +402,39 @@ export default function AccountBranchMappingModal({
     }
 
     // Create / Multi-branch allocation mode
-    if (selectedBranchIds.size === 0 && !selectedBranchId) {
-      setError('Please select at least one branch to allocate in the table or select a specific branch.');
+    let branchIdsToAllocate = Array.from(selectedBranchIds);
+    if (branchIdsToAllocate.length === 0) {
+      if (selectedBranchId) {
+        branchIdsToAllocate = [selectedBranchId];
+      } else if (budgetApplicableToAll || branches.length > 0) {
+        branchIdsToAllocate = branches.map((b) => b._id.toString());
+      }
+    }
+
+    if (branchIdsToAllocate.length === 0) {
+      setError(
+        branches.length === 0
+          ? 'No eligible branches found for this company scope.'
+          : 'Please select at least one branch to allocate in the table.'
+      );
       return;
     }
 
     const allocations = [];
-    if (selectedBranchIds.size > 0) {
-      selectedBranchIds.forEach((bId) => {
-        const bBudget = budgetApplicableToAll
-          ? parseFloat(globalBudget) || 0
-          : parseFloat(branchBudgets[bId] || 0);
+    for (const bId of branchIdsToAllocate) {
+      const bBudget = budgetApplicableToAll
+        ? parseFloat(globalBudget) || 0
+        : parseFloat(branchBudgets[bId] !== undefined ? branchBudgets[bId] : globalBudget || 0);
 
-        if (isNaN(bBudget) || bBudget < 0) {
-          setError(`Invalid budget specified for one or more selected branches.`);
-          return;
-        }
+      if (isNaN(bBudget) || bBudget < 0) {
+        setError(`Invalid budget specified for one or more selected branches.`);
+        return;
+      }
 
-        allocations.push({
-          branch: bId,
-          budget: bBudget,
-          status: branchStatuses[bId] ? 'active' : 'inactive',
-        });
-      });
-    } else if (selectedBranchId) {
       allocations.push({
-        branch: selectedBranchId,
-        budget: parseFloat(globalBudget) || 0,
-        status: 'active',
+        branch: bId,
+        budget: bBudget,
+        status: branchStatuses[bId] !== false ? 'active' : 'inactive',
       });
     }
 
@@ -480,7 +574,15 @@ export default function AccountBranchMappingModal({
                 <select
                   className="form-input"
                   value={selectedBranchId}
-                  onChange={(e) => setSelectedBranchId(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedBranchId(val);
+                    if (val) {
+                      setSelectedBranchIds(new Set([val]));
+                    } else {
+                      setSelectedBranchIds(new Set(branches.map((b) => b._id.toString())));
+                    }
+                  }}
                   disabled={isEditing}
                 >
                   {branchDropdownOptions.map((b) => (
@@ -510,7 +612,7 @@ export default function AccountBranchMappingModal({
                   }}
                 >
                   <Search size={15} />
-                  {loadingBranches ? 'Loading...' : 'View Branches'}
+                  {loadingBranches ? 'Loading...' : 'Refresh Branches'}
                 </button>
               </div>
             </div>
@@ -534,17 +636,7 @@ export default function AccountBranchMappingModal({
                   <input
                     type="checkbox"
                     checked={budgetApplicableToAll}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setBudgetApplicableToAll(checked);
-                      if (checked) {
-                        const updated = { ...branchBudgets };
-                        selectedBranchIds.forEach((id) => {
-                          updated[id] = globalBudget;
-                        });
-                        setBranchBudgets(updated);
-                      }
-                    }}
+                    onChange={(e) => handleBudgetApplicableToAllToggle(e.target.checked)}
                     style={{ width: 16, height: 16, accentColor: '#2563eb' }}
                   />
                   <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#1e293b' }}>
@@ -629,10 +721,16 @@ export default function AccountBranchMappingModal({
                 </thead>
 
                 <tbody>
-                  {branches.length === 0 ? (
+                  {loadingBranches ? (
+                    <tr>
+                      <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
+                        Loading eligible branches for allocation...
+                      </td>
+                    </tr>
+                  ) : branches.length === 0 ? (
                     <tr>
                       <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8' }}>
-                        Click <strong>"View Branches"</strong> above to load all eligible branches for allocation.
+                        No branches found for this company scope. Click <strong>"Refresh Branches"</strong> or ensure branches exist in Branch Management.
                       </td>
                     </tr>
                   ) : (
@@ -753,3 +851,4 @@ export default function AccountBranchMappingModal({
     </Modal>
   );
 }
+

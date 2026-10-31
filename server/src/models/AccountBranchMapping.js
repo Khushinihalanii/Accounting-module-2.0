@@ -76,3 +76,4 @@ accountBranchMappingSchema.index({ company: 1, zone: 1 });
 
 const AccountBranchMapping = mongoose.model('AccountBranchMapping', accountBranchMappingSchema);
 export default AccountBranchMapping;
+
