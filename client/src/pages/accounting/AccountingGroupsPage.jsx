@@ -215,7 +215,19 @@ export default function AccountingGroupsPage() {
       }
 
       // Nature filter
-      if (selectedNature !== 'ALL' && g.nature !== selectedNature) return false;
+      if (selectedNature !== 'ALL') {
+        if (selectedNature === 'Direct Expenses') {
+          if (g.nature !== 'Expenses' || !g.affectsGrossProfit) return false;
+        } else if (selectedNature === 'Indirect Expenses') {
+          if (g.nature !== 'Expenses' || g.affectsGrossProfit) return false;
+        } else if (selectedNature === 'Direct Income') {
+          if (g.nature !== 'Income' || !g.affectsGrossProfit) return false;
+        } else if (selectedNature === 'Indirect Income') {
+          if (g.nature !== 'Income' || g.affectsGrossProfit) return false;
+        } else if (g.nature !== selectedNature) {
+          return false;
+        }
+      }
 
       // Parent filter
       if (selectedParentFilter === 'PRIMARY') {
@@ -608,8 +620,10 @@ export default function AccountingGroupsPage() {
                 <option value="ALL">All Natures</option>
                 <option value="Assets">Assets</option>
                 <option value="Liabilities">Liabilities</option>
-                <option value="Income">Income</option>
-                <option value="Expenses">Expenses</option>
+                <option value="Direct Expenses">Direct Expenses</option>
+                <option value="Indirect Expenses">Indirect Expenses</option>
+                <option value="Direct Income">Direct Income</option>
+                <option value="Indirect Income">Indirect Income</option>
               </select>
 
               {/* Parent Filter */}
@@ -693,7 +707,7 @@ export default function AccountingGroupsPage() {
                         Nature of Group <ArrowUpDown size={12} />
                       </div>
                     </th>
-                    <th style={{ width: '12%' }}>Schedule</th>
+                    <th style={{ width: '12%' }}>Schedule No.</th>
                     <th
                       style={{ cursor: 'pointer', width: '10%' }}
                       onClick={() => handleSort('status')}
@@ -774,15 +788,27 @@ export default function AccountingGroupsPage() {
                               border: `1px solid ${natColor.border}`,
                             }}
                           >
-                            {g.nature}
+                            {g.nature === 'Expenses'
+                              ? g.affectsGrossProfit
+                                ? 'Direct Expenses'
+                                : 'Indirect Expenses'
+                              : g.nature === 'Income'
+                              ? g.affectsGrossProfit
+                                ? 'Direct Income'
+                                : 'Indirect Income'
+                              : g.nature}
                           </span>
                         </td>
 
-                        {/* Schedule */}
+                        {/* Schedule No */}
                         <td>
-                          {g.scheduleRequired ? (
+                          {g.scheduleNumber ? (
                             <span style={{ fontSize: '0.8rem', color: '#0369a1', fontWeight: 600 }}>
-                              {g.scheduleNumber || 'Yes'}
+                              {g.scheduleNumber}
+                            </span>
+                          ) : g.scheduleRequired ? (
+                            <span style={{ fontSize: '0.8rem', color: '#0369a1', fontWeight: 600 }}>
+                              Yes
                             </span>
                           ) : (
                             <span style={{ color: '#94a3b8' }}>—</span>

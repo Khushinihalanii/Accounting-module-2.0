@@ -155,16 +155,26 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
             <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
               <td style={{ padding: '8px 4px', color: '#64748b' }}>Nature of Group</td>
               <td style={{ padding: '8px 4px', fontWeight: 600, color: color.text }}>
-                {activeGroup.nature}
+                {activeGroup.nature === 'Expenses'
+                  ? activeGroup.affectsGrossProfit
+                    ? 'Direct Expenses (Trading Account)'
+                    : 'Indirect Expenses (Profit & Loss Account)'
+                  : activeGroup.nature === 'Income'
+                  ? activeGroup.affectsGrossProfit
+                    ? 'Direct Income (Trading Account)'
+                    : 'Indirect Income (Profit & Loss Account)'
+                  : `${activeGroup.nature} (Balance Sheet)`}
               </td>
             </tr>
             <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
-              <td style={{ padding: '8px 4px', color: '#64748b' }}>Schedule Required?</td>
+              <td style={{ padding: '8px 4px', color: '#64748b' }}>Schedule No.</td>
               <td style={{ padding: '8px 4px', fontWeight: 600, color: '#0f172a' }}>
-                {activeGroup.scheduleRequired ? (
+                {activeGroup.scheduleNumber ? (
                   <span style={{ color: '#0284c7', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <CheckCircle2 size={14} /> Yes ({activeGroup.scheduleNumber || 'Schedule Applicable'})
+                    <CheckCircle2 size={14} /> {activeGroup.scheduleNumber}
                   </span>
+                ) : activeGroup.scheduleRequired ? (
+                  <span style={{ color: '#0284c7' }}>Schedule Applicable</span>
                 ) : (
                   <span style={{ color: '#64748b' }}>—</span>
                 )}

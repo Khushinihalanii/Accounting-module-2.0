@@ -180,6 +180,21 @@ export async function createAccountingGroup(req, res, next) {
     let resolvedAffectsGross = affectsGrossProfit;
     let parentDoc = null;
 
+    // Normalize expanded nature types if provided
+    if (resolvedNature === 'Direct Expenses') {
+      resolvedNature = 'Expenses';
+      resolvedAffectsGross = true;
+    } else if (resolvedNature === 'Indirect Expenses') {
+      resolvedNature = 'Expenses';
+      resolvedAffectsGross = false;
+    } else if (resolvedNature === 'Direct Income') {
+      resolvedNature = 'Income';
+      resolvedAffectsGross = true;
+    } else if (resolvedNature === 'Indirect Income') {
+      resolvedNature = 'Income';
+      resolvedAffectsGross = false;
+    }
+
     if (parent) {
       parentDoc = await AccountingGroup.findOne({ _id: parent, company: companyId });
       if (!parentDoc) {
@@ -217,8 +232,8 @@ export async function createAccountingGroup(req, res, next) {
       isSubLedger: Boolean(isSubLedger),
       isSystem: false,
       status: status || 'active',
-      scheduleRequired: Boolean(scheduleRequired),
-      scheduleNumber: scheduleRequired ? (scheduleNumber || '').trim() : '',
+      scheduleRequired: Boolean(scheduleRequired) || Boolean((scheduleNumber || '').trim()),
+      scheduleNumber: (scheduleNumber || '').trim(),
       nettBalance: Boolean(nettBalance),
       description: (description || '').trim(),
     });
@@ -569,11 +584,27 @@ export async function updateAccountingGroup(req, res, next) {
         } else {
           // Changed to Primary group
           group.parent = null;
-          if (nature && ['Assets', 'Liabilities', 'Income', 'Expenses'].includes(nature)) {
-            group.nature = nature;
+          let updatedNature = nature;
+          let updatedAffectsGross = affectsGrossProfit;
+          if (updatedNature === 'Direct Expenses') {
+            updatedNature = 'Expenses';
+            updatedAffectsGross = true;
+          } else if (updatedNature === 'Indirect Expenses') {
+            updatedNature = 'Expenses';
+            updatedAffectsGross = false;
+          } else if (updatedNature === 'Direct Income') {
+            updatedNature = 'Income';
+            updatedAffectsGross = true;
+          } else if (updatedNature === 'Indirect Income') {
+            updatedNature = 'Income';
+            updatedAffectsGross = false;
           }
-          if (affectsGrossProfit !== undefined) {
-            group.affectsGrossProfit = Boolean(affectsGrossProfit);
+
+          if (updatedNature && ['Assets', 'Liabilities', 'Income', 'Expenses'].includes(updatedNature)) {
+            group.nature = updatedNature;
+          }
+          if (updatedAffectsGross !== undefined) {
+            group.affectsGrossProfit = Boolean(updatedAffectsGross);
           }
         }
       }
@@ -583,9 +614,12 @@ export async function updateAccountingGroup(req, res, next) {
     if (isSubLedger !== undefined) group.isSubLedger = Boolean(isSubLedger);
     if (description !== undefined) group.description = description.trim();
     if (status && ['active', 'inactive'].includes(status)) group.status = status;
-    if (scheduleRequired !== undefined) group.scheduleRequired = Boolean(scheduleRequired);
-    if (scheduleRequired !== undefined || scheduleNumber !== undefined) {
-      group.scheduleNumber = group.scheduleRequired ? (scheduleNumber || '').trim() : '';
+    if (scheduleNumber !== undefined) {
+      group.scheduleNumber = scheduleNumber.trim();
+      if (group.scheduleNumber) group.scheduleRequired = true;
+    }
+    if (scheduleRequired !== undefined) {
+      group.scheduleRequired = Boolean(scheduleRequired) || Boolean(group.scheduleNumber);
     }
     if (nettBalance !== undefined) group.nettBalance = Boolean(nettBalance);
 
