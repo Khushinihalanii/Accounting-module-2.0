@@ -282,3 +282,4 @@ tdsConfigurationSchema.index({ company: 1, effectiveFrom: 1, effectiveTo: 1 });
 
 const TdsConfiguration = mongoose.model('TdsConfiguration', tdsConfigurationSchema);
 export default TdsConfiguration;
+

@@ -335,3 +335,4 @@ export default function TdsConfigurationDisplayModal({ isOpen, onClose, rule, on
     </div>
   );
 }
+

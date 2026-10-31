@@ -297,3 +297,4 @@ export async function checkRuleOverlap(companyId, {
 
   return null;
 }
+

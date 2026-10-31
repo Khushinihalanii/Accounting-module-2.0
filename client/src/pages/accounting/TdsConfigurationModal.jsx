@@ -1408,3 +1408,4 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
     </div>
   );
 }
+
