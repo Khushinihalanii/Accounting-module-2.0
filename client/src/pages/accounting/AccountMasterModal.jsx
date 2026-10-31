@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
+import { useCompany } from '../../context/CompanyContext.jsx';
 import { createLedger, updateLedger, getNextLedgerCode } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { branchesApi } from '../../api/branches.js';
@@ -62,10 +63,15 @@ const TABS = [
 export default function AccountMasterModal({
   isOpen,
   onClose,
-  companyId,
+  companyId: propCompanyId,
   account = null,
+  existingGroups = [],
+  existingBranches = [],
   onSuccess,
 }) {
+  const { selectedCompany } = useCompany();
+  const companyId = propCompanyId || selectedCompany?._id;
+
   const isEditing = !!account;
   const isSystem = Boolean(account?.isSystem);
 
@@ -157,20 +163,33 @@ export default function AccountMasterModal({
 
   // Load Groups and Branches
   useEffect(() => {
+    if (existingGroups && existingGroups.length > 0) {
+      setGroups(existingGroups);
+    }
+    if (existingBranches && existingBranches.length > 0) {
+      setBranches(existingBranches);
+    }
+
     if (!companyId || !isOpen) return;
 
-    accountingGroupsApi.list(companyId, { limit: 1000 })
-      .then((res) => {
-        if (res?.groups) setGroups(res.groups);
-      })
-      .catch((err) => console.warn('Failed to load accounting groups:', err.message));
+    if (!existingGroups || existingGroups.length === 0) {
+      accountingGroupsApi.list(companyId, { limit: 1000 })
+        .then((res) => {
+          if (res?.groups) setGroups(res.groups);
+          else if (Array.isArray(res)) setGroups(res);
+        })
+        .catch((err) => console.warn('Failed to load accounting groups:', err.message));
+    }
 
-    branchesApi.listByCompany(companyId)
-      .then((res) => {
-        if (res?.branches) setBranches(res.branches);
-      })
-      .catch((err) => console.warn('Failed to load branches:', err.message));
-  }, [companyId, isOpen]);
+    if (!existingBranches || existingBranches.length === 0) {
+      branchesApi.listByCompany(companyId)
+        .then((res) => {
+          if (res?.branches) setBranches(res.branches);
+          else if (Array.isArray(res)) setBranches(res);
+        })
+        .catch((err) => console.warn('Failed to load branches:', err.message));
+    }
+  }, [companyId, isOpen, existingGroups, existingBranches]);
 
   // Auto fetch next sequential code
   const fetchNextCode = async (targetType = accountType) => {
@@ -1440,3 +1459,4 @@ export default function AccountMasterModal({
     </Modal>
   );
 }
+

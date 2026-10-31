@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { listLedgers, updateLedger, deleteLedger } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
@@ -41,8 +42,9 @@ const ACCOUNT_TYPES = [
 ];
 
 export default function AccountsMasterPage() {
-  const { activeCompany, isSuperAdmin, hasPermission } = useAuth();
-  const companyId = activeCompany?._id;
+  const { selectedCompany } = useCompany();
+  const { isSuperAdmin, hasPermission } = useAuth();
+  const companyId = selectedCompany?._id;
 
   const canCreate = isSuperAdmin || hasPermission('ledgers.create');
   const canUpdate = isSuperAdmin || hasPermission('ledgers.update');
@@ -1039,6 +1041,8 @@ export default function AccountsMasterPage() {
           }}
           companyId={companyId}
           account={selectedAccount}
+          existingGroups={groups}
+          existingBranches={branches}
           onSuccess={fetchAccounts}
         />
       )}
@@ -1142,3 +1146,4 @@ export default function AccountsMasterPage() {
     </div>
   );
 }
+
