@@ -3,6 +3,8 @@ import {
   getDayBookReport,
   getLedgerReport,
   getTrialBalanceReport,
+  getProfitLossReport,
+  getBalanceSheetReport,
 } from '../controllers/reportController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
@@ -10,6 +12,20 @@ const router = Router({ mergeParams: true });
 
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
+
+// Balance Sheet report route - accessible by users with reports.read OR ledgers.read
+router.get(
+  '/balance-sheet',
+  requirePermission('reports.read', 'ledgers.read'),
+  getBalanceSheetReport
+);
+
+// Profit & Loss report route - accessible by users with reports.read OR ledgers.read
+router.get(
+  '/profit-loss',
+  requirePermission('reports.read', 'ledgers.read'),
+  getProfitLossReport
+);
 
 // Trial Balance report route - accessible by users with reports.read OR ledgers.read
 router.get(

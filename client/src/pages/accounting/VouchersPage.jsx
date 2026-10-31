@@ -170,7 +170,7 @@ export default function VouchersPage() {
         <div>
           <h1 className="page-title">Voucher Entry & Transactions</h1>
           <p className="page-subtitle">
-            Tally-style double-entry accounting vouchers (Payment, Receipt, Journal, Contra, Sales, Purchase)
+            Double-entry accounting vouchers (Payment, Receipt, Journal, Contra, Sales, Purchase)
           </p>
         </div>
 

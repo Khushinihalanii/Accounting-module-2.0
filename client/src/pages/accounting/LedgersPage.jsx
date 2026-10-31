@@ -371,7 +371,7 @@ export default function LedgersPage() {
               onChange={(e) => setSelectedType(e.target.value)}
             >
               <option value="ALL">All Ledgers</option>
-              <option value="SYSTEM">Tally Predefined ({stats.system})</option>
+              <option value="SYSTEM">Predefined Ledgers ({stats.system})</option>
               <option value="CUSTOM">User Custom ({stats.custom})</option>
             </select>
           </div>
@@ -433,7 +433,7 @@ export default function LedgersPage() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span style={{ fontWeight: 600, color: '#0f172a' }}>{l.name}</span>
                           {l.isSystem && (
-                            <span title="Tally Predefined System Ledger">
+                            <span title="Predefined System Ledger">
                               <Shield size={13} style={{ color: '#2563eb' }} />
                             </span>
                           )}

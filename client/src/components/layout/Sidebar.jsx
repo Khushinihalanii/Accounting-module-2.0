@@ -20,6 +20,8 @@ import {
   FileText,
   CalendarDays,
   Scale,
+  TrendingUp,
+  FileSpreadsheet,
   FolderKanban,
   ChevronDown,
   ChevronRight,
@@ -73,6 +75,18 @@ export default function Sidebar() {
   ];
 
   const reportNavItems = [
+    {
+      label: 'Balance Sheet',
+      path: '/reports/balance-sheet',
+      icon: FileSpreadsheet,
+      permission: ['reports.read', 'ledgers.read'],
+    },
+    {
+      label: 'Profit & Loss A/c',
+      path: '/reports/profit-loss',
+      icon: TrendingUp,
+      permission: ['reports.read', 'ledgers.read'],
+    },
     {
       label: 'Trial Balance',
       path: '/reports/trial-balance',

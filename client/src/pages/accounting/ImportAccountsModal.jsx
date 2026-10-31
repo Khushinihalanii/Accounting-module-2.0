@@ -339,7 +339,7 @@ export default function ImportAccountsModal({ isOpen, onClose, companyId, onImpo
   });
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Import Accounts & Ledgers (Tally-Style)" maxWidth="880px">
+    <Modal isOpen={isOpen} onClose={onClose} title="Import Accounts & Ledgers" maxWidth="880px">
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
         {/* Stepper Header */}
         <div

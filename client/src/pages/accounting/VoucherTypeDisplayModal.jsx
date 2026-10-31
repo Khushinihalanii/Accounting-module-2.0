@@ -77,7 +77,7 @@ export default function VoucherTypeDisplayModal({
                       border: '1px solid #dbeafe',
                     }}
                   >
-                    <Shield size={12} /> Tally Predefined
+                    <Shield size={12} /> Standard Predefined
                   </span>
                 ) : (
                   <span

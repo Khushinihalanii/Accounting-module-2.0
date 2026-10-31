@@ -150,7 +150,7 @@ export default function GroupsPage() {
                 boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
               }}
             >
-              {/* Tally-inspired Top Banner */}
+              {/* Top Banner */}
               <div
                 style={{
                   backgroundColor: '#166534',
@@ -203,7 +203,7 @@ export default function GroupsPage() {
                 )}
               </div>
 
-              {/* Tally-inspired Structured Table Details */}
+              {/* Structured Table Details */}
               <div
                 style={{
                   backgroundColor: '#f8fafc',

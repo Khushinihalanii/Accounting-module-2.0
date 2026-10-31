@@ -586,7 +586,7 @@ export default function TrialBalancePage() {
                 letterSpacing: '0.04em',
               }}
             >
-              TallyPrime Style
+              Statement of Balances
             </span>
           </div>
 

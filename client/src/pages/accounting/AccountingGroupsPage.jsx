@@ -755,7 +755,7 @@ export default function AccountingGroupsPage() {
                                   backgroundColor: '#dbeafe',
                                   color: '#1e40af',
                                 }}
-                                title="Predefined Tally System Group"
+                                title="Predefined System Group"
                               >
                                 System
                               </span>

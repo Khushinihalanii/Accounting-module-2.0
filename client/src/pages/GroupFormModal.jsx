@@ -373,7 +373,7 @@ export default function GroupFormModal({ isOpen, onClose, group, onSuccess }) {
         </div>
 
         <div className="modal-footer" style={{ position: 'relative' }}>
-          {/* Tally-inspired Accept Dialog Box */}
+          {/* Confirmation Accept Dialog Box */}
           {showConfirm && (
             <div
               style={{

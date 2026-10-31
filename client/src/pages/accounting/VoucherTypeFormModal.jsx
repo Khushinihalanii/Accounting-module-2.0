@@ -344,7 +344,7 @@ export default function VoucherTypeFormModal({
                 />
                 {isEditing && voucherType?.isSystem && (
                   <div style={{ fontSize: '0.75rem', color: '#1d4ed8', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Shield size={13} /> Tally Predefined Voucher Type (Name and category are protected against alteration)
+                    <Shield size={13} /> Standard Predefined Voucher Type (Name and category are protected against alteration)
                   </div>
                 )}
               </div>
@@ -442,7 +442,7 @@ export default function VoucherTypeFormModal({
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#2563eb', fontSize: '0.8rem', fontWeight: 600 }}>
                   <CheckCircle2 size={16} />
-                  <span>Tally Numbering Pattern</span>
+                  <span>Standard Numbering Pattern</span>
                 </div>
               </div>
 
@@ -622,7 +622,7 @@ export default function VoucherTypeFormModal({
                   <span>Allow Zero-Valued Transactions</span>
                 </label>
                 <div style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '1.6rem', marginTop: 3 }}>
-                  Tally feature allowing saving vouchers with zero amount (e.g. warranty replacements, free samples, nil adjustment entries).
+                  Feature allowing saving vouchers with zero amount (e.g. warranty replacements, free samples, nil adjustment entries).
                 </div>
               </div>
 

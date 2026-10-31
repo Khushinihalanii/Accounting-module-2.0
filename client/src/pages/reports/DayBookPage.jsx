@@ -96,7 +96,7 @@ export default function DayBookPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [activePreset, setActivePreset] = useState('all');
 
-  // Detailed View (Tally Alt+F1/F5)
+  // Detailed View
   const [isDetailedView, setIsDetailedView] = useState(false);
   const [expandedRowIds, setExpandedRowIds] = useState(new Set());
 
@@ -286,13 +286,13 @@ export default function DayBookPage() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          {/* Detailed View Toggle (Alt+F1 in Tally) */}
+          {/* Detailed View Toggle */}
           <button
             type="button"
             className="btn btn-secondary"
             onClick={toggleAllDetailed}
             style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
-            title={isDetailedView ? 'Switch to Condensed View' : 'Switch to Detailed View (Alt+F1 / Alt+F5)'}
+            title={isDetailedView ? 'Switch to Condensed View' : 'Switch to Detailed View'}
           >
             {isDetailedView ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
             <span>{isDetailedView ? 'Condensed View' : 'Detailed View'}</span>
@@ -876,7 +876,7 @@ export default function DayBookPage() {
                       </td>
                     </tr>
 
-                    {/* Detailed Row Breakdown (Tally Alt+F1/F5) */}
+                    {/* Detailed Row Breakdown */}
                     {isExpanded && (
                       <tr
                         style={{

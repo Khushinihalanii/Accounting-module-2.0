@@ -283,7 +283,7 @@ export default function ChartOfAccountsPage() {
                 letterSpacing: '0.04em',
               }}
             >
-              List of Ledgers (Tally-Style)
+              Chart of Accounts Tree
             </span>
           </div>
           <p className="page-subtitle" style={{ marginTop: 2, fontSize: '0.85rem', color: '#64748b' }}>
@@ -437,7 +437,7 @@ export default function ChartOfAccountsPage() {
               boxShadow: activeTab === 'tree' ? '0 1px 2px rgba(0,0,0,0.05)' : 'none',
             }}
           >
-            <FolderTree size={14} /> Hierarchical Tree (Tally List)
+            <FolderTree size={14} /> Hierarchical Tree
           </button>
           <button
             type="button"
@@ -549,7 +549,7 @@ export default function ChartOfAccountsPage() {
         </div>
       ) : (
         <>
-          {/* TAB 1: COMPLETE HIERARCHICAL TREE VIEW (TALLY LIST OF LEDGERS) */}
+          {/* TAB 1: COMPLETE HIERARCHICAL TREE VIEW */}
           {activeTab === 'tree' && (
             <div
               style={{

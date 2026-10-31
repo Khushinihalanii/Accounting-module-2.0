@@ -43,7 +43,7 @@ export const PERMISSION_MODULES = [
   {
     id: 'accounting_groups',
     name: 'Accounting Groups (Chart of Accounts)',
-    description: 'Hierarchical 28 Tally-standard groups and custom accounting sub-structures',
+    description: 'Hierarchical standard accounting groups and custom sub-structures',
     permissions: [
       { id: 'accounting_groups.read', name: 'View Accounting Groups', action: 'View', description: 'Inspect chart of accounts and group hierarchies' },
       { id: 'accounting_groups.create', name: 'Create Accounting Groups', action: 'Create', description: 'Add custom subgroups under parent groups' },
@@ -87,7 +87,7 @@ export const PERMISSION_MODULES = [
   {
     id: 'voucher_types',
     name: 'Voucher Types Management',
-    description: 'Core 18 Tally voucher types, automated numbering schemes, and custom types',
+    description: 'Standard voucher types, automated numbering schemes, and custom types',
     permissions: [
       { id: 'voucher_types.read', name: 'View Voucher Types', action: 'View', description: 'View predefined and user-created voucher categories' },
       { id: 'voucher_types.create', name: 'Create Voucher Types', action: 'Create', description: 'Define custom series and specialized voucher classes' },

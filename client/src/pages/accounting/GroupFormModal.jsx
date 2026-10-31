@@ -427,7 +427,7 @@ export default function GroupFormModal({
             >
               <Shield size={16} style={{ flexShrink: 0, color: '#2563eb' }} />
               <div>
-                <strong>Predefined Tally System Group:</strong> Group Name, Parent, and Accounting Nature are system protected. Group code, schedule number, and presentation configurations can be edited.
+                <strong>Predefined System Group:</strong> Group Name, Parent, and Accounting Nature are system protected. Group code, schedule number, and presentation configurations can be edited.
               </div>
             </div>
           )}

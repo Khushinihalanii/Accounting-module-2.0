@@ -102,7 +102,7 @@ export default function VoucherTypesPage() {
 
   const handleDelete = async (vt) => {
     if (vt.isSystem) {
-      alert(`Cannot delete system-defined voucher type "${vt.name}". Standard Tally voucher types are protected.`);
+      alert(`Cannot delete system-defined voucher type "${vt.name}". Standard predefined voucher types are protected.`);
       return;
     }
 
@@ -118,7 +118,7 @@ export default function VoucherTypesPage() {
   };
 
   const handleReinitialize = async () => {
-    if (!window.confirm('Re-verify and initialize all standard Tally predefined voucher types for this company?')) {
+    if (!window.confirm('Re-verify and initialize all standard predefined voucher types for this company?')) {
       return;
     }
     try {
@@ -207,7 +207,7 @@ export default function VoucherTypesPage() {
             Voucher Types Management
           </h1>
           <p className="page-subtitle" style={{ margin: '4px 0 0', color: '#64748b', fontSize: '0.875rem' }}>
-            Tally.ERP 9 Standard Voucher Types, Custom Types, and Concurrency-Safe Numbering Policies for <strong>{selectedCompany.name}</strong>
+            Standard Predefined Voucher Types, Custom Types, and Concurrency-Safe Numbering Policies for <strong>{selectedCompany.name}</strong>
           </p>
         </div>
 
@@ -216,7 +216,7 @@ export default function VoucherTypesPage() {
             <button
               className="btn btn-secondary"
               onClick={handleReinitialize}
-              title="Ensure all 16 standard Tally predefined voucher types exist"
+              title="Ensure all standard predefined voucher types exist"
               style={{ display: 'flex', alignItems: 'center', gap: 6 }}
             >
               <RotateCcw size={15} /> Verify Defaults
@@ -421,7 +421,7 @@ export default function VoucherTypesPage() {
                         )}
                         {vt.isSystem ? (
                           <span
-                            title="Tally Predefined Voucher Type"
+                            title="Standard Predefined Voucher Type"
                             style={{
                               display: 'inline-flex',
                               alignItems: 'center',

@@ -963,7 +963,7 @@ export default function LedgerFormModal({
                 />
                 {isEditing && ledger?.isSystem && (
                   <div style={{ fontSize: '0.75rem', color: '#1d4ed8', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Shield size={12} /> Tally Predefined Ledger (Name cannot be altered)
+                    <Shield size={12} /> Standard Predefined Ledger (Name cannot be altered)
                   </div>
                 )}
               </div>
@@ -1495,7 +1495,7 @@ export default function LedgerFormModal({
                       onChange={(e) => setMaintainBalancesBillByBill(e.target.checked)}
                       style={{ width: 16, height: 16 }}
                     />
-                    <span>Maintain Balances Bill-by-Bill (Tally Bill-wise Accounting)</span>
+                    <span>Maintain Balances Bill-by-Bill (Bill-wise Accounting)</span>
                   </label>
                   <div style={{ fontSize: '0.75rem', color: '#64748b', marginLeft: '1.6rem', marginTop: 4 }}>
                     Tracks invoice-by-invoice receivables / payables, aging, and bill settlement references.
@@ -1809,7 +1809,7 @@ export default function LedgerFormModal({
                 </div>
               </div>
 
-              {/* Card 2: Statutory & GST Details (Context-Sensitive TallyPrime Style) */}
+              {/* Card 2: Statutory & GST Details */}
               <div
                 style={{
                   padding: '1.25rem',
@@ -1826,7 +1826,7 @@ export default function LedgerFormModal({
                     <Shield size={18} />
                     <span>Statutory / GST Details</span>
                   </div>
-                  <span style={{ fontSize: '0.75rem', color: '#64748b' }}>TallyPrime Style</span>
+                  <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Statutory Details</span>
                 </div>
 
                 <div className="form-group" style={{ marginBottom: 0 }}>

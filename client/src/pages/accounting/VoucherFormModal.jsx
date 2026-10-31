@@ -29,7 +29,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
-const TALLY_SHORTCUTS = [
+const VOUCHER_SHORTCUTS = [
   { key: 'F4', label: 'Contra', category: 'Contra', color: '#1d4ed8' },
   { key: 'F5', label: 'Payment', category: 'Payment', color: '#b91c1c' },
   { key: 'F6', label: 'Receipt', category: 'Receipt', color: '#047857' },
@@ -314,7 +314,7 @@ export default function VoucherFormModal({
     [ledgers, isCashOrBankLedger]
   );
 
-  // Tally keyboard shortcuts listener (F4 - F9)
+  // Keyboard shortcuts listener (F4 - F9)
   const handleSelectShortcut = useCallback(
     (categoryName) => {
       const matched = voucherTypes.find((vt) => vt.category === categoryName);
@@ -523,7 +523,7 @@ export default function VoucherFormModal({
     );
   };
 
-  // Add row with Tally smart auto-balancing
+  // Add row with smart auto-balancing
   const handleAddRow = () => {
     setEntries((prev) => {
       let currentDr = 0;
@@ -951,7 +951,7 @@ export default function VoucherFormModal({
               Voucher Type:
             </span>
             <div className="voucher-shortcuts-container">
-              {TALLY_SHORTCUTS.map((item) => {
+              {VOUCHER_SHORTCUTS.map((item) => {
                 const isSelected = currentVoucherType?.category === item.category;
                 return (
                   <button

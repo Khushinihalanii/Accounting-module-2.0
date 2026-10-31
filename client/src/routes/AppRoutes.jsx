@@ -23,6 +23,8 @@ import VouchersPage from '../pages/accounting/VouchersPage.jsx';
 import DayBookPage from '../pages/reports/DayBookPage.jsx';
 import LedgerReportPage from '../pages/reports/LedgerReportPage.jsx';
 import TrialBalancePage from '../pages/reports/TrialBalancePage.jsx';
+import ProfitLossPage from '../pages/reports/ProfitLossPage.jsx';
+import BalanceSheetPage from '../pages/reports/BalanceSheetPage.jsx';
 import { LoadingState } from '../components/common/Feedback.jsx';
 
 function ProtectedRoute({ children, permission }) {
@@ -193,6 +195,30 @@ export default function AppRoutes() {
         <Route
           path="accounting/reports/ledger"
           element={<Navigate to="/reports/ledger" replace />}
+        />
+        <Route
+          path="reports/balance-sheet"
+          element={
+            <ProtectedRoute permission={['reports.read', 'ledgers.read']}>
+              <BalanceSheetPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/balance-sheet"
+          element={<Navigate to="/reports/balance-sheet" replace />}
+        />
+        <Route
+          path="reports/profit-loss"
+          element={
+            <ProtectedRoute permission={['reports.read', 'ledgers.read']}>
+              <ProfitLossPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/profit-loss"
+          element={<Navigate to="/reports/profit-loss" replace />}
         />
         <Route
           path="reports/trial-balance"

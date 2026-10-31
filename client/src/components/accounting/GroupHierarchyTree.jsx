@@ -167,7 +167,7 @@ function TreeNode({
                 gap: 3,
                 marginLeft: 4,
               }}
-              title="Predefined Tally standard group"
+              title="Predefined System Group"
             >
               <Shield size={11} style={{ color: '#3b82f6' }} />
               System

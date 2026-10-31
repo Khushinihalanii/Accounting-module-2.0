@@ -93,7 +93,7 @@ export default function LedgerDisplayModal({ isOpen, onClose, ledger, companyId,
                     fontWeight: 600,
                   }}
                 >
-                  <Shield size={12} /> Tally Predefined
+                  <Shield size={12} /> Standard Predefined
                 </span>
               )}
               <span
