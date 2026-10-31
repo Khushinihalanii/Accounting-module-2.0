@@ -70,6 +70,19 @@ export default function AppRoutes() {
         }
       >
         <Route index element={<DashboardPage />} />
+        {/* Master Records - Group Master */}
+        <Route
+          path="master-records/groups"
+          element={
+            <ProtectedRoute permission="accounting_groups.read">
+              <AccountingGroupsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="master-records"
+          element={<Navigate to="/master-records/groups" replace />}
+        />
         <Route
           path="accounting/chart-of-accounts"
           element={

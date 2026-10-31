@@ -287,6 +287,27 @@ const accountingGroupSchema = new mongoose.Schema(
       type: Boolean,
       default: false, // True for the 28 predefined Tally groups
     },
+    // ── Phase 1: Master Records additions ──────────────────────────────
+    status: {
+      type: String,
+      enum: ['active', 'inactive'],
+      default: 'active',
+    },
+    scheduleRequired: {
+      type: Boolean,
+      default: false,
+    },
+    scheduleNumber: {
+      type: String,
+      trim: true,
+      maxlength: [50, 'Schedule number cannot exceed 50 characters'],
+      default: '',
+    },
+    nettBalance: {
+      type: Boolean,
+      default: false,
+    },
+    // ───────────────────────────────────────────────────────────────────
     description: {
       type: String,
       trim: true,
@@ -305,6 +326,16 @@ accountingGroupSchema.index(
   {
     unique: true,
     collation: { locale: 'en', strength: 2 },
+  }
+);
+
+// Sparse unique index for group code per company (only when code is non-empty)
+accountingGroupSchema.index(
+  { company: 1, code: 1 },
+  {
+    unique: true,
+    sparse: true,
+    partialFilterExpression: { code: { $gt: '' } },
   }
 );
 

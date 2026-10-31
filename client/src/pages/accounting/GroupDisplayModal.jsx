@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
-import { Shield, FolderTree, Edit2, CheckCircle2, XCircle, Info } from 'lucide-react';
+import { Shield, FolderTree, Edit2, CheckCircle2, XCircle, FileText, Settings2 } from 'lucide-react';
 
 const NATURE_COLORS = {
   Assets: { bg: '#eff6ff', text: '#1d4ed8', border: '#bfdbfe' },
@@ -36,9 +36,10 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
 
   const activeGroup = details || group;
   const color = NATURE_COLORS[activeGroup.nature] || NATURE_COLORS.Assets;
+  const isActive = activeGroup.status !== 'inactive';
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={`Display Group — ${activeGroup.name}`} maxWidth="620px">
+    <Modal isOpen={isOpen} onClose={onClose} title={`Group Details — ${activeGroup.name}`} maxWidth="640px">
       <div className="modal-body" style={{ padding: '1.25rem' }}>
         {/* Header Summary Card */}
         <div
@@ -54,7 +55,7 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
           }}
         >
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#0f172a', fontWeight: 700 }}>
                 {activeGroup.name}
               </h3>
@@ -72,18 +73,31 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
                     color: '#1e40af',
                   }}
                 >
-                  <Shield size={12} /> Predefined Tally Group
+                  <Shield size={12} /> System Group
                 </span>
               )}
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 600,
+                  padding: '2px 8px',
+                  borderRadius: 12,
+                  backgroundColor: isActive ? '#ecfdf5' : '#fef2f2',
+                  color: isActive ? '#047857' : '#b91c1c',
+                  border: `1px solid ${isActive ? '#a7f3d0' : '#fecaca'}`,
+                }}
+              >
+                {isActive ? 'Active' : 'Inactive'}
+              </span>
             </div>
-            {activeGroup.alias && (
-              <p style={{ margin: '3px 0 0', fontSize: '0.825rem', color: '#64748b' }}>
-                Alias / Short Name: <strong>{activeGroup.alias}</strong>
+            {activeGroup.code && (
+              <p style={{ margin: '3px 0 0', fontSize: '0.825rem', color: '#475569' }}>
+                Group Code: <strong>{activeGroup.code}</strong>
               </p>
             )}
-            {activeGroup.code && (
+            {activeGroup.alias && (
               <p style={{ margin: '2px 0 0', fontSize: '0.825rem', color: '#64748b' }}>
-                Code: <strong>{activeGroup.code}</strong>
+                Alias / Short Name: <strong>{activeGroup.alias}</strong>
               </p>
             )}
           </div>
@@ -116,7 +130,7 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
               backgroundColor: '#ffffff',
               border: '1px solid #cbd5e1',
               borderRadius: 6,
-              fontSize: '0.875rem',
+              fontSize: '0.85rem',
               color: '#1e293b',
               marginTop: 4,
               display: 'flex',
@@ -135,26 +149,24 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
             <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
               <td style={{ padding: '8px 4px', color: '#64748b', width: '45%' }}>Parent Group (Under)</td>
               <td style={{ padding: '8px 4px', fontWeight: 600, color: '#0f172a' }}>
-                {activeGroup.parent ? activeGroup.parent.name : 'Primary (None)'}
+                {activeGroup.parent ? (typeof activeGroup.parent === 'object' ? activeGroup.parent.name : activeGroup.parent) : 'Primary (Top-level)'}
               </td>
             </tr>
             <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
-              <td style={{ padding: '8px 4px', color: '#64748b' }}>Accounting Classification</td>
+              <td style={{ padding: '8px 4px', color: '#64748b' }}>Nature of Group</td>
               <td style={{ padding: '8px 4px', fontWeight: 600, color: color.text }}>
                 {activeGroup.nature}
               </td>
             </tr>
             <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
-              <td style={{ padding: '8px 4px', color: '#64748b' }}>Affects Gross Profit?</td>
+              <td style={{ padding: '8px 4px', color: '#64748b' }}>Schedule Required?</td>
               <td style={{ padding: '8px 4px', fontWeight: 600, color: '#0f172a' }}>
-                {activeGroup.affectsGrossProfit ? (
-                  <span style={{ color: '#b91c1c', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <CheckCircle2 size={14} /> Yes (Trading Account direct revenue/expense)
+                {activeGroup.scheduleRequired ? (
+                  <span style={{ color: '#0284c7', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <CheckCircle2 size={14} /> Yes ({activeGroup.scheduleNumber || 'Schedule Applicable'})
                   </span>
                 ) : (
-                  <span style={{ color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <XCircle size={14} /> No (Balance Sheet / P&L Indirect)
-                  </span>
+                  <span style={{ color: '#64748b' }}>—</span>
                 )}
               </td>
             </tr>
@@ -163,7 +175,7 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
               <td style={{ padding: '8px 4px', fontWeight: 600, color: '#0f172a' }}>
                 {activeGroup.isSubLedger ? (
                   <span style={{ color: '#047857', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <CheckCircle2 size={14} /> Yes (Sub-ledger reporting enabled)
+                    <CheckCircle2 size={14} /> Yes (Consolidated balance presentation)
                   </span>
                 ) : (
                   <span style={{ color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -173,9 +185,29 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
               </td>
             </tr>
             <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
-              <td style={{ padding: '8px 4px', color: '#64748b' }}>Subgroups Count</td>
+              <td style={{ padding: '8px 4px', color: '#64748b' }}>Affects Gross Profit?</td>
               <td style={{ padding: '8px 4px', fontWeight: 600, color: '#0f172a' }}>
-                {activeGroup.childCount ?? 0} direct sub-group(s)
+                {activeGroup.affectsGrossProfit ? (
+                  <span style={{ color: '#b91c1c', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <CheckCircle2 size={14} /> Yes (Trading Account direct items)
+                  </span>
+                ) : (
+                  <span style={{ color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <XCircle size={14} /> No (Balance Sheet / P&L Indirect)
+                  </span>
+                )}
+              </td>
+            </tr>
+            <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
+              <td style={{ padding: '8px 4px', color: '#64748b' }}>Nett Debit / Credit Balance?</td>
+              <td style={{ padding: '8px 4px', fontWeight: 600, color: '#0f172a' }}>
+                {activeGroup.nettBalance ? (
+                  <span style={{ color: '#047857', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <CheckCircle2 size={14} /> Yes (Net presentation in reports)
+                  </span>
+                ) : (
+                  <span style={{ color: '#64748b' }}>No</span>
+                )}
               </td>
             </tr>
             {activeGroup.description && (
@@ -199,7 +231,7 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
                 onSwitchToAlter(activeGroup);
               }}
             >
-              <Edit2 size={14} /> Alter Group
+              <Edit2 size={14} /> Edit Group
             </button>
           )}
         </div>

@@ -10,6 +10,10 @@ export const accountingGroupsApi = {
     return apiRequest(`/companies/${companyId}/accounting-groups?view=tree`);
   },
 
+  getNextCode: (companyId) => {
+    return apiRequest(`/companies/${companyId}/accounting-groups/next-code`);
+  },
+
   getById: (companyId, id) => {
     return apiRequest(`/companies/${companyId}/accounting-groups/${id}`);
   },

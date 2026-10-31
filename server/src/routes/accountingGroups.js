@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   listAccountingGroups,
   getAccountingGroup,
+  getNextGroupCode,
   createAccountingGroup,
   createMultipleAccountingGroups,
   updateAccountingGroup,
@@ -21,6 +22,12 @@ router.get(
   '/',
   requirePermission('accounting_groups.read', 'companies.read'),
   listAccountingGroups
+);
+
+router.get(
+  '/next-code',
+  requirePermission('accounting_groups.read', 'companies.read'),
+  getNextGroupCode
 );
 
 router.get(

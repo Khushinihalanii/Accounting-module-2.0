@@ -1,4 +1,5 @@
 import AccountingGroup, { PREDEFINED_ACCOUNTING_GROUPS } from '../models/AccountingGroup.js';
+import Ledger from '../models/Ledger.js';
 
 /**
  * Initializes the standard 28 predefined Tally.ERP 9 groups for a company
@@ -171,7 +172,44 @@ export async function validateGroupDeletion(companyId, groupId) {
     };
   }
 
+  const ledgerCount = await Ledger.countDocuments({ company: companyId, group: groupId });
+  if (ledgerCount > 0) {
+    return {
+      canDelete: false,
+      reason: `Cannot delete group "${group.name}". It is linked to ${ledgerCount} ledger(s). Move or delete linked ledgers first.`,
+      status: 400,
+    };
+  }
+
   return { canDelete: true, group };
+}
+
+/**
+ * Auto-generates the next sequential group code for a company (e.g. GRP-001, GRP-002, etc.)
+ */
+export async function getNextAccountingGroupCode(companyId) {
+  const groups = await AccountingGroup.find(
+    { company: companyId, code: { $regex: /^GRP-(\d+)$/i } },
+    { code: 1 }
+  ).lean();
+
+  let maxNum = 0;
+  for (const g of groups) {
+    const match = g.code?.match(/^GRP-(\d+)$/i);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (!isNaN(num) && num > maxNum) maxNum = num;
+    }
+  }
+
+  if (maxNum === 0) {
+    const totalCount = await AccountingGroup.countDocuments({ company: companyId });
+    maxNum = totalCount;
+  }
+
+  const nextNum = maxNum + 1;
+  const padded = String(nextNum).padStart(3, '0');
+  return `GRP-${padded}`;
 }
 
 /**

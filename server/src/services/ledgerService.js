@@ -98,6 +98,13 @@ export async function validateLedgerGroup(companyId, groupId) {
     throw err;
   }
 
+  if (group.status === 'inactive') {
+    const err = new Error(`Cannot assign ledger to inactive group "${group.name}". Please activate the group first.`);
+    err.code = 'GROUP_INACTIVE';
+    err.statusCode = 400;
+    throw err;
+  }
+
   return group;
 }
 

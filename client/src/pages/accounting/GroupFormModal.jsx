@@ -2,7 +2,18 @@ import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
-import { Shield, Trash2, AlertTriangle, Info, Check } from 'lucide-react';
+import {
+  Shield,
+  Trash2,
+  AlertTriangle,
+  Info,
+  Check,
+  Sparkles,
+  HelpCircle,
+  FileText,
+  Settings2,
+  FolderTree,
+} from 'lucide-react';
 
 export default function GroupFormModal({
   isOpen,
@@ -16,19 +27,45 @@ export default function GroupFormModal({
   const isEditing = !!group;
   const isSystem = Boolean(group?.isSystem);
 
+  // Section A: Basic Information
   const [name, setName] = useState('');
   const [alias, setAlias] = useState('');
   const [code, setCode] = useState('');
   const [parent, setParent] = useState('');
   const [nature, setNature] = useState('Assets');
-  const [affectsGrossProfit, setAffectsGrossProfit] = useState(false);
+
+  // Section B: Accounting Configuration
+  const [scheduleRequired, setScheduleRequired] = useState(false);
+  const [scheduleNumber, setScheduleNumber] = useState('');
   const [isSubLedger, setIsSubLedger] = useState(false);
+  const [affectsGrossProfit, setAffectsGrossProfit] = useState(false);
+  const [nettBalance, setNettBalance] = useState(false);
+
+  // Section C: Additional Information
   const [description, setDescription] = useState('');
+  const [status, setStatus] = useState('active');
 
   const [loading, setLoading] = useState(false);
+  const [loadingCode, setLoadingCode] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  // Fetch next available code
+  const fetchNextCode = async () => {
+    if (!companyId) return;
+    setLoadingCode(true);
+    try {
+      const res = await accountingGroupsApi.getNextCode(companyId);
+      if (res?.nextCode) {
+        setCode(res.nextCode);
+      }
+    } catch (err) {
+      console.warn('Could not auto-fetch group code:', err.message);
+    } finally {
+      setLoadingCode(false);
+    }
+  };
 
   // Initialize or reset form fields
   useEffect(() => {
@@ -40,25 +77,36 @@ export default function GroupFormModal({
       setCode(group.code || '');
       setParent(group.parent?._id || group.parent || '');
       setNature(group.nature || 'Assets');
-      setAffectsGrossProfit(Boolean(group.affectsGrossProfit));
+      setScheduleRequired(Boolean(group.scheduleRequired));
+      setScheduleNumber(group.scheduleNumber || '');
       setIsSubLedger(Boolean(group.isSubLedger));
+      setAffectsGrossProfit(Boolean(group.affectsGrossProfit));
+      setNettBalance(Boolean(group.nettBalance));
       setDescription(group.description || '');
+      setStatus(group.status || 'active');
     } else {
       setName('');
       setAlias('');
       setCode('');
       setParent(initialParentId || '');
       setNature('Assets');
-      setAffectsGrossProfit(false);
+      setScheduleRequired(false);
+      setScheduleNumber('');
       setIsSubLedger(false);
+      setAffectsGrossProfit(false);
+      setNettBalance(false);
       setDescription('');
+      setStatus('active');
+
+      // Auto-fetch next sequential group code on create
+      fetchNextCode();
     }
 
     setError('');
     setShowDeleteConfirm(false);
-  }, [isOpen, group, initialParentId]);
+  }, [isOpen, group, initialParentId, companyId]);
 
-  // When parent changes, automatically inherit nature & affectsGrossProfit from parent
+  // When parent changes, inherit nature & affectsGrossProfit from parent
   const handleParentChange = (newParentId) => {
     setParent(newParentId);
     if (newParentId) {
@@ -72,7 +120,6 @@ export default function GroupFormModal({
 
   // Filter available parent options to eliminate circular hierarchy
   const parentOptions = useMemo(() => {
-    // Collect all descendants of the group being edited
     const descendantIds = new Set();
     if (group) {
       descendantIds.add(group._id);
@@ -92,9 +139,9 @@ export default function GroupFormModal({
     const available = existingGroups.filter((g) => !descendantIds.has(g._id));
 
     return [
-      { label: '\u25A0 Primary (Top-level Group)', value: '' },
+      { label: '■ Primary (Top-level Group)', value: '' },
       ...available.map((g) => ({
-        label: `${g.name} (${g.nature}${g.isSystem ? ' \u2022 System' : ''})`,
+        label: `${g.name} (${g.nature}${g.isSystem ? ' • System' : ''})`,
         value: g._id,
       })),
     ];
@@ -117,9 +164,13 @@ export default function GroupFormModal({
         code: code.trim(),
         parent: parent || null,
         nature,
-        affectsGrossProfit,
+        scheduleRequired,
+        scheduleNumber: scheduleRequired ? scheduleNumber.trim() : '',
         isSubLedger,
+        affectsGrossProfit,
+        nettBalance,
         description: description.trim(),
+        status,
       };
 
       let result;
@@ -162,11 +213,11 @@ export default function GroupFormModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={isEditing ? `Alter Group \u2014 ${group.name}` : 'Create Accounting Group'}
-      maxWidth="640px"
+      title={isEditing ? `Edit Group Master — ${group.name}` : 'Create Accounting Group'}
+      maxWidth="720px"
     >
       <form onSubmit={handleSubmit}>
-        <div className="modal-body" style={{ padding: '1.25rem' }}>
+        <div className="modal-body" style={{ padding: '1.25rem', maxHeight: '78vh', overflowY: 'auto' }}>
           {error && (
             <div
               style={{
@@ -196,7 +247,7 @@ export default function GroupFormModal({
                 borderRadius: 6,
                 color: '#1e40af',
                 fontSize: '0.825rem',
-                marginBottom: '1rem',
+                marginBottom: '1.25rem',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
@@ -205,40 +256,107 @@ export default function GroupFormModal({
               <Shield size={16} style={{ flexShrink: 0, color: '#2563eb' }} />
               <div>
                 <strong>Predefined Tally System Group:</strong> Name, Parent, and Accounting Nature are protected to
-                maintain balance sheet integrity. Alias, code, sub-ledger status, and description can be modified.
+                maintain balance sheet integrity. Code, schedule, sub-ledger status, nett balance, description, and status can be configured.
               </div>
             </div>
           )}
 
-          {/* Group Name & Alias */}
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
-            <div className="form-group">
-              <label className="form-label required">Group Name</label>
-              <input
-                type="text"
-                className="form-input"
-                required
-                disabled={isSystem}
-                placeholder="e.g. North Zone Debtors, Printing Overheads"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
+          {/* ======================================================== */}
+          {/* SECTION A: BASIC INFORMATION */}
+          {/* ======================================================== */}
+          <div
+            style={{
+              marginBottom: '1.25rem',
+              border: '1px solid #e2e8f0',
+              borderRadius: 8,
+              padding: '1rem',
+              backgroundColor: '#ffffff',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                marginBottom: '0.85rem',
+                paddingBottom: '0.5rem',
+                borderBottom: '1px solid #f1f5f9',
+              }}
+            >
+              <FolderTree size={16} style={{ color: '#4f46e5' }} />
+              <h4 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700, color: '#1e293b' }}>
+                Section A: Basic Information
+              </h4>
             </div>
-            <div className="form-group">
-              <label className="form-label">Alias / Abbreviation</label>
+
+            {/* Group Code & Auto Generate */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 2fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label className="form-label required">Group Code</label>
+                  {!isEditing && (
+                    <button
+                      type="button"
+                      onClick={fetchNextCode}
+                      disabled={loadingCode}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        color: '#4f46e5',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 3,
+                        padding: 0,
+                      }}
+                      title="Generate next sequential code"
+                    >
+                      <Sparkles size={11} />
+                      {loadingCode ? 'Generating...' : 'Auto Code'}
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g. GRP-029"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.toUpperCase())}
+                  required
+                />
+              </div>
+
+              {/* Group Name */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label required">Group Name</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  required
+                  disabled={isSystem}
+                  placeholder="e.g. North Zone Debtors, Printing Overheads"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {/* Alias / Abbreviation */}
+            <div className="form-group" style={{ marginBottom: '0.75rem' }}>
+              <label className="form-label">Alias / Abbreviation (Optional)</label>
               <input
                 type="text"
                 className="form-input"
-                placeholder="e.g. NZD"
+                placeholder="e.g. NZD, PRNT-OVH"
                 value={alias}
                 onChange={(e) => setAlias(e.target.value)}
               />
             </div>
-          </div>
 
-          {/* Parent Group Selection */}
-          <div style={{ marginTop: '0.75rem' }}>
-            <div className="form-group">
+            {/* Parent Group Selection */}
+            <div className="form-group" style={{ marginBottom: '0.75rem' }}>
               <label className="form-label required">Parent Group (Under)</label>
               {isSystem ? (
                 <input
@@ -257,17 +375,15 @@ export default function GroupFormModal({
                   searchPlaceholder="Search parent group..."
                 />
               )}
-              <span className="form-hint">
+              <span className="form-hint" style={{ fontSize: '0.72rem', color: '#64748b' }}>
                 {parent
-                  ? 'Subgroup will inherit classification and P&L behavior from the chosen parent.'
-                  : 'Primary creates a top-level classification on the Balance Sheet or P&L.'}
+                  ? 'Child groups automatically inherit accounting classification and nature from their parent.'
+                  : 'Primary creates a top-level classification on the Balance Sheet or P&L statement.'}
               </span>
             </div>
-          </div>
 
-          {/* Nature of Group */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginTop: '0.75rem' }}>
-            <div className="form-group">
+            {/* Nature of Group */}
+            <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label required">Nature of Group</label>
               <select
                 className="form-select"
@@ -280,78 +396,111 @@ export default function GroupFormModal({
                 <option value="Income">Income (Profit & Loss / Trading)</option>
                 <option value="Expenses">Expenses (Profit & Loss / Trading)</option>
               </select>
-              {Boolean(parent) && <span className="form-hint">Automatically inherited from parent group</span>}
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Group Code</label>
-              <input
-                type="text"
-                className="form-input"
-                placeholder="e.g. 1010, G-200"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-              />
+              {Boolean(parent) && (
+                <span className="form-hint" style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                  Automatically inherited from parent group: <strong>{nature}</strong>
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Tally Specific Accounting Behaviors */}
+          {/* ======================================================== */}
+          {/* SECTION B: ACCOUNTING CONFIGURATION */}
+          {/* ======================================================== */}
           <div
             style={{
-              marginTop: '1rem',
-              padding: '0.85rem',
-              backgroundColor: '#f8fafc',
+              marginBottom: '1.25rem',
               border: '1px solid #e2e8f0',
-              borderRadius: 6,
+              borderRadius: 8,
+              padding: '1rem',
+              backgroundColor: '#f8fafc',
             }}
           >
-            <h5 style={{ margin: '0 0 0.5rem', fontSize: '0.8rem', color: '#1e40af', textTransform: 'uppercase' }}>
-              Accounting Behavior & Options
-            </h5>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                marginBottom: '0.85rem',
+                paddingBottom: '0.5rem',
+                borderBottom: '1px solid #e2e8f0',
+              }}
+            >
+              <Settings2 size={16} style={{ color: '#4f46e5' }} />
+              <h4 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700, color: '#1e293b' }}>
+                Section B: Accounting Configuration
+              </h4>
+            </div>
 
-            {/* Affects Gross Profit */}
-            {(nature === 'Income' || nature === 'Expenses') && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.4rem 0' }}>
+            {/* Schedule Required & Number */}
+            <div
+              style={{
+                padding: '0.65rem 0.75rem',
+                backgroundColor: '#ffffff',
+                border: '1px solid #e2e8f0',
+                borderRadius: 6,
+                marginBottom: '0.75rem',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <div>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#1e293b' }}>
-                    Does it affect Gross Profit?
+                  <div style={{ fontSize: '0.84rem', fontWeight: 600, color: '#1e293b' }}>
+                    Schedule Required?
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                    Yes = Direct (Trading Account); No = Indirect (Profit & Loss Account)
+                  <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                    Enable if this group maps to a statutory financial schedule (e.g. Schedule III)
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <input
                     type="checkbox"
-                    id="affectsGrossProfit"
-                    disabled={Boolean(parent) || isSystem}
-                    checked={affectsGrossProfit}
-                    onChange={(e) => setAffectsGrossProfit(e.target.checked)}
+                    id="scheduleRequired"
+                    checked={scheduleRequired}
+                    onChange={(e) => {
+                      setScheduleRequired(e.target.checked);
+                      if (!e.target.checked) setScheduleNumber('');
+                    }}
                     style={{ width: 16, height: 16, cursor: 'pointer' }}
                   />
-                  <label htmlFor="affectsGrossProfit" style={{ fontSize: '0.85rem', cursor: 'pointer' }}>
-                    {affectsGrossProfit ? 'Yes (Direct)' : 'No (Indirect)'}
+                  <label htmlFor="scheduleRequired" style={{ fontSize: '0.825rem', cursor: 'pointer', fontWeight: 600 }}>
+                    {scheduleRequired ? 'Yes' : 'No'}
                   </label>
                 </div>
               </div>
-            )}
 
-            {/* Sub-Ledger Behavior */}
+              {scheduleRequired && (
+                <div style={{ marginTop: '0.65rem', paddingTop: '0.5rem', borderTop: '1px dashed #e2e8f0' }}>
+                  <label className="form-label" style={{ fontSize: '0.78rem' }}>Schedule Number / Code</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="e.g. SCH-01, Note 5, Schedule III Div I"
+                    value={scheduleNumber}
+                    onChange={(e) => setScheduleNumber(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Behaves Like Sub-Ledger */}
             <div
               style={{
+                padding: '0.65rem 0.75rem',
+                backgroundColor: '#ffffff',
+                border: '1px solid #e2e8f0',
+                borderRadius: 6,
+                marginBottom: '0.75rem',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                padding: '0.4rem 0',
-                borderTop: nature === 'Income' || nature === 'Expenses' ? '1px solid #f1f5f9' : 'none',
               }}
             >
               <div>
-                <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#1e293b' }}>
-                  Group behaves like Sub-Ledger?
+                <div style={{ fontSize: '0.84rem', fontWeight: 600, color: '#1e293b' }}>
+                  Behaves Like Sub-Ledger?
                 </div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                  Enables consolidated net balance displays (standard for Sundry Debtors & Creditors)
+                <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                  Consolidates group balances into a single net line item (standard for Sundry Debtors / Creditors).
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -362,23 +511,134 @@ export default function GroupFormModal({
                   onChange={(e) => setIsSubLedger(e.target.checked)}
                   style={{ width: 16, height: 16, cursor: 'pointer' }}
                 />
-                <label htmlFor="isSubLedger" style={{ fontSize: '0.85rem', cursor: 'pointer' }}>
+                <label htmlFor="isSubLedger" style={{ fontSize: '0.825rem', cursor: 'pointer', fontWeight: 600 }}>
                   {isSubLedger ? 'Yes' : 'No'}
+                </label>
+              </div>
+            </div>
+
+            {/* Affects Gross Profit */}
+            <div
+              style={{
+                padding: '0.65rem 0.75rem',
+                backgroundColor: '#ffffff',
+                border: '1px solid #e2e8f0',
+                borderRadius: 6,
+                marginBottom: '0.75rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.84rem', fontWeight: 600, color: '#1e293b' }}>
+                  Affects Gross Profit?
+                </div>
+                <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                  Yes = Direct (Trading Account); No = Indirect (Profit & Loss Account).
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input
+                  type="checkbox"
+                  id="affectsGrossProfit"
+                  disabled={Boolean(parent) || isSystem || (nature !== 'Income' && nature !== 'Expenses')}
+                  checked={affectsGrossProfit}
+                  onChange={(e) => setAffectsGrossProfit(e.target.checked)}
+                  style={{ width: 16, height: 16, cursor: 'pointer' }}
+                />
+                <label htmlFor="affectsGrossProfit" style={{ fontSize: '0.825rem', cursor: 'pointer', fontWeight: 600 }}>
+                  {affectsGrossProfit ? 'Yes (Direct)' : 'No (Indirect)'}
+                </label>
+              </div>
+            </div>
+
+            {/* Nett Debit/Credit Balance */}
+            <div
+              style={{
+                padding: '0.65rem 0.75rem',
+                backgroundColor: '#ffffff',
+                border: '1px solid #e2e8f0',
+                borderRadius: 6,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.84rem', fontWeight: 600, color: '#1e293b' }}>
+                  Nett Debit / Credit Balance?
+                </div>
+                <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                  Controls whether balances are netted for financial reporting without restricting entries.
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <input
+                  type="checkbox"
+                  id="nettBalance"
+                  checked={nettBalance}
+                  onChange={(e) => setNettBalance(e.target.checked)}
+                  style={{ width: 16, height: 16, cursor: 'pointer' }}
+                />
+                <label htmlFor="nettBalance" style={{ fontSize: '0.825rem', cursor: 'pointer', fontWeight: 600 }}>
+                  {nettBalance ? 'Yes' : 'No'}
                 </label>
               </div>
             </div>
           </div>
 
-          {/* Description */}
-          <div className="form-group" style={{ marginTop: '0.75rem' }}>
-            <label className="form-label">Description / Accounting Notes</label>
-            <textarea
-              className="form-textarea"
-              rows="2"
-              placeholder="Optional notes regarding nature or operational usage of this group..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
+          {/* ======================================================== */}
+          {/* SECTION C: ADDITIONAL INFORMATION */}
+          {/* ======================================================== */}
+          <div
+            style={{
+              border: '1px solid #e2e8f0',
+              borderRadius: 8,
+              padding: '1rem',
+              backgroundColor: '#ffffff',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                marginBottom: '0.85rem',
+                paddingBottom: '0.5rem',
+                borderBottom: '1px solid #f1f5f9',
+              }}
+            >
+              <FileText size={16} style={{ color: '#4f46e5' }} />
+              <h4 style={{ margin: 0, fontSize: '0.88rem', fontWeight: 700, color: '#1e293b' }}>
+                Section C: Additional Information
+              </h4>
+            </div>
+
+            {/* Description */}
+            <div className="form-group" style={{ marginBottom: '0.75rem' }}>
+              <label className="form-label">Description / Accounting Notes</label>
+              <textarea
+                className="form-textarea"
+                rows="2"
+                placeholder="Optional notes regarding nature or operational usage of this group..."
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+
+            {/* Status */}
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label required">Status</label>
+              <select
+                className="form-select"
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+              >
+                <option value="active">Active (Available for Ledgers & Transactions)</option>
+                <option value="inactive">Inactive (Restricted from New Ledger Creation)</option>
+              </select>
+            </div>
           </div>
         </div>
 

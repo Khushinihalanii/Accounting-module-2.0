@@ -1,5 +1,5 @@
-import React from 'react';
-import { NavLink } from 'react-router-dom';
+import React, { useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   Tag,
@@ -17,11 +17,18 @@ import {
   FileText,
   CalendarDays,
   Scale,
+  FolderKanban,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
 export default function Sidebar() {
   const { user, isSuperAdmin, hasPermission, logout } = useAuth();
+  const location = useLocation();
+
+  const isMasterRecordsActive = location.pathname.startsWith('/master-records');
+  const [masterRecordsOpen, setMasterRecordsOpen] = useState(true);
 
   const generalNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -31,6 +38,10 @@ export default function Sidebar() {
     { label: 'Company Management', path: '/companies', icon: Building2, permission: 'companies.read' },
     { label: 'Group Companies', path: '/groups', icon: Network, permission: 'groups.manage' },
     { label: 'Branch Management', path: '/branches', icon: GitBranch, permission: 'branches.manage' },
+  ];
+
+  const masterRecordsNavItems = [
+    { label: 'Group Master', path: '/master-records/groups', icon: Layers, permission: 'accounting_groups.read' },
   ];
 
   const accountingNavItems = [
@@ -83,6 +94,7 @@ export default function Sidebar() {
 
   const visibleGeneralNav = filterNav(generalNavItems);
   const visibleCompanyNav = filterNav(companyNavItems);
+  const visibleMasterRecordsNav = filterNav(masterRecordsNavItems);
   const visibleAccountingNav = filterNav(accountingNavItems);
   const visibleTransactionNav = filterNav(transactionNavItems);
   const visibleReportNav = filterNav(reportNavItems);
@@ -137,12 +149,77 @@ export default function Sidebar() {
           </>
         )}
 
-        {/* Accounting Masters */}
-        {visibleAccountingNav.length > 0 && (
+        {/* Financial Accounting */}
+        {(visibleMasterRecordsNav.length > 0 || visibleAccountingNav.length > 0) && (
           <>
             <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
-              Accounting Masters
+              Financial Accounting
             </div>
+
+            {/* Master Records - Expandable Section */}
+            {visibleMasterRecordsNav.length > 0 && (
+              <div style={{ marginBottom: '0.35rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setMasterRecordsOpen((prev) => !prev)}
+                  className={`nav-item ${isMasterRecordsActive ? 'active' : ''}`}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    border: 'none',
+                    background: isMasterRecordsActive ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    padding: '0.55rem 0.75rem',
+                  }}
+                  title="Expand or collapse Master Records"
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <FolderKanban
+                      size={18}
+                      style={{ color: isMasterRecordsActive ? '#4f46e5' : '#64748b' }}
+                    />
+                    <span style={{ fontWeight: 600, letterSpacing: '0.01em' }}>Master Records</span>
+                  </div>
+                  {masterRecordsOpen ? (
+                    <ChevronDown size={15} style={{ color: '#64748b' }} />
+                  ) : (
+                    <ChevronRight size={15} style={{ color: '#64748b' }} />
+                  )}
+                </button>
+
+                {masterRecordsOpen && (
+                  <div
+                    style={{
+                      paddingLeft: '1.25rem',
+                      marginTop: '0.2rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.15rem',
+                    }}
+                  >
+                    {visibleMasterRecordsNav.map((subItem) => {
+                      const SubIcon = subItem.icon;
+                      return (
+                        <NavLink
+                          key={subItem.path}
+                          to={subItem.path}
+                          className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                          style={{ fontSize: '0.825rem', padding: '0.45rem 0.65rem' }}
+                        >
+                          <SubIcon size={16} />
+                          <span>{subItem.label}</span>
+                        </NavLink>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Accounting Masters */}
             {visibleAccountingNav.map((item) => {
               const Icon = item.icon;
               return (

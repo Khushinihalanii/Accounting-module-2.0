@@ -5,6 +5,7 @@ import {
   buildGroupTree,
   isDescendantOrSelf,
   validateGroupDeletion,
+  getNextAccountingGroupCode,
   copySingleGroup,
   copyMultipleGroups,
   previewCopyMultipleGroups,
@@ -19,7 +20,7 @@ import { successResponse, errorResponse } from '../utils/response.js';
 export async function listAccountingGroups(req, res, next) {
   try {
     const { companyId } = req.params;
-    const { search, nature, view, isSystem, parent } = req.query;
+    const { search, nature, view, isSystem, parent, status } = req.query;
 
     const company = await Company.findById(companyId);
     if (!company) {
@@ -52,6 +53,10 @@ export async function listAccountingGroups(req, res, next) {
 
     if (parent !== undefined) {
       filter.parent = parent === 'null' || parent === '' ? null : parent;
+    }
+
+    if (status && ['active', 'inactive'].includes(status)) {
+      filter.status = status;
     }
 
     const groups = await AccountingGroup.find(filter)
@@ -127,6 +132,10 @@ export async function createAccountingGroup(req, res, next) {
       affectsGrossProfit,
       isSubLedger,
       description,
+      status,
+      scheduleRequired,
+      scheduleNumber,
+      nettBalance,
     } = req.body;
 
     if (!name || !name.trim()) {
@@ -134,6 +143,7 @@ export async function createAccountingGroup(req, res, next) {
     }
 
     const trimmedName = name.trim();
+    const trimmedCode = (code || '').trim();
 
     // Check duplicate name within this company (case-insensitive)
     const existing = await AccountingGroup.findOne({
@@ -148,6 +158,22 @@ export async function createAccountingGroup(req, res, next) {
         'DUPLICATE_GROUP_NAME',
         400
       );
+    }
+
+    // Auto-generate code if not provided, or check duplicate code
+    let finalCode = trimmedCode;
+    if (!finalCode) {
+      finalCode = await getNextAccountingGroupCode(companyId);
+    } else {
+      const codeExists = await AccountingGroup.findOne({ company: companyId, code: finalCode });
+      if (codeExists) {
+        return errorResponse(
+          res,
+          `Group code "${finalCode}" is already used by another group in this company.`,
+          'DUPLICATE_GROUP_CODE',
+          400
+        );
+      }
     }
 
     let resolvedNature = nature;
@@ -184,12 +210,16 @@ export async function createAccountingGroup(req, res, next) {
       company: companyId,
       name: trimmedName,
       alias: (alias || '').trim(),
-      code: (code || '').trim(),
+      code: finalCode,
       parent: parent || null,
       nature: resolvedNature,
       affectsGrossProfit: Boolean(resolvedAffectsGross),
       isSubLedger: Boolean(isSubLedger),
-      isSystem: false, // User created groups are never system groups
+      isSystem: false,
+      status: status || 'active',
+      scheduleRequired: Boolean(scheduleRequired),
+      scheduleNumber: scheduleRequired ? (scheduleNumber || '').trim() : '',
+      nettBalance: Boolean(nettBalance),
       description: (description || '').trim(),
     });
 
@@ -197,7 +227,11 @@ export async function createAccountingGroup(req, res, next) {
     return successResponse(res, { group: populated, message: 'Accounting group created successfully.' }, 201);
   } catch (error) {
     if (error.code === 11000) {
-      return errorResponse(res, 'Group name must be unique within the company.', 'DUPLICATE_GROUP_NAME', 400);
+      const isDupCode = error.keyPattern && error.keyPattern.code;
+      const msg = isDupCode
+        ? 'Group code must be unique within the company.'
+        : 'Group name must be unique within the company.';
+      return errorResponse(res, msg, isDupCode ? 'DUPLICATE_GROUP_CODE' : 'DUPLICATE_GROUP_NAME', 400);
     }
     next(error);
   }
@@ -431,6 +465,10 @@ export async function updateAccountingGroup(req, res, next) {
       affectsGrossProfit,
       isSubLedger,
       description,
+      status,
+      scheduleRequired,
+      scheduleNumber,
+      nettBalance,
     } = req.body;
 
     const group = await AccountingGroup.findOne({ _id: id, company: companyId });
@@ -456,6 +494,10 @@ export async function updateAccountingGroup(req, res, next) {
       if (code !== undefined) group.code = code.trim();
       if (isSubLedger !== undefined) group.isSubLedger = Boolean(isSubLedger);
       if (description !== undefined) group.description = description.trim();
+      if (status && ['active', 'inactive'].includes(status)) group.status = status;
+      if (scheduleRequired !== undefined) group.scheduleRequired = Boolean(scheduleRequired);
+      if (scheduleNumber !== undefined) group.scheduleNumber = group.scheduleRequired ? scheduleNumber.trim() : '';
+      if (nettBalance !== undefined) group.nettBalance = Boolean(nettBalance);
 
       await group.save();
       const updated = await AccountingGroup.findById(group._id).populate('parent', 'name nature affectsGrossProfit');
@@ -480,6 +522,22 @@ export async function updateAccountingGroup(req, res, next) {
         );
       }
       group.name = trimmedName;
+    }
+
+    // Code uniqueness check
+    if (code !== undefined) {
+      const trimmedCode = code.trim();
+      if (trimmedCode && trimmedCode !== group.code) {
+        const codeExists = await AccountingGroup.findOne({
+          _id: { $ne: group._id },
+          company: companyId,
+          code: finalCode,
+        });
+        if (codeExists) {
+          return errorResponse(res, `Group code "${trimmedCode}" is already used by another group.`, 'DUPLICATE_GROUP_CODE', 400);
+        }
+      }
+      group.code = trimmedCode;
     }
 
     // Handle parent change with circular hierarchy prevention
@@ -522,17 +580,39 @@ export async function updateAccountingGroup(req, res, next) {
     }
 
     if (alias !== undefined) group.alias = alias.trim();
-    if (code !== undefined) group.code = code.trim();
     if (isSubLedger !== undefined) group.isSubLedger = Boolean(isSubLedger);
     if (description !== undefined) group.description = description.trim();
+    if (status && ['active', 'inactive'].includes(status)) group.status = status;
+    if (scheduleRequired !== undefined) group.scheduleRequired = Boolean(scheduleRequired);
+    if (scheduleRequired !== undefined || scheduleNumber !== undefined) {
+      group.scheduleNumber = group.scheduleRequired ? (scheduleNumber || '').trim() : '';
+    }
+    if (nettBalance !== undefined) group.nettBalance = Boolean(nettBalance);
 
     await group.save();
     const updated = await AccountingGroup.findById(group._id).populate('parent', 'name nature affectsGrossProfit');
     return successResponse(res, { group: updated, message: 'Accounting group altered successfully.' });
   } catch (error) {
     if (error.code === 11000) {
-      return errorResponse(res, 'Group name must be unique within the company.', 'DUPLICATE_GROUP_NAME', 400);
+      const isDupCode = error.keyPattern && error.keyPattern.code;
+      const msg = isDupCode
+        ? 'Group code must be unique within the company.'
+        : 'Group name must be unique within the company.';
+      return errorResponse(res, msg, isDupCode ? 'DUPLICATE_GROUP_CODE' : 'DUPLICATE_GROUP_NAME', 400);
     }
+    next(error);
+  }
+}
+
+/**
+ * Get next sequential group code for a company
+ */
+export async function getNextGroupCode(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const nextCode = await getNextAccountingGroupCode(companyId);
+    return successResponse(res, { nextCode });
+  } catch (error) {
     next(error);
   }
 }
