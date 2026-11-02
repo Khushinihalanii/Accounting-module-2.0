@@ -752,7 +752,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Notes regarding statutory compliance, circular references, or client rules..."
+                  placeholder="Notes regarding statutory compliance or circular references..."
                 />
               </div>
             </div>
@@ -761,23 +761,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
           {/* TAB 2: SECTION B - THRESHOLD CONFIGURATION */}
           {activeTab === 'threshold' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div
-                style={{
-                  padding: '1rem',
-                  backgroundColor: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
-                  borderRadius: 8,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#166534', fontWeight: 700, fontSize: '0.88rem' }}>
-                  <ShieldCheck size={18} />
-                  <span>Client Requirement: ₹50,00,000 Statutory Threshold</span>
-                </div>
-                <p style={{ margin: '4px 0 0 26px', fontSize: '0.78rem', color: '#15803d' }}>
-                  The client has specified a ₹50 lakh threshold, considering the transaction amount including GST.
-                  TDS applies to cumulative amounts crossing ₹50 Lakhs within the financial year.
-                </p>
-              </div>
+              
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1rem' }}>
                 <div className="form-group" style={{ marginBottom: 0 }}>
@@ -835,7 +819,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
                     value={deductionRule}
                     onChange={(e) => setDeductionRule(e.target.value)}
                   >
-                    <option value="Exceeding Threshold">Deduct on amount exceeding threshold (Client Rule: e.g. ₹55L - ₹50L = ₹5L)</option>
+                    <option value="Exceeding Threshold">Deduct on amount exceeding threshold (e.g. ₹55L - ₹50L = ₹5L)</option>
                     <option value="Full Amount Once Crossed">Deduct on full transaction amount once threshold is crossed</option>
                   </select>
                 </div>
@@ -902,7 +886,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
                     value={gstTreatment}
                     onChange={(e) => setGstTreatment(e.target.value)}
                   >
-                    <option value="Include GST in TDS Calculation">Include GST in TDS Calculation (Client Specific Rule)</option>
+                    <option value="Include GST in TDS Calculation">Include GST in TDS Calculation</option>
                     <option value="Exclude GST from TDS Calculation">Exclude GST from TDS Calculation (Standard Statutory)</option>
                     <option value="Conditional">Conditional Based on Transaction</option>
                   </select>
@@ -1262,7 +1246,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
               <div style={{ padding: '0.85rem 1rem', backgroundColor: '#eff6ff', borderRadius: 8, border: '1px solid #bfdbfe' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#1d4ed8', fontWeight: 700, fontSize: '0.88rem' }}>
                   <Calculator size={18} />
-                  <span>Interactive TDS Calculation Engine (Section 7 Client Verification)</span>
+                  <span>Interactive TDS Calculation Engine (Live Simulator)</span>
                 </div>
                 <p style={{ margin: '4px 0 0 26px', fontSize: '0.78rem', color: '#1e40af' }}>
                   Test exact real-world voucher deductions against your configured ₹50,00,000 threshold and 0.1% rate.
@@ -1281,7 +1265,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
                     placeholder="e.g. 4800000"
                     style={{ fontWeight: 600 }}
                   />
-                  <span style={{ fontSize: '0.7rem', color: '#64748b' }}>Client test: ₹48,00,000</span>
+                  <span style={{ fontSize: '0.7rem', color: '#64748b' }}>Sample: ₹48,00,000</span>
                 </div>
 
                 <div className="form-group" style={{ marginBottom: 0 }}>
@@ -1294,7 +1278,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
                     placeholder="e.g. 700000"
                     style={{ fontWeight: 600 }}
                   />
-                  <span style={{ fontSize: '0.7rem', color: '#64748b' }}>Client test: ₹7,00,000</span>
+                  <span style={{ fontSize: '0.7rem', color: '#64748b' }}>Sample: ₹7,00,000</span>
                 </div>
 
                 <div className="form-group" style={{ marginBottom: 0 }}>
