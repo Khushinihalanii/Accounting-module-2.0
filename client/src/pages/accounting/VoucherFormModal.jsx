@@ -28,6 +28,8 @@ import {
   Target,
   ChevronDown,
   ChevronRight,
+  Percent,
+  Calculator,
 } from 'lucide-react';
 
 const VOUCHER_SHORTCUTS = [
@@ -76,6 +78,7 @@ export default function VoucherFormModal({
   });
 
   // Entry rows
+  const [gstSupplyType, setGstSupplyType] = useState('auto'); // 'auto' | 'intra' | 'inter'
   const [entries, setEntries] = useState([
     { id: '1', type: 'Dr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
     { id: '2', type: 'Cr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
@@ -461,6 +464,331 @@ export default function VoucherFormModal({
       isBalanced: diff === 0 && dr > 0,
     };
   }, [entries]);
+
+  // GST Integration: Purchase & Sales categories
+  const isPurchase = currentVoucherType?.category?.toLowerCase() === 'purchase';
+  const isSales = currentVoucherType?.category?.toLowerCase() === 'sales';
+  const isGstApplicableVoucher = isPurchase || isSales;
+
+  // Check if a ledger is a dedicated Duties & Taxes / GST Tax ledger
+  const isTaxLedger = useCallback((ledgerDoc) => {
+    if (!ledgerDoc) return false;
+    const name = (ledgerDoc.name || '').trim().toLowerCase();
+    const taxType = (ledgerDoc.taxDetails?.taxType || '').trim().toLowerCase();
+    const taxSubtype = (ledgerDoc.taxDetails?.taxSubtype || '').trim().toLowerCase();
+
+    if (taxType === 'gst' && ['cgst', 'sgst', 'igst', 'cess'].includes(taxSubtype)) {
+      return true;
+    }
+    if (
+      ['input cgst', 'input sgst', 'input igst', 'output cgst', 'output sgst', 'output igst'].some((k) =>
+        name.includes(k)
+      )
+    ) {
+      return true;
+    }
+    if (name.includes('cgst') || name.includes('sgst') || name.includes('igst')) {
+      return true;
+    }
+    return false;
+  }, []);
+
+  // Check if an expense / item / sales ledger has GST configuration
+  const getLedgerGstInfo = useCallback(
+    (ledgerDoc) => {
+      if (!ledgerDoc) return null;
+      if (isTaxLedger(ledgerDoc)) return null;
+
+      const taxDetails = ledgerDoc.taxDetails || {};
+      const taxType = (taxDetails.taxType || '').trim().toLowerCase();
+      const rate = parseFloat(taxDetails.taxRate) || 0;
+      const hsn = (ledgerDoc.hsnSacCode || '').trim();
+      const subtype = (taxDetails.taxSubtype || '').trim();
+
+      const isApplicable = taxType === 'gst' || rate > 0 || hsn.length > 0;
+      if (!isApplicable) return null;
+
+      return {
+        rate,
+        hsn,
+        supplyType: subtype || 'Goods',
+        taxType: taxDetails.taxType || 'GST',
+      };
+    },
+    [isTaxLedger]
+  );
+
+  // Match standard GST tax ledger
+  const findGstLedger = useCallback(
+    (subtype, purchaseMode) => {
+      const prefix = purchaseMode ? 'input' : 'output';
+      const st = subtype.toLowerCase();
+
+      let match = ledgers.find((l) => {
+        const name = (l.name || '').toLowerCase();
+        const docSt = (l.taxDetails?.taxSubtype || '').toLowerCase();
+        return docSt === st && name.includes(prefix);
+      });
+      if (match) return match;
+
+      match = ledgers.find((l) => {
+        const name = (l.name || '').toLowerCase();
+        return name.includes(prefix) && name.includes(st);
+      });
+      if (match) return match;
+
+      match = ledgers.find((l) => {
+        const docSt = (l.taxDetails?.taxSubtype || '').toLowerCase();
+        return docSt === st;
+      });
+      if (match) return match;
+
+      match = ledgers.find((l) => {
+        const name = (l.name || '').toLowerCase();
+        return name.includes(st);
+      });
+      return match;
+    },
+    [ledgers]
+  );
+
+  // Identify party / supplier ledger
+  const partyLedgerDoc = useMemo(() => {
+    const partySide = isPurchase ? 'Cr' : 'Dr';
+    const partyRow =
+      entries.find((r) => {
+        if (r.type !== partySide || !r.ledger) return false;
+        const doc = ledgers.find((l) => l._id === r.ledger);
+        return doc && !isCashOrBankLedger(doc);
+      }) || entries.find((r) => r.type === partySide && r.ledger);
+
+    return partyRow ? ledgers.find((l) => l._id === partyRow.ledger) || null : null;
+  }, [entries, isPurchase, ledgers, isCashOrBankLedger]);
+
+  const companyState = useMemo(() => {
+    return (selectedCompany?.state || selectedCompany?.mailingDetails?.state || '').trim();
+  }, [selectedCompany]);
+
+  const companyGstin = useMemo(() => {
+    return (selectedCompany?.gstin || selectedCompany?.taxDetails?.gstin || '').trim();
+  }, [selectedCompany]);
+
+  const partyState = useMemo(() => {
+    return (partyLedgerDoc?.mailingDetails?.state || partyLedgerDoc?.state || '').trim();
+  }, [partyLedgerDoc]);
+
+  const partyGstin = useMemo(() => {
+    return (partyLedgerDoc?.taxDetails?.gstin || partyLedgerDoc?.gstin || '').trim();
+  }, [partyLedgerDoc]);
+
+  // Auto-detected Intra vs Inter
+  const autoDetectedSupplyType = useMemo(() => {
+    const normComp = companyState.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const normParty = partyState.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    const compCode = companyGstin.length >= 2 ? companyGstin.slice(0, 2) : '';
+    const partyCode = partyGstin.length >= 2 ? partyGstin.slice(0, 2) : '';
+
+    if (compCode && partyCode) {
+      return compCode === partyCode ? 'intra' : 'inter';
+    }
+    if (normComp && normParty) {
+      return normComp === normParty ? 'intra' : 'inter';
+    }
+    return 'intra';
+  }, [companyState, partyState, companyGstin, partyGstin]);
+
+  const effectiveSupplyType = gstSupplyType === 'auto' ? autoDetectedSupplyType : gstSupplyType;
+
+  // Real-time GST calculation across all rows
+  const gstComputation = useMemo(() => {
+    if (!isGstApplicableVoucher) return null;
+
+    const itemSide = isPurchase ? 'Dr' : 'Cr';
+    let totalTaxable = 0;
+    let totalCgst = 0;
+    let totalSgst = 0;
+    let totalIgst = 0;
+    const taxableItems = [];
+
+    entries.forEach((row) => {
+      if (row.type !== itemSide || !row.ledger) return;
+      const ledgerDoc = ledgers.find((l) => l._id === row.ledger);
+      const gstInfo = getLedgerGstInfo(ledgerDoc);
+      if (!gstInfo || gstInfo.rate <= 0) return;
+
+      const rowAmount = parseFloat(itemSide === 'Dr' ? row.debit : row.credit) || 0;
+      if (rowAmount <= 0) return;
+
+      totalTaxable += rowAmount;
+      if (effectiveSupplyType === 'intra') {
+        const halfRate = gstInfo.rate / 2;
+        const cgstVal = Math.round(((rowAmount * halfRate) / 100) * 100) / 100;
+        const sgstVal = Math.round(((rowAmount * halfRate) / 100) * 100) / 100;
+        totalCgst += cgstVal;
+        totalSgst += sgstVal;
+        taxableItems.push({
+          rowId: row.id,
+          ledgerName: ledgerDoc.name,
+          taxable: rowAmount,
+          rate: gstInfo.rate,
+          cgst: cgstVal,
+          sgst: sgstVal,
+          hsn: gstInfo.hsn,
+        });
+      } else {
+        const igstVal = Math.round(((rowAmount * gstInfo.rate) / 100) * 100) / 100;
+        totalIgst += igstVal;
+        taxableItems.push({
+          rowId: row.id,
+          ledgerName: ledgerDoc.name,
+          taxable: rowAmount,
+          rate: gstInfo.rate,
+          igst: igstVal,
+          hsn: gstInfo.hsn,
+        });
+      }
+    });
+
+    totalTaxable = Math.round(totalTaxable * 100) / 100;
+    totalCgst = Math.round(totalCgst * 100) / 100;
+    totalSgst = Math.round(totalSgst * 100) / 100;
+    totalIgst = Math.round(totalIgst * 100) / 100;
+    const totalTax =
+      effectiveSupplyType === 'intra' ? Math.round((totalCgst + totalSgst) * 100) / 100 : totalIgst;
+    const grossTotal = Math.round((totalTaxable + totalTax) * 100) / 100;
+
+    return {
+      hasTaxable: taxableItems.length > 0,
+      totalTaxable,
+      totalCgst,
+      totalSgst,
+      totalIgst,
+      totalTax,
+      grossTotal,
+      taxableItems,
+      effectiveSupplyType,
+    };
+  }, [entries, isGstApplicableVoucher, isPurchase, ledgers, getLedgerGstInfo, effectiveSupplyType]);
+
+  const hasAnyGstLedgerInVoucher = useMemo(() => {
+    return entries.some((r) => {
+      const doc = ledgers.find((l) => l._id === r.ledger);
+      return isTaxLedger(doc);
+    });
+  }, [entries, ledgers, isTaxLedger]);
+
+  // Apply GST Taxes automatically to entries
+  const handleApplyGst = () => {
+    if (!gstComputation || !gstComputation.hasTaxable) {
+      return;
+    }
+
+    const { effectiveSupplyType: effType, totalCgst, totalSgst, totalIgst, grossTotal } = gstComputation;
+    const itemSide = isPurchase ? 'Dr' : 'Cr';
+    const taxSide = itemSide;
+    const partySide = isPurchase ? 'Cr' : 'Dr';
+
+    const cgstLedger = findGstLedger('CGST', isPurchase);
+    const sgstLedger = findGstLedger('SGST', isPurchase);
+    const igstLedger = findGstLedger('IGST', isPurchase);
+
+    if (effType === 'intra' && (!cgstLedger || !sgstLedger)) {
+      setError(
+        'Could not locate standard CGST or SGST tax ledgers under Duties & Taxes. Please create or verify CGST and SGST ledgers.'
+      );
+      return;
+    }
+    if (effType === 'inter' && !igstLedger) {
+      setError(
+        'Could not locate standard IGST tax ledger under Duties & Taxes. Please create or verify IGST ledger.'
+      );
+      return;
+    }
+
+    setEntries((prev) => {
+      // Remove any existing tax rows to prevent duplication
+      const nonTaxRows = prev.filter((r) => {
+        const doc = ledgers.find((l) => l._id === r.ledger);
+        return !isTaxLedger(doc);
+      });
+
+      const newRows = [...nonTaxRows];
+
+      // Add tax rows
+      if (effType === 'intra') {
+        if (totalCgst > 0 && cgstLedger) {
+          newRows.push({
+            id: String(Date.now() + 1),
+            type: taxSide,
+            ledger: cgstLedger._id,
+            debit: taxSide === 'Dr' ? totalCgst.toFixed(2) : '',
+            credit: taxSide === 'Cr' ? totalCgst.toFixed(2) : '',
+            narration: `${isPurchase ? 'Input' : 'Output'} CGST`,
+            costCentreAllocations: [],
+            isAllocationsExpanded: false,
+          });
+        }
+        if (totalSgst > 0 && sgstLedger) {
+          newRows.push({
+            id: String(Date.now() + 2),
+            type: taxSide,
+            ledger: sgstLedger._id,
+            debit: taxSide === 'Dr' ? totalSgst.toFixed(2) : '',
+            credit: taxSide === 'Cr' ? totalSgst.toFixed(2) : '',
+            narration: `${isPurchase ? 'Input' : 'Output'} SGST`,
+            costCentreAllocations: [],
+            isAllocationsExpanded: false,
+          });
+        }
+      } else {
+        if (totalIgst > 0 && igstLedger) {
+          newRows.push({
+            id: String(Date.now() + 3),
+            type: taxSide,
+            ledger: igstLedger._id,
+            debit: taxSide === 'Dr' ? totalIgst.toFixed(2) : '',
+            credit: taxSide === 'Cr' ? totalIgst.toFixed(2) : '',
+            narration: `${isPurchase ? 'Input' : 'Output'} IGST`,
+            costCentreAllocations: [],
+            isAllocationsExpanded: false,
+          });
+        }
+      }
+
+      // Update or create party row with Gross Total
+      const partyRowIdx = newRows.findIndex((r) => r.type === partySide);
+      if (partyRowIdx >= 0) {
+        newRows[partyRowIdx] = {
+          ...newRows[partyRowIdx],
+          debit: partySide === 'Dr' ? grossTotal.toFixed(2) : '',
+          credit: partySide === 'Cr' ? grossTotal.toFixed(2) : '',
+        };
+      } else {
+        newRows.push({
+          id: String(Date.now() + 4),
+          type: partySide,
+          ledger: '',
+          debit: partySide === 'Dr' ? grossTotal.toFixed(2) : '',
+          credit: partySide === 'Cr' ? grossTotal.toFixed(2) : '',
+          narration: '',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+
+      return newRows;
+    });
+  };
+
+  const handleRemoveGstRows = () => {
+    setEntries((prev) =>
+      prev.filter((r) => {
+        const doc = ledgers.find((l) => l._id === r.ledger);
+        return !isTaxLedger(doc);
+      })
+    );
+  };
 
   // Handle row changes
   const handleVoucherTypeChange = (newTypeId) => {
@@ -1186,6 +1514,8 @@ export default function VoucherFormModal({
                   const selectedLedger = ledgers.find((l) => l._id === row.ledger);
                   const isContra = currentVoucherType?.category?.toLowerCase() === 'contra';
                   const isCCApplicable = selectedLedger?.costCentresApplicable === true && !isContra;
+                  const rowGstInfo = getLedgerGstInfo(selectedLedger);
+                  const rowIsTaxLedger = isTaxLedger(selectedLedger);
                   const rowAmount = parseFloat(isDr ? row.debit : row.credit) || 0;
 
                   const currentAllocations = row.costCentreAllocations || [];
@@ -1243,6 +1573,81 @@ export default function VoucherFormModal({
                             onChange={(val) => handleRowLedgerChange(row.id, val)}
                             placeholder={getPlaceholderForRow(row.type)}
                           />
+
+                          {/* Dynamic GST Details & Tax Breakdown */}
+                          {rowGstInfo && (
+                            <div
+                              style={{
+                                marginTop: '0.35rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.45rem',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.25rem',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 600,
+                                  backgroundColor: '#ecfdf5',
+                                  color: '#065f46',
+                                  border: '1px solid #a7f3d0',
+                                  padding: '0.15rem 0.45rem',
+                                  borderRadius: '4px',
+                                }}
+                              >
+                                <Percent size={11} color="#059669" />
+                                GST: {rowGstInfo.rate}% {rowGstInfo.hsn ? `| HSN: ${rowGstInfo.hsn}` : ''} ({rowGstInfo.supplyType})
+                              </span>
+
+                              {rowAmount > 0 && isGstApplicableVoucher && (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.2rem',
+                                    fontSize: '0.72rem',
+                                    fontWeight: 600,
+                                    backgroundColor: '#f0fdf4',
+                                    color: '#15803d',
+                                    border: '1px solid #bbf7d0',
+                                    padding: '0.15rem 0.45rem',
+                                    borderRadius: '4px',
+                                  }}
+                                >
+                                  {effectiveSupplyType === 'intra'
+                                    ? `Tax: CGST ${(rowGstInfo.rate / 2)}% (₹${((rowAmount * rowGstInfo.rate) / 200).toFixed(2)}) + SGST ${(rowGstInfo.rate / 2)}% (₹${((rowAmount * rowGstInfo.rate) / 200).toFixed(2)})`
+                                    : `Tax: IGST ${rowGstInfo.rate}% (₹${((rowAmount * rowGstInfo.rate) / 100).toFixed(2)})`}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Dynamic Tax Ledger Badge */}
+                          {rowIsTaxLedger && (
+                            <div style={{ marginTop: '0.35rem' }}>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.25rem',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 600,
+                                  backgroundColor: '#f5f3ff',
+                                  color: '#6d28d9',
+                                  border: '1px solid #ddd6fe',
+                                  padding: '0.15rem 0.45rem',
+                                  borderRadius: '4px',
+                                }}
+                              >
+                                <Scale size={11} color="#7c3aed" />
+                                Statutory Duties & Taxes
+                              </span>
+                            </div>
+                          )}
 
                           {/* Dynamic Cost Centre Indicator and Toggle */}
                           {isCCApplicable && (
@@ -1729,6 +2134,230 @@ export default function VoucherFormModal({
             </button>
           </div>
         </div>
+
+        {/* Section 2B: GST Tax Computation & Auto-Balancing (Purchase & Sales) */}
+        {isGstApplicableVoucher && (gstComputation?.hasTaxable || hasAnyGstLedgerInVoucher) && (
+          <div
+            className="voucher-card-section"
+            style={{
+              background: '#f0fdfa',
+              border: '1px solid #99f6e4',
+              borderRadius: '8px',
+              padding: '0.85rem 1rem',
+              marginBottom: '1rem',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.75rem',
+                marginBottom: '0.75rem',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <div
+                  style={{
+                    width: '30px',
+                    height: '30px',
+                    borderRadius: '6px',
+                    background: '#ccfbf1',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#0f766e',
+                  }}
+                >
+                  <Percent size={16} />
+                </div>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#134e4a' }}>
+                    GST Tax Computation ({isPurchase ? 'Input Tax Credit' : 'Output Tax Liability'})
+                  </div>
+                  <div style={{ fontSize: '0.74rem', color: '#0f766e' }}>
+                    {companyState ? `Company State: ${companyState}` : 'Company State not set'}
+                    {partyLedgerDoc
+                      ? ` | Party: ${partyLedgerDoc.name} (${partyState || 'Same State / Unregistered'})`
+                      : ''}
+                  </div>
+                </div>
+              </div>
+
+              {/* Supply Type Selector: Intra-State vs Inter-State */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#134e4a' }}>Supply Type:</span>
+                <button
+                  type="button"
+                  onClick={() => setGstSupplyType('intra')}
+                  style={{
+                    padding: '0.25rem 0.6rem',
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    borderRadius: '4px',
+                    cursor: 'pointer',
+                    border: effectiveSupplyType === 'intra' ? '1px solid #0d9488' : '1px solid #cbd5e1',
+                    background: effectiveSupplyType === 'intra' ? '#0d9488' : '#ffffff',
+                    color: effectiveSupplyType === 'intra' ? '#ffffff' : '#475569',
+                  }}
+                >
+                  Intra-State (CGST + SGST)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGstSupplyType('inter')}
+                  style={{
+                    padding: '0.25rem 0.6rem',
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    borderRadius: '4px',
+                    cursor: 'pointer',
+                    border: effectiveSupplyType === 'inter' ? '1px solid #0d9488' : '1px solid #cbd5e1',
+                    background: effectiveSupplyType === 'inter' ? '#0d9488' : '#ffffff',
+                    color: effectiveSupplyType === 'inter' ? '#ffffff' : '#475569',
+                  }}
+                >
+                  Inter-State (IGST)
+                </button>
+                {gstSupplyType !== 'auto' && (
+                  <button
+                    type="button"
+                    onClick={() => setGstSupplyType('auto')}
+                    style={{
+                      padding: '0.2rem 0.45rem',
+                      fontSize: '0.7rem',
+                      color: '#0f766e',
+                      background: 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      textDecoration: 'underline',
+                    }}
+                  >
+                    Reset to Auto
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Computation details and Apply action */}
+            {gstComputation && gstComputation.hasTaxable ? (
+              <div
+                style={{
+                  background: '#ffffff',
+                  borderRadius: '6px',
+                  border: '1px solid #ccfbf1',
+                  padding: '0.75rem 1rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '1rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ fontSize: '0.7rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 600 }}>
+                      Taxable Amount
+                    </div>
+                    <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f172a' }}>
+                      ₹{gstComputation.totalTaxable.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+
+                  {effectiveSupplyType === 'intra' ? (
+                    <>
+                      <div>
+                        <div style={{ fontSize: '0.7rem', color: '#0d9488', textTransform: 'uppercase', fontWeight: 600 }}>
+                          CGST (Central)
+                        </div>
+                        <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f766e' }}>
+                          ₹{gstComputation.totalCgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '0.7rem', color: '#0d9488', textTransform: 'uppercase', fontWeight: 600 }}>
+                          SGST (State)
+                        </div>
+                        <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f766e' }}>
+                          ₹{gstComputation.totalSgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div>
+                      <div style={{ fontSize: '0.7rem', color: '#0d9488', textTransform: 'uppercase', fontWeight: 600 }}>
+                        IGST (Integrated)
+                      </div>
+                      <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f766e' }}>
+                        ₹{gstComputation.totalIgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <div style={{ fontSize: '0.7rem', color: '#0d9488', textTransform: 'uppercase', fontWeight: 600 }}>
+                      Total Tax
+                    </div>
+                    <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0d9488' }}>
+                      ₹{gstComputation.totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+
+                  <div style={{ borderLeft: '2px solid #e2e8f0', paddingLeft: '1.25rem' }}>
+                    <div style={{ fontSize: '0.7rem', color: '#1e293b', textTransform: 'uppercase', fontWeight: 600 }}>
+                      Invoice Gross Total
+                    </div>
+                    <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f766e' }}>
+                      ₹{gstComputation.grossTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  {hasAnyGstLedgerInVoucher && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveGstRows}
+                      className="btn btn-secondary"
+                      style={{
+                        padding: '0.45rem 0.75rem',
+                        fontSize: '0.76rem',
+                        fontWeight: 600,
+                        color: '#64748b',
+                      }}
+                    >
+                      Clear Tax Rows
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleApplyGst}
+                    className="btn btn-primary"
+                    style={{
+                      padding: '0.45rem 0.95rem',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      backgroundColor: '#0d9488',
+                      borderColor: '#0f766e',
+                    }}
+                  >
+                    <Sparkles size={14} />
+                    <span>Apply GST Taxes to Voucher</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: '0.78rem', color: '#0f766e' }}>
+                Select a GST-applicable ledger (e.g. <em>Testing office supplies</em>) and enter the taxable amount above to calculate and apply GST taxes automatically.
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Section 3: Totals & Balance Validation Bar */}
         <div className="voucher-card-section" style={{ background: '#f8fafc' }}>

@@ -72,6 +72,138 @@ export async function seedCompanyPredefinedLedgers(companyId) {
     }
   }
 
+  // Also ensure standard GST tax ledgers under Duties & Taxes
+  await seedCompanyGstLedgers(companyId);
+
+  return true;
+}
+
+/**
+ * Auto-initialize standard GST tax ledgers under "Duties & Taxes" if not already present:
+ * - Input CGST, Input SGST, Input IGST (Dr nature for purchases/expenses)
+ * - Output CGST, Output SGST, Output IGST (Cr nature for sales/incomes)
+ */
+export async function seedCompanyGstLedgers(companyId) {
+  if (!mongoose.Types.ObjectId.isValid(companyId)) {
+    return false;
+  }
+
+  const dutiesGroup = await AccountingGroup.findOne({
+    company: companyId,
+    name: 'Duties & Taxes',
+  }).collation({ locale: 'en', strength: 2 });
+
+  if (!dutiesGroup) {
+    return false;
+  }
+
+  const standardGstLedgers = [
+    {
+      name: 'Input CGST',
+      alias: 'CGST Input',
+      code: 'IN-CGST',
+      group: dutiesGroup._id,
+      openingBalance: 0,
+      openingBalanceType: 'Dr',
+      isSystem: false,
+      description: 'Input Central GST on purchases and inward expenses',
+      taxDetails: {
+        taxType: 'GST',
+        taxSubtype: 'CGST',
+        taxRate: 0,
+      },
+    },
+    {
+      name: 'Input SGST',
+      alias: 'SGST Input',
+      code: 'IN-SGST',
+      group: dutiesGroup._id,
+      openingBalance: 0,
+      openingBalanceType: 'Dr',
+      isSystem: false,
+      description: 'Input State/UT GST on purchases and inward expenses',
+      taxDetails: {
+        taxType: 'GST',
+        taxSubtype: 'SGST',
+        taxRate: 0,
+      },
+    },
+    {
+      name: 'Input IGST',
+      alias: 'IGST Input',
+      code: 'IN-IGST',
+      group: dutiesGroup._id,
+      openingBalance: 0,
+      openingBalanceType: 'Dr',
+      isSystem: false,
+      description: 'Input Integrated GST on inter-state purchases and inward expenses',
+      taxDetails: {
+        taxType: 'GST',
+        taxSubtype: 'IGST',
+        taxRate: 0,
+      },
+    },
+    {
+      name: 'Output CGST',
+      alias: 'CGST Output',
+      code: 'OUT-CGST',
+      group: dutiesGroup._id,
+      openingBalance: 0,
+      openingBalanceType: 'Cr',
+      isSystem: false,
+      description: 'Output Central GST on sales and outward supplies',
+      taxDetails: {
+        taxType: 'GST',
+        taxSubtype: 'CGST',
+        taxRate: 0,
+      },
+    },
+    {
+      name: 'Output SGST',
+      alias: 'SGST Output',
+      code: 'OUT-SGST',
+      group: dutiesGroup._id,
+      openingBalance: 0,
+      openingBalanceType: 'Cr',
+      isSystem: false,
+      description: 'Output State/UT GST on sales and outward supplies',
+      taxDetails: {
+        taxType: 'GST',
+        taxSubtype: 'SGST',
+        taxRate: 0,
+      },
+    },
+    {
+      name: 'Output IGST',
+      alias: 'IGST Output',
+      code: 'OUT-IGST',
+      group: dutiesGroup._id,
+      openingBalance: 0,
+      openingBalanceType: 'Cr',
+      isSystem: false,
+      description: 'Output Integrated GST on inter-state sales and outward supplies',
+      taxDetails: {
+        taxType: 'GST',
+        taxSubtype: 'IGST',
+        taxRate: 0,
+      },
+    },
+  ];
+
+  for (const item of standardGstLedgers) {
+    const existing = await Ledger.findOne({
+      company: companyId,
+      name: item.name,
+    }).collation({ locale: 'en', strength: 2 });
+
+    if (!existing) {
+      await Ledger.create({
+        company: companyId,
+        ...item,
+      });
+    }
+  }
+
   return true;
 }
 

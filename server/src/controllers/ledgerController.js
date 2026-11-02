@@ -3,6 +3,7 @@ import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import {
   seedCompanyPredefinedLedgers,
+  seedCompanyGstLedgers,
   validateLedgerGroup,
   validateLedgerDeletion,
   calculateLedgerStats,
@@ -36,10 +37,12 @@ export async function listLedgers(req, res, next) {
       toDate,
     } = req.query;
 
-    // Ensure predefined ledgers (Cash, P&L) exist for this company
+    // Ensure predefined ledgers (Cash, P&L) and standard GST ledgers exist for this company
     const count = await Ledger.countDocuments({ company: companyId });
     if (count === 0) {
       await seedCompanyPredefinedLedgers(companyId);
+    } else {
+      await seedCompanyGstLedgers(companyId);
     }
 
     const filter = { company: companyId };
