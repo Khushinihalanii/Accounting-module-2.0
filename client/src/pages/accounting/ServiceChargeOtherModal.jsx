@@ -11,6 +11,10 @@ import {
   Layers,
   Sparkles,
   HelpCircle,
+  ArrowRight,
+  ArrowLeft,
+  Check,
+  Eye,
 } from 'lucide-react';
 import serviceChargesOthersApi from '../../api/serviceChargesOthers.js';
 import { branchesApi } from '../../api/branches.js';
@@ -47,6 +51,27 @@ export const SUBSCRIPTION_TYPE_OPTIONS = [
   { value: 'ANNUALLY', label: 'Annually Recurring' },
 ];
 
+const STEPS = [
+  {
+    number: 1,
+    title: 'General Information',
+    subtitle: 'Code, Type & Accounts',
+    icon: Layers,
+  },
+  {
+    number: 2,
+    title: 'TDS Configuration',
+    subtitle: 'Sections, Rates & Payables',
+    icon: Percent,
+  },
+  {
+    number: 3,
+    title: 'Extended Settings',
+    subtitle: 'Pooja, Cycles & Summary',
+    icon: Sparkles,
+  },
+];
+
 export default function ServiceChargeOtherModal({
   isOpen,
   onClose,
@@ -55,6 +80,9 @@ export default function ServiceChargeOtherModal({
   onSaved,
 }) {
   const isEditing = Boolean(serviceCharge?._id);
+
+  // Stepper State (1, 2, 3)
+  const [currentStep, setCurrentStep] = useState(1);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -111,7 +139,7 @@ export default function ServiceChargeOtherModal({
 
         const allLedgers = ledgerRes?.ledgers || (Array.isArray(ledgerRes) ? ledgerRes : []);
 
-        // Filter Expense accounts (Expense nature or standard ledgers)
+        // Filter Expense accounts
         const expenses = allLedgers.filter((l) => {
           const nature = l?.group?.nature?.toLowerCase() || '';
           return nature.includes('expense') || !['bank', 'cash', 'vendor', 'customer'].includes(l.accountType?.toLowerCase());
@@ -147,6 +175,8 @@ export default function ServiceChargeOtherModal({
   useEffect(() => {
     if (!isOpen) return;
 
+    setCurrentStep(1); // Always reset to step 1 on open
+
     if (serviceCharge) {
       setFormData({
         serviceCode: serviceCharge.serviceCode || '',
@@ -171,7 +201,6 @@ export default function ServiceChargeOtherModal({
       });
       setError('');
     } else {
-      // Auto-fetch next sequential code for new entry
       setLoadingCode(true);
       serviceChargesOthersApi
         .getNextCode(companyId)
@@ -230,7 +259,6 @@ export default function ServiceChargeOtherModal({
         serviceTypeCode: match.code,
         serviceType: match.label,
         serviceName: prev.serviceName || match.label,
-        // Default smart TDS sections for standard service types
         serviceNature: match.code === 'MSC' || match.code === 'SEC' ? '194C' : match.code === 'PRF' || match.code === 'ITS' ? '194J' : prev.serviceNature,
         tdsPercentage: match.code === 'MSC' || match.code === 'SEC' ? 2 : match.code === 'PRF' || match.code === 'ITS' ? 10 : prev.tdsPercentage,
       }));
@@ -259,20 +287,52 @@ export default function ServiceChargeOtherModal({
     }
   };
 
+  // Step Validation
+  const validateStep = (step) => {
+    setError('');
+    if (step === 1) {
+      if (!formData.serviceCode.trim()) {
+        setError('Service Code is required.');
+        return false;
+      }
+      if (!formData.serviceName.trim()) {
+        setError('Service Name is required.');
+        return false;
+      }
+      if (!formData.expenseAccount) {
+        setError('Expense Account ledger mapping is required.');
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const handleNextStep = () => {
+    if (validateStep(currentStep)) {
+      setCurrentStep((prev) => Math.min(3, prev + 1));
+    }
+  };
+
+  const handlePrevStep = () => {
+    setError('');
+    setCurrentStep((prev) => Math.max(1, prev - 1));
+  };
+
+  const handleStepClick = (stepNumber) => {
+    if (stepNumber > currentStep) {
+      if (!validateStep(currentStep)) return;
+    }
+    setError('');
+    setCurrentStep(stepNumber);
+  };
+
+  // Final Form Submission
   const handleSubmit = async (e) => {
-    e.preventDefault();
+    if (e) e.preventDefault();
     setError('');
 
-    if (!formData.serviceCode.trim()) {
-      setError('Service Code is required.');
-      return;
-    }
-    if (!formData.serviceName.trim()) {
-      setError('Service Name is required.');
-      return;
-    }
-    if (!formData.expenseAccount) {
-      setError('Expense Account ledger mapping is required.');
+    if (!validateStep(1)) {
+      setCurrentStep(1);
       return;
     }
 
@@ -305,6 +365,10 @@ export default function ServiceChargeOtherModal({
     }
   };
 
+  const selectedBranchObj = branches.find((b) => b._id === formData.branch);
+  const selectedExpenseObj = expenseLedgers.find((l) => l._id === formData.expenseAccount);
+  const selectedVendorObj = vendorLedgers.find((v) => v._id === formData.serviceProvider);
+
   return (
     <div
       style={{
@@ -323,9 +387,9 @@ export default function ServiceChargeOtherModal({
       <div
         style={{
           backgroundColor: '#ffffff',
-          borderRadius: '12px',
+          borderRadius: '14px',
           width: '100%',
-          maxWidth: '920px',
+          maxWidth: '960px',
           maxHeight: '92vh',
           display: 'flex',
           flexDirection: 'column',
@@ -349,8 +413,8 @@ export default function ServiceChargeOtherModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <div
               style={{
-                width: 40,
-                height: 40,
+                width: 42,
+                height: 42,
                 borderRadius: 10,
                 backgroundColor: '#eff6ff',
                 color: '#2563eb',
@@ -367,7 +431,7 @@ export default function ServiceChargeOtherModal({
                 {isEditing ? 'Edit Service Charge Master' : 'Create Service Charge Master'}
               </h2>
               <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
-                FIDS Service Charge Master (CM039) • Reusable master configuration for future service charge entries
+                FIDS Service Charge Master (CM039) • Step-by-step master configuration
               </p>
             </div>
           </div>
@@ -387,7 +451,96 @@ export default function ServiceChargeOtherModal({
           </button>
         </div>
 
-        {/* Modal Body */}
+        {/* STEPPER HEADER PROGRESS BAR */}
+        <div
+          style={{
+            padding: '1rem 1.5rem',
+            backgroundColor: '#ffffff',
+            borderBottom: '1px solid #e2e8f0',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          {STEPS.map((step, idx) => {
+            const isCompleted = currentStep > step.number;
+            const isCurrent = currentStep === step.number;
+            const StepIcon = step.icon;
+
+            return (
+              <React.Fragment key={step.number}>
+                <div
+                  onClick={() => handleStepClick(step.number)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '12px',
+                    cursor: 'pointer',
+                    opacity: isCurrent || isCompleted ? 1 : 0.6,
+                    transition: 'all 0.2s ease',
+                    flex: '0 0 auto',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: '50%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 700,
+                      fontSize: '0.875rem',
+                      backgroundColor: isCompleted
+                        ? '#10b981'
+                        : isCurrent
+                        ? '#2563eb'
+                        : '#f1f5f9',
+                      color: isCompleted || isCurrent ? '#ffffff' : '#64748b',
+                      border: isCurrent ? '2px solid #93c5fd' : 'none',
+                      boxShadow: isCurrent ? '0 0 0 3px rgba(37, 99, 235, 0.15)' : 'none',
+                      transition: 'all 0.2s ease',
+                    }}
+                  >
+                    {isCompleted ? <Check size={18} /> : step.number}
+                  </div>
+                  <div>
+                    <div
+                      style={{
+                        fontSize: '0.875rem',
+                        fontWeight: 600,
+                        color: isCurrent ? '#1e293b' : isCompleted ? '#059669' : '#64748b',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                      }}
+                    >
+                      <StepIcon size={14} style={{ color: isCurrent ? '#2563eb' : isCompleted ? '#10b981' : '#94a3b8' }} />
+                      <span>{step.title}</span>
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                      {step.subtitle}
+                    </div>
+                  </div>
+                </div>
+
+                {idx < STEPS.length - 1 && (
+                  <div
+                    style={{
+                      flex: 1,
+                      height: 2,
+                      backgroundColor: currentStep > idx + 1 ? '#10b981' : '#e2e8f0',
+                      margin: '0 1rem',
+                      transition: 'background-color 0.25s ease',
+                    }}
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+
+        {/* Modal Form Body */}
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden' }}>
           <div style={{ padding: '1.5rem', overflowY: 'auto', flex: 1 }}>
             {error && (
@@ -410,559 +563,698 @@ export default function ServiceChargeOtherModal({
               </div>
             )}
 
-            {/* SECTION 1: GENERAL INFORMATION */}
-            <div style={{ marginBottom: '1.5rem' }}>
-              <div
-                style={{
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                  color: '#2563eb',
-                  marginBottom: '0.85rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                }}
-              >
-                <Layers size={16} />
-                Section A – General Information
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '1rem' }}>
-                {/* Service Code */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Service Code <span style={{ color: '#ef4444' }}>*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="serviceCode"
-                    value={formData.serviceCode}
-                    onChange={handleChange}
-                    placeholder="e.g. SCO-0001"
-                    disabled={loadingCode}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                      fontFamily: 'monospace',
-                      fontWeight: 600,
-                      backgroundColor: '#f8fafc',
-                    }}
-                  />
-                </div>
-
-                {/* Service Name */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Service Name <span style={{ color: '#ef4444' }}>*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="serviceName"
-                    value={formData.serviceName}
-                    onChange={handleChange}
-                    placeholder="e.g. Plant Maintenance & Servicing"
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                    }}
-                  />
-                </div>
-
-                {/* Service Type Preset */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Service Type (Preset)
-                  </label>
-                  <select
-                    name="serviceTypeCode"
-                    value={formData.serviceTypeCode}
-                    onChange={handleServiceTypeChange}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                      backgroundColor: '#ffffff',
-                    }}
-                  >
-                    {SERVICE_TYPE_PRESETS.map((p) => (
-                      <option key={p.code} value={p.code}>
-                        {p.code} — {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Branch Selection */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Branch Allocation
-                  </label>
-                  <select
-                    name="branch"
-                    value={formData.branch}
-                    onChange={handleChange}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                      backgroundColor: '#ffffff',
-                    }}
-                  >
-                    <option value="">All Branches / Global Master</option>
-                    {branches.map((b) => (
-                      <option key={b._id} value={b._id}>
-                        {b.code ? `[${b.code}] ` : ''}
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Service Provider / Vendor (Optional) */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Default Service Provider (Vendor)
-                  </label>
-                  <select
-                    name="serviceProvider"
-                    value={formData.serviceProvider}
-                    onChange={handleChange}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                      backgroundColor: '#ffffff',
-                    }}
-                  >
-                    <option value="">None / Select on Transaction</option>
-                    {vendorLedgers.map((v) => (
-                      <option key={v._id} value={v._id}>
-                        {v.code ? `[${v.code}] ` : ''}
-                        {v.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Expense Account (Required) */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Expense Account (Ledger) <span style={{ color: '#ef4444' }}>*</span>
-                  </label>
-                  <select
-                    name="expenseAccount"
-                    value={formData.expenseAccount}
-                    onChange={handleChange}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                      backgroundColor: '#ffffff',
-                    }}
-                  >
-                    <option value="">Select Expense Ledger...</option>
-                    {expenseLedgers.map((exp) => (
-                      <option key={exp._id} value={exp._id}>
-                        {exp.code ? `[${exp.code}] ` : ''}
-                        {exp.name} {exp?.group?.name ? `(${exp.group.name})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Status */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Master Status
-                  </label>
-                  <select
-                    name="status"
-                    value={formData.status}
-                    onChange={handleChange}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                      backgroundColor: '#ffffff',
-                    }}
-                  >
-                    <option value="active">Active (Usable in transactions)</option>
-                    <option value="inactive">Inactive</option>
-                  </select>
-                </div>
-
-                {/* Remarks */}
-                <div style={{ gridColumn: '1 / -1' }}>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Remarks / Scope Description
-                  </label>
-                  <textarea
-                    name="remarks"
-                    value={formData.remarks}
-                    onChange={handleChange}
-                    rows={2}
-                    placeholder="Enter any notes or terms applicable to this service charge..."
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                      resize: 'vertical',
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* SECTION 2: TDS CONFIGURATION INTEGRATION */}
-            <div style={{ marginBottom: '1.5rem', backgroundColor: '#f8fafc', padding: '1.1rem', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.85rem' }}>
+            {/* ================= STEP 1: GENERAL INFORMATION ================= */}
+            {currentStep === 1 && (
+              <div style={{ animation: 'fadeIn 0.25s ease-out' }}>
                 <div
                   style={{
                     fontSize: '0.8rem',
                     fontWeight: 700,
                     textTransform: 'uppercase',
                     letterSpacing: '0.05em',
-                    color: '#0891b2',
+                    color: '#2563eb',
+                    marginBottom: '1rem',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '6px',
                   }}
                 >
-                  <Percent size={16} />
-                  Section B – TDS Information & Integration
+                  <Layers size={16} />
+                  Step 1: General Information & Account Mapping
                 </div>
 
-                {/* TDS Applicable Toggle */}
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600, color: '#1e293b' }}>
-                  <input
-                    type="checkbox"
-                    name="tdsApplicable"
-                    checked={formData.tdsApplicable}
-                    onChange={handleChange}
-                    style={{ width: 16, height: 16, accentColor: '#2563eb' }}
-                  />
-                  <span>TDS Applicable (YES / NO)</span>
-                </label>
-              </div>
-
-              {formData.tdsApplicable && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '1rem', marginTop: '0.75rem' }}>
-                  {/* Select from existing TDS Configuration Rule */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1.25rem' }}>
+                  {/* Service Code */}
                   <div>
                     <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                      Link to TDS Configuration Rule
-                    </label>
-                    <select
-                      name="tdsConfiguration"
-                      value={formData.tdsConfiguration}
-                      onChange={handleTdsRuleChange}
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid #cbd5e1',
-                        fontSize: '0.875rem',
-                        backgroundColor: '#ffffff',
-                      }}
-                    >
-                      <option value="">None / Custom TDS Setup</option>
-                      {tdsRules.map((r) => (
-                        <option key={r._id} value={r._id}>
-                          {r.documentNumber} • {r.ruleName} ({r.tdsPercentage}%)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Service Nature / TDS Section */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                      Service Nature (TDS Section)
+                      Service Code <span style={{ color: '#ef4444' }}>*</span>
                     </label>
                     <input
                       type="text"
-                      name="serviceNature"
-                      value={formData.serviceNature}
+                      name="serviceCode"
+                      value={formData.serviceCode}
                       onChange={handleChange}
-                      placeholder="e.g. 194C, 194J, 194I"
+                      placeholder="e.g. SCO-0001"
+                      disabled={loadingCode}
                       style={{
                         width: '100%',
-                        padding: '8px 12px',
+                        padding: '9px 12px',
                         borderRadius: '6px',
                         border: '1px solid #cbd5e1',
                         fontSize: '0.875rem',
+                        fontFamily: 'monospace',
+                        fontWeight: 600,
+                        backgroundColor: '#f8fafc',
                       }}
                     />
+                    <span style={{ fontSize: '0.725rem', color: '#64748b', marginTop: '2px', display: 'block' }}>
+                      Unique identifier for this service master
+                    </span>
                   </div>
 
-                  {/* TDS Percentage */}
+                  {/* Service Name */}
                   <div>
                     <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                      TDS Percentage (%)
+                      Service Name <span style={{ color: '#ef4444' }}>*</span>
                     </label>
                     <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      max="100"
-                      name="tdsPercentage"
-                      value={formData.tdsPercentage}
+                      type="text"
+                      name="serviceName"
+                      value={formData.serviceName}
                       onChange={handleChange}
+                      placeholder="e.g. Plant Maintenance & Servicing"
                       style={{
                         width: '100%',
-                        padding: '8px 12px',
+                        padding: '9px 12px',
                         borderRadius: '6px',
                         border: '1px solid #cbd5e1',
                         fontSize: '0.875rem',
                       }}
                     />
+                    <span style={{ fontSize: '0.725rem', color: '#64748b', marginTop: '2px', display: 'block' }}>
+                      Descriptive title for transactions and day books
+                    </span>
                   </div>
 
-                  {/* TDS Payable Account */}
+                  {/* Service Type Preset */}
                   <div>
                     <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                      TDS Payable Account (Ledger)
+                      Service Type (Preset)
                     </label>
                     <select
-                      name="tdsAccount"
-                      value={formData.tdsAccount}
-                      onChange={handleChange}
+                      name="serviceTypeCode"
+                      value={formData.serviceTypeCode}
+                      onChange={handleServiceTypeChange}
                       style={{
                         width: '100%',
-                        padding: '8px 12px',
+                        padding: '9px 12px',
                         borderRadius: '6px',
                         border: '1px solid #cbd5e1',
                         fontSize: '0.875rem',
                         backgroundColor: '#ffffff',
                       }}
                     >
-                      <option value="">Select TDS Payable Ledger...</option>
-                      {tdsLedgers.map((l) => (
-                        <option key={l._id} value={l._id}>
-                          {l.code ? `[${l.code}] ` : ''}
-                          {l.name}
+                      {SERVICE_TYPE_PRESETS.map((p) => (
+                        <option key={p.code} value={p.code}>
+                          {p.code} — {p.label}
                         </option>
                       ))}
                     </select>
                   </div>
 
-                  {/* Effect From */}
+                  {/* Branch Selection */}
                   <div>
                     <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                      Effect From Date
+                      Branch Allocation
                     </label>
-                    <input
-                      type="date"
-                      name="effectiveFrom"
-                      value={formData.effectiveFrom}
+                    <select
+                      name="branch"
+                      value={formData.branch}
                       onChange={handleChange}
                       style={{
                         width: '100%',
-                        padding: '8px 12px',
+                        padding: '9px 12px',
                         borderRadius: '6px',
                         border: '1px solid #cbd5e1',
                         fontSize: '0.875rem',
+                        backgroundColor: '#ffffff',
                       }}
-                    />
+                    >
+                      <option value="">All Branches / Global Master</option>
+                      {branches.map((b) => (
+                        <option key={b._id} value={b._id}>
+                          {b.code ? `[${b.code}] ` : ''}
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  {/* Effect To */}
+                  {/* Expense Account (Required) */}
                   <div>
                     <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                      Effect To Date (Optional)
+                      Expense Account (Ledger) <span style={{ color: '#ef4444' }}>*</span>
                     </label>
-                    <input
-                      type="date"
-                      name="effectiveTo"
-                      value={formData.effectiveTo}
+                    <select
+                      name="expenseAccount"
+                      value={formData.expenseAccount}
                       onChange={handleChange}
                       style={{
                         width: '100%',
-                        padding: '8px 12px',
+                        padding: '9px 12px',
                         borderRadius: '6px',
                         border: '1px solid #cbd5e1',
                         fontSize: '0.875rem',
+                        backgroundColor: '#ffffff',
+                      }}
+                    >
+                      <option value="">Select Expense Ledger...</option>
+                      {expenseLedgers.map((exp) => (
+                        <option key={exp._id} value={exp._id}>
+                          {exp.code ? `[${exp.code}] ` : ''}
+                          {exp.name} {exp?.group?.name ? `(${exp.group.name})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <span style={{ fontSize: '0.725rem', color: '#2563eb', marginTop: '2px', display: 'block' }}>
+                      Debit expense posting destination
+                    </span>
+                  </div>
+
+                  {/* Service Provider / Vendor (Optional) */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                      Default Service Provider (Vendor)
+                    </label>
+                    <select
+                      name="serviceProvider"
+                      value={formData.serviceProvider}
+                      onChange={handleChange}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.875rem',
+                        backgroundColor: '#ffffff',
+                      }}
+                    >
+                      <option value="">None / Select on Transaction Entry</option>
+                      {vendorLedgers.map((v) => (
+                        <option key={v._id} value={v._id}>
+                          {v.code ? `[${v.code}] ` : ''}
+                          {v.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Status */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                      Master Status
+                    </label>
+                    <select
+                      name="status"
+                      value={formData.status}
+                      onChange={handleChange}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.875rem',
+                        backgroundColor: '#ffffff',
+                      }}
+                    >
+                      <option value="active">Active (Usable in transactions)</option>
+                      <option value="inactive">Inactive</option>
+                    </select>
+                  </div>
+
+                  {/* Remarks */}
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                      Remarks / Scope Description
+                    </label>
+                    <textarea
+                      name="remarks"
+                      value={formData.remarks}
+                      onChange={handleChange}
+                      rows={2}
+                      placeholder="Enter any notes, contract terms, or scope description..."
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.875rem',
+                        resize: 'vertical',
                       }}
                     />
                   </div>
                 </div>
-              )}
-            </div>
-
-            {/* SECTION 3: ADDITIONAL MASTER CONFIGURATION */}
-            <div>
-              <div
-                style={{
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                  color: '#7c3aed',
-                  marginBottom: '0.85rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                }}
-              >
-                <Sparkles size={16} />
-                Section C – Extended Master Settings (CM039)
               </div>
+            )}
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '1rem' }}>
-                {/* Pooja Type */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Pooja Type
-                  </label>
-                  <select
-                    name="poojaType"
-                    value={formData.poojaType}
-                    onChange={handleChange}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                      backgroundColor: '#ffffff',
-                    }}
-                  >
-                    {POOJA_TYPE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+            {/* ================= STEP 2: TDS CONFIGURATION & INTEGRATION ================= */}
+            {currentStep === 2 && (
+              <div style={{ animation: 'fadeIn 0.25s ease-out' }}>
+                <div
+                  style={{
+                    backgroundColor: '#f0fdfa',
+                    padding: '1.25rem',
+                    borderRadius: '10px',
+                    border: '1px solid #ccfbf1',
+                    marginBottom: '1.25rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
+                    <div
+                      style={{
+                        fontSize: '0.8rem',
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.05em',
+                        color: '#0d9488',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                      }}
+                    >
+                      <Percent size={16} />
+                      Step 2: TDS Information & Statutory Rules
+                    </div>
 
-                {/* Subscr. Type */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Subscription / Cycle Type
-                  </label>
-                  <select
-                    name="subscriptionType"
-                    value={formData.subscriptionType}
-                    onChange={handleChange}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                      backgroundColor: '#ffffff',
-                    }}
-                  >
-                    {SUBSCRIPTION_TYPE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    {/* TDS Applicable Toggle */}
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '0.875rem', fontWeight: 600, color: '#134e4a' }}>
+                      <input
+                        type="checkbox"
+                        name="tdsApplicable"
+                        checked={formData.tdsApplicable}
+                        onChange={handleChange}
+                        style={{ width: 18, height: 18, accentColor: '#0d9488' }}
+                      />
+                      <span>TDS Applicable (Featzsoft YES / NO)</span>
+                    </label>
+                  </div>
 
-                {/* Default Tax % */}
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Default Tax Rate (%)
-                  </label>
-                  <select
-                    name="defaultTaxRate"
-                    value={formData.defaultTaxRate}
-                    onChange={handleChange}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '0.875rem',
-                      backgroundColor: '#ffffff',
-                    }}
-                  >
-                    <option value="18">18% GST (Standard Services)</option>
-                    <option value="12">12% GST</option>
-                    <option value="5">5% GST</option>
-                    <option value="28">28% GST</option>
-                    <option value="0">0% (Nil / Exempt)</option>
-                  </select>
+                  {formData.tdsApplicable ? (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '1.25rem' }}>
+                      {/* Link to TDS Configuration Rule */}
+                      <div style={{ gridColumn: '1 / -1' }}>
+                        <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                          Link to TDS Configuration Rule (Auto-fills parameters)
+                        </label>
+                        <select
+                          name="tdsConfiguration"
+                          value={formData.tdsConfiguration}
+                          onChange={handleTdsRuleChange}
+                          style={{
+                            width: '100%',
+                            padding: '9px 12px',
+                            borderRadius: '6px',
+                            border: '1px solid #cbd5e1',
+                            fontSize: '0.875rem',
+                            backgroundColor: '#ffffff',
+                          }}
+                        >
+                          <option value="">None / Custom TDS Setup</option>
+                          {tdsRules.map((r) => (
+                            <option key={r._id} value={r._id}>
+                              {r.documentNumber} • {r.ruleName} ({r.tdsPercentage}%)
+                            </option>
+                          ))}
+                        </select>
+                        <span style={{ fontSize: '0.725rem', color: '#0d9488', marginTop: '2px', display: 'block' }}>
+                          Selecting a configured TDS rule will automatically pull Section, Rate %, and Payable Ledger.
+                        </span>
+                      </div>
+
+                      {/* Service Nature / Section */}
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                          Service Nature (TDS Section)
+                        </label>
+                        <input
+                          type="text"
+                          name="serviceNature"
+                          value={formData.serviceNature}
+                          onChange={handleChange}
+                          placeholder="e.g. 194C, 194J, 194I"
+                          style={{
+                            width: '100%',
+                            padding: '9px 12px',
+                            borderRadius: '6px',
+                            border: '1px solid #cbd5e1',
+                            fontSize: '0.875rem',
+                          }}
+                        />
+                      </div>
+
+                      {/* TDS Percentage */}
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                          TDS Percentage (%)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="100"
+                          name="tdsPercentage"
+                          value={formData.tdsPercentage}
+                          onChange={handleChange}
+                          style={{
+                            width: '100%',
+                            padding: '9px 12px',
+                            borderRadius: '6px',
+                            border: '1px solid #cbd5e1',
+                            fontSize: '0.875rem',
+                          }}
+                        />
+                      </div>
+
+                      {/* TDS Payable Account */}
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                          TDS Payable Account (Ledger)
+                        </label>
+                        <select
+                          name="tdsAccount"
+                          value={formData.tdsAccount}
+                          onChange={handleChange}
+                          style={{
+                            width: '100%',
+                            padding: '9px 12px',
+                            borderRadius: '6px',
+                            border: '1px solid #cbd5e1',
+                            fontSize: '0.875rem',
+                            backgroundColor: '#ffffff',
+                          }}
+                        >
+                          <option value="">Select TDS Payable Ledger...</option>
+                          {tdsLedgers.map((l) => (
+                            <option key={l._id} value={l._id}>
+                              {l.code ? `[${l.code}] ` : ''}
+                              {l.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Effect From */}
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                          Effect From Date
+                        </label>
+                        <input
+                          type="date"
+                          name="effectiveFrom"
+                          value={formData.effectiveFrom}
+                          onChange={handleChange}
+                          style={{
+                            width: '100%',
+                            padding: '9px 12px',
+                            borderRadius: '6px',
+                            border: '1px solid #cbd5e1',
+                            fontSize: '0.875rem',
+                          }}
+                        />
+                      </div>
+
+                      {/* Effect To */}
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                          Effect To Date (Optional)
+                        </label>
+                        <input
+                          type="date"
+                          name="effectiveTo"
+                          value={formData.effectiveTo}
+                          onChange={handleChange}
+                          style={{
+                            width: '100%',
+                            padding: '9px 12px',
+                            borderRadius: '6px',
+                            border: '1px solid #cbd5e1',
+                            fontSize: '0.875rem',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ padding: '1rem', textAlign: 'center', color: '#64748b', fontSize: '0.875rem' }}>
+                      TDS deduction is not applicable for this service charge master.
+                    </div>
+                  )}
                 </div>
               </div>
-            </div>
+            )}
+
+            {/* ================= STEP 3: EXTENDED SETTINGS & REVIEW ================= */}
+            {currentStep === 3 && (
+              <div style={{ animation: 'fadeIn 0.25s ease-out' }}>
+                <div
+                  style={{
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.05em',
+                    color: '#7c3aed',
+                    marginBottom: '1rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <Sparkles size={16} />
+                  Step 3: Extended Featzsoft Settings (CM039) & Review
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1.25rem', marginBottom: '1.5rem' }}>
+                  {/* Pooja Type */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                      Pooja Type (Featzsoft Reference)
+                    </label>
+                    <select
+                      name="poojaType"
+                      value={formData.poojaType}
+                      onChange={handleChange}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.875rem',
+                        backgroundColor: '#ffffff',
+                      }}
+                    >
+                      {POOJA_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Subscription Type */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                      Subscription / Cycle Type
+                    </label>
+                    <select
+                      name="subscriptionType"
+                      value={formData.subscriptionType}
+                      onChange={handleChange}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.875rem',
+                        backgroundColor: '#ffffff',
+                      }}
+                    >
+                      {SUBSCRIPTION_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Default Tax Rate % */}
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                      Default GST Tax Rate (%)
+                    </label>
+                    <select
+                      name="defaultTaxRate"
+                      value={formData.defaultTaxRate}
+                      onChange={handleChange}
+                      style={{
+                        width: '100%',
+                        padding: '9px 12px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '0.875rem',
+                        backgroundColor: '#ffffff',
+                      }}
+                    >
+                      <option value="18">18% GST (Standard Services)</option>
+                      <option value="12">12% GST</option>
+                      <option value="5">5% GST</option>
+                      <option value="28">28% GST</option>
+                      <option value="0">0% (Nil / Exempt)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* REVIEW SUMMARY CARD */}
+                <div
+                  style={{
+                    backgroundColor: '#f8fafc',
+                    borderRadius: '10px',
+                    border: '1px solid #e2e8f0',
+                    padding: '1.25rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.85rem' }}>
+                    <Eye size={16} style={{ color: '#2563eb' }} />
+                    <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#1e293b', textTransform: 'uppercase' }}>
+                      Master Configuration Review
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', fontSize: '0.85rem' }}>
+                    <div>
+                      <span style={{ color: '#64748b' }}>Service:</span>{' '}
+                      <strong>{formData.serviceCode}</strong> — {formData.serviceName || '—'}
+                    </div>
+                    <div>
+                      <span style={{ color: '#64748b' }}>Type:</span>{' '}
+                      <strong>{formData.serviceTypeCode}</strong> ({formData.serviceType})
+                    </div>
+                    <div>
+                      <span style={{ color: '#64748b' }}>Expense Ledger:</span>{' '}
+                      <strong style={{ color: '#2563eb' }}>{selectedExpenseObj?.name || 'Not mapped'}</strong>
+                    </div>
+                    <div>
+                      <span style={{ color: '#64748b' }}>Branch:</span>{' '}
+                      <strong>{selectedBranchObj?.name || 'All Branches (Global)'}</strong>
+                    </div>
+                    <div>
+                      <span style={{ color: '#64748b' }}>TDS Applicable:</span>{' '}
+                      <strong style={{ color: formData.tdsApplicable ? '#0d9488' : '#64748b' }}>
+                        {formData.tdsApplicable ? `YES (${formData.serviceNature} @ ${formData.tdsPercentage}%)` : 'NO'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span style={{ color: '#64748b' }}>Tax Rate:</span>{' '}
+                      <strong>{formData.defaultTaxRate}% GST</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Modal Footer */}
+          {/* Modal Footer with Stepper Controls */}
           <div
             style={{
               padding: '1rem 1.5rem',
               borderTop: '1px solid #e2e8f0',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'flex-end',
-              gap: '10px',
+              justifyContent: 'space-between',
               backgroundColor: '#f8fafc',
             }}
           >
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={submitting}
-              style={{
-                padding: '8px 16px',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                backgroundColor: '#ffffff',
-                color: '#475569',
-                fontSize: '0.875rem',
-                fontWeight: 500,
-                cursor: 'pointer',
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              style={{
-                padding: '8px 20px',
-                borderRadius: '6px',
-                border: 'none',
-                backgroundColor: '#2563eb',
-                color: '#ffffff',
-                fontSize: '0.875rem',
-                fontWeight: 600,
-                cursor: submitting ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                opacity: submitting ? 0.7 : 1,
-              }}
-            >
-              {submitting ? 'Saving...' : isEditing ? 'Update Service Charge' : 'Save Service Charge'}
-            </button>
+            {/* Left side: Step Indicator or Cancel */}
+            <div>
+              {currentStep > 1 ? (
+                <button
+                  type="button"
+                  onClick={handlePrevStep}
+                  disabled={submitting}
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: '6px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    color: '#475569',
+                    fontSize: '0.875rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <ArrowLeft size={16} />
+                  <span>Back</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={submitting}
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: '6px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    color: '#475569',
+                    fontSize: '0.875rem',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+
+            {/* Right side: Next Step or Save */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              {currentStep < 3 ? (
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  style={{
+                    padding: '8px 20px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: '#2563eb',
+                    color: '#ffffff',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    boxShadow: '0 2px 4px rgba(37, 99, 235, 0.2)',
+                  }}
+                >
+                  <span>Continue to Step {currentStep + 1}</span>
+                  <ArrowRight size={16} />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  style={{
+                    padding: '8px 22px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: '#10b981',
+                    color: '#ffffff',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    cursor: submitting ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    boxShadow: '0 2px 4px rgba(16, 185, 129, 0.2)',
+                    opacity: submitting ? 0.7 : 1,
+                  }}
+                >
+                  {submitting ? (
+                    'Saving...'
+                  ) : (
+                    <>
+                      <Check size={16} />
+                      <span>{isEditing ? 'Update Service Charge' : 'Save Service Charge'}</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
         </form>
       </div>
     </div>
   );
 }
-
