@@ -53,7 +53,7 @@ const BANK_ACCOUNT_TYPES = [
 
 const TABS = [
   { id: 1, key: 'general', title: 'General Info', icon: FileText, subtitle: 'Name, Type & Group' },
-  { id: 2, key: 'mapping', title: 'Group Mapping', icon: FolderTree, subtitle: 'Featzsoft Consolidation' },
+  { id: 2, key: 'mapping', title: 'Group Mapping', icon: FolderTree, subtitle: 'Consolidation & Rollups' },
   { id: 3, key: 'accounting', title: 'Balances & Terms', icon: Coins, subtitle: 'Limits & Balances' },
   { id: 4, key: 'communication', title: 'Communication', icon: Mail, subtitle: 'Contact & Addresses' },
   { id: 5, key: 'tax', title: 'Tax & Statutory', icon: Receipt, subtitle: 'GST, PAN & TDS' },
@@ -96,7 +96,7 @@ export default function AccountMasterModal({
   const [isActive, setIsActive] = useState(true);
 
   // ----------------------------------------------------
-  // TAB 2: GROUP MAPPING (FEATZSOFT)
+  // TAB 2: GROUP MAPPING
   // ----------------------------------------------------
   const [creditGroup, setCreditGroup] = useState('');
   const [debitGroup, setDebitGroup] = useState('');
@@ -743,7 +743,7 @@ export default function AccountMasterModal({
           )}
 
           {/* ---------------------------------------------------- */}
-          {/* TAB 2: GROUP MAPPING (FEATZSOFT) */}
+          {/* TAB 2: GROUP MAPPING */}
           {/* ---------------------------------------------------- */}
           {activeTab === 2 && (
             <div>
@@ -763,7 +763,7 @@ export default function AccountMasterModal({
               >
                 <Info size={16} style={{ flexShrink: 0, marginTop: 2, color: '#15803d' }} />
                 <div>
-                  <strong>Featzsoft Consolidation Mapping:</strong> Use these fields to route debit/credit side balances or multi-branch consolidation rollups to specific parent heads. Leave blank to inherit directly from the primary <strong>Under Group</strong>.
+                  <strong>Consolidation Mapping:</strong> Use these fields to route debit/credit side balances or multi-branch consolidation rollups to specific parent heads. Leave blank to inherit directly from the primary <strong>Under Group</strong>.
                 </div>
               </div>
 

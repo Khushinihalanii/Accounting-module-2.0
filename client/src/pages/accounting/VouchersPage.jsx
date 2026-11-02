@@ -10,6 +10,7 @@ import {
   deleteDraftVoucher,
 } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
+import { getVoucherDisplayLabel } from '../../utils/voucherUtils.js';
 import VoucherFormModal from './VoucherFormModal.jsx';
 import VoucherDisplayModal from './VoucherDisplayModal.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
@@ -292,7 +293,7 @@ export default function VouchersPage() {
             <option value="ALL">All Voucher Types</option>
             {voucherTypes.map((vt) => (
               <option key={vt._id} value={vt._id}>
-                {vt.name} ({vt.category})
+                {getVoucherDisplayLabel(vt, { showCategory: true })}
               </option>
             ))}
           </select>

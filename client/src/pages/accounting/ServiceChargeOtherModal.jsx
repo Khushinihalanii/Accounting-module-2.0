@@ -367,7 +367,7 @@ export default function ServiceChargeOtherModal({
                 {isEditing ? 'Edit Service Charge Master' : 'Create Service Charge Master'}
               </h2>
               <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
-                Reference Featzsoft CM039 • Reusable master configuration for future service charge entries
+                FIDS Service Charge Master (CM039) • Reusable master configuration for future service charge entries
               </p>
             </div>
           </div>
@@ -661,7 +661,7 @@ export default function ServiceChargeOtherModal({
                     onChange={handleChange}
                     style={{ width: 16, height: 16, accentColor: '#2563eb' }}
                   />
-                  <span>TDS Applicable (Featzsoft YES / NO)</span>
+                  <span>TDS Applicable (YES / NO)</span>
                 </label>
               </div>
 
@@ -809,7 +809,7 @@ export default function ServiceChargeOtherModal({
               )}
             </div>
 
-            {/* SECTION 3: ADDITIONAL FEATZSOFT CONFIGURATION */}
+            {/* SECTION 3: ADDITIONAL MASTER CONFIGURATION */}
             <div>
               <div
                 style={{
@@ -825,14 +825,14 @@ export default function ServiceChargeOtherModal({
                 }}
               >
                 <Sparkles size={16} />
-                Section C – Extended Master Settings (Featzsoft CM039)
+                Section C – Extended Master Settings (CM039)
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '1rem' }}>
                 {/* Pooja Type */}
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                    Pooja Type (Featzsoft Reference)
+                    Pooja Type
                   </label>
                   <select
                     name="poojaType"
@@ -965,3 +965,4 @@ export default function ServiceChargeOtherModal({
     </div>
   );
 }
+

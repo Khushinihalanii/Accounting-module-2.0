@@ -83,7 +83,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
   const [vendorLedger, setVendorLedger] = useState('');
   const [adjustmentLedger, setAdjustmentLedger] = useState('');
 
-  // Tax Details Grid (Featzsoft compatible)
+  // Tax Details Grid
   const [taxDetails, setTaxDetails] = useState([]);
 
   // Live TDS Calculation Simulator
@@ -1136,7 +1136,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
             </div>
           )}
 
-          {/* TAB 6: TAX DETAILS GRID (FEATZSOFT COMPATIBLE) */}
+          {/* TAB 6: TAX DETAILS GRID */}
           {activeTab === 'grid' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

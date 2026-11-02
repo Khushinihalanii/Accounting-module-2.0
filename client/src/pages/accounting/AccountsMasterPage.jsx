@@ -265,7 +265,7 @@ export default function AccountsMasterPage() {
             </span>
           </div>
           <p style={{ color: '#64748b', fontSize: '0.88rem', margin: '0.35rem 0 0 0' }}>
-            Unified ledger master with Featzsoft-inspired multi-tab setup, group mapping, credit terms, and statutory details.
+            Manage financial accounts with structured ledger configuration, account group mapping, credit terms, and statutory information.
           </p>
         </div>
 

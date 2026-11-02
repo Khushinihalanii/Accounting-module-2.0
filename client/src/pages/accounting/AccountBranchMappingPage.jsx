@@ -518,7 +518,7 @@ export default function AccountBranchMappingPage() {
       </div>
 
       {/* ======================================================== */}
-      {/* DATA TABLE (EXACTLY 9 FEATZSOFT COLUMNS) */}
+      {/* DATA TABLE */}
       {/* ======================================================== */}
       <div
         className="card"

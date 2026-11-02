@@ -8,6 +8,7 @@ import { branchesApi } from '../../api/branches.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
 import { costCentresApi } from '../../api/costCentres.js';
+import { getVoucherDisplayLabel } from '../../utils/voucherUtils.js';
 import {
   Plus,
   Trash2,
@@ -926,9 +927,7 @@ export default function VoucherFormModal({
                   gap: '0.35rem',
                 }}
               >
-                <span>{currentVoucherType.name}</span>
-                <span style={{ color: '#93c5fd' }}>•</span>
-                <span style={{ fontWeight: 500 }}>{currentVoucherType.category}</span>
+                <span>{getVoucherDisplayLabel(currentVoucherType, { showCategory: true })}</span>
               </span>
             </div>
           )}
@@ -1046,7 +1045,7 @@ export default function VoucherFormModal({
               >
                 {voucherTypes.map((vt) => (
                   <option key={vt._id} value={vt._id}>
-                    {vt.name} ({vt.category})
+                    {getVoucherDisplayLabel(vt, { showCategory: true })}
                   </option>
                 ))}
               </select>

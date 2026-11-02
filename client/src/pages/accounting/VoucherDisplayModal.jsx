@@ -141,9 +141,12 @@ export default function VoucherDisplayModal({
               <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#1e293b', marginTop: '2px' }}>
                 {voucher.voucherType?.name || 'Voucher'}
               </div>
-              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                Category: {voucher.voucherType?.category || '-'}
-              </div>
+              {voucher.voucherType?.category &&
+                voucher.voucherType.category.toLowerCase() !== (voucher.voucherType.name || '').toLowerCase() && (
+                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                  Category: {voucher.voucherType.category}
+                </div>
+              )}
             </div>
 
             <div>

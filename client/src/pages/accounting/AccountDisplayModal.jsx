@@ -243,7 +243,7 @@ export default function AccountDisplayModal({
                 }}
               >
                 <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.75rem' }}>
-                  Featzsoft Consolidation & Alternate Heads
+                  Consolidation & Alternate Heads
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem' }}>
                   <div>

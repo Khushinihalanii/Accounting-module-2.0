@@ -105,7 +105,7 @@ const serviceChargeOtherSchema = new mongoose.Schema(
       default: null,
     },
 
-    // Featzsoft Additional Specific Configuration
+    // Extended Master Configuration
     poojaType: {
       type: String,
       enum: ['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'QUARTERLY', 'ANNUALLY', 'SPECIAL'],
@@ -146,3 +146,4 @@ serviceChargeOtherSchema.index({ company: 1, branch: 1 });
 
 const ServiceChargeOther = mongoose.model('ServiceChargeOther', serviceChargeOtherSchema);
 export default ServiceChargeOther;
+

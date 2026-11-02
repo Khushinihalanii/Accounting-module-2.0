@@ -123,7 +123,7 @@ describe('Phase 2: Accounts Master Module Tests', () => {
     assert.match(resBank.body.data.nextCode, /^BANK-\d{3}$/);
   });
 
-  test('2. Create Account with Full 6-Tab Details (Featzsoft Model)', async () => {
+  test('2. Create Account with Full 6-Tab Details', async () => {
     const payload = {
       name: 'Acme Technologies Pvt Ltd',
       alias: 'ACME',
@@ -256,7 +256,7 @@ describe('Phase 2: Accounts Master Module Tests', () => {
     assert.ok(stats.active >= 4);
   });
 
-  test('6. Read Account by ID with Populated Lineage and Featzsoft Group Mapping', async () => {
+  test('6. Read Account by ID with Populated Lineage and Group Mapping', async () => {
     const res = await request(app)
       .get(`/api/companies/${companyId}/ledgers/${createdAccountId}`)
       .set('Authorization', `Bearer ${superAdminToken}`);

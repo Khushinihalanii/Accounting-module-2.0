@@ -253,7 +253,7 @@ const tdsConfigurationSchema = new mongoose.Schema(
       default: null,
     },
 
-    // Dynamic Tax Details Grid (Featzsoft compatible)
+    // Dynamic Tax Details Grid
     taxDetails: {
       type: [taxDetailItemSchema],
       default: [],

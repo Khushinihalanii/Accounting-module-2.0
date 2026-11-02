@@ -80,7 +80,7 @@ const ledgerSchema = new mongoose.Schema(
     },
 
     // ----------------------------------------------------
-    // Featzsoft Group Mapping & Consolidation References
+    // Group Mapping & Consolidation References
     // ----------------------------------------------------
     groupMapping: {
       creditGroup: {

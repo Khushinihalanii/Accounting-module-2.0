@@ -227,7 +227,7 @@ export default function ServiceChargeOtherDisplayModal({
                   TDS Applicable
                 </span>
                 <p style={{ margin: '4px 0 0 0', fontSize: '0.9rem', fontWeight: 700, color: '#115e59' }}>
-                  {charge.tdsApplicable ? 'YES (Featzsoft Configured)' : 'NO'}
+                  {charge.tdsApplicable ? 'YES' : 'NO'}
                 </p>
               </div>
 
@@ -295,7 +295,7 @@ export default function ServiceChargeOtherDisplayModal({
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.85rem' }}>
               <Sparkles size={18} style={{ color: '#7c3aed' }} />
               <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600, color: '#4c1d95' }}>
-                Extended Featzsoft Configuration (CM039)
+                Extended Master Configuration (CM039)
               </h3>
             </div>
 
@@ -423,3 +423,4 @@ export default function ServiceChargeOtherDisplayModal({
     </div>
   );
 }
+

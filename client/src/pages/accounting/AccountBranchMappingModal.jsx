@@ -496,7 +496,7 @@ export default function AccountBranchMappingModal({
           )}
 
           {/* ======================================================== */}
-          {/* SECTION 1: GENERAL INFORMATION (FEATZSOFT FIELDS) */}
+          {/* SECTION 1: GENERAL INFORMATION */}
           {/* ======================================================== */}
           <div style={{ marginBottom: '1.25rem' }}>
             <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155', textTransform: 'uppercase', marginBottom: '0.75rem', letterSpacing: '0.04em' }}>
@@ -666,7 +666,7 @@ export default function AccountBranchMappingModal({
           </div>
 
           {/* ======================================================== */}
-          {/* SECTION 2: BRANCH ALLOCATION TABLE (FEATZSOFT) */}
+          {/* SECTION 2: BRANCH ALLOCATION TABLE */}
           {/* ======================================================== */}
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
