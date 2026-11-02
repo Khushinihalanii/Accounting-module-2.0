@@ -14,6 +14,7 @@ import AccountingGroupsPage from '../pages/accounting/AccountingGroupsPage.jsx';
 import AccountsMasterPage from '../pages/accounting/AccountsMasterPage.jsx';
 import AccountBranchMappingPage from '../pages/accounting/AccountBranchMappingPage.jsx';
 import TdsConfigurationPage from '../pages/accounting/TdsConfigurationPage.jsx';
+import ServiceChargesOthersPage from '../pages/accounting/ServiceChargesOthersPage.jsx';
 import LedgersPage from '../pages/accounting/LedgersPage.jsx';
 import VoucherTypesPage from '../pages/accounting/VoucherTypesPage.jsx';
 import CostCategoriesPage from '../pages/accounting/CostCategoriesPage.jsx';
@@ -105,6 +106,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="companies.read">
               <TdsConfigurationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="master-records/service-charges-others"
+          element={
+            <ProtectedRoute permission="companies.read">
+              <ServiceChargesOthersPage />
             </ProtectedRoute>
           }
         />

@@ -123,6 +123,18 @@ export const ERP_MODULES = [
     ],
   },
   {
+    id: 'service_charges_others',
+    name: 'Service Charges - Others Master',
+    description: 'Service charge master configurations, expense accounts, vendor links and TDS parameters',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Service Charges', description: 'Inspect service charge configurations' },
+      { key: 'create', actionType: 'create', name: 'Create Service Charges', description: 'Define new service charge masters' },
+      { key: 'update', actionType: 'edit', name: 'Edit Service Charges', description: 'Modify service charge details and TDS mapping' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Service Charges', description: 'Decommission or delete service charge records' },
+    ],
+  },
+  {
     id: 'vouchers',
     name: 'Voucher Management',
     description: 'Accounting vouchers (Payment, Receipt, Journal, Contra, Sales, Purchase)',

@@ -1,0 +1,262 @@
+import mongoose from 'mongoose';
+import ServiceChargeOther from '../models/ServiceChargeOther.js';
+import Ledger from '../models/Ledger.js';
+import AccountingGroup from '../models/AccountingGroup.js';
+import TdsConfiguration from '../models/TdsConfiguration.js';
+import Branch from '../models/Branch.js';
+
+export const STANDARD_SERVICE_TYPES = [
+  { code: 'MSC', name: 'Maintenance Services' },
+  { code: 'SEC', name: 'Security & Surveillance Services' },
+  { code: 'PRF', name: 'Professional & Consulting Charges' },
+  { code: 'LGL', name: 'Legal & Secretarial Fees' },
+  { code: 'ITS', name: 'IT & Software Subscription Services' },
+  { code: 'HKP', name: 'Housekeeping & Facility Services' },
+  { code: 'LOG', name: 'Logistics, Freight & Courier Charges' },
+  { code: 'AUD', name: 'Statutory & Internal Audit Charges' },
+  { code: 'OTH', name: 'Other Service Charges' },
+];
+
+/**
+ * Generate sequential service code for a company (e.g. SCO-0001).
+ */
+export async function getNextServiceCode(companyId, prefix = 'SCO') {
+  const codePrefix = `${prefix}-`;
+
+  const latest = await ServiceChargeOther.findOne({
+    company: companyId,
+    serviceCode: new RegExp(`^${codePrefix}\\d+$`),
+  })
+    .sort({ serviceCode: -1 })
+    .lean();
+
+  let nextSeq = 1;
+  if (latest && latest.serviceCode) {
+    const parts = latest.serviceCode.split('-');
+    const lastNum = parseInt(parts[parts.length - 1], 10);
+    if (!isNaN(lastNum)) {
+      nextSeq = lastNum + 1;
+    }
+  }
+
+  return `${codePrefix}${String(nextSeq).padStart(4, '0')}`;
+}
+
+/**
+ * Ensures a standard Indirect Expense ledger exists for default service charges.
+ */
+export async function ensureDefaultExpenseLedger(companyId, name = 'Repair & Maintenance Expense', code = 'EXP-MNT-01') {
+  let ledger = await Ledger.findOne({
+    company: companyId,
+    name: new RegExp(`^${name}$`, 'i'),
+  }).lean();
+
+  if (ledger) return ledger;
+
+  // Find or create Indirect Expenses group
+  let expenseGroup = await AccountingGroup.findOne({
+    company: companyId,
+    $or: [{ name: /Indirect Expenses/i }, { nature: 'Expenses' }],
+  }).lean();
+
+  if (!expenseGroup) {
+    expenseGroup = await AccountingGroup.create({
+      company: companyId,
+      name: 'Indirect Expenses',
+      nature: 'Expenses',
+      isPrimary: false,
+      status: 'active',
+    });
+  }
+
+  ledger = await Ledger.create({
+    company: companyId,
+    name,
+    code,
+    accountType: 'General Ledger',
+    group: expenseGroup._id,
+    openingBalance: 0,
+    balanceType: 'Debit',
+    status: 'active',
+  });
+
+  return ledger;
+}
+
+/**
+ * Auto-seeds default service charge masters if the company has 0 records.
+ */
+export async function seedCompanyDefaultServiceCharges(companyId, userId = null) {
+  const count = await ServiceChargeOther.countDocuments({ company: companyId });
+  if (count > 0) return;
+
+  const mntLedger = await ensureDefaultExpenseLedger(companyId, 'Repair & Maintenance Expense', 'EXP-MNT-01');
+  const profLedger = await ensureDefaultExpenseLedger(companyId, 'Professional & Consulting Charges', 'EXP-PRF-01');
+  const secLedger = await ensureDefaultExpenseLedger(companyId, 'Security Service Charges', 'EXP-SEC-01');
+
+  // Check for TDS Payable ledger
+  const tdsPayable = await Ledger.findOne({ company: companyId, name: /TDS Payable/i }).lean();
+
+  const primaryBranch = await Branch.findOne({ company: companyId, isPrimary: true }).lean();
+
+  const defaults = [
+    {
+      company: companyId,
+      serviceCode: 'SCO-0001',
+      serviceName: 'Maintenance Services',
+      serviceType: 'Maintenance Services',
+      serviceTypeCode: 'MSC',
+      branch: primaryBranch?._id || null,
+      expenseAccount: mntLedger._id,
+      status: 'active',
+      remarks: 'General plant, equipment, and facility maintenance service charge master.',
+      tdsApplicable: true,
+      serviceNature: '194C',
+      tdsAccount: tdsPayable?._id || null,
+      tdsPercentage: 1.0,
+      poojaType: 'NONE',
+      subscriptionType: 'NONE',
+      defaultTaxRate: 18,
+      createdBy: userId,
+    },
+    {
+      company: companyId,
+      serviceCode: 'SCO-0002',
+      serviceName: 'Legal & Professional Advisory',
+      serviceType: 'Professional & Consulting Charges',
+      serviceTypeCode: 'PRF',
+      branch: null, // Global
+      expenseAccount: profLedger._id,
+      status: 'active',
+      remarks: 'Chartered accountant, legal, tax and management advisory service master.',
+      tdsApplicable: true,
+      serviceNature: '194J',
+      tdsAccount: tdsPayable?._id || null,
+      tdsPercentage: 10.0,
+      poojaType: 'NONE',
+      subscriptionType: 'MONTHLY',
+      defaultTaxRate: 18,
+      createdBy: userId,
+    },
+    {
+      company: companyId,
+      serviceCode: 'SCO-0003',
+      serviceName: 'Security & Surveillance Services',
+      serviceType: 'Security & Surveillance Services',
+      serviceTypeCode: 'SEC',
+      branch: primaryBranch?._id || null,
+      expenseAccount: secLedger._id,
+      status: 'active',
+      remarks: 'Premises guard, CCTV monitoring and security personnel services.',
+      tdsApplicable: true,
+      serviceNature: '194C',
+      tdsAccount: tdsPayable?._id || null,
+      tdsPercentage: 2.0,
+      poojaType: 'NONE',
+      subscriptionType: 'NONE',
+      defaultTaxRate: 18,
+      createdBy: userId,
+    },
+  ];
+
+  const created = [];
+  for (const d of defaults) {
+    const doc = await ServiceChargeOther.create(d);
+    created.push(doc);
+  }
+  return created;
+}
+
+/**
+ * Calculate KPI summary statistics for Service Charges - Others.
+ */
+export async function calculateServiceChargeStats(companyId) {
+  const [total, active, inactive, tdsApplicable] = await Promise.all([
+    ServiceChargeOther.countDocuments({ company: companyId }),
+    ServiceChargeOther.countDocuments({ company: companyId, status: 'active' }),
+    ServiceChargeOther.countDocuments({ company: companyId, status: 'inactive' }),
+    ServiceChargeOther.countDocuments({ company: companyId, tdsApplicable: true }),
+  ]);
+
+  return {
+    totalServices: total,
+    activeServices: active,
+    inactiveServices: inactive,
+    tdsApplicableServices: tdsApplicable,
+  };
+}
+
+/**
+ * List Service Charges - Others with search, filters and pagination.
+ */
+export async function listServiceCharges(companyId, {
+  search = '',
+  serviceType = '',
+  status = '',
+  branchId = '',
+  tdsApplicable = '',
+  page = 1,
+  limit = 25,
+  sortBy = 'createdAt',
+  sortOrder = 'desc',
+} = {}) {
+  await seedCompanyDefaultServiceCharges(companyId);
+
+  const filter = { company: companyId };
+
+  if (status) {
+    filter.status = status;
+  }
+
+  if (serviceType) {
+    filter.serviceType = serviceType;
+  }
+
+  if (branchId) {
+    filter.branch = branchId;
+  }
+
+  if (tdsApplicable !== undefined && tdsApplicable !== '' && tdsApplicable !== 'all') {
+    filter.tdsApplicable = tdsApplicable === 'true' || tdsApplicable === true;
+  }
+
+  if (search && search.trim()) {
+    const s = search.trim();
+    filter.$or = [
+      { serviceCode: { $regex: s, $options: 'i' } },
+      { serviceName: { $regex: s, $options: 'i' } },
+      { serviceType: { $regex: s, $options: 'i' } },
+      { serviceTypeCode: { $regex: s, $options: 'i' } },
+      { serviceNature: { $regex: s, $options: 'i' } },
+    ];
+  }
+
+  const numPage = Math.max(1, parseInt(page, 10) || 1);
+  const numLimit = Math.max(1, parseInt(limit, 10) || 25);
+  const skip = (numPage - 1) * numLimit;
+  const sortDirection = sortOrder.toLowerCase() === 'asc' ? 1 : -1;
+
+  const [items, totalCount] = await Promise.all([
+    ServiceChargeOther.find(filter)
+      .populate('branch', 'name code city isPrimary')
+      .populate('expenseAccount', 'name code accountType')
+      .populate('serviceProvider', 'name code accountType phone')
+      .populate('tdsAccount', 'name code accountType')
+      .populate('tdsConfiguration', 'ruleName documentNumber tdsNature thresholdAmount')
+      .sort({ [sortBy]: sortDirection })
+      .skip(skip)
+      .limit(numLimit)
+      .lean(),
+    ServiceChargeOther.countDocuments(filter),
+  ]);
+
+  return {
+    items,
+    pagination: {
+      total: totalCount,
+      page: numPage,
+      limit: numLimit,
+      totalPages: Math.ceil(totalCount / numLimit) || 1,
+    },
+  };
+}

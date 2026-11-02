@@ -60,6 +60,12 @@ export default function Sidebar() {
       icon: BadgePercent,
       permission: 'companies.read',
     },
+    {
+      label: 'Service Charges – Others',
+      path: '/master-records/service-charges-others',
+      icon: FileSpreadsheet,
+      permission: 'companies.read',
+    },
   ];
 
   const accountingNavItems = [
