@@ -32,6 +32,7 @@ const taxDetailItemSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Ledger',
       default: null,
+      set: (v) => (!v ? null : v),
     },
     status: {
       type: String,
@@ -241,16 +242,19 @@ const tdsConfigurationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Ledger',
       default: null,
+      set: (v) => (!v ? null : v),
     },
     vendorLedger: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Ledger',
       default: null,
+      set: (v) => (!v ? null : v),
     },
     adjustmentLedger: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Ledger',
       default: null,
+      set: (v) => (!v ? null : v),
     },
 
     // Dynamic Tax Details Grid

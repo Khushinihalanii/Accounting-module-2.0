@@ -13,7 +13,9 @@ export function errorHandler(err, req, res, next) {
     for (const [key, val] of Object.entries(err.errors)) {
       details[key] = val.message;
     }
-    return errorResponse(res, 'Validation error occurred.', 'VALIDATION_ERROR', 400, details);
+    const errorMessages = Object.values(details);
+    const message = errorMessages.length > 0 ? errorMessages.join('; ') : 'Validation error occurred.';
+    return errorResponse(res, message, 'VALIDATION_ERROR', 400, details);
   }
 
   // Handle Mongoose CastError (invalid ObjectId or format)

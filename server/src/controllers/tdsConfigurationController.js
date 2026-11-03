@@ -251,10 +251,15 @@ export async function createRule(req, res, next) {
       generateAutomaticAccountingEntry: Boolean(generateAutomaticAccountingEntry),
       allowManualOverride: Boolean(allowManualOverride),
       tdsPayableLedger: tdsPayableLedger || tdsAccount,
-      expenseLedger: expenseLedger || null,
-      vendorLedger: vendorLedger || null,
-      adjustmentLedger: adjustmentLedger || null,
-      taxDetails: Array.isArray(taxDetails) ? taxDetails : [],
+      expenseLedger: expenseLedger && mongoose.Types.ObjectId.isValid(expenseLedger) ? expenseLedger : null,
+      vendorLedger: vendorLedger && mongoose.Types.ObjectId.isValid(vendorLedger) ? vendorLedger : null,
+      adjustmentLedger: adjustmentLedger && mongoose.Types.ObjectId.isValid(adjustmentLedger) ? adjustmentLedger : null,
+      taxDetails: Array.isArray(taxDetails)
+        ? taxDetails.map((t) => ({
+            ...t,
+            tdsAccount: t.tdsAccount && mongoose.Types.ObjectId.isValid(t.tdsAccount) ? t.tdsAccount : null,
+          }))
+        : [],
       createdBy: userId,
     });
 
@@ -416,11 +421,18 @@ export async function updateRule(req, res, next) {
     if (generateAutomaticAccountingEntry !== undefined) existingRule.generateAutomaticAccountingEntry = Boolean(generateAutomaticAccountingEntry);
     if (allowManualOverride !== undefined) existingRule.allowManualOverride = Boolean(allowManualOverride);
 
-    if (tdsPayableLedger !== undefined) existingRule.tdsPayableLedger = tdsPayableLedger;
-    if (expenseLedger !== undefined) existingRule.expenseLedger = expenseLedger;
-    if (vendorLedger !== undefined) existingRule.vendorLedger = vendorLedger;
-    if (adjustmentLedger !== undefined) existingRule.adjustmentLedger = adjustmentLedger;
-    if (taxDetails !== undefined) existingRule.taxDetails = taxDetails;
+    if (tdsPayableLedger !== undefined) existingRule.tdsPayableLedger = tdsPayableLedger || existingRule.tdsAccount;
+    if (expenseLedger !== undefined) existingRule.expenseLedger = expenseLedger && mongoose.Types.ObjectId.isValid(expenseLedger) ? expenseLedger : null;
+    if (vendorLedger !== undefined) existingRule.vendorLedger = vendorLedger && mongoose.Types.ObjectId.isValid(vendorLedger) ? vendorLedger : null;
+    if (adjustmentLedger !== undefined) existingRule.adjustmentLedger = adjustmentLedger && mongoose.Types.ObjectId.isValid(adjustmentLedger) ? adjustmentLedger : null;
+    if (taxDetails !== undefined) {
+      existingRule.taxDetails = Array.isArray(taxDetails)
+        ? taxDetails.map((t) => ({
+            ...t,
+            tdsAccount: t.tdsAccount && mongoose.Types.ObjectId.isValid(t.tdsAccount) ? t.tdsAccount : null,
+          }))
+        : [];
+    }
 
     existingRule.updatedBy = userId;
     await existingRule.save();

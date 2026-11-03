@@ -401,7 +401,10 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
       expenseLedger: expenseLedger || null,
       vendorLedger: vendorLedger || null,
       adjustmentLedger: adjustmentLedger || null,
-      taxDetails,
+      taxDetails: taxDetails.map((t) => ({
+        ...t,
+        tdsAccount: t.tdsAccount || tdsPayableLedger || tdsAccount || null,
+      })),
     };
 
     try {
@@ -413,7 +416,8 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
       onSuccess?.();
       onClose();
     } catch (err) {
-      setError(err.message || 'Failed to save TDS configuration.');
+      const msg = err.details ? Object.values(err.details).join('; ') : (err.message || 'Failed to save TDS configuration.');
+      setError(msg);
     } finally {
       setLoading(false);
     }
