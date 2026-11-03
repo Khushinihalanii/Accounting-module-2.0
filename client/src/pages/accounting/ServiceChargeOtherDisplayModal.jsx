@@ -302,15 +302,6 @@ export default function ServiceChargeOtherDisplayModal({
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
               <div>
                 <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-                  Pooja Type
-                </span>
-                <p style={{ margin: '4px 0 0 0', fontSize: '0.9rem', fontWeight: 600, color: '#1e293b' }}>
-                  {charge.poojaType || 'NONE'}
-                </p>
-              </div>
-
-              <div>
-                <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
                   Subscription Type
                 </span>
                 <p style={{ margin: '4px 0 0 0', fontSize: '0.9rem', fontWeight: 600, color: '#1e293b' }}>

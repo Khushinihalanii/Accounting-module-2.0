@@ -69,7 +69,7 @@ const STEPS = [
   {
     number: 3,
     title: 'Extended Settings',
-    subtitle: 'Pooja, Cycles & Tax',
+    subtitle: 'Billing Cycles & Tax Rate',
     icon: Sparkles,
   },
   {
@@ -1025,35 +1025,6 @@ export default function ServiceChargeOtherModal({
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1.25rem', marginBottom: '1.5rem' }}>
-                  {/* Pooja Type */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                      Pooja Type (Featzsoft Reference)
-                    </label>
-                    <select
-                      name="poojaType"
-                      value={formData.poojaType}
-                      onChange={handleChange}
-                      style={{
-                        width: '100%',
-                        padding: '9px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid #cbd5e1',
-                        fontSize: '0.875rem',
-                        backgroundColor: '#ffffff',
-                      }}
-                    >
-                      {POOJA_TYPE_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                    <span style={{ fontSize: '0.725rem', color: '#64748b', marginTop: '2px', display: 'block' }}>
-                      Special occasion or ritual cycle setting
-                    </span>
-                  </div>
-
                   {/* Subscription Type */}
                   <div>
                     <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
@@ -1353,10 +1324,6 @@ export default function ServiceChargeOtherModal({
                     </div>
 
                     <div style={{ padding: '1rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', fontSize: '0.85rem' }}>
-                      <div>
-                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Pooja Type</span>
-                        <strong style={{ color: '#4c1d95' }}>{selectedPoojaObj?.label || formData.poojaType}</strong>
-                      </div>
                       <div>
                         <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Subscription Type</span>
                         <strong style={{ color: '#4c1d95' }}>{selectedSubscrObj?.label || formData.subscriptionType}</strong>
