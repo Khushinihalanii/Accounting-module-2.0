@@ -15,6 +15,8 @@ import {
   ArrowLeft,
   Check,
   Eye,
+  Edit2,
+  CheckCircle,
 } from 'lucide-react';
 import serviceChargesOthersApi from '../../api/serviceChargesOthers.js';
 import { branchesApi } from '../../api/branches.js';
@@ -54,21 +56,27 @@ export const SUBSCRIPTION_TYPE_OPTIONS = [
 const STEPS = [
   {
     number: 1,
-    title: 'General Information',
-    subtitle: 'Code, Type & Accounts',
+    title: 'General Info',
+    subtitle: 'Code, Type & Ledger',
     icon: Layers,
   },
   {
     number: 2,
     title: 'TDS Configuration',
-    subtitle: 'Sections, Rates & Payables',
+    subtitle: 'Section, Rate & Ledger',
     icon: Percent,
   },
   {
     number: 3,
     title: 'Extended Settings',
-    subtitle: 'Pooja, Cycles & Summary',
+    subtitle: 'Pooja, Cycles & Tax',
     icon: Sparkles,
+  },
+  {
+    number: 4,
+    title: 'Review & Confirm',
+    subtitle: 'Verify & Save Master',
+    icon: Eye,
   },
 ];
 
@@ -81,7 +89,7 @@ export default function ServiceChargeOtherModal({
 }) {
   const isEditing = Boolean(serviceCharge?._id);
 
-  // Stepper State (1, 2, 3)
+  // Stepper State (1, 2, 3, 4)
   const [currentStep, setCurrentStep] = useState(1);
 
   // Form State
@@ -309,7 +317,7 @@ export default function ServiceChargeOtherModal({
 
   const handleNextStep = () => {
     if (validateStep(currentStep)) {
-      setCurrentStep((prev) => Math.min(3, prev + 1));
+      setCurrentStep((prev) => Math.min(4, prev + 1));
     }
   };
 
@@ -331,6 +339,7 @@ export default function ServiceChargeOtherModal({
     if (e) e.preventDefault();
     setError('');
 
+    // Ensure Step 1 is valid
     if (!validateStep(1)) {
       setCurrentStep(1);
       return;
@@ -368,6 +377,9 @@ export default function ServiceChargeOtherModal({
   const selectedBranchObj = branches.find((b) => b._id === formData.branch);
   const selectedExpenseObj = expenseLedgers.find((l) => l._id === formData.expenseAccount);
   const selectedVendorObj = vendorLedgers.find((v) => v._id === formData.serviceProvider);
+  const selectedTdsAccountObj = tdsLedgers.find((l) => l._id === formData.tdsAccount);
+  const selectedPoojaObj = POOJA_TYPE_OPTIONS.find((p) => p.value === formData.poojaType);
+  const selectedSubscrObj = SUBSCRIPTION_TYPE_OPTIONS.find((s) => s.value === formData.subscriptionType);
 
   return (
     <div
@@ -431,7 +443,7 @@ export default function ServiceChargeOtherModal({
                 {isEditing ? 'Edit Service Charge Master' : 'Create Service Charge Master'}
               </h2>
               <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
-                FIDS Service Charge Master (CM039) • Step-by-step master configuration
+                FIDS Service Charge Master (CM039) • Step {currentStep} of 4: {STEPS[currentStep - 1]?.title}
               </p>
             </div>
           </div>
@@ -451,7 +463,7 @@ export default function ServiceChargeOtherModal({
           </button>
         </div>
 
-        {/* STEPPER HEADER PROGRESS BAR */}
+        {/* STEPPER HEADER PROGRESS BAR (4 STEPS) */}
         <div
           style={{
             padding: '1rem 1.5rem',
@@ -474,7 +486,7 @@ export default function ServiceChargeOtherModal({
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '12px',
+                    gap: '10px',
                     cursor: 'pointer',
                     opacity: isCurrent || isCompleted ? 1 : 0.6,
                     transition: 'all 0.2s ease',
@@ -483,14 +495,14 @@ export default function ServiceChargeOtherModal({
                 >
                   <div
                     style={{
-                      width: 36,
-                      height: 36,
+                      width: 34,
+                      height: 34,
                       borderRadius: '50%',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       fontWeight: 700,
-                      fontSize: '0.875rem',
+                      fontSize: '0.85rem',
                       backgroundColor: isCompleted
                         ? '#10b981'
                         : isCurrent
@@ -502,23 +514,23 @@ export default function ServiceChargeOtherModal({
                       transition: 'all 0.2s ease',
                     }}
                   >
-                    {isCompleted ? <Check size={18} /> : step.number}
+                    {isCompleted ? <Check size={16} /> : step.number}
                   </div>
                   <div>
                     <div
                       style={{
-                        fontSize: '0.875rem',
+                        fontSize: '0.85rem',
                         fontWeight: 600,
                         color: isCurrent ? '#1e293b' : isCompleted ? '#059669' : '#64748b',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '6px',
+                        gap: '5px',
                       }}
                     >
                       <StepIcon size={14} style={{ color: isCurrent ? '#2563eb' : isCompleted ? '#10b981' : '#94a3b8' }} />
                       <span>{step.title}</span>
                     </div>
-                    <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                    <div style={{ fontSize: '0.725rem', color: '#94a3b8' }}>
                       {step.subtitle}
                     </div>
                   </div>
@@ -530,7 +542,7 @@ export default function ServiceChargeOtherModal({
                       flex: 1,
                       height: 2,
                       backgroundColor: currentStep > idx + 1 ? '#10b981' : '#e2e8f0',
-                      margin: '0 1rem',
+                      margin: '0 0.85rem',
                       transition: 'background-color 0.25s ease',
                     }}
                   />
@@ -992,7 +1004,7 @@ export default function ServiceChargeOtherModal({
               </div>
             )}
 
-            {/* ================= STEP 3: EXTENDED SETTINGS & REVIEW ================= */}
+            {/* ================= STEP 3: EXTENDED FEATZSOFT SETTINGS ================= */}
             {currentStep === 3 && (
               <div style={{ animation: 'fadeIn 0.25s ease-out' }}>
                 <div
@@ -1009,7 +1021,7 @@ export default function ServiceChargeOtherModal({
                   }}
                 >
                   <Sparkles size={16} />
-                  Step 3: Extended Featzsoft Settings (CM039) & Review
+                  Step 3: Extended Featzsoft Settings (CM039)
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1.25rem', marginBottom: '1.5rem' }}>
@@ -1037,6 +1049,9 @@ export default function ServiceChargeOtherModal({
                         </option>
                       ))}
                     </select>
+                    <span style={{ fontSize: '0.725rem', color: '#64748b', marginTop: '2px', display: 'block' }}>
+                      Special occasion or ritual cycle setting
+                    </span>
                   </div>
 
                   {/* Subscription Type */}
@@ -1063,6 +1078,9 @@ export default function ServiceChargeOtherModal({
                         </option>
                       ))}
                     </select>
+                    <span style={{ fontSize: '0.725rem', color: '#64748b', marginTop: '2px', display: 'block' }}>
+                      Billing frequency for contract billing
+                    </span>
                   </div>
 
                   {/* Default Tax Rate % */}
@@ -1089,52 +1107,285 @@ export default function ServiceChargeOtherModal({
                       <option value="28">28% GST</option>
                       <option value="0">0% (Nil / Exempt)</option>
                     </select>
-                  </div>
-                </div>
-
-                {/* REVIEW SUMMARY CARD */}
-                <div
-                  style={{
-                    backgroundColor: '#f8fafc',
-                    borderRadius: '10px',
-                    border: '1px solid #e2e8f0',
-                    padding: '1.25rem',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.85rem' }}>
-                    <Eye size={16} style={{ color: '#2563eb' }} />
-                    <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#1e293b', textTransform: 'uppercase' }}>
-                      Master Configuration Review
+                    <span style={{ fontSize: '0.725rem', color: '#64748b', marginTop: '2px', display: 'block' }}>
+                      Default applicable tax slab for voucher auto-calculation
                     </span>
                   </div>
+                </div>
+              </div>
+            )}
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', fontSize: '0.85rem' }}>
-                    <div>
-                      <span style={{ color: '#64748b' }}>Service:</span>{' '}
-                      <strong>{formData.serviceCode}</strong> — {formData.serviceName || '—'}
+            {/* ================= STEP 4: DEDICATED REVIEW & CONFIRMATION ================= */}
+            {currentStep === 4 && (
+              <div style={{ animation: 'fadeIn 0.25s ease-out' }}>
+                <div
+                  style={{
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.05em',
+                    color: '#059669',
+                    marginBottom: '1rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                  }}
+                >
+                  <Eye size={16} />
+                  Step 4: Review All Details Before Final Submission
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                  {/* Card 1: General Information Review */}
+                  <div
+                    style={{
+                      backgroundColor: '#ffffff',
+                      borderRadius: '10px',
+                      border: '1px solid #e2e8f0',
+                      boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: '0.75rem 1rem',
+                        backgroundColor: '#f8fafc',
+                        borderBottom: '1px solid #e2e8f0',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '0.85rem', color: '#1e293b' }}>
+                        <Layers size={16} style={{ color: '#2563eb' }} />
+                        <span>General Information & Allocation</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep(1)}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#2563eb',
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                        }}
+                      >
+                        <Edit2 size={13} />
+                        <span>Edit Step 1</span>
+                      </button>
                     </div>
-                    <div>
-                      <span style={{ color: '#64748b' }}>Type:</span>{' '}
-                      <strong>{formData.serviceTypeCode}</strong> ({formData.serviceType})
+
+                    <div style={{ padding: '1rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', fontSize: '0.85rem' }}>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Service Code</span>
+                        <strong style={{ fontFamily: 'monospace', color: '#2563eb', fontSize: '0.9rem' }}>{formData.serviceCode}</strong>
+                      </div>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Service Name</span>
+                        <strong style={{ color: '#0f172a' }}>{formData.serviceName}</strong>
+                      </div>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Service Type</span>
+                        <strong style={{ color: '#334155' }}>[{formData.serviceTypeCode}] {formData.serviceType}</strong>
+                      </div>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Expense Account (Ledger)</span>
+                        <strong style={{ color: '#2563eb' }}>{selectedExpenseObj?.name || 'Not Selected'}</strong>
+                      </div>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Branch Allocation</span>
+                        <strong style={{ color: '#334155' }}>{selectedBranchObj?.name || 'All Branches (Global Master)'}</strong>
+                      </div>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Default Vendor</span>
+                        <strong style={{ color: '#334155' }}>{selectedVendorObj?.name || 'None (Selected at Entry)'}</strong>
+                      </div>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Status</span>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '1px 8px',
+                            borderRadius: '12px',
+                            fontSize: '0.75rem',
+                            fontWeight: 600,
+                            backgroundColor: formData.status === 'active' ? '#ecfdf5' : '#fef2f2',
+                            color: formData.status === 'active' ? '#059669' : '#dc2626',
+                          }}
+                        >
+                          {formData.status === 'active' ? 'ACTIVE' : 'INACTIVE'}
+                        </span>
+                      </div>
+                      {formData.remarks && (
+                        <div style={{ gridColumn: '1 / -1', marginTop: '4px' }}>
+                          <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Remarks</span>
+                          <span style={{ color: '#475569', fontStyle: 'italic' }}>"{formData.remarks}"</span>
+                        </div>
+                      )}
                     </div>
-                    <div>
-                      <span style={{ color: '#64748b' }}>Expense Ledger:</span>{' '}
-                      <strong style={{ color: '#2563eb' }}>{selectedExpenseObj?.name || 'Not mapped'}</strong>
+                  </div>
+
+                  {/* Card 2: TDS Configuration Review */}
+                  <div
+                    style={{
+                      backgroundColor: '#ffffff',
+                      borderRadius: '10px',
+                      border: '1px solid #e2e8f0',
+                      boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: '0.75rem 1rem',
+                        backgroundColor: '#f8fafc',
+                        borderBottom: '1px solid #e2e8f0',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '0.85rem', color: '#1e293b' }}>
+                        <Percent size={16} style={{ color: '#0d9488' }} />
+                        <span>TDS Information & Rules</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep(2)}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#0d9488',
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                        }}
+                      >
+                        <Edit2 size={13} />
+                        <span>Edit Step 2</span>
+                      </button>
                     </div>
-                    <div>
-                      <span style={{ color: '#64748b' }}>Branch:</span>{' '}
-                      <strong>{selectedBranchObj?.name || 'All Branches (Global)'}</strong>
+
+                    <div style={{ padding: '1rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', fontSize: '0.85rem' }}>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>TDS Applicable</span>
+                        <strong style={{ color: formData.tdsApplicable ? '#0d9488' : '#64748b' }}>
+                          {formData.tdsApplicable ? 'YES (Enabled)' : 'NO'}
+                        </strong>
+                      </div>
+                      {formData.tdsApplicable && (
+                        <>
+                          <div>
+                            <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Service Nature / Section</span>
+                            <strong style={{ color: '#0f766e' }}>{formData.serviceNature || '194C'}</strong>
+                          </div>
+                          <div>
+                            <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>TDS Percentage</span>
+                            <strong style={{ color: '#0f766e', fontSize: '0.95rem' }}>{formData.tdsPercentage}%</strong>
+                          </div>
+                          <div>
+                            <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>TDS Payable Account</span>
+                            <strong style={{ color: '#0f766e' }}>{selectedTdsAccountObj?.name || 'Company Duties & Taxes'}</strong>
+                          </div>
+                          <div>
+                            <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Effect From</span>
+                            <strong>{formData.effectiveFrom || 'Immediate'}</strong>
+                          </div>
+                          <div>
+                            <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Effect To</span>
+                            <strong>{formData.effectiveTo || 'Indefinite'}</strong>
+                          </div>
+                        </>
+                      )}
                     </div>
-                    <div>
-                      <span style={{ color: '#64748b' }}>TDS Applicable:</span>{' '}
-                      <strong style={{ color: formData.tdsApplicable ? '#0d9488' : '#64748b' }}>
-                        {formData.tdsApplicable ? `YES (${formData.serviceNature} @ ${formData.tdsPercentage}%)` : 'NO'}
-                      </strong>
+                  </div>
+
+                  {/* Card 3: Extended Settings Review */}
+                  <div
+                    style={{
+                      backgroundColor: '#ffffff',
+                      borderRadius: '10px',
+                      border: '1px solid #e2e8f0',
+                      boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: '0.75rem 1rem',
+                        backgroundColor: '#f8fafc',
+                        borderBottom: '1px solid #e2e8f0',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '0.85rem', color: '#1e293b' }}>
+                        <Sparkles size={16} style={{ color: '#7c3aed' }} />
+                        <span>Extended Featzsoft Configuration (CM039)</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentStep(3)}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#7c3aed',
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                        }}
+                      >
+                        <Edit2 size={13} />
+                        <span>Edit Step 3</span>
+                      </button>
                     </div>
-                    <div>
-                      <span style={{ color: '#64748b' }}>Tax Rate:</span>{' '}
-                      <strong>{formData.defaultTaxRate}% GST</strong>
+
+                    <div style={{ padding: '1rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', fontSize: '0.85rem' }}>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Pooja Type</span>
+                        <strong style={{ color: '#4c1d95' }}>{selectedPoojaObj?.label || formData.poojaType}</strong>
+                      </div>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Subscription Type</span>
+                        <strong style={{ color: '#4c1d95' }}>{selectedSubscrObj?.label || formData.subscriptionType}</strong>
+                      </div>
+                      <div>
+                        <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Default GST Tax Rate</span>
+                        <strong style={{ color: '#4c1d95', fontSize: '0.95rem' }}>{formData.defaultTaxRate}% GST</strong>
+                      </div>
                     </div>
+                  </div>
+
+                  {/* Confirmation note */}
+                  <div
+                    style={{
+                      padding: '0.85rem 1rem',
+                      borderRadius: '8px',
+                      backgroundColor: '#ecfdf5',
+                      border: '1px solid #a7f3d0',
+                      color: '#065f46',
+                      fontSize: '0.825rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                    }}
+                  >
+                    <CheckCircle size={18} style={{ color: '#059669', flexShrink: 0 }} />
+                    <span>
+                      All master details are verified. Click <strong>"{isEditing ? 'Confirm & Update Service Charge' : 'Confirm & Save Service Charge'}"</strong> below to finalize and persist this master record.
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1197,9 +1448,9 @@ export default function ServiceChargeOtherModal({
               )}
             </div>
 
-            {/* Right side: Next Step or Save */}
+            {/* Right side: Next Step or Save on Review step */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              {currentStep < 3 ? (
+              {currentStep < 4 ? (
                 <button
                   type="button"
                   onClick={handleNextStep}
@@ -1218,7 +1469,9 @@ export default function ServiceChargeOtherModal({
                     boxShadow: '0 2px 4px rgba(37, 99, 235, 0.2)',
                   }}
                 >
-                  <span>Continue to Step {currentStep + 1}</span>
+                  <span>
+                    {currentStep === 3 ? 'Continue to Review (Step 4)' : `Continue to Step ${currentStep + 1}`}
+                  </span>
                   <ArrowRight size={16} />
                 </button>
               ) : (
@@ -1226,10 +1479,10 @@ export default function ServiceChargeOtherModal({
                   type="submit"
                   disabled={submitting}
                   style={{
-                    padding: '8px 22px',
+                    padding: '8px 24px',
                     borderRadius: '6px',
                     border: 'none',
-                    backgroundColor: '#10b981',
+                    backgroundColor: '#059669',
                     color: '#ffffff',
                     fontSize: '0.875rem',
                     fontWeight: 600,
@@ -1237,7 +1490,7 @@ export default function ServiceChargeOtherModal({
                     display: 'flex',
                     alignItems: 'center',
                     gap: '8px',
-                    boxShadow: '0 2px 4px rgba(16, 185, 129, 0.2)',
+                    boxShadow: '0 2px 6px rgba(5, 150, 105, 0.3)',
                     opacity: submitting ? 0.7 : 1,
                   }}
                 >
@@ -1245,8 +1498,8 @@ export default function ServiceChargeOtherModal({
                     'Saving...'
                   ) : (
                     <>
-                      <Check size={16} />
-                      <span>{isEditing ? 'Update Service Charge' : 'Save Service Charge'}</span>
+                      <Check size={18} />
+                      <span>{isEditing ? 'Confirm & Update Service Charge' : 'Confirm & Save Service Charge'}</span>
                     </>
                   )}
                 </button>
