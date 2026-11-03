@@ -1,9 +1,12 @@
 import mongoose from 'mongoose';
 import CostCategory from '../models/CostCategory.js';
 import CostCentre from '../models/CostCentre.js';
+import Voucher from '../models/Voucher.js';
 import Company from '../models/Company.js';
 import AuditLog from '../models/AuditLog.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+
+export { getCostAllocationsReport } from './costCentreController.js';
 
 function resolveCompanyId(req) {
   return (
@@ -63,11 +66,32 @@ export async function listCostCategories(req, res, next) {
     });
 
     // Stats
-    const [totalCategories, activeCategories, inactiveCategories] = await Promise.all([
+    const [totalCategories, activeCategories, inactiveCategories, allocationAgg] = await Promise.all([
       CostCategory.countDocuments({ company: companyId }),
       CostCategory.countDocuments({ company: companyId, status: 'active' }),
       CostCategory.countDocuments({ company: companyId, status: 'inactive' }),
+      Voucher.aggregate([
+        {
+          $match: {
+            company: new mongoose.Types.ObjectId(companyId),
+            status: 'posted',
+            'entries.costCentreAllocations.0': { $exists: true },
+          },
+        },
+        { $unwind: '$entries' },
+        { $unwind: '$entries.costCentreAllocations' },
+        {
+          $group: {
+            _id: null,
+            totalAmount: { $sum: '$entries.costCentreAllocations.amount' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
     ]);
+
+    const totalAllocations = allocationAgg[0]?.count || 0;
+    const totalAllocatedAmount = Math.round((allocationAgg[0]?.totalAmount || 0) * 100) / 100;
 
     return successResponse(res, {
       categories: enriched,
@@ -75,6 +99,8 @@ export async function listCostCategories(req, res, next) {
         total: totalCategories,
         active: activeCategories,
         inactive: inactiveCategories,
+        totalAllocations,
+        totalAllocatedAmount,
       },
     });
   } catch (err) {
@@ -92,13 +118,42 @@ export async function getCostCategoryStats(req, res, next) {
       return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     }
 
-    const [total, active, inactive] = await Promise.all([
+    const [total, active, inactive, allocationAgg] = await Promise.all([
       CostCategory.countDocuments({ company: companyId }),
       CostCategory.countDocuments({ company: companyId, status: 'active' }),
       CostCategory.countDocuments({ company: companyId, status: 'inactive' }),
+      Voucher.aggregate([
+        {
+          $match: {
+            company: new mongoose.Types.ObjectId(companyId),
+            status: 'posted',
+            'entries.costCentreAllocations.0': { $exists: true },
+          },
+        },
+        { $unwind: '$entries' },
+        { $unwind: '$entries.costCentreAllocations' },
+        {
+          $group: {
+            _id: null,
+            totalAmount: { $sum: '$entries.costCentreAllocations.amount' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
     ]);
 
-    return successResponse(res, { stats: { total, active, inactive } });
+    const totalAllocations = allocationAgg[0]?.count || 0;
+    const totalAllocatedAmount = Math.round((allocationAgg[0]?.totalAmount || 0) * 100) / 100;
+
+    return successResponse(res, {
+      stats: {
+        total,
+        active,
+        inactive,
+        totalAllocations,
+        totalAllocatedAmount,
+      },
+    });
   } catch (err) {
     next(err);
   }

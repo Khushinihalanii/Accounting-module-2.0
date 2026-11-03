@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   listCostCategories,
   getCostCategoryStats,
+  getCostAllocationsReport,
   getCostCategory,
   createCostCategory,
   updateCostCategory,
@@ -14,6 +15,12 @@ const router = Router({ mergeParams: true });
 
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
+
+router.get(
+  '/allocations',
+  requirePermission('cost_categories.read', 'cost_centres.read', 'ledgers.read', 'companies.read'),
+  getCostAllocationsReport
+);
 
 router.get(
   '/stats',

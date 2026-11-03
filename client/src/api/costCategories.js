@@ -1,6 +1,16 @@
 import { apiRequest } from './client.js';
 
 export const costCategoriesApi = {
+  getAllocations: (companyId, params = {}) => {
+    const query = new URLSearchParams();
+    if (params.search) query.append('search', params.search);
+    if (params.categoryId) query.append('categoryId', params.categoryId);
+    if (params.centreId) query.append('centreId', params.centreId);
+    if (params.fromDate) query.append('fromDate', params.fromDate);
+    if (params.toDate) query.append('toDate', params.toDate);
+    const qs = query.toString();
+    return apiRequest(`/companies/${companyId}/cost-categories/allocations${qs ? `?${qs}` : ''}`);
+  },
   list: (companyId, params = {}) => {
     const query = new URLSearchParams();
     if (params.search) query.append('search', params.search);

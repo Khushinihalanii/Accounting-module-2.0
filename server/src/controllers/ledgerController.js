@@ -132,7 +132,7 @@ export async function listLedgers(req, res, next) {
     let ledgers;
     if (page && limit) {
       const p = Math.max(1, parseInt(page, 10));
-      const l = Math.max(1, Math.min(100, parseInt(limit, 10)));
+      const l = Math.max(1, Math.min(1000, parseInt(limit, 10)));
       ledgers = await query.skip((p - 1) * l).limit(l);
     } else {
       ledgers = await query;

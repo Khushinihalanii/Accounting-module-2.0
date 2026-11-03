@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   listCostCentres,
+  getCostAllocationsReport,
   getCostCentre,
   createCostCentre,
   updateCostCentre,
@@ -13,6 +14,12 @@ const router = Router({ mergeParams: true });
 
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
+
+router.get(
+  '/allocations',
+  requirePermission('cost_centres.read', 'cost_categories.read', 'ledgers.read', 'companies.read'),
+  getCostAllocationsReport
+);
 
 router.get(
   '/',

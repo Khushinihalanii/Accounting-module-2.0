@@ -3,7 +3,8 @@ import Modal from '../../components/common/Modal.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import { getNextVoucherNumber, createVoucher, updateVoucher } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
-import { listLedgers } from '../../api/ledgers.js';
+import { listLedgers, getLedger } from '../../api/ledgers.js';
+import { normalizeIndianState, determineGstSupplyType } from '../../utils/gstUtils.js';
 import { branchesApi } from '../../api/branches.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
@@ -555,50 +556,119 @@ export default function VoucherFormModal({
   // Identify party / supplier ledger
   const partyLedgerDoc = useMemo(() => {
     const partySide = isPurchase ? 'Cr' : 'Dr';
-    const partyRow =
-      entries.find((r) => {
-        if (r.type !== partySide || !r.ledger) return false;
-        const doc = ledgers.find((l) => l._id === r.ledger);
-        return doc && !isCashOrBankLedger(doc);
-      }) || entries.find((r) => r.type === partySide && r.ledger);
+    const oppositeSide = isPurchase ? 'Dr' : 'Cr';
 
-    return partyRow ? ledgers.find((l) => l._id === partyRow.ledger) || null : null;
-  }, [entries, isPurchase, ledgers, isCashOrBankLedger]);
+    // Helper to evaluate party suitability
+    const isPartyCandidate = (doc) => {
+      if (!doc) return false;
+      if (isCashOrBankLedger(doc)) return false;
+      if (isTaxLedger(doc)) return false;
+      return true;
+    };
+
+    // Priority 1: Check primary partySide for explicit party characteristics
+    let matchedRow = entries.find((r) => {
+      if (r.type !== partySide || !r.ledger) return false;
+      const doc = ledgers.find((l) => String(l._id) === String(r.ledger));
+      if (!isPartyCandidate(doc)) return false;
+      const grpName = (doc.group?.name || '').toLowerCase();
+      const parentName = (doc.group?.parent?.name || '').toLowerCase();
+      return (
+        doc.accountType === 'Vendor' ||
+        doc.accountType === 'Customer' ||
+        grpName.includes('creditor') ||
+        grpName.includes('debtor') ||
+        parentName.includes('creditor') ||
+        parentName.includes('debtor') ||
+        Boolean(doc.mailingDetails?.state)
+      );
+    });
+
+    // Priority 2: Any valid non-cash, non-tax ledger on partySide
+    if (!matchedRow) {
+      matchedRow = entries.find((r) => {
+        if (r.type !== partySide || !r.ledger) return false;
+        const doc = ledgers.find((l) => String(l._id) === String(r.ledger));
+        return isPartyCandidate(doc);
+      });
+    }
+
+    // Priority 3: Fallback check on opposite side (if user entered party on Dr for Purchase or Cr for Sales)
+    if (!matchedRow) {
+      matchedRow = entries.find((r) => {
+        if (r.type !== oppositeSide || !r.ledger) return false;
+        const doc = ledgers.find((l) => String(l._id) === String(r.ledger));
+        if (!isPartyCandidate(doc)) return false;
+        const grpName = (doc.group?.name || '').toLowerCase();
+        const parentName = (doc.group?.parent?.name || '').toLowerCase();
+        return (
+          doc.accountType === 'Vendor' ||
+          doc.accountType === 'Customer' ||
+          grpName.includes('creditor') ||
+          grpName.includes('debtor') ||
+          parentName.includes('creditor') ||
+          parentName.includes('debtor') ||
+          Boolean(doc.mailingDetails?.state)
+        );
+      });
+    }
+
+    // Priority 4: Fallback to any row on partySide that has a ledger
+    if (!matchedRow) {
+      matchedRow = entries.find((r) => r.type === partySide && r.ledger);
+    }
+
+    return matchedRow ? ledgers.find((l) => String(l._id) === String(matchedRow.ledger)) || null : null;
+  }, [entries, isPurchase, ledgers, isCashOrBankLedger, isTaxLedger]);
 
   const companyState = useMemo(() => {
-    return (selectedCompany?.state || selectedCompany?.mailingDetails?.state || '').trim();
+    return (
+      selectedCompany?.state ||
+      selectedCompany?.mailingDetails?.state ||
+      selectedCompany?.address?.state ||
+      ''
+    ).trim();
   }, [selectedCompany]);
 
   const companyGstin = useMemo(() => {
-    return (selectedCompany?.gstin || selectedCompany?.taxDetails?.gstin || '').trim();
+    return (
+      selectedCompany?.gstin ||
+      selectedCompany?.taxDetails?.gstin ||
+      ''
+    ).trim();
   }, [selectedCompany]);
 
   const partyState = useMemo(() => {
-    return (partyLedgerDoc?.mailingDetails?.state || partyLedgerDoc?.state || '').trim();
+    return (
+      partyLedgerDoc?.mailingDetails?.state ||
+      partyLedgerDoc?.state ||
+      ''
+    ).trim();
   }, [partyLedgerDoc]);
 
   const partyGstin = useMemo(() => {
-    return (partyLedgerDoc?.taxDetails?.gstin || partyLedgerDoc?.gstin || '').trim();
+    return (
+      partyLedgerDoc?.taxDetails?.gstin ||
+      partyLedgerDoc?.gstin ||
+      ''
+    ).trim();
   }, [partyLedgerDoc]);
 
-  // Auto-detected Intra vs Inter
+  // Auto-detected Intra vs Inter using canonical Indian state & GST code normalization
   const autoDetectedSupplyType = useMemo(() => {
-    const normComp = companyState.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const normParty = partyState.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-    const compCode = companyGstin.length >= 2 ? companyGstin.slice(0, 2) : '';
-    const partyCode = partyGstin.length >= 2 ? partyGstin.slice(0, 2) : '';
-
-    if (compCode && partyCode) {
-      return compCode === partyCode ? 'intra' : 'inter';
-    }
-    if (normComp && normParty) {
-      return normComp === normParty ? 'intra' : 'inter';
-    }
-    return 'intra';
+    return determineGstSupplyType(companyState, partyState, companyGstin, partyGstin);
   }, [companyState, partyState, companyGstin, partyGstin]);
 
   const effectiveSupplyType = gstSupplyType === 'auto' ? autoDetectedSupplyType : gstSupplyType;
+
+  const partyLocationSummary = useMemo(() => {
+    if (!partyLedgerDoc) return '';
+    const norm = normalizeIndianState(partyState, partyGstin);
+    const stateDisplay = norm.name || partyState || 'State not set';
+    const regType = partyLedgerDoc.taxDetails?.gstRegistrationType || (partyGstin ? 'Registered' : 'Unregistered');
+    const nature = effectiveSupplyType === 'inter' ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)';
+    return `${partyLedgerDoc.name} (${stateDisplay} — ${nature}${regType ? `, ${regType}` : ''})`;
+  }, [partyLedgerDoc, partyState, partyGstin, effectiveSupplyType]);
 
   // Real-time GST calculation across all rows
   const gstComputation = useMemo(() => {
@@ -829,6 +899,26 @@ export default function VoucherFormModal({
     setEntries((prev) =>
       prev.map((row) => (row.id === id ? { ...row, ledger: ledgerId } : row))
     );
+
+    // Concurrently fetch latest ledger details so mailingDetails, state and tax details are never stale
+    if (ledgerId && companyId) {
+      getLedger(companyId, ledgerId)
+        .then((res) => {
+          const freshDoc = res.data?.ledger || res.ledger;
+          if (freshDoc && freshDoc._id) {
+            setLedgers((prev) => {
+              const idx = prev.findIndex((l) => String(l._id) === String(freshDoc._id));
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = { ...next[idx], ...freshDoc };
+                return next;
+              }
+              return [...prev, freshDoc];
+            });
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const handleRowAmountChange = (id, type, amountStr) => {
@@ -2178,9 +2268,7 @@ export default function VoucherFormModal({
                   </div>
                   <div style={{ fontSize: '0.74rem', color: '#0f766e' }}>
                     {companyState ? `Company State: ${companyState}` : 'Company State not set'}
-                    {partyLedgerDoc
-                      ? ` | Party: ${partyLedgerDoc.name} (${partyState || 'Same State / Unregistered'})`
-                      : ''}
+                    {partyLocationSummary ? ` | Party: ${partyLocationSummary}` : ''}
                   </div>
                 </div>
               </div>
@@ -2223,7 +2311,21 @@ export default function VoucherFormModal({
                 {gstSupplyType !== 'auto' && (
                   <button
                     type="button"
-                    onClick={() => setGstSupplyType('auto')}
+                    onClick={() => {
+                      setGstSupplyType('auto');
+                      if (partyLedgerDoc?._id && companyId) {
+                        getLedger(companyId, partyLedgerDoc._id)
+                          .then((res) => {
+                            const fresh = res.data?.ledger || res.ledger;
+                            if (fresh?._id) {
+                              setLedgers((prev) =>
+                                prev.map((l) => (String(l._id) === String(fresh._id) ? { ...l, ...fresh } : l))
+                              );
+                            }
+                          })
+                          .catch(() => {});
+                      }
+                    }}
                     style={{
                       padding: '0.2rem 0.45rem',
                       fontSize: '0.7rem',

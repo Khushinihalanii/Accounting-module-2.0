@@ -1,6 +1,9 @@
 import mongoose from 'mongoose';
 import CostCentre from '../models/CostCentre.js';
 import CostCategory from '../models/CostCategory.js';
+import Voucher from '../models/Voucher.js';
+import VoucherType from '../models/VoucherType.js';
+import Ledger from '../models/Ledger.js';
 import Company from '../models/Company.js';
 import AuditLog from '../models/AuditLog.js';
 import { successResponse, errorResponse } from '../utils/response.js';
@@ -95,11 +98,32 @@ export async function listCostCentres(req, res, next) {
     });
 
     // Stats
-    const [totalCentres, activeCentres, inactiveCentres] = await Promise.all([
+    const [totalCentres, activeCentres, inactiveCentres, allocationAgg] = await Promise.all([
       CostCentre.countDocuments({ company: companyId }),
       CostCentre.countDocuments({ company: companyId, status: 'active' }),
       CostCentre.countDocuments({ company: companyId, status: 'inactive' }),
+      Voucher.aggregate([
+        {
+          $match: {
+            company: new mongoose.Types.ObjectId(companyId),
+            status: 'posted',
+            'entries.costCentreAllocations.0': { $exists: true },
+          },
+        },
+        { $unwind: '$entries' },
+        { $unwind: '$entries.costCentreAllocations' },
+        {
+          $group: {
+            _id: null,
+            totalAmount: { $sum: '$entries.costCentreAllocations.amount' },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
     ]);
+
+    const totalAllocations = allocationAgg[0]?.count || 0;
+    const totalAllocatedAmount = Math.round((allocationAgg[0]?.totalAmount || 0) * 100) / 100;
 
     return successResponse(res, {
       centres: enriched,
@@ -107,6 +131,8 @@ export async function listCostCentres(req, res, next) {
         total: totalCentres,
         active: activeCentres,
         inactive: inactiveCentres,
+        totalAllocations,
+        totalAllocatedAmount,
       },
     });
   } catch (err) {
@@ -463,6 +489,199 @@ export async function deleteCostCentre(req, res, next) {
     return successResponse(res, {
       message: `Cost centre '${centre.name}' has been permanently deleted.`,
       centreId: centre._id,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Detailed Cost Centre Allocation report for a company
+ * Only includes actual POSTED vouchers (excludes Draft and Cancelled)
+ */
+export async function getCostAllocationsReport(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const {
+      fromDate,
+      toDate,
+      categoryId,
+      centreId,
+      search = '',
+    } = req.query;
+
+    const query = {
+      company: companyId,
+      status: 'posted',
+      'entries.costCentreAllocations.0': { $exists: true },
+    };
+
+    if (fromDate || toDate) {
+      query.date = {};
+      if (fromDate) {
+        const start = new Date(fromDate);
+        start.setHours(0, 0, 0, 0);
+        query.date.$gte = start;
+      }
+      if (toDate) {
+        const end = new Date(toDate);
+        end.setHours(23, 59, 59, 999);
+        query.date.$lte = end;
+      }
+    }
+
+    const vouchers = await Voucher.find(query)
+      .populate('voucherType', 'name category code')
+      .populate('entries.ledger', 'name code alias')
+      .populate('entries.costCentreAllocations.costCategory', 'name code')
+      .populate('entries.costCentreAllocations.costCentre', 'name code parent')
+      .sort({ date: -1, voucherNumber: -1 });
+
+    const searchLower = (search || '').trim().toLowerCase();
+    const allocations = [];
+    let grandTotalAmount = 0;
+
+    vouchers.forEach((v) => {
+      const vId = v._id.toString();
+      const vNumber = v.voucherNumber || '';
+      const vDate = v.date;
+      const vTypeName = v.voucherType?.name || v.voucherType?.category || 'General';
+      const vTypeCategory = v.voucherType?.category || '';
+
+      (v.entries || []).forEach((e, eIdx) => {
+        const ledgerName = e.ledger?.name || 'Unknown Ledger';
+        const ledgerCode = e.ledger?.code || '';
+        const entryAmount = e.amount || 0;
+        const entryType = e.type;
+
+        (e.costCentreAllocations || []).forEach((a, aIdx) => {
+          const catId = a.costCategory?._id ? a.costCategory._id.toString() : (a.costCategory?.toString() || '');
+          const catName = a.costCategory?.name || 'Unassigned';
+          const catCode = a.costCategory?.code || '';
+
+          const cId = a.costCentre?._id ? a.costCentre._id.toString() : (a.costCentre?.toString() || '');
+          const cName = a.costCentre?.name || 'Unassigned';
+          const cCode = a.costCentre?.code || '';
+
+          const allocAmount = parseFloat(a.amount) || 0;
+          const allocPct = a.percentage !== undefined && a.percentage !== null
+            ? parseFloat(a.percentage)
+            : (entryAmount > 0 ? Math.round((allocAmount / entryAmount) * 10000) / 100 : 0);
+          const narration = a.narration || e.narration || v.narration || '';
+
+          // Apply Category filter
+          if (categoryId && catId !== categoryId.toString()) {
+            return;
+          }
+
+          // Apply Centre filter
+          if (centreId && cId !== centreId.toString()) {
+            return;
+          }
+
+          // Apply Search filter
+          if (searchLower) {
+            const match =
+              catName.toLowerCase().includes(searchLower) ||
+              cName.toLowerCase().includes(searchLower) ||
+              ledgerName.toLowerCase().includes(searchLower) ||
+              vNumber.toLowerCase().includes(searchLower) ||
+              vTypeName.toLowerCase().includes(searchLower) ||
+              narration.toLowerCase().includes(searchLower);
+            if (!match) return;
+          }
+
+          grandTotalAmount += allocAmount;
+
+          allocations.push({
+            id: a._id ? a._id.toString() : `${vId}_${eIdx}_${aIdx}`,
+            voucherId: vId,
+            voucherNumber: vNumber,
+            voucherDate: vDate,
+            voucherType: {
+              _id: v.voucherType?._id,
+              name: vTypeName,
+              category: vTypeCategory,
+            },
+            voucherStatus: v.status,
+            ledger: {
+              _id: e.ledger?._id,
+              name: ledgerName,
+              code: ledgerCode,
+            },
+            entryType,
+            entryAmount,
+            costCategory: {
+              _id: catId,
+              name: catName,
+              code: catCode,
+            },
+            costCentre: {
+              _id: cId,
+              name: cName,
+              code: cCode,
+            },
+            allocatedAmount: allocAmount,
+            allocationPercentage: allocPct,
+            narration,
+          });
+        });
+      });
+    });
+
+    // Compute summary breakdown by Centre & Category
+    const centreMap = new Map();
+    const categoryMap = new Map();
+    const uniqueVoucherSet = new Set();
+
+    allocations.forEach((item) => {
+      uniqueVoucherSet.add(item.voucherId);
+
+      // By Centre
+      const cKey = item.costCentre._id || item.costCentre.name;
+      if (!centreMap.has(cKey)) {
+        centreMap.set(cKey, {
+          centreId: item.costCentre._id,
+          centreName: item.costCentre.name,
+          categoryName: item.costCategory.name,
+          totalAmount: 0,
+          count: 0,
+        });
+      }
+      const cObj = centreMap.get(cKey);
+      cObj.totalAmount = Math.round((cObj.totalAmount + item.allocatedAmount) * 100) / 100;
+      cObj.count += 1;
+
+      // By Category
+      const catKey = item.costCategory._id || item.costCategory.name;
+      if (!categoryMap.has(catKey)) {
+        categoryMap.set(catKey, {
+          categoryId: item.costCategory._id,
+          categoryName: item.costCategory.name,
+          totalAmount: 0,
+          count: 0,
+        });
+      }
+      const catObj = categoryMap.get(catKey);
+      catObj.totalAmount = Math.round((catObj.totalAmount + item.allocatedAmount) * 100) / 100;
+      catObj.count += 1;
+    });
+
+    const summary = {
+      totalAllocatedAmount: Math.round(grandTotalAmount * 100) / 100,
+      totalAllocations: allocations.length,
+      uniqueVouchersCount: uniqueVoucherSet.size,
+      byCentre: Array.from(centreMap.values()),
+      byCategory: Array.from(categoryMap.values()),
+    };
+
+    return successResponse(res, {
+      allocations,
+      summary,
     });
   } catch (err) {
     next(err);

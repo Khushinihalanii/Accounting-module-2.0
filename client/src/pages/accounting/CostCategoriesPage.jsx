@@ -13,6 +13,7 @@ import {
   Power,
   FolderTree,
   Target,
+  Layers,
 } from 'lucide-react';
 import { costCategoriesApi } from '../../api/costCategories.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -20,6 +21,7 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import Badge from '../../components/common/Badge.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import CostCategoryFormModal from './CostCategoryFormModal.jsx';
+import CostAllocationsReportModal from './CostAllocationsReportModal.jsx';
 
 export default function CostCategoriesPage() {
   const { hasPermission, isSuperAdmin } = useAuth();
@@ -39,6 +41,7 @@ export default function CostCategoriesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [modalMode, setModalMode] = useState('create'); // 'create' | 'edit' | 'view'
+  const [allocationsModalOpen, setAllocationsModalOpen] = useState(false);
 
   // Delete State
   const [categoryToDelete, setCategoryToDelete] = useState(null);
@@ -271,31 +274,49 @@ export default function CostCategoriesPage() {
           </div>
         </div>
 
-        <div className="card" style={{ padding: '1.1rem 1.25rem', borderLeft: '4px solid #94a3b8' }}>
+        <div
+          className="card"
+          onClick={() => setAllocationsModalOpen(true)}
+          style={{
+            padding: '1.1rem 1.25rem',
+            borderLeft: '4px solid #7c3aed',
+            cursor: 'pointer',
+            transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.transform = 'translateY(-2px)';
+            e.currentTarget.style.boxShadow = '0 4px 12px rgba(124, 58, 237, 0.15)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.transform = 'none';
+            e.currentTarget.style.boxShadow = 'none';
+          }}
+          title="Click to view detailed cost centre allocations report"
+        >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '0.8rem', color: '#475569', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Inactive Categories
+            <span style={{ fontSize: '0.8rem', color: '#6d28d9', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              View Allocations
             </span>
             <div
               style={{
                 width: '32px',
                 height: '32px',
                 borderRadius: '8px',
-                backgroundColor: '#f1f5f9',
+                backgroundColor: '#ede9fe',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#64748b',
+                color: '#7c3aed',
               }}
             >
-              <Power size={16} />
+              <Layers size={16} />
             </div>
           </div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#475569', marginTop: '0.35rem' }}>
-            {stats.inactive}
+          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#7c3aed', marginTop: '0.35rem' }}>
+            {stats.totalAllocatedAmount !== undefined ? `₹${stats.totalAllocatedAmount.toLocaleString('en-IN')}` : 'Allocations'}
           </div>
-          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.25rem' }}>
-            Archived or disabled classifications
+          <div style={{ fontSize: '0.75rem', color: '#6d28d9', marginTop: '0.25rem' }}>
+            Click to inspect posted voucher allocations &rarr;
           </div>
         </div>
       </div>
@@ -664,6 +685,16 @@ export default function CostCategoriesPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Cost Centre Allocations Report Modal */}
+      {allocationsModalOpen && (
+        <CostAllocationsReportModal
+          isOpen={allocationsModalOpen}
+          onClose={() => setAllocationsModalOpen(false)}
+          companyId={selectedCompany?._id}
+          selectedCompany={selectedCompany}
+        />
       )}
     </div>
   );
