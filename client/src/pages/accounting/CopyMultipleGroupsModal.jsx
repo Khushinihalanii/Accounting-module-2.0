@@ -28,6 +28,7 @@ export default function CopyMultipleGroupsModal({
   onClose,
   companies = [],
   currentCompany,
+  currentCompanyId,
   onSuccess,
 }) {
   const [step, setStep] = useState(1); // 1: Selection, 2: Preview & Validation, 3: Completed Summary
@@ -66,13 +67,16 @@ export default function CopyMultipleGroupsModal({
     setParentMappings({});
     setSummaryResult(null);
 
-    if (currentCompany?._id) {
-      setDestinationCompanyId(currentCompany._id);
+    const activeId = currentCompany?._id || currentCompanyId;
+    if (activeId) {
+      setDestinationCompanyId(activeId);
     }
 
-    const otherComp = companies.find((c) => c._id !== currentCompany?._id);
+    const otherComp = companies.find((c) => c._id !== activeId);
     if (otherComp) {
       setSourceCompanyId(otherComp._id);
+    } else if (companies.length > 0) {
+      setSourceCompanyId(companies[0]._id);
     } else {
       setSourceCompanyId('');
     }

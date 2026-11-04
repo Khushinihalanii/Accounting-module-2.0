@@ -247,12 +247,7 @@ export function topologicalSortGroups(groups) {
  * Strictly copies definition and configuration, not transactions or ledgers.
  */
 export async function copySingleGroup(sourceCompanyId, destinationCompanyId, sourceGroupId, options = {}) {
-  if (sourceCompanyId.toString() === destinationCompanyId.toString()) {
-    const err = new Error('Source company and destination company must be different.');
-    err.code = 'SAME_COMPANY';
-    err.statusCode = 400;
-    throw err;
-  }
+  const isSameCompany = sourceCompanyId.toString() === destinationCompanyId.toString();
 
   const sourceGroup = await AccountingGroup.findOne({
     _id: sourceGroupId,
@@ -266,7 +261,7 @@ export async function copySingleGroup(sourceCompanyId, destinationCompanyId, sou
     throw err;
   }
 
-  const targetName = (options.overrideName || sourceGroup.name).trim();
+  const targetName = (options.name || options.overrideName || (isSameCompany ? `${sourceGroup.name} (Copy)` : sourceGroup.name)).trim();
 
   // Validate duplicate name in destination company
   const existingInDest = await AccountingGroup.findOne({
@@ -284,11 +279,8 @@ export async function copySingleGroup(sourceCompanyId, destinationCompanyId, sou
 
   let destinationParentId = null;
 
-  if (sourceGroup.parent) {
-    const sourceParent = await AccountingGroup.findById(sourceGroup.parent);
-
+  if (options.destinationParentId !== undefined) {
     if (options.destinationParentId) {
-      // User explicitly mapped the destination parent
       const destParent = await AccountingGroup.findOne({
         _id: options.destinationParentId,
         company: destinationCompanyId,
@@ -300,8 +292,15 @@ export async function copySingleGroup(sourceCompanyId, destinationCompanyId, sou
         throw err;
       }
       destinationParentId = destParent._id;
-    } else if (sourceParent) {
-      // Find matching parent by name in destination company
+    } else {
+      destinationParentId = null;
+    }
+  } else if (isSameCompany) {
+    destinationParentId = sourceGroup.parent || null;
+  } else if (sourceGroup.parent) {
+    const sourceParent = await AccountingGroup.findById(sourceGroup.parent);
+
+    if (sourceParent) {
       const matchingDestParent = await AccountingGroup.findOne({
         company: destinationCompanyId,
         name: { $regex: new RegExp(`^${sourceParent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
@@ -322,17 +321,58 @@ export async function copySingleGroup(sourceCompanyId, destinationCompanyId, sou
     }
   }
 
+  // Generate unique code for destination group
+  let newCode = (options.code || '').trim();
+  if (newCode) {
+    const codeInUse = await AccountingGroup.findOne({
+      company: destinationCompanyId,
+      code: newCode,
+    });
+    if (codeInUse) {
+      const err = new Error(`Group code "${newCode}" is already used by another group in this company.`);
+      err.code = 'DUPLICATE_GROUP_CODE';
+      err.statusCode = 400;
+      throw err;
+    }
+  } else if (!isSameCompany && sourceGroup.code) {
+    const codeInUse = await AccountingGroup.findOne({
+      company: destinationCompanyId,
+      code: sourceGroup.code,
+    });
+    if (!codeInUse) {
+      newCode = sourceGroup.code;
+    } else {
+      newCode = await getNextAccountingGroupCode(destinationCompanyId);
+    }
+  } else {
+    newCode = await getNextAccountingGroupCode(destinationCompanyId);
+  }
+
+  let resolvedNature = sourceGroup.nature;
+  let resolvedAffectsGross = Boolean(sourceGroup.affectsGrossProfit);
+  if (destinationParentId) {
+    const destParentDoc = await AccountingGroup.findById(destinationParentId);
+    if (destParentDoc) {
+      resolvedNature = destParentDoc.nature;
+      resolvedAffectsGross = Boolean(destParentDoc.affectsGrossProfit);
+    }
+  }
+
   const newGroup = await AccountingGroup.create({
     company: destinationCompanyId,
     name: targetName,
-    alias: (sourceGroup.alias || '').trim(),
-    code: (sourceGroup.code || '').trim(),
+    alias: (options.alias !== undefined ? options.alias : sourceGroup.alias || '').trim(),
+    code: newCode,
     parent: destinationParentId,
-    nature: sourceGroup.nature,
-    affectsGrossProfit: Boolean(sourceGroup.affectsGrossProfit),
-    isSubLedger: Boolean(sourceGroup.isSubLedger),
-    isSystem: false, // Copied groups are always custom in destination
-    description: (sourceGroup.description || '').trim(),
+    nature: resolvedNature,
+    affectsGrossProfit: resolvedAffectsGross,
+    isSubLedger: options.isSubLedger !== undefined ? Boolean(options.isSubLedger) : Boolean(sourceGroup.isSubLedger),
+    isSystem: false,
+    status: 'active',
+    scheduleRequired: Boolean(sourceGroup.scheduleRequired),
+    scheduleNumber: (sourceGroup.scheduleNumber || '').trim(),
+    nettBalance: Boolean(sourceGroup.nettBalance),
+    description: (options.description !== undefined ? options.description : sourceGroup.description || '').trim(),
   });
 
   const populated = await AccountingGroup.findById(newGroup._id).populate('parent', 'name nature affectsGrossProfit');

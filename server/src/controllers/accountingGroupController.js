@@ -323,11 +323,21 @@ export async function createMultipleAccountingGroups(req, res, next) {
       const nature = classification.nature;
       const affectsGrossProfit = classification.affectsGrossProfit;
 
+      let codeToUse = (item.code || '').trim();
+      if (!codeToUse) {
+        codeToUse = await getNextAccountingGroupCode(companyId);
+        while (created.some((c) => c.code === codeToUse)) {
+          const match = codeToUse.match(/^GRP-(\d+)$/i);
+          const nextNum = match ? parseInt(match[1], 10) + 1 : created.length + 1;
+          codeToUse = `GRP-${String(nextNum).padStart(3, '0')}`;
+        }
+      }
+
       const doc = await AccountingGroup.create({
         company: companyId,
         name: trimmedName,
         alias: (item.alias || '').trim(),
-        code: (item.code || '').trim(),
+        code: codeToUse,
         parent: resolvedParentId,
         nature,
         affectsGrossProfit,
@@ -360,7 +370,7 @@ export async function createMultipleAccountingGroups(req, res, next) {
 export async function handleCopySingleGroup(req, res, next) {
   try {
     const destinationCompanyId = req.params.companyId;
-    const { sourceCompanyId, sourceGroupId, destinationParentId, overrideName } = req.body;
+    const { sourceCompanyId, sourceGroupId, destinationParentId, overrideName, name, alias, code, description, isSubLedger } = req.body;
 
     if (!sourceCompanyId || !sourceGroupId) {
       return errorResponse(res, 'sourceCompanyId and sourceGroupId are required.', 'VALIDATION_ERROR', 400);
@@ -379,6 +389,11 @@ export async function handleCopySingleGroup(req, res, next) {
     const copiedGroup = await copySingleGroup(sourceCompanyId, destinationCompanyId, sourceGroupId, {
       destinationParentId,
       overrideName,
+      name,
+      alias,
+      code,
+      description,
+      isSubLedger,
     });
 
     return successResponse(res, {

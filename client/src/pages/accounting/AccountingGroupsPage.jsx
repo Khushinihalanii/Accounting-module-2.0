@@ -42,7 +42,7 @@ export default function AccountingGroupsPage() {
   const { selectedCompany, companies } = useCompany();
   const { isSuperAdmin, hasPermission } = useAuth();
 
-  const [viewMode, setViewMode] = useState('table'); // 'table' | 'tree'
+  const [viewMode, setViewMode] = useState('tree'); // 'tree' | 'table'
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedNature, setSelectedNature] = useState('ALL');
   const [selectedParentFilter, setSelectedParentFilter] = useState('ALL'); // 'ALL' | 'PRIMARY' | parentId
@@ -407,13 +407,30 @@ export default function AccountingGroupsPage() {
       {/* Page Header */}
       <div className="page-header" style={{ marginBottom: '1.25rem' }}>
         <div>
-          <h1 className="page-title">Group Master</h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h1 className="page-title">Accounting Groups</h1>
+            <span
+              style={{
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                padding: '2px 8px',
+                borderRadius: 12,
+                backgroundColor: '#dbeafe',
+                color: '#1e40af',
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+              }}
+            >
+              Masters → Chart of Accounts
+            </span>
+          </div>
           <p className="page-subtitle" style={{ marginTop: 2 }}>
-            Create and manage accounting groups and their hierarchy.
+            Tally.ERP 9 28 Predefined Hierarchy & Custom Multi-Tier Groups for{' '}
+            <strong>{selectedCompany?.name || 'Company'}</strong>
           </p>
         </div>
 
-        <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+        <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
           {/* View Mode Toggle */}
           <div
             style={{
@@ -424,6 +441,26 @@ export default function AccountingGroupsPage() {
               border: '1px solid #e2e8f0',
             }}
           >
+            <button
+              type="button"
+              onClick={() => setViewMode('tree')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '0.35rem 0.65rem',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                border: 'none',
+                borderRadius: 4,
+                cursor: 'pointer',
+                backgroundColor: viewMode === 'tree' ? '#ffffff' : 'transparent',
+                color: viewMode === 'tree' ? '#1e293b' : '#64748b',
+                boxShadow: viewMode === 'tree' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+              }}
+            >
+              <FolderTree size={14} /> Tree View
+            </button>
             <button
               type="button"
               onClick={() => setViewMode('table')}
@@ -444,38 +481,89 @@ export default function AccountingGroupsPage() {
             >
               <List size={14} /> Table View
             </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('tree')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5,
-                padding: '0.35rem 0.65rem',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                border: 'none',
-                borderRadius: 4,
-                cursor: 'pointer',
-                backgroundColor: viewMode === 'tree' ? '#ffffff' : 'transparent',
-                color: viewMode === 'tree' ? '#1e293b' : '#64748b',
-                boxShadow: viewMode === 'tree' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-              }}
-            >
-              <FolderTree size={14} /> Hierarchy Tree
-            </button>
           </div>
 
-          {/* Create New Group Button */}
           {canCreate && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => handleCreateOpen()}
-              style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-            >
-              <Plus size={16} /> Create New Group
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setCopySingleModalOpen(true)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '0.45rem 0.75rem',
+                  fontSize: '0.825rem',
+                  fontWeight: 600,
+                  backgroundColor: '#ffffff',
+                  color: '#334155',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                }}
+                title="Copy an accounting group"
+              >
+                <Copy size={14} /> Copy Group
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setCopyMultipleModalOpen(true)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '0.45rem 0.75rem',
+                  fontSize: '0.825rem',
+                  fontWeight: 600,
+                  backgroundColor: '#ffffff',
+                  color: '#334155',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                }}
+                title="Copy multiple groups"
+              >
+                <Layers size={14} /> Copy Multiple
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setMultipleModalOpen(true)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '0.45rem 0.8rem',
+                  fontSize: '0.825rem',
+                  fontWeight: 600,
+                  backgroundColor: '#ffffff',
+                  color: '#334155',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                }}
+                title="Create multiple groups at once"
+              >
+                Multiple Groups
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleCreateOpen()}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '0.45rem 0.9rem',
+                  fontSize: '0.825rem',
+                  fontWeight: 600,
+                }}
+              >
+                <Plus size={15} /> Create Group
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -1024,9 +1112,10 @@ export default function AccountingGroupsPage() {
           isOpen={copySingleModalOpen}
           onClose={() => setCopySingleModalOpen(false)}
           companies={companies}
-          currentCompanyId={selectedCompany._id}
-          onSuccess={() => {
-            showNotification('Group copied successfully.');
+          currentCompany={selectedCompany}
+          currentCompanyId={selectedCompany?._id}
+          onSuccess={(newGroup) => {
+            showNotification(`Group "${newGroup?.name || 'Group'}" copied successfully.`);
             fetchGroups();
           }}
         />
@@ -1037,9 +1126,10 @@ export default function AccountingGroupsPage() {
           isOpen={copyMultipleModalOpen}
           onClose={() => setCopyMultipleModalOpen(false)}
           companies={companies}
-          currentCompanyId={selectedCompany._id}
-          onSuccess={() => {
-            showNotification('Groups copied successfully.');
+          currentCompany={selectedCompany}
+          currentCompanyId={selectedCompany?._id}
+          onSuccess={(res) => {
+            showNotification(res?.message || 'Groups copied successfully.');
             fetchGroups();
           }}
         />

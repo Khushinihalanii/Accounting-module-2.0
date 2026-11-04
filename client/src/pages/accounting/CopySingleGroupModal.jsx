@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
@@ -11,6 +11,8 @@ import {
   ArrowRight,
   Shield,
   Info,
+  Tag,
+  Hash,
 } from 'lucide-react';
 
 const NATURE_COLORS = {
@@ -25,8 +27,11 @@ export default function CopySingleGroupModal({
   onClose,
   companies = [],
   currentCompany,
+  currentCompanyId,
   onSuccess,
 }) {
+  const activeCompanyId = currentCompany?._id || currentCompanyId || '';
+
   const [sourceCompanyId, setSourceCompanyId] = useState('');
   const [destinationCompanyId, setDestinationCompanyId] = useState('');
 
@@ -35,37 +40,39 @@ export default function CopySingleGroupModal({
   const [loadingSourceGroups, setLoadingSourceGroups] = useState(false);
 
   const [selectedGroupId, setSelectedGroupId] = useState('');
-  const [overrideName, setOverrideName] = useState('');
+  const [copiedName, setCopiedName] = useState('');
+  const [copiedAlias, setCopiedAlias] = useState('');
+  const [copiedCode, setCopiedCode] = useState('');
+  const [copiedDescription, setCopiedDescription] = useState('');
   const [destinationParentId, setDestinationParentId] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [duplicateWarning, setDuplicateWarning] = useState('');
   const [parentStatus, setParentStatus] = useState(null);
 
+  // Initialize companies on open
   useEffect(() => {
     if (!isOpen) return;
 
     setError('');
-    setDuplicateWarning('');
-    setParentStatus(null);
     setSelectedGroupId('');
-    setOverrideName('');
+    setCopiedName('');
+    setCopiedAlias('');
+    setCopiedCode('');
+    setCopiedDescription('');
     setDestinationParentId('');
+    setParentStatus(null);
 
-    // Default destination to currently active company
-    if (currentCompany?._id) {
-      setDestinationCompanyId(currentCompany._id);
+    // Default destination to active company
+    if (activeCompanyId) {
+      setDestinationCompanyId(activeCompanyId);
+      // Default source to active company as well (supports copying within the same company)
+      setSourceCompanyId(activeCompanyId);
+    } else if (companies.length > 0) {
+      setDestinationCompanyId(companies[0]._id);
+      setSourceCompanyId(companies[0]._id);
     }
-
-    // Default source company to another available company if possible
-    const otherComp = companies.find((c) => c._id !== currentCompany?._id);
-    if (otherComp) {
-      setSourceCompanyId(otherComp._id);
-    } else {
-      setSourceCompanyId('');
-    }
-  }, [isOpen, currentCompany, companies]);
+  }, [isOpen, activeCompanyId, companies]);
 
   // Load destination groups
   useEffect(() => {
@@ -103,61 +110,78 @@ export default function CopySingleGroupModal({
   // Selected source group object
   const selectedSourceGroup = sourceGroups.find((g) => g._id === selectedGroupId) || null;
 
-  // Whenever selected source group or destination changes, evaluate duplicate and parent matching
+  // Whenever a group is selected, pre-fill editable fields and fetch next code
   useEffect(() => {
     if (!selectedSourceGroup || !destinationCompanyId) {
-      setDuplicateWarning('');
-      setParentStatus(null);
-      setOverrideName('');
+      setCopiedName('');
+      setCopiedAlias('');
+      setCopiedCode('');
+      setCopiedDescription('');
       setDestinationParentId('');
+      setParentStatus(null);
       return;
     }
 
-    const targetName = overrideName.trim() || selectedSourceGroup.name;
+    const isSame = sourceCompanyId === destinationCompanyId;
+    setCopiedName(isSame ? `${selectedSourceGroup.name} (Copy)` : selectedSourceGroup.name);
+    setCopiedAlias(selectedSourceGroup.alias || '');
+    setCopiedDescription(selectedSourceGroup.description || '');
 
-    // 1. Check duplicate name in destination
-    const duplicate = destGroups.find(
-      (g) => g.name.toLowerCase() === targetName.toLowerCase()
-    );
-    if (duplicate) {
-      setDuplicateWarning(`A group named "${targetName}" already exists in the destination company.`);
-    } else {
-      setDuplicateWarning('');
-    }
+    // Fetch next sequential code for destination company
+    accountingGroupsApi
+      .getNextCode(destinationCompanyId)
+      .then((res) => {
+        if (res?.nextCode) {
+          setCopiedCode(res.nextCode);
+        } else if (!isSame && selectedSourceGroup.code) {
+          setCopiedCode(selectedSourceGroup.code);
+        }
+      })
+      .catch(() => {
+        if (!isSame && selectedSourceGroup.code) {
+          setCopiedCode(selectedSourceGroup.code);
+        }
+      });
 
-    // 2. Check parent resolution
+    // Parent resolution
     if (selectedSourceGroup.parent) {
-      const parentName =
+      const sourceParentId = selectedSourceGroup.parent._id || selectedSourceGroup.parent;
+      const sourceParentName =
         selectedSourceGroup.parent.name ||
-        sourceGroups.find((g) => g._id === selectedSourceGroup.parent)?.name;
+        sourceGroups.find((g) => g._id === sourceParentId)?.name;
 
-      if (parentName) {
-        const destMatchingParent = destGroups.find(
-          (g) => g.name.toLowerCase() === parentName.toLowerCase()
+      if (isSame) {
+        setDestinationParentId(sourceParentId);
+        setParentStatus({ matched: true, sourceParentName, isSameCompany: true });
+      } else if (sourceParentName) {
+        const destMatch = destGroups.find(
+          (g) => g.name.toLowerCase() === sourceParentName.toLowerCase()
         );
-
-        if (destMatchingParent) {
-          setParentStatus({
-            matched: true,
-            sourceParentName: parentName,
-            destParent: destMatchingParent,
-          });
-          setDestinationParentId(destMatchingParent._id);
+        if (destMatch) {
+          setParentStatus({ matched: true, sourceParentName, destParent: destMatch });
+          setDestinationParentId(destMatch._id);
         } else {
-          setParentStatus({
-            matched: false,
-            sourceParentName: parentName,
-          });
+          setParentStatus({ matched: false, sourceParentName });
           setDestinationParentId('');
         }
       }
     } else {
-      setParentStatus({
-        isPrimary: true,
-      });
+      setParentStatus({ isPrimary: true });
       setDestinationParentId('');
     }
-  }, [selectedSourceGroup, destGroups, overrideName, destinationCompanyId, sourceGroups]);
+  }, [selectedGroupId, sourceCompanyId, destinationCompanyId, destGroups, sourceGroups]);
+
+  // Live duplicate detection
+  const duplicateWarning = useMemo(() => {
+    if (!copiedName.trim() || !destGroups.length) return '';
+    const exists = destGroups.some(
+      (g) => g.name.toLowerCase() === copiedName.trim().toLowerCase()
+    );
+    if (exists) {
+      return `An accounting group named "${copiedName.trim()}" already exists in the destination company.`;
+    }
+    return '';
+  }, [copiedName, destGroups]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -168,17 +192,22 @@ export default function CopySingleGroupModal({
       return;
     }
 
-    if (sourceCompanyId === destinationCompanyId) {
-      setError('Source and destination companies must be different.');
-      return;
-    }
-
     if (!selectedGroupId) {
       setError('Please select an accounting group to copy.');
       return;
     }
 
-    if (selectedSourceGroup?.parent && parentStatus && !parentStatus.matched && !destinationParentId) {
+    if (!copiedName.trim()) {
+      setError('Group name is required.');
+      return;
+    }
+
+    if (duplicateWarning) {
+      setError('A group with this name already exists in the destination company. Please choose a different name.');
+      return;
+    }
+
+    if (selectedSourceGroup?.parent && parentStatus && !parentStatus.matched && !parentStatus.isPrimary && !destinationParentId) {
       setError(
         `Parent group "${parentStatus.sourceParentName}" does not exist in destination company. Please select a suitable destination parent below.`
       );
@@ -192,11 +221,17 @@ export default function CopySingleGroupModal({
         sourceCompanyId,
         sourceGroupId: selectedGroupId,
         destinationParentId: destinationParentId || null,
-        overrideName: overrideName.trim() || undefined,
+        name: copiedName.trim(),
+        overrideName: copiedName.trim(),
+        alias: copiedAlias.trim(),
+        code: copiedCode.trim(),
+        description: copiedDescription.trim(),
       };
 
       const res = await accountingGroupsApi.copySingle(destinationCompanyId, payload);
-      onSuccess(res.group);
+      if (onSuccess) {
+        onSuccess(res.group);
+      }
       onClose();
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message || 'Failed to copy group.');
@@ -231,7 +266,7 @@ export default function CopySingleGroupModal({
   if (!isOpen) return null;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Copy Single Accounting Group" maxWidth="680px">
+    <Modal isOpen={isOpen} onClose={onClose} title="Copy Accounting Group" maxWidth="720px">
       <form onSubmit={handleSubmit}>
         <div className="modal-body" style={{ padding: '1.25rem' }}>
           {error && (
@@ -254,7 +289,7 @@ export default function CopySingleGroupModal({
             </div>
           )}
 
-          {/* Source & Destination Company Selection Grid */}
+          {/* Source & Destination Company Selection */}
           <div
             style={{
               display: 'grid',
@@ -262,14 +297,14 @@ export default function CopySingleGroupModal({
               gap: '0.75rem',
               alignItems: 'center',
               backgroundColor: '#f8fafc',
-              padding: '1rem',
+              padding: '0.9rem',
               borderRadius: 8,
               border: '1px solid #e2e8f0',
               marginBottom: '1.25rem',
             }}
           >
             <div>
-              <label className="form-label required" style={{ fontSize: '0.78rem', color: '#64748b' }}>
+              <label className="form-label required" style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: 4 }}>
                 Source Company (From)
               </label>
               <select
@@ -287,12 +322,12 @@ export default function CopySingleGroupModal({
               </select>
             </div>
 
-            <div style={{ color: '#94a3b8', paddingTop: '1.25rem' }}>
+            <div style={{ color: '#94a3b8', paddingTop: '1.1rem' }}>
               <ArrowRight size={20} />
             </div>
 
             <div>
-              <label className="form-label required" style={{ fontSize: '0.78rem', color: '#64748b' }}>
+              <label className="form-label required" style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: 4 }}>
                 Destination Company (To)
               </label>
               <select
@@ -311,7 +346,7 @@ export default function CopySingleGroupModal({
             </div>
           </div>
 
-          {/* Group to Copy */}
+          {/* Group to Copy Selection */}
           <div className="form-group" style={{ marginBottom: '1.25rem' }}>
             <label className="form-label required">Select Accounting Group to Copy</label>
             <SearchableSelect
@@ -325,20 +360,21 @@ export default function CopySingleGroupModal({
             />
           </div>
 
-          {/* Selected Group Inspection Card */}
+          {/* Selected Group Inspection & Edit Details */}
           {selectedSourceGroup && (
             <div
               style={{
                 backgroundColor: '#ffffff',
                 border: '1px solid #e2e8f0',
                 borderRadius: 8,
-                padding: '1rem',
+                padding: '1.1rem',
                 marginBottom: '1.25rem',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
-                  Group Definition Preview
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Copied Group Configuration & Details
                 </span>
                 <span
                   style={{
@@ -355,109 +391,108 @@ export default function CopySingleGroupModal({
                 </span>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.5rem', fontSize: '0.84rem' }}>
+              {/* Editable Name & Alias Grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
                 <div>
-                  <span style={{ color: '#64748b' }}>Group Name: </span>
-                  <strong>{selectedSourceGroup.name}</strong>
+                  <label className="form-label required" style={{ fontSize: '0.8rem' }}>
+                    New Group Name
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={copiedName}
+                    onChange={(e) => setCopiedName(e.target.value)}
+                    placeholder="Enter unique group name"
+                    style={{ height: '36px', fontSize: '0.84rem' }}
+                    required
+                  />
+                  {duplicateWarning && (
+                    <div style={{ fontSize: '0.75rem', color: '#b91c1c', marginTop: 3 }}>
+                      {duplicateWarning}
+                    </div>
+                  )}
                 </div>
+
                 <div>
-                  <span style={{ color: '#64748b' }}>Parent in Source: </span>
-                  <strong>{selectedSourceGroup.parent?.name || 'Primary (Top Level)'}</strong>
-                </div>
-                <div>
-                  <span style={{ color: '#64748b' }}>Sub-Ledger Behavior: </span>
-                  <span>{selectedSourceGroup.isSubLedger ? 'Yes' : 'No'}</span>
-                </div>
-                <div>
-                  <span style={{ color: '#64748b' }}>Affects Gross Profit: </span>
-                  <span>{selectedSourceGroup.affectsGrossProfit ? 'Yes' : 'No'}</span>
+                  <label className="form-label" style={{ fontSize: '0.8rem' }}>
+                    Alias (Short Name)
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={copiedAlias}
+                    onChange={(e) => setCopiedAlias(e.target.value)}
+                    placeholder="e.g. EXP-OP"
+                    style={{ height: '36px', fontSize: '0.84rem' }}
+                  />
                 </div>
               </div>
-            </div>
-          )}
 
-          {/* Parent Mapping & Resolution */}
-          {parentStatus && !parentStatus.isPrimary && (
-            <div style={{ marginBottom: '1.25rem' }}>
-              {parentStatus.matched ? (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '0.65rem 0.85rem',
-                    backgroundColor: '#ecfdf5',
-                    border: '1px solid #a7f3d0',
-                    borderRadius: 6,
-                    fontSize: '0.82rem',
-                    color: '#047857',
-                  }}
-                >
-                  <CheckCircle2 size={16} />
-                  <span>
-                    Matching parent <strong>"{parentStatus.destParent.name}"</strong> found in destination company.
-                  </span>
+              {/* Group Code & Parent Selection Grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.8rem' }}>
+                    Group Code (Auto/Unique)
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={copiedCode}
+                    onChange={(e) => setCopiedCode(e.target.value)}
+                    placeholder="Auto-generated if empty"
+                    style={{ height: '36px', fontSize: '0.84rem' }}
+                  />
                 </div>
-              ) : (
-                <div
-                  style={{
-                    padding: '0.85rem',
-                    backgroundColor: '#fffbeb',
-                    border: '1px solid #fde68a',
-                    borderRadius: 6,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#b45309', fontWeight: 600, fontSize: '0.84rem' }}>
-                    <AlertTriangle size={16} />
-                    <span>Parent "{parentStatus.sourceParentName}" does not exist in destination company</span>
-                  </div>
-                  <p style={{ margin: '4px 0 8px', fontSize: '0.78rem', color: '#78350f' }}>
-                    Select an appropriate parent group in the destination company, or make it a Primary group:
-                  </p>
+
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.8rem' }}>
+                    Under (Destination Parent Group)
+                  </label>
                   <SearchableSelect
                     name="destinationParentId"
                     value={destinationParentId}
                     onChange={setDestinationParentId}
                     options={destParentOptions}
-                    placeholder="Select alternate destination parent..."
+                    placeholder="Select destination parent..."
                   />
                 </div>
-              )}
-            </div>
-          )}
-
-          {/* Duplicate Name Handling */}
-          {duplicateWarning && (
-            <div
-              style={{
-                padding: '0.85rem',
-                backgroundColor: '#fef2f2',
-                border: '1px solid #fecaca',
-                borderRadius: 6,
-                marginBottom: '1rem',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#b91c1c', fontWeight: 600, fontSize: '0.84rem' }}>
-                <AlertTriangle size={16} />
-                <span>{duplicateWarning}</span>
               </div>
-              <p style={{ margin: '4px 0 8px', fontSize: '0.78rem', color: '#991b1b' }}>
-                Provide a new name for the copied group in the destination company to resolve the duplicate:
-              </p>
-              <input
-                type="text"
-                className="form-input"
-                placeholder={`e.g. ${selectedSourceGroup?.name} (New)`}
-                value={overrideName}
-                onChange={(e) => setOverrideName(e.target.value)}
-                style={{ height: '36px', fontSize: '0.84rem' }}
-              />
+
+              {/* Description */}
+              <div style={{ marginBottom: '0.5rem' }}>
+                <label className="form-label" style={{ fontSize: '0.8rem' }}>
+                  Description / Remarks
+                </label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={copiedDescription}
+                  onChange={(e) => setCopiedDescription(e.target.value)}
+                  placeholder="Optional group description"
+                  style={{ height: '36px', fontSize: '0.84rem' }}
+                />
+              </div>
+
+              {/* Inherited Settings Info Pills */}
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+                <span style={{ fontSize: '0.73rem', padding: '2px 8px', borderRadius: 4, backgroundColor: '#f1f5f9', color: '#475569' }}>
+                  Sub-Ledger: <strong>{selectedSourceGroup.isSubLedger ? 'Yes' : 'No'}</strong>
+                </span>
+                <span style={{ fontSize: '0.73rem', padding: '2px 8px', borderRadius: 4, backgroundColor: '#f1f5f9', color: '#475569' }}>
+                  Affects Gross Profit: <strong>{selectedSourceGroup.affectsGrossProfit ? 'Yes (Trading)' : 'No (P&L)'}</strong>
+                </span>
+                {selectedSourceGroup.scheduleNumber && (
+                  <span style={{ fontSize: '0.73rem', padding: '2px 8px', borderRadius: 4, backgroundColor: '#f1f5f9', color: '#475569' }}>
+                    Schedule: <strong>{selectedSourceGroup.scheduleNumber}</strong>
+                  </span>
+                )}
+              </div>
             </div>
           )}
 
-          <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 6, marginTop: '0.5rem' }}>
             <Info size={14} />
-            <span>Only group structure and settings are copied. No transactions, ledgers, or balances are transferred.</span>
+            <span>Copies group structure and attributes. The original group remains untouched. Never copies ledgers or balances.</span>
           </div>
         </div>
 
@@ -468,10 +503,10 @@ export default function CopySingleGroupModal({
           <button
             type="submit"
             className="btn btn-primary"
-            disabled={loading || !selectedGroupId || (duplicateWarning && !overrideName.trim())}
+            disabled={loading || !selectedGroupId || !copiedName.trim() || Boolean(duplicateWarning)}
             style={{ display: 'flex', alignItems: 'center', gap: 6 }}
           >
-            <Copy size={15} /> {loading ? 'Copying...' : 'Copy Group'}
+            <Copy size={15} /> {loading ? 'Copying Group...' : 'Copy Group'}
           </button>
         </div>
       </form>
