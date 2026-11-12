@@ -6,6 +6,9 @@ import {
   getProfitLossReport,
   getBalanceSheetReport,
   getBudgetVsActualReport,
+  getDashboardSummaryReport,
+  getCashFlowReport,
+  getGstReport,
 } from '../controllers/reportController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
@@ -13,6 +16,13 @@ const router = Router({ mergeParams: true });
 
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
+
+// Dashboard summary route - accessible by users with reports.read, ledgers.read, or companies.read
+router.get(
+  '/dashboard-summary',
+  requirePermission('reports.read', 'ledgers.read', 'companies.read'),
+  getDashboardSummaryReport
+);
 
 // Budget vs Actual report route
 router.get(
@@ -48,6 +58,27 @@ router.get(
   requirePermission('reports.read', 'vouchers.read'),
   getDayBookReport
 );
+
+// Cash Flow Statement report route - accessible by users with reports.read OR ledgers.read OR vouchers.read
+router.get(
+  '/cash-flow',
+  requirePermission('reports.read', 'ledgers.read', 'vouchers.read'),
+  getCashFlowReport
+);
+
+// GST Summary report route - accessible by users with reports.read OR ledgers.read OR vouchers.read
+router.get(
+  '/gst-summary',
+  requirePermission('reports.read', 'ledgers.read', 'vouchers.read'),
+  getGstReport
+);
+
+router.get(
+  '/gst',
+  requirePermission('reports.read', 'ledgers.read', 'vouchers.read'),
+  getGstReport
+);
+
 
 // Ledger Report route - accessible by users with reports.read OR ledgers.read
 router.get(

@@ -210,6 +210,20 @@ export default function LedgersPage() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <Link
+            to="/reports/ledger"
+            className="btn btn-secondary"
+            style={{
+              padding: '0.45rem 0.8rem',
+              fontSize: '0.825rem',
+              textDecoration: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <FileSpreadsheet size={14} /> Ledger Reports
+          </Link>
           {canManage && (
             <>
               <button
@@ -581,6 +595,19 @@ export default function LedgersPage() {
                           >
                             <Eye size={15} />
                           </button>
+                          <Link
+                            to={`/reports/ledger?ledgerId=${l._id}`}
+                            title="View Ledger Statement"
+                            style={{
+                              color: '#059669',
+                              padding: 4,
+                              borderRadius: 4,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                            }}
+                          >
+                            <FileSpreadsheet size={15} />
+                          </Link>
 
                           {canManage && (
                             <button

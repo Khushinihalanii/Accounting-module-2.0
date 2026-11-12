@@ -94,6 +94,13 @@ export default function BankingPage() {
   // Active Tab: 'reconciliation' | 'accounts' | 'import-statement' | 'brs-report' | 'bank-cash-book' | 'audit-trail'
   const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'reconciliation');
 
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t) setActiveTab(t);
+    const bt = searchParams.get('bookType');
+    if (bt && (bt === 'bank' || bt === 'cash')) setBookType(bt);
+  }, [searchParams]);
+
   // Master bank accounts list
   const [bankAccounts, setBankAccounts] = useState([]);
   const [cashAccounts, setCashAccounts] = useState([]);
@@ -224,7 +231,7 @@ export default function BankingPage() {
   });
 
   // Bank & Cash Book report state
-  const [bookType, setBookType] = useState('bank'); // 'bank' | 'cash'
+  const [bookType, setBookType] = useState(() => searchParams.get('bookType') || 'bank'); // 'bank' | 'cash'
   const [bookData, setBookData] = useState({
     bookType: 'Bank Book',
     openingBalance: 0,

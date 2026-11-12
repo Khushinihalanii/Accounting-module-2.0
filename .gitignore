@@ -26,3 +26,7 @@ yarn-error.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local scratch & debug scripts
+scratch/
+

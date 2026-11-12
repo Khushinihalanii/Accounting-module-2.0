@@ -24,12 +24,30 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import BudgetFormModal from './BudgetFormModal.jsx';
 import BudgetDisplayModal from './BudgetDisplayModal.jsx';
+import BudgetVsActualPage from '../reports/BudgetVsActualPage.jsx';
 
 export default function BudgetsPage() {
   const { hasPermission, isSuperAdmin } = useAuth();
   const { selectedCompany } = useCompany();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get('tab') || 'master';
+
+  const handleTabChange = (newTab, extraParams = {}) => {
+    setSearchParams((prev) => {
+      const p = new URLSearchParams(prev);
+      if (newTab === 'master') {
+        p.delete('tab');
+      } else {
+        p.set('tab', newTab);
+      }
+      Object.entries(extraParams).forEach(([k, v]) => {
+        if (v) p.set(k, v);
+        else p.delete(k);
+      });
+      return p;
+    });
+  };
 
   const [budgets, setBudgets] = useState([]);
   const [summary, setSummary] = useState({
@@ -199,29 +217,53 @@ export default function BudgetsPage() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() => navigate('/reports/budget-vs-actual')}
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              backgroundColor: '#ecfdf5',
-              border: '1px solid #a7f3d0',
-              color: '#047857',
-              fontWeight: 600,
-              borderRadius: 6,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              cursor: 'pointer',
-            }}
-          >
-            <TrendingUp size={15} style={{ color: '#059669' }} />
-            Budget vs Actual Report
-          </button>
+          {activeTab === 'master' ? (
+            <button
+              type="button"
+              onClick={() => handleTabChange('vs-actual')}
+              className="btn btn-secondary"
+              style={{
+                padding: '0.45rem 0.85rem',
+                fontSize: '0.825rem',
+                backgroundColor: '#ecfdf5',
+                border: '1px solid #a7f3d0',
+                color: '#047857',
+                fontWeight: 600,
+                borderRadius: 6,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+              }}
+            >
+              <TrendingUp size={15} style={{ color: '#059669' }} />
+              Budget vs Actual Report
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleTabChange('master')}
+              className="btn btn-secondary"
+              style={{
+                padding: '0.45rem 0.85rem',
+                fontSize: '0.825rem',
+                backgroundColor: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                color: '#1d4ed8',
+                fontWeight: 600,
+                borderRadius: 6,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+              }}
+            >
+              <Layers size={15} style={{ color: '#2563eb' }} />
+              Budgets Master
+            </button>
+          )}
 
-          {canCreate && (
+          {canCreate && activeTab === 'master' && (
             <button
               type="button"
               onClick={() => {
@@ -245,24 +287,71 @@ export default function BudgetsPage() {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={fetchBudgets}
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.75rem',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              borderRadius: 6,
-              cursor: 'pointer',
-            }}
-            title="Refresh budget list"
-          >
-            <RefreshCw size={15} />
-          </button>
+          {activeTab === 'master' && (
+            <button
+              type="button"
+              onClick={fetchBudgets}
+              className="btn btn-secondary"
+              style={{
+                padding: '0.45rem 0.75rem',
+                backgroundColor: '#ffffff',
+                border: '1px solid #cbd5e1',
+                color: '#334155',
+                borderRadius: 6,
+                cursor: 'pointer',
+              }}
+              title="Refresh budget list"
+            >
+              <RefreshCw size={15} />
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Module Tabs */}
+      <div style={{ display: 'flex', gap: '0.35rem', borderBottom: '1px solid #e2e8f0', marginBottom: '1.25rem' }}>
+        <button
+          type="button"
+          onClick={() => handleTabChange('master')}
+          style={{
+            padding: '0.55rem 1rem',
+            fontSize: '0.85rem',
+            fontWeight: activeTab === 'master' ? 600 : 500,
+            color: activeTab === 'master' ? '#2563eb' : '#64748b',
+            border: 'none',
+            borderBottom: activeTab === 'master' ? '2px solid #2563eb' : '2px solid transparent',
+            background: 'transparent',
+            cursor: 'pointer',
+          }}
+        >
+          Budget Definitions & Allocations
+        </button>
+        <button
+          type="button"
+          onClick={() => handleTabChange('vs-actual')}
+          style={{
+            padding: '0.55rem 1rem',
+            fontSize: '0.85rem',
+            fontWeight: activeTab === 'vs-actual' ? 600 : 500,
+            color: activeTab === 'vs-actual' ? '#2563eb' : '#64748b',
+            border: 'none',
+            borderBottom: activeTab === 'vs-actual' ? '2px solid #2563eb' : '2px solid transparent',
+            background: 'transparent',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <TrendingUp size={14} />
+          Budget vs Actual Analysis
+        </button>
+      </div>
+
+      {activeTab === 'vs-actual' ? (
+        <BudgetVsActualPage embedded={true} />
+      ) : (
+        <>
 
       {/* Success Notification Alert */}
       {successMessage && (
@@ -759,7 +848,7 @@ export default function BudgetsPage() {
 
                         <button
                           type="button"
-                          onClick={() => navigate(`/reports/budget-vs-actual?budgetId=${b._id}`)}
+                          onClick={() => handleTabChange('vs-actual', { budgetId: b._id })}
                           style={{
                             padding: '4px 6px',
                             border: '1px solid #a7f3d0',
@@ -960,6 +1049,8 @@ export default function BudgetsPage() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -29,6 +29,7 @@ import {
   Percent,
   CreditCard,
   Landmark,
+  Wallet,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -36,8 +37,23 @@ export default function Sidebar() {
   const { user, isSuperAdmin, hasPermission, logout } = useAuth();
   const location = useLocation();
 
+  // Collapsible sections state
   const isMasterRecordsActive = location.pathname.startsWith('/master-records');
-  const [masterRecordsOpen, setMasterRecordsOpen] = useState(true);
+  const isAccountingActive = location.pathname.startsWith('/accounting') || location.pathname === '/vouchers';
+  const isReportsActive = location.pathname.startsWith('/reports');
+  const isCompanyActive = ['/companies', '/groups', '/branches'].some((p) => location.pathname.startsWith(p));
+  const isAdminActive = ['/users', '/roles'].some((p) => location.pathname.startsWith(p));
+
+  const [masterRecordsOpen, setMasterRecordsOpen] = useState(isMasterRecordsActive);
+  const [accountingOpen, setAccountingOpen] = useState(true);
+  const [reportsOpen, setReportsOpen] = useState(true);
+  const [companyOpen, setCompanyOpen] = useState(true);
+  const [adminOpen, setAdminOpen] = useState(true);
+
+  // Auto-expand sections when navigating to a child page
+  useEffect(() => {
+    if (isMasterRecordsActive) setMasterRecordsOpen(true);
+  }, [isMasterRecordsActive]);
 
   const generalNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -49,6 +65,7 @@ export default function Sidebar() {
     { label: 'Branch Management', path: '/branches', icon: GitBranch, permission: 'branches.manage' },
   ];
 
+  // Master Records (Primary Group Master lives here; no duplicate Accounting Groups)
   const masterRecordsNavItems = [
     { label: 'Group Master', path: '/master-records/groups', icon: Layers, permission: 'accounting_groups.read' },
     { label: 'Accounts Master', path: '/master-records/accounts', icon: BookOpenCheck, permission: 'ledgers.read' },
@@ -72,33 +89,63 @@ export default function Sidebar() {
     },
   ];
 
-  const accountingNavItems = [
-    { label: 'Accounting Groups', path: '/accounting/groups', icon: Layers, permission: 'accounting_groups.read' },
+  // Financial Accounting Core Modules
+  const financialAccountingNavItems = [
+    { label: 'Voucher Entry', path: '/vouchers', icon: FileText, permission: 'vouchers.read' },
+    { label: 'Ledgers & Reports', path: '/accounting/ledgers', icon: BookOpen, permission: 'ledgers.read' },
+    {
+      label: 'Banking & Reconciliation',
+      path: '/accounting/banking',
+      icon: Landmark,
+      permission: ['banking.read', 'ledgers.read', 'vouchers.read', 'reports.read'],
+    },
+    {
+      label: 'Credit Limits & Outstanding',
+      path: '/accounting/outstanding',
+      icon: CreditCard,
+      permission: ['credit_limits.read', 'reports.read', 'ledgers.read'],
+    },
+    {
+      label: 'Interest Calculation',
+      path: '/accounting/interest-parameters',
+      icon: Percent,
+      permission: ['interest_calculation.read', 'reports.read', 'ledgers.read'],
+    },
+    {
+      label: 'Budget Management',
+      path: '/accounting/budgets',
+      icon: Calculator,
+      permission: ['budgets.read', 'accounting_groups.read'],
+    },
+    { label: 'Cost Centres & Categories', path: '/accounting/cost-centres', icon: Target, permission: ['cost_centres.read', 'cost_categories.read'] },
     { label: 'Chart of Accounts', path: '/accounting/chart-of-accounts', icon: FolderTree, permission: 'accounting_groups.read' },
-    { label: 'Ledgers', path: '/accounting/ledgers', icon: BookOpen, permission: 'ledgers.read' },
-    { label: 'Budgets', path: '/accounting/budgets', icon: Calculator, permission: ['budgets.read', 'accounting_groups.read'] },
-    { label: 'Banking & BRS', path: '/accounting/banking', icon: Landmark, permission: ['banking.read', 'ledgers.read', 'vouchers.read', 'reports.read'] },
-    { label: 'Interest Parameters', path: '/accounting/interest-parameters', icon: Percent, permission: ['interest_calculation.read', 'ledgers.read'] },
-    { label: 'Cost Categories', path: '/accounting/cost-categories', icon: Tag, permission: 'cost_categories.read' },
-    { label: 'Cost Centres', path: '/accounting/cost-centres', icon: Target, permission: 'cost_centres.read' },
     { label: 'Voucher Types', path: '/accounting/voucher-types', icon: Receipt, permission: 'voucher_types.read' },
   ];
 
-  const transactionNavItems = [
-    { label: 'Voucher Entry', path: '/vouchers', icon: FileText, permission: 'vouchers.read' },
-  ];
-
+  // Dedicated Central Reports & Statements
   const reportNavItems = [
     {
-      label: 'Balance Sheet',
-      path: '/reports/balance-sheet',
-      icon: FileSpreadsheet,
-      permission: ['reports.read', 'ledgers.read'],
+      label: 'Day Book',
+      path: '/reports/daybook',
+      icon: CalendarDays,
+      permission: ['reports.read', 'vouchers.read'],
     },
     {
-      label: 'Profit & Loss A/c',
-      path: '/reports/profit-loss',
-      icon: TrendingUp,
+      label: 'Cash Book',
+      path: '/reports/cash-book',
+      icon: Wallet,
+      permission: ['reports.read', 'banking.read', 'ledgers.read'],
+    },
+    {
+      label: 'Bank Book',
+      path: '/reports/bank-book',
+      icon: Landmark,
+      permission: ['reports.read', 'banking.read', 'ledgers.read'],
+    },
+    {
+      label: 'Ledger Report',
+      path: '/reports/ledger',
+      icon: BookOpen,
       permission: ['reports.read', 'ledgers.read'],
     },
     {
@@ -108,40 +155,28 @@ export default function Sidebar() {
       permission: ['reports.read', 'ledgers.read'],
     },
     {
-      label: 'Budget vs Actual',
-      path: '/reports/budget-vs-actual',
+      label: 'Profit & Loss Statement',
+      path: '/reports/profit-loss',
       icon: TrendingUp,
-      permission: ['reports.read', 'budgets.read', 'ledgers.read'],
-    },
-    {
-      label: 'Interest Calculation',
-      path: '/reports/interest-calculation',
-      icon: Percent,
-      permission: ['reports.read', 'interest_calculation.read', 'ledgers.read'],
-    },
-    {
-      label: 'Outstanding & Credit Limits',
-      path: '/reports/outstanding',
-      icon: CreditCard,
-      permission: ['reports.read', 'credit_limits.read', 'ledgers.read'],
-    },
-    {
-      label: 'Bank Reconciliation (BRS)',
-      path: '/reports/bank-reconciliation',
-      icon: Landmark,
-      permission: ['reports.read', 'banking.read', 'ledgers.read'],
-    },
-    {
-      label: 'Day Book',
-      path: '/reports/daybook',
-      icon: CalendarDays,
-      permission: ['reports.read', 'vouchers.read'],
-    },
-    {
-      label: 'Ledger Report',
-      path: '/reports/ledger',
-      icon: BookOpen,
       permission: ['reports.read', 'ledgers.read'],
+    },
+    {
+      label: 'Balance Sheet',
+      path: '/reports/balance-sheet',
+      icon: FileSpreadsheet,
+      permission: ['reports.read', 'ledgers.read'],
+    },
+    {
+      label: 'Cash Flow Statement',
+      path: '/reports/cash-flow',
+      icon: Layers,
+      permission: ['reports.read', 'ledgers.read', 'vouchers.read'],
+    },
+    {
+      label: 'GST Reports',
+      path: '/reports/gst',
+      icon: BadgePercent,
+      permission: ['reports.read', 'ledgers.read', 'vouchers.read'],
     },
   ];
 
@@ -162,14 +197,13 @@ export default function Sidebar() {
   const visibleGeneralNav = filterNav(generalNavItems);
   const visibleCompanyNav = filterNav(companyNavItems);
   const visibleMasterRecordsNav = filterNav(masterRecordsNavItems);
-  const visibleAccountingNav = filterNav(accountingNavItems);
-  const visibleTransactionNav = filterNav(transactionNavItems);
+  const visibleAccountingNav = filterNav(financialAccountingNavItems);
   const visibleReportNav = filterNav(reportNavItems);
   const visibleAdminNav = filterNav(adminNavItems);
 
   return (
     <aside className="sidebar">
-      <div className="sidebar-header">
+      <div className="sidebar-header" style={{ padding: '0.9rem 1.15rem' }}>
         <div className="brand-badge">FIDS</div>
         <div>
           <div className="brand-title">Accounting ERP</div>
@@ -177,9 +211,8 @@ export default function Sidebar() {
         </div>
       </div>
 
-      <nav className="sidebar-nav">
-        {/* General Overview */}
-        <div className="nav-section-title">General</div>
+      <nav className="sidebar-nav" style={{ padding: '0.65rem 0.6rem', gap: '0.2rem' }}>
+        {/* General / Dashboard */}
         {visibleGeneralNav.map((item) => {
           const Icon = item.icon;
           return (
@@ -187,192 +220,286 @@ export default function Sidebar() {
               key={item.path}
               to={item.path}
               className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
             >
-              <Icon size={18} />
+              <Icon size={16} />
               <span>{item.label}</span>
             </NavLink>
           );
         })}
 
-        {/* Company Management */}
-        {visibleCompanyNav.length > 0 && (
-          <>
-            <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
-              Company Management
-            </div>
-            {visibleCompanyNav.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.path}
-                  to={item.path}
-                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                >
-                  <Icon size={18} />
-                  <span>{item.label}</span>
-                </NavLink>
-              );
-            })}
-          </>
-        )}
+        {/* Financial Accounting Section */}
+        {(visibleAccountingNav.length > 0 || visibleMasterRecordsNav.length > 0) && (
+          <div style={{ marginTop: '0.5rem' }}>
+            <button
+              type="button"
+              onClick={() => setAccountingOpen((prev) => !prev)}
+              className="nav-section-header-btn"
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                padding: '0.35rem 0.65rem',
+              }}
+              title="Expand or collapse Financial Accounting"
+            >
+              <span className="nav-section-title" style={{ padding: 0 }}>
+                Financial Accounting
+              </span>
+              {accountingOpen ? (
+                <ChevronDown size={13} style={{ color: '#64748b' }} />
+              ) : (
+                <ChevronRight size={13} style={{ color: '#64748b' }} />
+              )}
+            </button>
 
-        {/* Financial Accounting */}
-        {(visibleMasterRecordsNav.length > 0 || visibleAccountingNav.length > 0) && (
-          <>
-            <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
-              Financial Accounting
-            </div>
+            {accountingOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
+                {/* Master Records - Expandable Sub-group */}
+                {visibleMasterRecordsNav.length > 0 && (
+                  <div style={{ marginBottom: '0.15rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setMasterRecordsOpen((prev) => !prev)}
+                      className={`nav-item ${isMasterRecordsActive ? 'active' : ''}`}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        border: 'none',
+                        background: isMasterRecordsActive ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        padding: '0.42rem 0.65rem',
+                        fontSize: '0.83rem',
+                      }}
+                      title="Expand or collapse Master Records"
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                        <FolderKanban
+                          size={16}
+                          style={{ color: isMasterRecordsActive ? '#4f46e5' : '#64748b' }}
+                        />
+                        <span style={{ fontWeight: 600 }}>Master Records</span>
+                      </div>
+                      {masterRecordsOpen ? (
+                        <ChevronDown size={13} style={{ color: '#64748b' }} />
+                      ) : (
+                        <ChevronRight size={13} style={{ color: '#64748b' }} />
+                      )}
+                    </button>
 
-            {/* Master Records - Expandable Section */}
-            {visibleMasterRecordsNav.length > 0 && (
-              <div style={{ marginBottom: '0.35rem' }}>
-                <button
-                  type="button"
-                  onClick={() => setMasterRecordsOpen((prev) => !prev)}
-                  className={`nav-item ${isMasterRecordsActive ? 'active' : ''}`}
-                  style={{
-                    width: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    border: 'none',
-                    background: isMasterRecordsActive ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    padding: '0.55rem 0.75rem',
-                  }}
-                  title="Expand or collapse Master Records"
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <FolderKanban
-                      size={18}
-                      style={{ color: isMasterRecordsActive ? '#4f46e5' : '#64748b' }}
-                    />
-                    <span style={{ fontWeight: 600, letterSpacing: '0.01em' }}>Master Records</span>
-                  </div>
-                  {masterRecordsOpen ? (
-                    <ChevronDown size={15} style={{ color: '#64748b' }} />
-                  ) : (
-                    <ChevronRight size={15} style={{ color: '#64748b' }} />
-                  )}
-                </button>
-
-                {masterRecordsOpen && (
-                  <div
-                    style={{
-                      paddingLeft: '1.25rem',
-                      marginTop: '0.2rem',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.15rem',
-                    }}
-                  >
-                    {visibleMasterRecordsNav.map((subItem) => {
-                      const SubIcon = subItem.icon;
-                      return (
-                        <NavLink
-                          key={subItem.path}
-                          to={subItem.path}
-                          className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                          style={{ fontSize: '0.825rem', padding: '0.45rem 0.65rem' }}
-                        >
-                          <SubIcon size={16} />
-                          <span>{subItem.label}</span>
-                        </NavLink>
-                      );
-                    })}
+                    {masterRecordsOpen && (
+                      <div
+                        style={{
+                          paddingLeft: '1rem',
+                          marginTop: '0.1rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.1rem',
+                          borderLeft: '1px solid rgba(255, 255, 255, 0.08)',
+                          marginLeft: '0.75rem',
+                        }}
+                      >
+                        {visibleMasterRecordsNav.map((subItem) => {
+                          const SubIcon = subItem.icon;
+                          return (
+                            <NavLink
+                              key={subItem.path}
+                              to={subItem.path}
+                              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                              style={{ fontSize: '0.8rem', padding: '0.35rem 0.55rem' }}
+                            >
+                              <SubIcon size={14} />
+                              <span>{subItem.label}</span>
+                            </NavLink>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
+
+                {/* Accounting Modules */}
+                {visibleAccountingNav.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
+                      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                      style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
+                    >
+                      <Icon size={16} />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
               </div>
             )}
-
-            {/* Accounting Masters */}
-            {visibleAccountingNav.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.path}
-                  to={item.path}
-                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                >
-                  <Icon size={18} />
-                  <span>{item.label}</span>
-                </NavLink>
-              );
-            })}
-          </>
+          </div>
         )}
 
-        {/* Transactions / Voucher Entry */}
-        {visibleTransactionNav.length > 0 && (
-          <>
-            <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
-              Transactions
-            </div>
-            {visibleTransactionNav.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.path}
-                  to={item.path}
-                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                >
-                  <Icon size={18} />
-                  <span>{item.label}</span>
-                </NavLink>
-              );
-            })}
-          </>
-        )}
-
-        {/* Accounting Reports */}
+        {/* Reports & Statements Section */}
         {visibleReportNav.length > 0 && (
-          <>
-            <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
-              Reports
-            </div>
-            {visibleReportNav.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.path}
-                  to={item.path}
-                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                >
-                  <Icon size={18} />
-                  <span>{item.label}</span>
-                </NavLink>
-              );
-            })}
-          </>
+          <div style={{ marginTop: '0.5rem' }}>
+            <button
+              type="button"
+              onClick={() => setReportsOpen((prev) => !prev)}
+              className="nav-section-header-btn"
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                padding: '0.35rem 0.65rem',
+              }}
+              title="Expand or collapse Reports & Statements"
+            >
+              <span className="nav-section-title" style={{ padding: 0 }}>
+                Reports & Statements
+              </span>
+              {reportsOpen ? (
+                <ChevronDown size={13} style={{ color: '#64748b' }} />
+              ) : (
+                <ChevronRight size={13} style={{ color: '#64748b' }} />
+              )}
+            </button>
+
+            {reportsOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
+                {visibleReportNav.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
+                      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                      style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
+                    >
+                      <Icon size={16} />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         )}
 
-        {/* Administration */}
+        {/* Company Management Section */}
+        {visibleCompanyNav.length > 0 && (
+          <div style={{ marginTop: '0.5rem' }}>
+            <button
+              type="button"
+              onClick={() => setCompanyOpen((prev) => !prev)}
+              className="nav-section-header-btn"
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                padding: '0.35rem 0.65rem',
+              }}
+              title="Expand or collapse Company Management"
+            >
+              <span className="nav-section-title" style={{ padding: 0 }}>
+                Company Management
+              </span>
+              {companyOpen ? (
+                <ChevronDown size={13} style={{ color: '#64748b' }} />
+              ) : (
+                <ChevronRight size={13} style={{ color: '#64748b' }} />
+              )}
+            </button>
+
+            {companyOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
+                {visibleCompanyNav.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
+                      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                      style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
+                    >
+                      <Icon size={16} />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Administration Section */}
         {visibleAdminNav.length > 0 && (
-          <>
-            <div className="nav-section-title" style={{ marginTop: '0.85rem' }}>
-              Administration
-            </div>
-            {visibleAdminNav.map((item) => {
-              const Icon = item.icon;
-              return (
-                <NavLink
-                  key={item.path}
-                  to={item.path}
-                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                >
-                  <Icon size={18} />
-                  <span>{item.label}</span>
-                </NavLink>
-              );
-            })}
-          </>
+          <div style={{ marginTop: '0.5rem' }}>
+            <button
+              type="button"
+              onClick={() => setAdminOpen((prev) => !prev)}
+              className="nav-section-header-btn"
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                padding: '0.35rem 0.65rem',
+              }}
+              title="Expand or collapse Administration"
+            >
+              <span className="nav-section-title" style={{ padding: 0 }}>
+                Administration
+              </span>
+              {adminOpen ? (
+                <ChevronDown size={13} style={{ color: '#64748b' }} />
+              ) : (
+                <ChevronRight size={13} style={{ color: '#64748b' }} />
+              )}
+            </button>
+
+            {adminOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
+                {visibleAdminNav.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
+                      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                      style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
+                    >
+                      <Icon size={16} />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         )}
       </nav>
 
-      <div className="sidebar-footer">
+      {/* Footer Profile */}
+      <div className="sidebar-footer" style={{ padding: '0.75rem 1rem' }}>
         <div className="user-profile-badge">
-          <div className="user-avatar">
+          <div className="user-avatar" style={{ width: '28px', height: '28px', fontSize: '0.75rem' }}>
             {(user?.name || 'U').charAt(0).toUpperCase()}
           </div>
           <div className="user-info">
@@ -386,10 +513,10 @@ export default function Sidebar() {
           type="button"
           onClick={logout}
           className="btn btn-secondary"
-          style={{ padding: '0.45rem', border: 'none', background: 'transparent', color: '#94a3b8' }}
+          style={{ padding: '0.4rem', border: 'none', background: 'transparent', color: '#94a3b8' }}
           title="Sign out"
         >
-          <LogOut size={18} />
+          <LogOut size={16} />
         </button>
       </div>
     </aside>

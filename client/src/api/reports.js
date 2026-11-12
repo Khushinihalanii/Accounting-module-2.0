@@ -75,10 +75,58 @@ export async function getLedgerReport(companyId, ledgerId, params = {}) {
   return apiRequest(`/companies/${companyId}/reports/ledger/${ledgerId}${qs}`);
 }
 
+/**
+ * Fetch the Dashboard Summary for a company.
+ * Supports period ('this_month', 'this_quarter', 'this_fy', 'custom'), fromDate, toDate.
+ */
+export async function getDashboardSummary(companyId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      query.append(k, v);
+    }
+  });
+  const qs = query.toString() ? `?${query.toString()}` : '';
+  return apiRequest(`/companies/${companyId}/reports/dashboard-summary${qs}`);
+}
+
+/**
+ * Fetch the Cash Flow Statement (Direct Method) for a company.
+ * Supports fromDate, toDate, date.
+ */
+export async function getCashFlowReport(companyId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      query.append(k, v);
+    }
+  });
+  const qs = query.toString() ? `?${query.toString()}` : '';
+  return apiRequest(`/companies/${companyId}/reports/cash-flow${qs}`);
+}
+
+/**
+ * Fetch the GST Summary & Return Reports for a company.
+ * Supports fromDate, toDate, date.
+ */
+export async function getGstReport(companyId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      query.append(k, v);
+    }
+  });
+  const qs = query.toString() ? `?${query.toString()}` : '';
+  return apiRequest(`/companies/${companyId}/reports/gst-summary${qs}`);
+}
+
 export default {
+  getDashboardSummary,
   getBalanceSheetReport,
   getProfitLossReport,
   getTrialBalanceReport,
   getDayBook,
   getLedgerReport,
+  getCashFlowReport,
+  getGstReport,
 };

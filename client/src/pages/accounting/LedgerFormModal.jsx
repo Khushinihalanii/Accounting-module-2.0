@@ -65,7 +65,7 @@ function resolveLedgerContextType(groupDoc) {
 /**
  * Dynamic Context-Sensitive Stepper Configuration
  */
-function getStepsForContext(contextType) {
+function getStepsForContext(contextType, isAsset = false) {
   switch (contextType) {
     case 'BANK':
       return [
@@ -202,9 +202,11 @@ function getStepsForContext(contextType) {
         {
           id: 'settings',
           stepNumber: 2,
-          title: 'Accounting Settings',
-          shortTitle: 'Settings & Controls',
-          description: 'Cost centres, bill-by-bill & accounting controls',
+          title: isAsset ? 'Accounting & Statutory' : 'Accounting Settings',
+          shortTitle: isAsset ? 'Settings & GST' : 'Settings & Controls',
+          description: isAsset
+            ? 'Cost centres, bill-by-bill & HSN/GST configuration'
+            : 'Cost centres, bill-by-bill & accounting controls',
           icon: Sliders,
         },
         {
@@ -337,10 +339,29 @@ export default function LedgerFormModal({
     return resolveLedgerContextType(selectedGroupDoc);
   }, [selectedGroupDoc]);
 
+  const isAssetLedger = useMemo(() => {
+    if (!selectedGroupDoc) return false;
+    const nature = selectedGroupDoc.nature || '';
+    const name = (selectedGroupDoc.name || '').toLowerCase();
+    const isAsset =
+      nature === 'Assets' ||
+      name.includes('asset') ||
+      name.includes('equipment') ||
+      name.includes('machinery') ||
+      name.includes('furniture') ||
+      name.includes('vehicle') ||
+      name.includes('computer');
+    return isAsset && ledgerContextType !== 'BANK' && ledgerContextType !== 'PARTY' && ledgerContextType !== 'TAX';
+  }, [selectedGroupDoc, ledgerContextType]);
+
+  const isGstEligible = useMemo(() => {
+    return ledgerContextType === 'EXPENSE' || ledgerContextType === 'INCOME' || isAssetLedger;
+  }, [ledgerContextType, isAssetLedger]);
+
   // Active steps dynamically resolved from ledger type
   const activeSteps = useMemo(() => {
-    return getStepsForContext(ledgerContextType);
-  }, [ledgerContextType]);
+    return getStepsForContext(ledgerContextType, isAssetLedger);
+  }, [ledgerContextType, isAssetLedger]);
 
   // Ensure currentStep stays within bounds if steps change
   useEffect(() => {
@@ -421,7 +442,12 @@ export default function LedgerFormModal({
         (ledger.taxDetails?.taxType && ledger.taxDetails.taxType !== 'Not Applicable' && ledger.taxDetails.taxType !== 'NONE')
       );
       setGstApplicable(hasGstConfiguration ? 'Applicable' : 'Not Applicable');
-      setSupplyType(ledger.taxDetails?.taxSubtype?.toLowerCase().includes('good') ? 'Goods' : 'Services');
+      const isAsset = ledger.group?.nature === 'Assets';
+      setSupplyType(
+        ledger.taxDetails?.taxSubtype
+          ? (ledger.taxDetails.taxSubtype.toLowerCase().includes('good') ? 'Goods' : 'Services')
+          : (isAsset ? 'Goods' : 'Services')
+      );
 
       // Expand optional sections if data already present
       if (ledger.mailingDetails?.address || ledger.mailingDetails?.state) {
@@ -525,6 +551,15 @@ export default function LedgerFormModal({
           setMaintainBalancesBillByBill(true);
         }
       }
+
+      // Suggest appropriate supplyType default: 'Goods' for Assets, 'Services' for Expenses/Income
+      if (!isEditing || !ledger?.taxDetails?.taxSubtype) {
+        if (newGroupDoc.nature === 'Assets') {
+          setSupplyType('Goods');
+        } else if (newGroupDoc.nature === 'Expenses' || newGroupDoc.nature === 'Income') {
+          setSupplyType('Services');
+        }
+      }
     }
   };
 
@@ -625,9 +660,8 @@ export default function LedgerFormModal({
 
     try {
       const numBalance = parseFloat(openingBalance) || 0;
-      const isExpenseOrIncome = ledgerContextType === 'EXPENSE' || ledgerContextType === 'INCOME';
-      const isGstEnabled = isExpenseOrIncome ? gstApplicable === 'Applicable' : true;
-      const finalHsnSac = isGstEnabled ? hsnSacCode.trim() : '';
+      const isGstEnabled = isGstEligible ? gstApplicable === 'Applicable' : true;
+      const finalHsnSac = (isGstEligible && isGstEnabled) || ledgerContextType === 'TAX' ? hsnSacCode.trim() : '';
 
       const payload = {
         name: name.trim(),
@@ -657,13 +691,13 @@ export default function LedgerFormModal({
           gstRegistrationType,
           taxType: ledgerContextType === 'TAX'
             ? taxType
-            : (isExpenseOrIncome && isGstEnabled ? 'GST' : 'Not Applicable'),
+            : (isGstEligible && isGstEnabled ? 'GST' : 'Not Applicable'),
           taxSubtype: ledgerContextType === 'TAX'
             ? taxSubtype.trim()
-            : (isExpenseOrIncome && isGstEnabled ? supplyType : ''),
+            : (isGstEligible && isGstEnabled ? supplyType : ''),
           taxRate: ledgerContextType === 'TAX'
             ? Math.max(0, parseFloat(taxRate) || 0)
-            : (isExpenseOrIncome && isGstEnabled ? Math.max(0, parseFloat(taxRate) || 0) : 0),
+            : (isGstEligible && isGstEnabled ? Math.max(0, parseFloat(taxRate) || 0) : 0),
           roundingMethod: ledgerContextType === 'TAX' ? roundingMethod : 'Not Applicable',
           roundingLimit: ledgerContextType === 'TAX' ? Math.max(0, parseInt(roundingLimit, 10) || 1) : 1,
         },
@@ -713,6 +747,135 @@ export default function LedgerFormModal({
     } else {
       handleSubmit(e);
     }
+  };
+
+  const renderGstDetailsCard = (categoryLabel = 'expense') => {
+    const isAsset = categoryLabel === 'asset';
+    return (
+      <div
+        style={{
+          padding: '1.25rem',
+          backgroundColor: '#ffffff',
+          borderRadius: 8,
+          border: '1px solid #e2e8f0',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '1rem',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e3a8a', fontWeight: 600, fontSize: '0.9rem' }}>
+            <Shield size={18} />
+            <span>Statutory / GST Details</span>
+          </div>
+          <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Statutory Details</span>
+        </div>
+
+        <div className="form-group" style={{ marginBottom: 0 }}>
+          <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>
+            Is GST Applicable?
+          </label>
+          <select
+            className="form-select"
+            value={gstApplicable}
+            onChange={(e) => setGstApplicable(e.target.value)}
+            style={{ height: '40px' }}
+          >
+            <option value="Not Applicable">
+              {isAsset
+                ? 'Not Applicable (Standard asset — No GST/HSN required)'
+                : 'Not Applicable (Standard expense — No GST/HSN required)'}
+            </option>
+            <option value="Applicable">Applicable (Configure HSN/SAC & GST Rates)</option>
+          </select>
+        </div>
+
+        {gstApplicable === 'Not Applicable' ? (
+          <div
+            style={{
+              padding: '0.75rem 1rem',
+              backgroundColor: '#f8fafc',
+              borderRadius: 6,
+              border: '1px solid #e2e8f0',
+              fontSize: '0.8rem',
+              color: '#64748b',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <Info size={16} style={{ color: '#3b82f6', flexShrink: 0 }} />
+            <span>
+              {isAsset
+                ? 'GST and HSN/SAC codes are not tracked for this asset ledger. Standard accounting journal and voucher entries will apply.'
+                : 'GST and HSN/SAC codes are not tracked for this expense ledger. Standard accounting journal and voucher entries will apply.'}
+            </span>
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              columnGap: '1rem',
+              rowGap: '0.85rem',
+              padding: '1rem',
+              backgroundColor: '#f8fafc',
+              borderRadius: 6,
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                HSN / SAC Code
+              </label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder={isAsset ? 'e.g., 8471 for Computers / Equipment' : 'e.g., 998311 for Services, 8471 for Goods'}
+                value={hsnSacCode}
+                onChange={(e) => setHsnSacCode(e.target.value)}
+              />
+            </div>
+
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                Type of Supply
+              </label>
+              <select
+                className="form-select"
+                value={supplyType}
+                onChange={(e) => setSupplyType(e.target.value)}
+                style={{ height: '38px' }}
+              >
+                <option value="Goods">Goods</option>
+                <option value="Services">Services</option>
+              </select>
+            </div>
+
+            <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
+              <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                Applicable GST Rate (%)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                className="form-input"
+                placeholder="e.g., 18, 12, 5"
+                value={taxRate}
+                onChange={(e) => setTaxRate(e.target.value)}
+              />
+              <span style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4, display: 'block' }}>
+                {isAsset
+                  ? 'Auto-applied when recording capital asset purchases with input tax credit (CGST+SGST or IGST).'
+                  : 'Auto-applied when recording expenses or purchasing services with input tax credit.'}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   if (!isOpen) return null;
@@ -1819,121 +1982,7 @@ export default function LedgerFormModal({
               </div>
 
               {/* Card 2: Statutory & GST Details */}
-              <div
-                style={{
-                  padding: '1.25rem',
-                  backgroundColor: '#ffffff',
-                  borderRadius: 8,
-                  border: '1px solid #e2e8f0',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '1rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e3a8a', fontWeight: 600, fontSize: '0.9rem' }}>
-                    <Shield size={18} />
-                    <span>Statutory / GST Details</span>
-                  </div>
-                  <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Statutory Details</span>
-                </div>
-
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>
-                    Is GST Applicable?
-                  </label>
-                  <select
-                    className="form-select"
-                    value={gstApplicable}
-                    onChange={(e) => setGstApplicable(e.target.value)}
-                    style={{ height: '40px' }}
-                  >
-                    <option value="Not Applicable">Not Applicable (Standard expense — No GST/HSN required)</option>
-                    <option value="Applicable">Applicable (Configure HSN/SAC & GST Rates)</option>
-                  </select>
-                </div>
-
-                {gstApplicable === 'Not Applicable' ? (
-                  <div
-                    style={{
-                      padding: '0.75rem 1rem',
-                      backgroundColor: '#f8fafc',
-                      borderRadius: 6,
-                      border: '1px solid #e2e8f0',
-                      fontSize: '0.8rem',
-                      color: '#64748b',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                    }}
-                  >
-                    <Info size={16} style={{ color: '#3b82f6', flexShrink: 0 }} />
-                    <span>
-                      GST and HSN/SAC codes are not tracked for this expense ledger. Standard accounting journal and voucher entries will apply.
-                    </span>
-                  </div>
-                ) : (
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                      columnGap: '1rem',
-                      rowGap: '0.85rem',
-                      padding: '1rem',
-                      backgroundColor: '#f8fafc',
-                      borderRadius: 6,
-                      border: '1px solid #e2e8f0',
-                    }}
-                  >
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                        HSN / SAC Code
-                      </label>
-                      <input
-                        type="text"
-                        className="form-input"
-                        placeholder="e.g., 998311 for Rent / Services, 8471 for Goods"
-                        value={hsnSacCode}
-                        onChange={(e) => setHsnSacCode(e.target.value)}
-                      />
-                    </div>
-
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                        Type of Supply
-                      </label>
-                      <select
-                        className="form-select"
-                        value={supplyType}
-                        onChange={(e) => setSupplyType(e.target.value)}
-                        style={{ height: '38px' }}
-                      >
-                        <option value="Services">Services</option>
-                        <option value="Goods">Goods</option>
-                      </select>
-                    </div>
-
-                    <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
-                      <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                        Applicable GST Rate (%)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max="100"
-                        className="form-input"
-                        placeholder="e.g., 18, 12, 5"
-                        value={taxRate}
-                        onChange={(e) => setTaxRate(e.target.value)}
-                      />
-                      <span style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4, display: 'block' }}>
-                        Auto-applied when recording expenses or purchasing services with input tax credit.
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
+              {renderGstDetailsCard(ledgerContextType === 'INCOME' ? 'income' : 'expense')}
             </div>
           )}
 
@@ -1988,6 +2037,9 @@ export default function LedgerFormModal({
                   </div>
                 </div>
               </div>
+
+              {/* Card 2: Statutory & GST Details (Enabled for Fixed Assets / Asset Ledgers) */}
+              {isAssetLedger && renderGstDetailsCard('asset')}
             </div>
           )}
 

@@ -239,6 +239,15 @@ export default function LedgerDisplayModal({ isOpen, onClose, ledger, companyId,
               <div><strong>PAN / IT No:</strong> {activeLedger.taxDetails?.panNumber || '—'}</div>
               <div><strong>GSTIN / UIN:</strong> {activeLedger.taxDetails?.gstin || '—'}</div>
               <div><strong>GST Type:</strong> {activeLedger.taxDetails?.gstRegistrationType || 'Unregistered'}</div>
+              {activeLedger.hsnSacCode && (
+                <div><strong>HSN / SAC:</strong> {activeLedger.hsnSacCode}</div>
+              )}
+              {Boolean(activeLedger.taxDetails?.taxRate) && (
+                <div>
+                  <strong>GST Rate:</strong> {activeLedger.taxDetails.taxRate}%{' '}
+                  {activeLedger.taxDetails?.taxSubtype ? `(${activeLedger.taxDetails.taxSubtype})` : ''}
+                </div>
+              )}
             </div>
           </div>
 

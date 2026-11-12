@@ -76,7 +76,7 @@ function getCompanyFinancialYearInfo(company) {
   };
 }
 
-export default function BudgetVsActualPage() {
+export default function BudgetVsActualPage({ embedded = false }) {
   const { selectedCompany } = useCompany();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -412,7 +412,7 @@ export default function BudgetVsActualPage() {
   };
 
   return (
-    <div className="report-page-container">
+    <div className="report-page-container" style={embedded ? { padding: 0 } : undefined}>
       {/* Printable Statement Header (hidden on screen, shown when printing) */}
       <div
         className="only-print"
