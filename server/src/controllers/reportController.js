@@ -3,6 +3,7 @@ import { getLedgerReport as serviceGetLedgerReport } from '../services/ledgerRep
 import { getTrialBalance as serviceGetTrialBalance } from '../services/trialBalanceService.js';
 import { getProfitLoss as serviceGetProfitLoss } from '../services/profitLossService.js';
 import { getBalanceSheet as serviceGetBalanceSheet } from '../services/balanceSheetService.js';
+import { getBudgetVsActualReport as serviceGetBudgetVsActual } from '../services/budgetService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function getDayBookReport(req, res, next) {
@@ -55,6 +56,16 @@ export async function getBalanceSheetReport(req, res, next) {
   try {
     const { companyId } = req.params;
     const reportData = await serviceGetBalanceSheet(companyId, req.query);
+    return successResponse(res, reportData);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getBudgetVsActualReport(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const reportData = await serviceGetBudgetVsActual(companyId, req.query);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);

@@ -135,6 +135,53 @@ export const ERP_MODULES = [
     ],
   },
   {
+    id: 'budgets',
+    name: 'Budget Management',
+    description: 'Tally-style budget masters, group/ledger/cost-centre allocations, and budget vs actual reporting',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Budgets', description: 'Inspect budgets, allocations, and variance reports' },
+      { key: 'create', actionType: 'create', name: 'Create Budgets', description: 'Define new financial budgets and allocations' },
+      { key: 'update', actionType: 'edit', name: 'Edit Budgets', description: 'Modify budget targets, periods, and allocations' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Budgets', description: 'Remove inactive or unutilized budget records' },
+    ],
+  },
+  {
+    id: 'interest_calculation',
+    name: 'Interest Calculation',
+    description: 'TallyPrime-inspired interest parameters, overdue bill-wise interest calculation, and voucher posting',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Interest Calculations', description: 'Inspect interest rules, calculations, and reports' },
+      { key: 'configure', actionType: 'edit', name: 'Configure Interest Rules', description: 'Define interest parameters and ledger applicability' },
+      { key: 'calculate', actionType: 'create', name: 'Calculate Interest', description: 'Run interest calculations on overdue bills' },
+      { key: 'post', actionType: 'create', name: 'Post Interest Vouchers', description: 'Generate accounting vouchers for calculated interest' },
+    ],
+  },
+  {
+    id: 'credit_limits',
+    name: 'Credit Limits & Outstanding Management',
+    description: 'TallyPrime-inspired party credit limits, bill-wise receivables & payables outstanding tracking, ageing analysis, and limit override audits',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Outstanding & Credit Limits', description: 'Inspect receivables, payables, ageing, and credit limit reports' },
+      { key: 'manage', actionType: 'edit', name: 'Configure Credit Limits', description: 'Configure ledger credit limits, periods, and enforcement rules' },
+      { key: 'override', actionType: 'approve', name: 'Override Credit Limits', description: 'Authorize and override credit limits when posting vouchers' },
+    ],
+  },
+    {
+    id: 'banking',
+    name: 'Banking & Bank Reconciliation',
+    description: 'TallyPrime-inspired bank account management, Bank Reconciliation Statement (BRS), CSV statement import, and bank/cash books',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Banking & BRS', description: 'Inspect bank accounts, reconciliation statements, and bank/cash books' },
+      { key: 'reconcile', actionType: 'edit', name: 'Reconcile Bank Transactions', description: 'Match statement entries, enter bank clearing dates, and mark transactions reconciled' },
+      { key: 'unmatch', actionType: 'approve', name: 'Unmatch / Reverse Reconciliation', description: 'Revert reconciled status and unmatch bank entries with audit trail' },
+      { key: 'import_statement', actionType: 'create', name: 'Import Bank Statements', description: 'Upload and map CSV bank statements' },
+    ],
+  },
+{
     id: 'vouchers',
     name: 'Voucher Management',
     description: 'Accounting vouchers (Payment, Receipt, Journal, Contra, Sales, Purchase)',

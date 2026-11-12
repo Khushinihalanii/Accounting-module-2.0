@@ -677,8 +677,13 @@ export default function VouchersPage() {
           companyId={selectedCompany?._id}
           selectedCompany={selectedCompany}
           initialVoucher={editingVoucher}
-          onSuccess={() => {
+          onSuccess={(savedVoucher, warnings) => {
             fetchVouchers();
+            if (warnings && warnings.length > 0) {
+              setSuccessMessage(
+                `Voucher ${savedVoucher?.voucherNumber || ''} posted successfully. Notice: ${warnings.length} budget limit(s) were exceeded.`
+              );
+            }
           }}
         />
       )}

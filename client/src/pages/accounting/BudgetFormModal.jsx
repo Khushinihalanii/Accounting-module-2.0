@@ -1,0 +1,717 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import Modal from '../../components/common/Modal.jsx';
+import SearchableSelect from '../../components/common/SearchableSelect.jsx';
+import { budgetsApi } from '../../api/budgets.js';
+import { accountingGroupsApi } from '../../api/accountingGroups.js';
+import { listLedgers } from '../../api/ledgers.js';
+import { costCategoriesApi } from '../../api/costCategories.js';
+import { costCentresApi } from '../../api/costCentres.js';
+import {
+  Plus,
+  Trash2,
+  AlertCircle,
+  Calendar,
+  Layers,
+  BookOpen,
+  Tag,
+  Target,
+  FileText,
+  DollarSign,
+  Calculator,
+} from 'lucide-react';
+
+export default function BudgetFormModal({
+  isOpen,
+  onClose,
+  companyId,
+  selectedCompany,
+  initialBudget = null,
+  onSuccess,
+}) {
+  const isEditing = Boolean(initialBudget?._id);
+
+  // Master lists for targets
+  const [groups, setGroups] = useState([]);
+  const [ledgers, setLedgers] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [centres, setCentres] = useState([]);
+  const [loadingMasters, setLoadingMasters] = useState(false);
+
+  // Form State
+  const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  const [financialYear, setFinancialYear] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [budgetPeriod, setBudgetPeriod] = useState('Annually');
+  const [budgetType, setBudgetType] = useState('Primary');
+  const [description, setDescription] = useState('');
+  const [status, setStatus] = useState('active');
+
+  // Allocation Rows
+  const [allocations, setAllocations] = useState([
+    {
+      id: 'row-1',
+      allocationType: 'ledger',
+      targetId: '',
+      amount: '',
+      notes: '',
+      periodBreakdown: [],
+    },
+  ]);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+
+  // Load master data for dropdown targets
+  useEffect(() => {
+    if (!companyId) return;
+
+    let mounted = true;
+    setLoadingMasters(true);
+
+    Promise.all([
+      accountingGroupsApi.list(companyId, { limit: 200 }).catch(() => ({ groups: [] })),
+      listLedgers(companyId, { limit: 200 }).catch(() => ({ ledgers: [] })),
+      costCategoriesApi.list(companyId, { limit: 100 }).catch(() => ({ categories: [] })),
+      costCentresApi.list(companyId, { limit: 200 }).catch(() => ({ centres: [] })),
+    ])
+      .then(([grpRes, ledRes, catRes, cenRes]) => {
+        if (!mounted) return;
+        setGroups(grpRes.data?.groups || grpRes.groups || []);
+        setLedgers(ledRes.data?.ledgers || ledRes.ledgers || []);
+        setCategories(catRes.data?.categories || catRes.categories || []);
+        setCentres(cenRes.data?.centres || cenRes.centres || []);
+      })
+      .finally(() => {
+        if (mounted) setLoadingMasters(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [companyId]);
+
+  // Determine current FY from company
+  const defaultFYInfo = useMemo(() => {
+    if (selectedCompany?.financialYearFrom) {
+      const d = new Date(selectedCompany.financialYearFrom);
+      const startYear = d.getFullYear();
+      const endYear = startYear + 1;
+      return {
+        financialYear: `${startYear}-${endYear}`,
+        startDate: `${startYear}-04-01`,
+        endDate: `${endYear}-03-31`,
+      };
+    }
+    const now = new Date();
+    const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    const endYear = startYear + 1;
+    return {
+      financialYear: `${startYear}-${endYear}`,
+      startDate: `${startYear}-04-01`,
+      endDate: `${endYear}-03-31`,
+    };
+  }, [selectedCompany]);
+
+  // Populate initial values when opening modal
+  useEffect(() => {
+    if (initialBudget) {
+      setName(initialBudget.name || '');
+      setCode(initialBudget.code || '');
+      setFinancialYear(initialBudget.financialYear || defaultFYInfo.financialYear);
+      setStartDate(initialBudget.startDate ? initialBudget.startDate.substring(0, 10) : defaultFYInfo.startDate);
+      setEndDate(initialBudget.endDate ? initialBudget.endDate.substring(0, 10) : defaultFYInfo.endDate);
+      setBudgetPeriod(initialBudget.budgetPeriod || 'Annually');
+      setBudgetType(initialBudget.budgetType || 'Primary');
+      setDescription(initialBudget.description || '');
+      setStatus(initialBudget.status || 'active');
+
+      if (initialBudget.allocations && initialBudget.allocations.length > 0) {
+        setAllocations(
+          initialBudget.allocations.map((a, idx) => {
+            let targetId = '';
+            if (a.allocationType === 'group') targetId = a.group?._id || a.group;
+            else if (a.allocationType === 'ledger') targetId = a.ledger?._id || a.ledger;
+            else if (a.allocationType === 'cost_category') targetId = a.costCategory?._id || a.costCategory;
+            else if (a.allocationType === 'cost_centre') targetId = a.costCentre?._id || a.costCentre;
+
+            return {
+              id: `row-${idx + 1}`,
+              allocationType: a.allocationType || 'ledger',
+              targetId: targetId || '',
+              amount: a.amount?.toString() || '',
+              notes: a.notes || '',
+              periodBreakdown: a.periodBreakdown || [],
+            };
+          })
+        );
+      }
+    } else {
+      // Default new budget state
+      setName('');
+      setCode('');
+      setFinancialYear(defaultFYInfo.financialYear);
+      setStartDate(defaultFYInfo.startDate);
+      setEndDate(defaultFYInfo.endDate);
+      setBudgetPeriod('Annually');
+      setBudgetType('Primary');
+      setDescription('');
+      setStatus('active');
+      setAllocations([
+        {
+          id: 'row-1',
+          allocationType: 'ledger',
+          targetId: '',
+          amount: '',
+          notes: '',
+          periodBreakdown: [],
+        },
+      ]);
+    }
+  }, [initialBudget, defaultFYInfo, isOpen]);
+
+  // Automatically update start and end dates when financial year is typed
+  const handleFinancialYearChange = (val) => {
+    setFinancialYear(val);
+    const match = val.match(/^(\d{4})[-–](\d{2,4})$/);
+    if (match) {
+      const startYear = parseInt(match[1], 10);
+      const endYear = startYear + 1;
+      setStartDate(`${startYear}-04-01`);
+      setEndDate(`${endYear}-03-31`);
+    }
+  };
+
+  // Add allocation row
+  const handleAddRow = () => {
+    setAllocations((prev) => [
+      ...prev,
+      {
+        id: `row-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+        allocationType: 'ledger',
+        targetId: '',
+        amount: '',
+        notes: '',
+        periodBreakdown: [],
+      },
+    ]);
+  };
+
+  // Remove allocation row
+  const handleRemoveRow = (id) => {
+    setAllocations((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((r) => r.id !== id);
+    });
+  };
+
+  // Update allocation row field
+  const handleUpdateRow = (id, field, value) => {
+    setAllocations((prev) =>
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        if (field === 'allocationType') {
+          return { ...r, allocationType: value, targetId: '', periodBreakdown: [] };
+        }
+        return { ...r, [field]: value };
+      })
+    );
+  };
+
+  // Calculate total budget amount from allocation rows
+  const totalBudgetAmount = useMemo(() => {
+    return allocations.reduce((sum, r) => sum + (parseFloat(r.amount) || 0), 0);
+  }, [allocations]);
+
+  // Options helpers
+  const groupOptions = useMemo(
+    () => groups.map((g) => ({ label: `${g.name} (${g.nature || 'Group'})`, value: g._id })),
+    [groups]
+  );
+
+  const ledgerOptions = useMemo(
+    () => ledgers.map((l) => ({ label: `${l.name} [${l.code || 'GL'}]`, value: l._id })),
+    [ledgers]
+  );
+
+  const categoryOptions = useMemo(
+    () => categories.map((c) => ({ label: `${c.name} (${c.code || 'CAT'})`, value: c._id })),
+    [categories]
+  );
+
+  const centreOptions = useMemo(
+    () => centres.map((c) => ({ label: `${c.name} (${c.code || 'CC'})`, value: c._id })),
+    [centres]
+  );
+
+  const getTargetOptions = (type) => {
+    if (type === 'group') return groupOptions;
+    if (type === 'ledger') return ledgerOptions;
+    if (type === 'cost_category') return categoryOptions;
+    if (type === 'cost_centre') return centreOptions;
+    return [];
+  };
+
+  // Submit Handler
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError(null);
+
+    if (!name.trim()) {
+      setError('Budget Name is required.');
+      return;
+    }
+
+    if (!financialYear.trim()) {
+      setError('Financial Year is required.');
+      return;
+    }
+
+    if (!startDate || !endDate) {
+      setError('Start Date and End Date are required.');
+      return;
+    }
+
+    if (new Date(endDate) < new Date(startDate)) {
+      setError('End Date cannot precede Start Date.');
+      return;
+    }
+
+    // Validate allocations
+    if (allocations.length === 0) {
+      setError('At least one allocation row is required.');
+      return;
+    }
+
+    const seenTargets = new Set();
+    const formattedAllocations = [];
+
+    for (let i = 0; i < allocations.length; i++) {
+      const row = allocations[i];
+      if (!row.targetId) {
+        setError(`Row ${i + 1}: Please select a target for "${row.allocationType.replace('_', ' ')}".`);
+        return;
+      }
+
+      const duplicateKey = `${row.allocationType}:${row.targetId}`;
+      if (seenTargets.has(duplicateKey)) {
+        setError(`Row ${i + 1}: Duplicate allocation detected for this entity.`);
+        return;
+      }
+      seenTargets.add(duplicateKey);
+
+      const numAmount = parseFloat(row.amount);
+      if (isNaN(numAmount) || numAmount < 0) {
+        setError(`Row ${i + 1}: Allocation amount must be a positive number or zero.`);
+        return;
+      }
+
+      const allocPayload = {
+        allocationType: row.allocationType,
+        amount: numAmount,
+        notes: row.notes || '',
+        periodBreakdown: row.periodBreakdown || [],
+      };
+
+      if (row.allocationType === 'group') allocPayload.group = row.targetId;
+      else if (row.allocationType === 'ledger') allocPayload.ledger = row.targetId;
+      else if (row.allocationType === 'cost_category') allocPayload.costCategory = row.targetId;
+      else if (row.allocationType === 'cost_centre') allocPayload.costCentre = row.targetId;
+
+      formattedAllocations.push(allocPayload);
+    }
+
+    const payload = {
+      name: name.trim(),
+      code: code.trim(),
+      financialYear: financialYear.trim(),
+      startDate,
+      endDate,
+      budgetPeriod,
+      budgetType,
+      description: description.trim(),
+      status,
+      allocations: formattedAllocations,
+    };
+
+    try {
+      setSubmitting(true);
+      let response;
+      if (isEditing) {
+        response = await budgetsApi.update(companyId, initialBudget._id, payload);
+      } else {
+        response = await budgetsApi.create(companyId, payload);
+      }
+
+      if (onSuccess) {
+        onSuccess(response.data?.budget || response.budget);
+      }
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Failed to save budget. Please review the form and try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={isEditing ? `Edit Budget: ${initialBudget?.name || ''}` : 'Create New Budget Master'}
+      maxWidth="920px"
+    >
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+        {error && (
+          <div
+            style={{
+              padding: '0.75rem 1rem',
+              backgroundColor: '#fef2f2',
+              border: '1px solid #fecaca',
+              borderRadius: 8,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              color: '#b91c1c',
+              fontSize: '0.85rem',
+            }}
+          >
+            <AlertCircle size={18} style={{ flexShrink: 0 }} />
+            <span style={{ fontWeight: 600 }}>{error}</span>
+          </div>
+        )}
+
+        {/* Basic Header Details Card */}
+        <div
+          style={{
+            backgroundColor: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            borderRadius: 8,
+            padding: '1.25rem',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              paddingBottom: '0.75rem',
+              borderBottom: '1px solid #e2e8f0',
+              fontWeight: 700,
+              fontSize: '0.875rem',
+              color: '#1e293b',
+              marginBottom: '1rem',
+            }}
+          >
+            <Calendar size={16} style={{ color: '#2563eb' }} />
+            <span>Budget Master Information</span>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gap: '1rem',
+            }}
+          >
+            <div>
+              <label className="form-label required">Budget Name</label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. FY 2026-27 Corporate Operational Budget"
+                className="form-input"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="form-label">Budget Code</label>
+              <input
+                type="text"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                placeholder="e.g. BUD-2026-OP"
+                className="form-input"
+                style={{ textTransform: 'uppercase' }}
+              />
+            </div>
+
+            <div>
+              <label className="form-label required">Financial Year</label>
+              <input
+                type="text"
+                value={financialYear}
+                onChange={(e) => handleFinancialYearChange(e.target.value)}
+                placeholder="e.g. 2026-2027"
+                className="form-input"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="form-label required">Budget Period</label>
+              <select
+                value={budgetPeriod}
+                onChange={(e) => setBudgetPeriod(e.target.value)}
+                className="form-select"
+              >
+                <option value="Annually">Annually (Full Year)</option>
+                <option value="Monthly">Monthly</option>
+                <option value="Quarterly">Quarterly</option>
+                <option value="Half-Yearly">Half-Yearly</option>
+                <option value="Custom">Custom Date Range</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="form-label required">Start Date</label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="form-input"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="form-label required">End Date</label>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="form-input"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="form-label required">Budget Type</label>
+              <select
+                value={budgetType}
+                onChange={(e) => setBudgetType(e.target.value)}
+                className="form-select"
+              >
+                <option value="Primary">Primary Budget</option>
+                <option value="Secondary">Secondary (Flexible) Budget</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="form-label required">Status</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+                className="form-select"
+              >
+                <option value="active">Active (Enforce Monitoring)</option>
+                <option value="inactive">Inactive (Dormant)</option>
+              </select>
+            </div>
+
+            <div style={{ gridColumn: '1 / -1' }}>
+              <label className="form-label">Description / Purpose</label>
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Optional notes or operational scope..."
+                className="form-input"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Dynamic Allocations Table Section */}
+        <div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: '0.75rem',
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Calculator size={16} style={{ color: '#2563eb' }} />
+                Budget Allocations (Multi-Level)
+              </div>
+              <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
+                Allocate targets at Group, Ledger, Cost Category, or Cost Centre levels.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleAddRow}
+              className="btn btn-secondary"
+              style={{
+                fontSize: '0.78rem',
+                padding: '0.35rem 0.75rem',
+                backgroundColor: '#eff6ff',
+                borderColor: '#bfdbfe',
+                color: '#1d4ed8',
+                fontWeight: 600,
+              }}
+            >
+              <Plus size={14} /> Add Allocation Row
+            </button>
+          </div>
+
+          <div className="table-container" style={{ backgroundColor: '#ffffff', overflow: 'hidden' }}>
+            <div style={{ overflowX: 'auto', width: '100%' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 42, textAlign: 'center' }}>#</th>
+                    <th style={{ width: 170 }}>Allocation Level</th>
+                    <th style={{ minWidth: 260 }}>Target Entity</th>
+                    <th style={{ width: 160, textAlign: 'right' }}>Budget Amount</th>
+                    <th style={{ minWidth: 180 }}>Notes</th>
+                    <th style={{ width: 48, textAlign: 'center' }}></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {allocations.map((row, index) => {
+                    const targetOptions = getTargetOptions(row.allocationType);
+                    return (
+                      <tr key={row.id}>
+                        <td style={{ textAlign: 'center', color: '#94a3b8', fontWeight: 600 }}>
+                          {index + 1}
+                        </td>
+                        <td>
+                          <select
+                            value={row.allocationType}
+                            onChange={(e) => handleUpdateRow(row.id, 'allocationType', e.target.value)}
+                            className="form-select"
+                            style={{ height: 34, fontSize: '0.8rem' }}
+                          >
+                            <option value="ledger">Ledger-wise</option>
+                            <option value="group">Group-wise</option>
+                            <option value="cost_centre">Cost Centre-wise</option>
+                            <option value="cost_category">Cost Category-wise</option>
+                          </select>
+                        </td>
+                        <td>
+                          <SearchableSelect
+                            options={targetOptions}
+                            value={row.targetId}
+                            onChange={(val) => handleUpdateRow(row.id, 'targetId', val)}
+                            placeholder={`Select ${row.allocationType.replace('_', ' ')}...`}
+                            searchPlaceholder="Type to search..."
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={row.amount}
+                            onChange={(e) => handleUpdateRow(row.id, 'amount', e.target.value)}
+                            placeholder="0.00"
+                            className="form-input"
+                            style={{
+                              textAlign: 'right',
+                              fontWeight: 700,
+                              fontFamily: 'monospace',
+                              height: 34,
+                            }}
+                            required
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={row.notes}
+                            onChange={(e) => handleUpdateRow(row.id, 'notes', e.target.value)}
+                            placeholder="Optional remark..."
+                            className="form-input"
+                            style={{ height: 34, fontSize: '0.8rem' }}
+                          />
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveRow(row.id)}
+                            disabled={allocations.length <= 1}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: allocations.length <= 1 ? '#cbd5e1' : '#dc2626',
+                              cursor: allocations.length <= 1 ? 'not-allowed' : 'pointer',
+                              padding: 4,
+                            }}
+                            title="Remove row"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr style={{ backgroundColor: '#f8fafc', borderTop: '2px solid #e2e8f0', fontWeight: 700 }}>
+                    <td colSpan={3} style={{ textAlign: 'right', padding: '0.65rem 1rem', fontSize: '0.825rem' }}>
+                      Total Allocated Budget ({allocations.length} {allocations.length === 1 ? 'item' : 'items'}):
+                    </td>
+                    <td
+                      style={{
+                        textAlign: 'right',
+                        fontFamily: 'monospace',
+                        color: '#1e40af',
+                        fontSize: '0.95rem',
+                        fontWeight: 800,
+                        padding: '0.65rem 1rem',
+                      }}
+                    >
+                      ₹{totalBudgetAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                    <td colSpan={2}></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        {/* Modal Footer Controls */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingTop: '1rem',
+            borderTop: '1px solid #e2e8f0',
+          }}
+        >
+          <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
+            {isEditing ? 'Updating existing corporate budget' : 'Creating new corporate budget'}
+          </div>
+          <div style={{ display: 'flex', gap: '0.75rem' }}>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="btn btn-secondary"
+              style={{ fontSize: '0.85rem' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="btn btn-primary"
+              style={{ fontSize: '0.85rem', fontWeight: 600 }}
+            >
+              {submitting ? 'Saving Budget...' : isEditing ? 'Update Budget' : 'Create Budget'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </Modal>
+  );
+}

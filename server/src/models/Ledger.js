@@ -204,6 +204,23 @@ const ledgerSchema = new mongoose.Schema(
       default: 0,
       min: [0, 'Credit limit cannot be negative'],
     },
+    creditLimitAction: {
+      type: String,
+      enum: ['none', 'warning', 'block'],
+      default: 'warning',
+    },
+    creditLimitEffectiveDate: {
+      type: Date,
+      default: null,
+    },
+    trackOutstanding: {
+      type: Boolean,
+      default: true,
+    },
+    allowCreditOverride: {
+      type: Boolean,
+      default: true,
+    },
     costCentresApplicable: {
       type: Boolean,
       default: false,

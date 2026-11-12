@@ -7,6 +7,8 @@ import Transaction from '../models/Transaction.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import CostCategory from '../models/CostCategory.js';
 import CostCentre from '../models/CostCentre.js';
+import { checkVoucherBudgetImpact } from './budgetService.js';
+import { checkCreditLimit, recordCreditLimitOverride } from './outstandingService.js';
 
 /**
  * Determine the date boundary based on the restart periodicity and company's financial year.
@@ -630,7 +632,6 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
 export async function createVoucher(companyId, data, userId = null) {
   const {
     branch,
-    voucherType: voucherTypeId,
     voucherNumber,
     date,
     referenceNumber,
@@ -639,6 +640,7 @@ export async function createVoucher(companyId, data, userId = null) {
     entries = [],
     narration = '',
   } = data;
+  const voucherTypeId = data.voucherType || data.voucherTypeId;
 
   const company = await Company.findById(companyId);
   if (!company) {
@@ -746,6 +748,43 @@ export async function createVoucher(companyId, data, userId = null) {
     }
   }
 
+  let creditLimitWarnings = [];
+  const overridesToRecord = [];
+
+  if (!isDraft) {
+    for (const entry of processedEntries) {
+      const ledgerDoc = await Ledger.findOne({ _id: entry.ledger, company: companyId }).select('name accountType creditLimit creditLimitAction allowCreditOverride').lean();
+      if (!ledgerDoc || !ledgerDoc.creditLimit || ledgerDoc.creditLimit <= 0) continue;
+
+      const isCustomer = (ledgerDoc.accountType || '').toLowerCase() === 'customer';
+      const isVendor = (ledgerDoc.accountType || '').toLowerCase() === 'vendor';
+      const isDebtIncreasing = (isCustomer && entry.type === 'Dr') || (isVendor && entry.type === 'Cr');
+      if (!isDebtIncreasing) continue;
+
+      const clCheck = await checkCreditLimit(companyId, entry.ledger, entry.amount, voucherDate);
+      if (clCheck.requiresOverride) {
+        if (data.overrideCreditLimit && (data.overrideReason || '').trim()) {
+          overridesToRecord.push({
+            ledgerId: entry.ledger,
+            amount: entry.amount,
+            check: clCheck,
+            reason: (data.overrideReason || '').trim(),
+          });
+        } else {
+          const err = new Error(
+            `Credit limit exceeded for "${clCheck.ledgerName}". Limit: ₹${clCheck.creditLimit}, Current Outstanding: ₹${clCheck.currentOutstanding}, Projected: ₹${clCheck.projectedOutstanding}, Exceeded by: ₹${clCheck.exceededAmount}. An authorized override with reason is required to post this transaction.`
+          );
+          err.code = 'CREDIT_LIMIT_EXCEEDED';
+          err.statusCode = 400;
+          err.creditLimitDetails = clCheck;
+          throw err;
+        }
+      } else if (clCheck.warning) {
+        creditLimitWarnings.push(clCheck);
+      }
+    }
+  }
+
   const voucher = new Voucher({
     company: companyId,
     branch: branch || null,
@@ -768,6 +807,31 @@ export async function createVoucher(companyId, data, userId = null) {
 
   await voucher.save();
 
+  // Credit limit overrides recorded for createVoucher
+  for (const ov of overridesToRecord) {
+    try {
+      await recordCreditLimitOverride(
+        companyId,
+        {
+          ledgerId: ov.ledgerId,
+          voucherId: voucher._id,
+          voucherNumber: finalVoucherNumber,
+          voucherTypeId,
+          voucherDate,
+          voucherAmount: ov.amount,
+          creditLimit: ov.check.creditLimit,
+          currentOutstanding: ov.check.currentOutstanding,
+          projectedOutstanding: ov.check.projectedOutstanding,
+          exceededAmount: ov.check.exceededAmount,
+          overrideReason: ov.reason,
+        },
+        userId
+      );
+    } catch (e) {
+      console.error('Failed to record override:', e);
+    }
+  }
+
   // If posted, create/sync underlying Transaction record for ledger audit stream & dashboard
   if (!isDraft) {
     const txType = (voucherType.category || 'journal').toLowerCase().replace(/\s+/g, '_');
@@ -788,12 +852,28 @@ export async function createVoucher(companyId, data, userId = null) {
     });
   }
 
-  return await Voucher.findById(voucher._id)
+  let budgetWarnings = [];
+  if (!isDraft) {
+    try {
+      const budgetCheck = await checkVoucherBudgetImpact(companyId, {
+        date: voucherDate,
+        entries: processedEntries,
+      });
+      budgetWarnings = budgetCheck.warnings || [];
+    } catch (e) {}
+  }
+
+  const savedDoc = await Voucher.findById(voucher._id)
     .populate('voucherType')
     .populate('entries.ledger', 'name code alias group costCentresApplicable')
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent')
     .populate('createdBy', 'name email');
+
+  const resObj = savedDoc ? (savedDoc.toObject ? savedDoc.toObject() : savedDoc) : {};
+  resObj.budgetWarnings = budgetWarnings;
+  resObj.creditLimitWarnings = creditLimitWarnings;
+  return resObj;
 }
 
 /**
@@ -925,7 +1005,7 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
 /**
  * Post an existing draft voucher.
  */
-export async function postVoucher(companyId, voucherId, userId = null) {
+export async function postVoucher(companyId, voucherId, userId = null, overrideData = {}) {
   const voucher = await Voucher.findOne({
     _id: voucherId,
     company: companyId,
@@ -983,7 +1063,67 @@ export async function postVoucher(companyId, voucherId, userId = null) {
   voucher.postedAt = new Date();
   voucher.updatedBy = userId;
 
+  let postCreditLimitWarnings = [];
+  const postOverridesToRecord = [];
+
+  for (const entry of processedEntries) {
+    const ledgerDoc = await Ledger.findOne({ _id: entry.ledger, company: companyId }).select('name accountType creditLimit creditLimitAction allowCreditOverride').lean();
+    if (!ledgerDoc || !ledgerDoc.creditLimit || ledgerDoc.creditLimit <= 0) continue;
+
+    const isCustomer = (ledgerDoc.accountType || '').toLowerCase() === 'customer';
+    const isVendor = (ledgerDoc.accountType || '').toLowerCase() === 'vendor';
+    const isDebtIncreasing = (isCustomer && entry.type === 'Dr') || (isVendor && entry.type === 'Cr');
+    if (!isDebtIncreasing) continue;
+
+    const clCheck = await checkCreditLimit(companyId, entry.ledger, entry.amount, voucher.date);
+    if (clCheck.requiresOverride) {
+      if (overrideData.overrideCreditLimit && (overrideData.overrideReason || '').trim()) {
+        postOverridesToRecord.push({
+          ledgerId: entry.ledger,
+          amount: entry.amount,
+          check: clCheck,
+          reason: (overrideData.overrideReason || '').trim(),
+        });
+      } else {
+        const err = new Error(
+          `Credit limit exceeded for "${clCheck.ledgerName}". Limit: ₹${clCheck.creditLimit}, Current Outstanding: ₹${clCheck.currentOutstanding}, Projected: ₹${clCheck.projectedOutstanding}, Exceeded by: ₹${clCheck.exceededAmount}. An authorized override with reason is required to post this transaction.`
+        );
+        err.code = 'CREDIT_LIMIT_EXCEEDED';
+        err.statusCode = 400;
+        err.creditLimitDetails = clCheck;
+        throw err;
+      }
+    } else if (clCheck.warning) {
+      postCreditLimitWarnings.push(clCheck);
+    }
+  }
+
   await voucher.save();
+
+  // Credit limit overrides recorded for postVoucher
+  for (const ov of postOverridesToRecord) {
+    try {
+      await recordCreditLimitOverride(
+        companyId,
+        {
+          ledgerId: ov.ledgerId,
+          voucherId: voucher._id,
+          voucherNumber,
+          voucherTypeId: voucher.voucherType,
+          voucherDate: voucher.date,
+          voucherAmount: ov.amount,
+          creditLimit: ov.check.creditLimit,
+          currentOutstanding: ov.check.currentOutstanding,
+          projectedOutstanding: ov.check.projectedOutstanding,
+          exceededAmount: ov.check.exceededAmount,
+          overrideReason: ov.reason,
+        },
+        userId
+      );
+    } catch (e) {
+      console.error('Failed to record post override:', e);
+    }
+  }
 
   // Create transaction audit
   const txType = (voucherType?.category || 'journal').toLowerCase().replace(/\s+/g, '_');
@@ -1003,11 +1143,25 @@ export async function postVoucher(companyId, voucherId, userId = null) {
     createdBy: userId,
   });
 
-  return await Voucher.findById(voucher._id)
+  let budgetWarnings = [];
+  try {
+    const budgetCheck = await checkVoucherBudgetImpact(companyId, {
+      date: voucher.date,
+      entries: voucher.entries,
+    });
+    budgetWarnings = budgetCheck.warnings || [];
+  } catch (e) {}
+
+  const savedPostDoc = await Voucher.findById(voucher._id)
     .populate('voucherType')
     .populate('entries.ledger', 'name code alias group costCentresApplicable')
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent');
+
+  const resPostObj = savedPostDoc ? (savedPostDoc.toObject ? savedPostDoc.toObject() : savedPostDoc) : {};
+  resPostObj.budgetWarnings = budgetWarnings;
+  resPostObj.creditLimitWarnings = postCreditLimitWarnings;
+  return resPostObj;
 }
 
 /**

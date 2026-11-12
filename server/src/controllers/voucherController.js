@@ -177,7 +177,9 @@ export async function createVoucher(req, res, next) {
   try {
     const { companyId } = req.params;
     const voucher = await serviceCreateVoucher(companyId, req.body, req.user._id);
-    return successResponse(res, { voucher }, 201);
+    const budgetWarnings = voucher.budgetWarnings || [];
+    const creditLimitWarnings = voucher.creditLimitWarnings || [];
+    return successResponse(res, { voucher, budgetWarnings, creditLimitWarnings }, 201);
   } catch (err) {
     next(err);
   }
@@ -196,8 +198,10 @@ export async function updateVoucher(req, res, next) {
 export async function postVoucher(req, res, next) {
   try {
     const { companyId, id } = req.params;
-    const voucher = await servicePostVoucher(companyId, id, req.user._id);
-    return successResponse(res, { voucher, message: 'Voucher successfully posted.' });
+    const voucher = await servicePostVoucher(companyId, id, req.user._id, req.body);
+    const budgetWarnings = voucher.budgetWarnings || [];
+    const creditLimitWarnings = voucher.creditLimitWarnings || [];
+    return successResponse(res, { voucher, budgetWarnings, creditLimitWarnings, message: 'Voucher successfully posted.' });
   } catch (err) {
     next(err);
   }

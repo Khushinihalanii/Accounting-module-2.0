@@ -281,6 +281,9 @@ export default function LedgerFormModal({
   const [maintainBalancesBillByBill, setMaintainBalancesBillByBill] = useState(false);
   const [defaultCreditPeriod, setDefaultCreditPeriod] = useState('0');
   const [creditLimit, setCreditLimit] = useState('0');
+  const [creditLimitAction, setCreditLimitAction] = useState('warning');
+  const [creditLimitEffectiveDate, setCreditLimitEffectiveDate] = useState('');
+  const [allowCreditOverride, setAllowCreditOverride] = useState(true);
   const [costCentresApplicable, setCostCentresApplicable] = useState(false);
   const [hsnSacCode, setHsnSacCode] = useState('');
   const [gstApplicable, setGstApplicable] = useState('Not Applicable');
@@ -406,6 +409,9 @@ export default function LedgerFormModal({
       setMaintainBalancesBillByBill(Boolean(ledger.maintainBalancesBillByBill));
       setDefaultCreditPeriod(String(ledger.defaultCreditPeriod ?? '0'));
       setCreditLimit(String(ledger.creditLimit ?? '0'));
+      setCreditLimitAction(ledger.creditLimitAction || 'warning');
+      setCreditLimitEffectiveDate(ledger.creditLimitEffectiveDate ? ledger.creditLimitEffectiveDate.slice(0, 10) : '');
+      setAllowCreditOverride(ledger.allowCreditOverride !== false);
       setCostCentresApplicable(Boolean(ledger.costCentresApplicable));
       setHsnSacCode(ledger.hsnSacCode || '');
 
@@ -473,6 +479,9 @@ export default function LedgerFormModal({
       setMaintainBalancesBillByBill(false);
       setDefaultCreditPeriod('0');
       setCreditLimit('0');
+      setCreditLimitAction('warning');
+      setCreditLimitEffectiveDate('');
+      setAllowCreditOverride(true);
       setCostCentresApplicable(false);
       setHsnSacCode('');
       setGstApplicable('Not Applicable');

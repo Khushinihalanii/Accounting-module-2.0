@@ -20,12 +20,19 @@ import VoucherTypesPage from '../pages/accounting/VoucherTypesPage.jsx';
 import CostCategoriesPage from '../pages/accounting/CostCategoriesPage.jsx';
 import CostCentresPage from '../pages/accounting/CostCentresPage.jsx';
 import ChartOfAccountsPage from '../pages/accounting/ChartOfAccountsPage.jsx';
+import BudgetsPage from '../pages/accounting/BudgetsPage.jsx';
 import VouchersPage from '../pages/accounting/VouchersPage.jsx';
 import DayBookPage from '../pages/reports/DayBookPage.jsx';
 import LedgerReportPage from '../pages/reports/LedgerReportPage.jsx';
 import TrialBalancePage from '../pages/reports/TrialBalancePage.jsx';
 import ProfitLossPage from '../pages/reports/ProfitLossPage.jsx';
 import BalanceSheetPage from '../pages/reports/BalanceSheetPage.jsx';
+import BudgetVsActualPage from '../pages/reports/BudgetVsActualPage.jsx';
+import InterestParametersPage from '../pages/accounting/InterestParametersPage.jsx';
+import InterestCalculationPage from '../pages/reports/InterestCalculationPage.jsx';
+import OutstandingReportPage from '../pages/reports/OutstandingReportPage.jsx';
+import BankingPage from '../pages/accounting/BankingPage.jsx';
+import BankReconciliationReportPage from '../pages/reports/BankReconciliationReportPage.jsx';
 import { LoadingState } from '../components/common/Feedback.jsx';
 
 function ProtectedRoute({ children, permission }) {
@@ -146,6 +153,30 @@ export default function AppRoutes() {
           }
         />
         <Route
+          path="accounting/budgets"
+          element={
+            <ProtectedRoute permission={['budgets.read', 'accounting_groups.read']}>
+              <BudgetsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="budgets"
+          element={<Navigate to="/accounting/budgets" replace />}
+        />
+        <Route
+          path="accounting/interest-parameters"
+          element={
+            <ProtectedRoute permission={['interest_calculation.read', 'ledgers.read']}>
+              <InterestParametersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="interest-parameters"
+          element={<Navigate to="/accounting/interest-parameters" replace />}
+        />
+        <Route
           path="accounting/cost-categories"
           element={
             <ProtectedRoute permission="cost_categories.read">
@@ -244,6 +275,118 @@ export default function AppRoutes() {
         <Route
           path="accounting/reports/trial-balance"
           element={<Navigate to="/reports/trial-balance" replace />}
+        />
+        <Route
+          path="reports/budget-vs-actual"
+          element={
+            <ProtectedRoute permission={['reports.read', 'budgets.read', 'ledgers.read']}>
+              <BudgetVsActualPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/budget-vs-actual"
+          element={<Navigate to="/reports/budget-vs-actual" replace />}
+        />
+        <Route
+          path="reports/outstanding"
+          element={
+            <ProtectedRoute permission={['reports.read', 'credit_limits.read', 'ledgers.read']}>
+              <OutstandingReportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="reports/receivables-outstanding"
+          element={
+            <ProtectedRoute permission={['reports.read', 'credit_limits.read', 'ledgers.read']}>
+              <OutstandingReportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="reports/payables-outstanding"
+          element={
+            <ProtectedRoute permission={['reports.read', 'credit_limits.read', 'ledgers.read']}>
+              <OutstandingReportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="reports/credit-limits"
+          element={
+            <ProtectedRoute permission={['reports.read', 'credit_limits.read', 'ledgers.read']}>
+              <OutstandingReportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="reports/outstanding-ageing"
+          element={
+            <ProtectedRoute permission={['reports.read', 'credit_limits.read', 'ledgers.read']}>
+              <OutstandingReportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/outstanding"
+          element={<Navigate to="/reports/outstanding" replace />}
+        />
+        <Route
+          path="accounting/reports/receivables-outstanding"
+          element={<Navigate to="/reports/receivables-outstanding" replace />}
+        />
+        <Route
+          path="accounting/reports/payables-outstanding"
+          element={<Navigate to="/reports/payables-outstanding" replace />}
+        />
+        <Route
+          path="accounting/reports/credit-limits"
+          element={<Navigate to="/reports/credit-limits" replace />}
+        />
+        <Route
+          path="reports/interest-calculation"
+          element={
+            <ProtectedRoute permission={['reports.read', 'interest_calculation.read', 'ledgers.read']}>
+              <InterestCalculationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/interest-calculation"
+          element={<Navigate to="/reports/interest-calculation" replace />}
+        />
+        <Route
+          path="accounting/banking"
+          element={
+            <ProtectedRoute permission={['banking.read', 'ledgers.read', 'vouchers.read', 'reports.read']}>
+              <BankingPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/bank-accounts"
+          element={<Navigate to="/accounting/banking?tab=accounts" replace />}
+        />
+        <Route
+          path="accounting/bank-reconciliation"
+          element={<Navigate to="/accounting/banking?tab=reconciliation" replace />}
+        />
+        <Route
+          path="reports/bank-reconciliation"
+          element={
+            <ProtectedRoute permission={['banking.read', 'reports.read', 'ledgers.read']}>
+              <BankReconciliationReportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="reports/bank-book"
+          element={<Navigate to="/accounting/banking?tab=bank-cash-book" replace />}
+        />
+        <Route
+          path="reports/cash-book"
+          element={<Navigate to="/accounting/banking?tab=bank-cash-book" replace />}
         />
         <Route
           path="companies"

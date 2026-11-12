@@ -25,6 +25,10 @@ import {
   FolderKanban,
   ChevronDown,
   ChevronRight,
+  Calculator,
+  Percent,
+  CreditCard,
+  Landmark,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -72,6 +76,9 @@ export default function Sidebar() {
     { label: 'Accounting Groups', path: '/accounting/groups', icon: Layers, permission: 'accounting_groups.read' },
     { label: 'Chart of Accounts', path: '/accounting/chart-of-accounts', icon: FolderTree, permission: 'accounting_groups.read' },
     { label: 'Ledgers', path: '/accounting/ledgers', icon: BookOpen, permission: 'ledgers.read' },
+    { label: 'Budgets', path: '/accounting/budgets', icon: Calculator, permission: ['budgets.read', 'accounting_groups.read'] },
+    { label: 'Banking & BRS', path: '/accounting/banking', icon: Landmark, permission: ['banking.read', 'ledgers.read', 'vouchers.read', 'reports.read'] },
+    { label: 'Interest Parameters', path: '/accounting/interest-parameters', icon: Percent, permission: ['interest_calculation.read', 'ledgers.read'] },
     { label: 'Cost Categories', path: '/accounting/cost-categories', icon: Tag, permission: 'cost_categories.read' },
     { label: 'Cost Centres', path: '/accounting/cost-centres', icon: Target, permission: 'cost_centres.read' },
     { label: 'Voucher Types', path: '/accounting/voucher-types', icon: Receipt, permission: 'voucher_types.read' },
@@ -99,6 +106,30 @@ export default function Sidebar() {
       path: '/reports/trial-balance',
       icon: Scale,
       permission: ['reports.read', 'ledgers.read'],
+    },
+    {
+      label: 'Budget vs Actual',
+      path: '/reports/budget-vs-actual',
+      icon: TrendingUp,
+      permission: ['reports.read', 'budgets.read', 'ledgers.read'],
+    },
+    {
+      label: 'Interest Calculation',
+      path: '/reports/interest-calculation',
+      icon: Percent,
+      permission: ['reports.read', 'interest_calculation.read', 'ledgers.read'],
+    },
+    {
+      label: 'Outstanding & Credit Limits',
+      path: '/reports/outstanding',
+      icon: CreditCard,
+      permission: ['reports.read', 'credit_limits.read', 'ledgers.read'],
+    },
+    {
+      label: 'Bank Reconciliation (BRS)',
+      path: '/reports/bank-reconciliation',
+      icon: Landmark,
+      permission: ['reports.read', 'banking.read', 'ledgers.read'],
     },
     {
       label: 'Day Book',

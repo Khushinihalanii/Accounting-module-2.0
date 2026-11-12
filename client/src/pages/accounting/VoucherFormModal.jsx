@@ -9,6 +9,7 @@ import { branchesApi } from '../../api/branches.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
 import { costCentresApi } from '../../api/costCentres.js';
+import { budgetsApi } from '../../api/budgets.js';
 import { getVoucherDisplayLabel } from '../../utils/voucherUtils.js';
 import {
   Plus,
@@ -58,6 +59,11 @@ export default function VoucherFormModal({
   const [costCentres, setCostCentres] = useState([]);
   const [loadingData, setLoadingData] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [budgetWarnings, setBudgetWarnings] = useState([]);
+  const [creditLimitWarnings, setCreditLimitWarnings] = useState([]);
+  const [creditLimitBlock, setCreditLimitBlock] = useState(null);
+  const [overrideReasonInput, setOverrideReasonInput] = useState('');
+  const [checkingBudget, setCheckingBudget] = useState(false);
   const [error, setError] = useState(null);
 
   // Form fields
@@ -1100,7 +1106,38 @@ export default function VoucherFormModal({
   };
 
   // Submit handler (Draft or Posted)
-  const handleSubmit = async (targetStatus) => {
+  const handleCheckBudget = async () => {
+    try {
+      setCheckingBudget(true);
+      const rowsForCheck = entries
+        .filter((e) => e.ledger && ((parseFloat(e.debit) || 0) > 0 || (parseFloat(e.credit) || 0) > 0))
+        .map((e) => ({
+          ledger: e.ledger,
+          type: e.type,
+          amount: parseFloat(e.type === 'Dr' ? e.debit : e.credit) || 0,
+          costCentreAllocations: e.costCentreAllocations,
+        }));
+
+      if (rowsForCheck.length === 0) {
+        setBudgetWarnings([]);
+        return;
+      }
+
+      const res = await budgetsApi.checkVoucherBudget(companyId, {
+        date,
+        entries: rowsForCheck,
+      });
+
+      const warnings = res.data?.warnings || res.warnings || [];
+      setBudgetWarnings(warnings);
+    } catch {
+      // Non-blocking
+    } finally {
+      setCheckingBudget(false);
+    }
+  };
+
+  const handleSubmit = async (targetStatus, overrideParam = null) => {
     setError(null);
 
     if (!voucherTypeId) {
@@ -1286,11 +1323,21 @@ export default function VoucherFormModal({
         result = await createVoucher(companyId, payload);
       }
 
+      const warnings = result.data?.budgetWarnings || result.budgetWarnings || result.data?.voucher?.budgetWarnings || [];
+      const clWarnings = result.data?.creditLimitWarnings || result.creditLimitWarnings || result.data?.voucher?.creditLimitWarnings || [];
+      if (clWarnings.length > 0) {
+        setCreditLimitWarnings(clWarnings);
+      }
       if (onSuccess) {
-        onSuccess(result.data?.voucher || result.voucher);
+        onSuccess(result.data?.voucher || result.voucher, warnings);
       }
       onClose();
     } catch (err) {
+      const errData = err.response?.data?.error || err.response?.data || {};
+      if (errData.code === 'CREDIT_LIMIT_EXCEEDED' || err.code === 'CREDIT_LIMIT_EXCEEDED') {
+        setCreditLimitBlock(errData.creditLimitDetails || { message: errData.message || err.message });
+        setOverrideReasonInput('');
+      }
       setError(err.response?.data?.error?.message || err.message || 'Failed to save voucher');
     } finally {
       setSubmitting(false);
@@ -1396,6 +1443,163 @@ export default function VoucherFormModal({
       {/* Independently Scrollable Modal Body */}
       <div className="voucher-modal-scrollable-body">
         {/* Error Alert Message */}
+        {/* Credit Limit Exceeded Blocking / Override Prompt */}
+        {creditLimitBlock && (
+          <div
+            style={{
+              padding: '1rem 1.25rem',
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              borderRadius: '8px',
+              color: '#991b1b',
+              fontSize: '0.86rem',
+              marginBottom: '1rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: '0.95rem', marginBottom: '0.5rem' }}>
+              <AlertCircle size={20} style={{ color: '#dc2626' }} />
+              Credit Limit Exceeded - Authorization Required
+            </div>
+            <p style={{ margin: '0 0 0.75rem 0', color: '#7f1d1d' }}>
+              Party <b>{creditLimitBlock.ledgerName || 'Customer'}</b> has breached their credit limit.
+              {creditLimitBlock.creditLimit > 0 && (
+                <span> (Limit: ₹{Number(creditLimitBlock.creditLimit).toLocaleString('en-IN')}, Current: ₹{Number(creditLimitBlock.currentOutstanding || 0).toLocaleString('en-IN')}, Exceeded by: ₹{Number(creditLimitBlock.exceededAmount || 0).toLocaleString('en-IN')})</span>
+              )}
+            </p>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                placeholder="Enter mandatory override reason (e.g. Approved by Management)..."
+                value={overrideReasonInput}
+                onChange={(e) => setOverrideReasonInput(e.target.value)}
+                style={{
+                  flex: 1,
+                  minWidth: 260,
+                  padding: '0.45rem 0.75rem',
+                  fontSize: '0.825rem',
+                  borderRadius: 6,
+                  border: '1px solid #fca5a5',
+                  backgroundColor: '#ffffff',
+                }}
+              />
+              <button
+                type="button"
+                disabled={!overrideReasonInput.trim()}
+                onClick={() => {
+                  setError(null);
+                  setCreditLimitBlock(null);
+                  handleSubmit('posted', { override: true, reason: overrideReasonInput.trim() });
+                }}
+                className="btn btn-primary"
+                style={{
+                  backgroundColor: overrideReasonInput.trim() ? '#dc2626' : '#9ca3af',
+                  color: '#ffffff',
+                  border: 'none',
+                  padding: '0.45rem 1rem',
+                  fontSize: '0.825rem',
+                  fontWeight: 600,
+                  borderRadius: 6,
+                  cursor: overrideReasonInput.trim() ? 'pointer' : 'not-allowed',
+                }}
+              >
+                Authorize & Post Voucher
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreditLimitBlock(null)}
+                style={{
+                  background: 'transparent',
+                  border: '1px solid #cbd5e1',
+                  padding: '0.45rem 0.75rem',
+                  fontSize: '0.825rem',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                  color: '#475569',
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Credit Limit Warnings Notice */}
+        {creditLimitWarnings && creditLimitWarnings.length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '0.75rem',
+              padding: '0.85rem 1.15rem',
+              background: '#fffbeb',
+              border: '1px solid #fde68a',
+              borderRadius: '8px',
+              color: '#92400e',
+              fontSize: '0.86rem',
+              marginBottom: '1rem',
+            }}
+          >
+            <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px', color: '#d97706' }} />
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 700, color: '#b45309', marginBottom: '0.25rem' }}>
+                Credit Limit Notice (Advisory):
+              </div>
+              <ul style={{ margin: 0, paddingLeft: '1.25rem', listStyleType: 'disc' }}>
+                {creditLimitWarnings.map((w, wIdx) => (
+                  <li key={wIdx} style={{ marginTop: '0.15rem' }}>
+                    Party <b>{w.ledgerName}</b> has exceeded configured limit of ₹{Number(w.creditLimit).toLocaleString('en-IN')} by ₹{Number(w.exceededAmount).toLocaleString('en-IN')}.
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCreditLimitWarnings([])}
+              style={{ background: 'none', border: 'none', color: '#b45309', cursor: 'pointer', padding: '0 0.25rem' }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {budgetWarnings && budgetWarnings.length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '0.75rem',
+              padding: '0.85rem 1.15rem',
+              background: '#fffbeb',
+              border: '1px solid #fef3c7',
+              borderRadius: '8px',
+              color: '#92400e',
+              fontSize: '0.86rem',
+              lineHeight: 1.4,
+              marginBottom: '1rem',
+            }}
+          >
+            <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px', color: '#d97706' }} />
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 700, color: '#b45309', marginBottom: '0.25rem' }}>
+                Budget Notice (Advisory Only):
+              </div>
+              <ul style={{ margin: 0, paddingLeft: '1.25rem', listStyleType: 'disc' }}>
+                {budgetWarnings.map((w, wIdx) => (
+                  <li key={wIdx} style={{ marginTop: '0.15rem' }}>{w.message}</li>
+                ))}
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBudgetWarnings([])}
+              style={{ background: 'none', border: 'none', color: '#b45309', cursor: 'pointer', padding: '0 0.25rem' }}
+              title="Dismiss warning"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
         {error && (
           <div
             style={{
@@ -2631,6 +2835,27 @@ export default function VoucherFormModal({
         </button>
 
         <div style={{ display: 'flex', gap: '0.85rem', alignItems: 'center' }}>
+          {/* Check Budget Button */}
+          <button
+            type="button"
+            onClick={handleCheckBudget}
+            disabled={submitting || checkingBudget}
+            className="btn btn-secondary"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              padding: '0.6rem 1rem',
+              fontSize: '0.82rem',
+              fontWeight: 600,
+              color: '#475569',
+            }}
+            title="Pre-check whether entries exceed any active budget allocations"
+          >
+            <Calculator size={16} />
+            <span>{checkingBudget ? 'Checking...' : 'Check Budget'}</span>
+          </button>
+
           {/* Save as Draft */}
           <button
             type="button"

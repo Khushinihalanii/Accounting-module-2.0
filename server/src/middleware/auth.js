@@ -84,6 +84,7 @@ export async function authenticate(req, res, next) {
 }
 
 export function requirePermission(...permissions) {
+  const flatPerms = permissions.flat(Infinity);
   return (req, res, next) => {
     if (!req.user) {
       return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
@@ -94,18 +95,21 @@ export function requirePermission(...permissions) {
       return next();
     }
 
+    const userPerms = Array.isArray(req.userPermissions) ? req.userPermissions : [];
+
     // Check if user has any of the requested permissions or the respective module.manage permission
-    const hasPermission = permissions.some((perm) => {
-      if (req.userPermissions.includes(perm)) return true;
+    const hasPermission = flatPerms.some((perm) => {
+      if (typeof perm !== 'string') return false;
+      if (userPerms.includes(perm)) return true;
       const [mod] = perm.split('.');
-      if (mod && req.userPermissions.includes(`${mod}.manage`)) return true;
+      if (mod && userPerms.includes(`${mod}.manage`)) return true;
       return false;
     });
 
     if (!hasPermission) {
       return errorResponse(
         res,
-        `Forbidden. Required permission: ${permissions.join(' or ')}.`,
+        `Forbidden. Required permission: ${flatPerms.join(' or ')}.`,
         'FORBIDDEN',
         403
       );
@@ -116,35 +120,46 @@ export function requirePermission(...permissions) {
 }
 
 export function requireCompanyAccess(paramKey = 'companyId') {
+  // Direct middleware usage: router.use(requireCompanyAccess)
+  if (paramKey && typeof paramKey === 'object' && paramKey.headers && typeof arguments[2] === 'function') {
+    return _checkCompanyAccess(paramKey, arguments[1], arguments[2], 'companyId');
+  }
+
+  const key = typeof paramKey === 'string' ? paramKey : 'companyId';
   return (req, res, next) => {
-    if (!req.user) {
-      return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
-    }
-
-    if (req.isSuperAdmin) {
-      return next();
-    }
-
-    const companyId =
-      req.params[paramKey] ||
-      req.params.id ||
-      req.body.company ||
-      req.headers['x-company-id'];
-
-    if (!companyId) {
-      return errorResponse(res, 'Company ID is required for this operation.', 'BAD_REQUEST', 400);
-    }
-
-    const assigned = (req.user.assignedCompanies || []).map((id) => id.toString());
-    if (!assigned.includes(companyId.toString())) {
-      return errorResponse(
-        res,
-        'Access denied. You do not have permission to access records for this company.',
-        'FORBIDDEN',
-        403
-      );
-    }
-
-    next();
+    _checkCompanyAccess(req, res, next, key);
   };
+}
+
+function _checkCompanyAccess(req, res, next, paramKey) {
+  if (!req.user) {
+    return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
+  }
+
+  if (req.isSuperAdmin) {
+    return next();
+  }
+
+  const companyId =
+    req.params[paramKey] ||
+    req.params.companyId ||
+    req.params.id ||
+    req.body?.company ||
+    req.headers['x-company-id'];
+
+  if (!companyId) {
+    return errorResponse(res, 'Company ID is required for this operation.', 'BAD_REQUEST', 400);
+  }
+
+  const assigned = (req.user.assignedCompanies || []).map((id) => id.toString());
+  if (!assigned.includes(companyId.toString())) {
+    return errorResponse(
+      res,
+      'Access denied. You do not have permission to access records for this company.',
+      'FORBIDDEN',
+      403
+    );
+  }
+
+  next();
 }
