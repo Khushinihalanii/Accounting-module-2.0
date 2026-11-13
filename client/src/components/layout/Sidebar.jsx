@@ -44,16 +44,17 @@ export default function Sidebar() {
   const isCompanyActive = ['/companies', '/groups', '/branches'].some((p) => location.pathname.startsWith(p));
   const isAdminActive = ['/users', '/roles'].some((p) => location.pathname.startsWith(p));
 
+  const [companyOpen, setCompanyOpen] = useState(true);
   const [masterRecordsOpen, setMasterRecordsOpen] = useState(isMasterRecordsActive);
   const [accountingOpen, setAccountingOpen] = useState(true);
   const [reportsOpen, setReportsOpen] = useState(true);
-  const [companyOpen, setCompanyOpen] = useState(true);
   const [adminOpen, setAdminOpen] = useState(true);
 
   // Auto-expand sections when navigating to a child page
   useEffect(() => {
     if (isMasterRecordsActive) setMasterRecordsOpen(true);
-  }, [isMasterRecordsActive]);
+    if (isCompanyActive) setCompanyOpen(true);
+  }, [isMasterRecordsActive, isCompanyActive]);
 
   const generalNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -228,6 +229,56 @@ export default function Sidebar() {
           );
         })}
 
+        {/* Company Management Section - Placed right below Dashboard */}
+        {visibleCompanyNav.length > 0 && (
+          <div style={{ marginTop: '0.4rem' }}>
+            <button
+              type="button"
+              onClick={() => setCompanyOpen((prev) => !prev)}
+              className="nav-section-header-btn"
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                padding: '0.35rem 0.65rem',
+              }}
+              title="Expand or collapse Company Management"
+            >
+              <span className="nav-section-title" style={{ padding: 0 }}>
+                Company Management
+              </span>
+              {companyOpen ? (
+                <ChevronDown size={13} style={{ color: '#64748b' }} />
+              ) : (
+                <ChevronRight size={13} style={{ color: '#64748b' }} />
+              )}
+            </button>
+
+            {companyOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
+                {visibleCompanyNav.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
+                      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                      style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
+                    >
+                      <Icon size={16} />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Financial Accounting Section */}
         {(visibleAccountingNav.length > 0 || visibleMasterRecordsNav.length > 0) && (
           <div style={{ marginTop: '0.5rem' }}>
@@ -377,56 +428,6 @@ export default function Sidebar() {
             {reportsOpen && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
                 {visibleReportNav.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <NavLink
-                      key={item.path}
-                      to={item.path}
-                      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                      style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
-                    >
-                      <Icon size={16} />
-                      <span>{item.label}</span>
-                    </NavLink>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Company Management Section */}
-        {visibleCompanyNav.length > 0 && (
-          <div style={{ marginTop: '0.5rem' }}>
-            <button
-              type="button"
-              onClick={() => setCompanyOpen((prev) => !prev)}
-              className="nav-section-header-btn"
-              style={{
-                width: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                padding: '0.35rem 0.65rem',
-              }}
-              title="Expand or collapse Company Management"
-            >
-              <span className="nav-section-title" style={{ padding: 0 }}>
-                Company Management
-              </span>
-              {companyOpen ? (
-                <ChevronDown size={13} style={{ color: '#64748b' }} />
-              ) : (
-                <ChevronRight size={13} style={{ color: '#64748b' }} />
-              )}
-            </button>
-
-            {companyOpen && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
-                {visibleCompanyNav.map((item) => {
                   const Icon = item.icon;
                   return (
                     <NavLink
