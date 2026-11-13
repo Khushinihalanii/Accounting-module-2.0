@@ -3,6 +3,7 @@ import Company from '../models/Company.js';
 import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import Voucher from '../models/Voucher.js';
+import VoucherType from '../models/VoucherType.js';
 import { parseDateBounds } from './dayBookService.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyGstLedgers } from './ledgerService.js';

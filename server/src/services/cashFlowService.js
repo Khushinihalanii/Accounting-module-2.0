@@ -3,6 +3,7 @@ import Company from '../models/Company.js';
 import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import Voucher from '../models/Voucher.js';
+import VoucherType from '../models/VoucherType.js';
 import { parseDateBounds } from './dayBookService.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
@@ -16,11 +17,17 @@ function isBankLedger(ledgerDoc) {
   if (ledgerDoc.bankingDetails?.accountNumber && ledgerDoc.bankingDetails.accountNumber.trim().length > 0) return true;
 
   const gName = (ledgerDoc.group?.name || '').toLowerCase();
+  const gNature = ledgerDoc.group?.nature || '';
+
+  // Exclude loans (Liabilities) such as 'bank loan', 'loans (liability)' unless it's Bank OD/OCC
+  if (gName.includes('loan') || (gNature === 'Liabilities' && !gName.includes('bank od') && !gName.includes('bank occ'))) {
+    return false;
+  }
+
   return (
     gName.includes('bank account') ||
     gName.includes('bank od') ||
-    gName.includes('bank occ') ||
-    gName.includes('bank')
+    gName.includes('bank occ')
   );
 }
 
@@ -315,12 +322,10 @@ export async function getCashFlowStatement(companyId, query = {}) {
         }
         // 4. Financing: Loans Received
         else if (
-          gName.includes('loans (liability)') ||
-          gName.includes('secured loans') ||
-          gName.includes('unsecured loans') ||
-          parentGName.includes('loans (liability)') ||
-          ledgerName.includes('bank loan') ||
-          ledgerName.includes('term loan')
+          gName.includes('loan') ||
+          parentGName.includes('loan') ||
+          ledgerName.includes('loan') ||
+          ledgerName.includes('borrowing')
         ) {
           finLoansReceived.total += amt;
           finLoansReceived.vouchers.push(drillItem);
@@ -410,12 +415,10 @@ export async function getCashFlowStatement(companyId, query = {}) {
         }
         // 5. Financing: Loan Repayments
         else if (
-          gName.includes('loans (liability)') ||
-          gName.includes('secured loans') ||
-          gName.includes('unsecured loans') ||
-          parentGName.includes('loans (liability)') ||
-          ledgerName.includes('loan repayment') ||
-          ledgerName.includes('bank loan')
+          gName.includes('loan') ||
+          parentGName.includes('loan') ||
+          ledgerName.includes('loan') ||
+          ledgerName.includes('borrowing')
         ) {
           finLoanRepayments.total += amt;
           finLoanRepayments.vouchers.push(drillItem);
