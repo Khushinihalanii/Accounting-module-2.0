@@ -1,4 +1,5 @@
 import React from 'react';
+import { Calendar } from 'lucide-react';
 
 export const FINANCIAL_YEARS = [
   { value: '2020-21', label: 'FY 2020-21', from: '2020-04-01', to: '2021-03-31' },
@@ -98,61 +99,94 @@ export default function PeriodQuickFilter({
   ];
 
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem', ...style }}>
+    <div style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem', ...style }}>
       {label && (
-        <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#475569', marginRight: '0.25rem' }}>
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.35rem',
+            fontSize: '0.75rem',
+            fontWeight: 700,
+            textTransform: 'uppercase',
+            letterSpacing: '0.04em',
+            color: '#64748b',
+            marginRight: '0.2rem',
+          }}
+        >
+          <Calendar size={13} color="#64748b" />
           {label}
         </span>
       )}
-      {PRESETS.map((preset) => {
-        const isActive = activePreset === preset.id;
-        return (
-          <button
-            key={preset.id}
-            type="button"
-            onClick={() => onApplyPreset(preset.id)}
-            style={{
-              padding: '0.3rem 0.65rem',
-              borderRadius: '6px',
-              fontSize: '0.78rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              border: isActive ? '1px solid #2563eb' : '1px solid #cbd5e1',
-              background: isActive ? '#eff6ff' : '#ffffff',
-              color: isActive ? '#1d4ed8' : '#475569',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            {preset.label}
-          </button>
-        );
-      })}
 
-      {/* Financial Year Dropdown */}
-      <select
-        value={selectedFY || ''}
-        onChange={(e) => onFYChange(e.target.value)}
+      {/* Segmented Button Group */}
+      <div
         style={{
-          padding: '0.3rem 0.65rem',
-          borderRadius: '6px',
-          fontSize: '0.78rem',
-          fontWeight: 600,
-          cursor: 'pointer',
-          border: activePreset === 'fy_dropdown' ? '1px solid #2563eb' : '1px solid #cbd5e1',
-          background: activePreset === 'fy_dropdown' ? '#eff6ff' : '#ffffff',
-          color: activePreset === 'fy_dropdown' ? '#1d4ed8' : '#475569',
-          transition: 'all 0.15s ease',
-          outline: 'none',
+          display: 'inline-flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: '0.35rem',
         }}
-        title="Select Financial Year"
       >
-        <option value="">Select Financial Year</option>
-        {FINANCIAL_YEARS.map((fy) => (
-          <option key={fy.value} value={fy.value}>
-            {fy.label}
+        {PRESETS.map((preset) => {
+          const isActive = activePreset === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => onApplyPreset(preset.id)}
+              style={{
+                height: '32px',
+                padding: '0 0.75rem',
+                borderRadius: '6px',
+                fontSize: '0.78rem',
+                fontWeight: isActive ? 600 : 500,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                border: isActive ? '1px solid #1d4ed8' : '1px solid #cbd5e1',
+                background: isActive ? '#2563eb' : '#ffffff',
+                color: isActive ? '#ffffff' : '#334155',
+                boxShadow: isActive ? '0 1px 3px rgba(37, 99, 235, 0.25)' : '0 1px 2px rgba(0, 0, 0, 0.02)',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
+
+        {/* Financial Year Dropdown */}
+        <select
+          value={selectedFY || ''}
+          onChange={(e) => onFYChange(e.target.value)}
+          style={{
+            height: '32px',
+            padding: '0 0.75rem',
+            borderRadius: '6px',
+            fontSize: '0.78rem',
+            fontWeight: activePreset === 'fy_dropdown' ? 600 : 500,
+            cursor: 'pointer',
+            border: activePreset === 'fy_dropdown' ? '1px solid #1d4ed8' : '1px solid #cbd5e1',
+            background: activePreset === 'fy_dropdown' ? '#2563eb' : '#ffffff',
+            color: activePreset === 'fy_dropdown' ? '#ffffff' : '#334155',
+            boxShadow: activePreset === 'fy_dropdown' ? '0 1px 3px rgba(37, 99, 235, 0.25)' : '0 1px 2px rgba(0, 0, 0, 0.02)',
+            transition: 'all 0.15s ease',
+            outline: 'none',
+          }}
+          title="Select Financial Year"
+        >
+          <option value="" style={{ background: '#ffffff', color: '#334155' }}>
+            Select Financial Year
           </option>
-        ))}
-      </select>
+          {FINANCIAL_YEARS.map((fy) => (
+            <option key={fy.value} value={fy.value} style={{ background: '#ffffff', color: '#334155' }}>
+              {fy.label}
+            </option>
+          ))}
+        </select>
+      </div>
     </div>
   );
 }

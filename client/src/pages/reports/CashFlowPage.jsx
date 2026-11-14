@@ -265,38 +265,63 @@ export default function CashFlowPage() {
             label="Period:"
           />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            background: '#f8fafc',
+            padding: '0.25rem 0.65rem',
+            borderRadius: '8px',
+            border: '1px solid #e2e8f0',
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>From:</span>
+            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>From:</span>
             <input
               type="date"
               value={fromDate}
               onChange={(e) => {
                 setPreset('custom');
+                setSelectedFY('');
                 setFromDate(e.target.value);
               }}
               style={{
-                fontSize: '0.8rem',
-                padding: '0.3rem 0.5rem',
-                borderRadius: '6px',
+                height: '28px',
+                padding: '0 0.5rem',
+                fontSize: '0.78rem',
+                fontWeight: 500,
+                color: '#1e293b',
+                backgroundColor: '#ffffff',
+                borderRadius: '5px',
                 border: '1px solid #cbd5e1',
+                outline: 'none',
               }}
             />
           </div>
+
+          <span style={{ color: '#94a3b8', fontSize: '0.8rem', fontWeight: 600 }}>→</span>
+
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>To:</span>
+            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>To:</span>
             <input
               type="date"
               value={toDate}
               onChange={(e) => {
                 setPreset('custom');
+                setSelectedFY('');
                 setToDate(e.target.value);
               }}
               style={{
-                fontSize: '0.8rem',
-                padding: '0.3rem 0.5rem',
-                borderRadius: '6px',
+                height: '28px',
+                padding: '0 0.5rem',
+                fontSize: '0.78rem',
+                fontWeight: 500,
+                color: '#1e293b',
+                backgroundColor: '#ffffff',
+                borderRadius: '5px',
                 border: '1px solid #cbd5e1',
+                outline: 'none',
               }}
             />
           </div>
