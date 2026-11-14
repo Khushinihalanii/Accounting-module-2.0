@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getCashFlowReport } from '../../api/reports.js';
+import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import Modal from '../../components/common/Modal.jsx';
 import {
@@ -69,7 +70,8 @@ export default function CashFlowPage() {
     return new Date().toISOString().split('T')[0];
   });
 
-  const [preset, setPreset] = useState('this_fy');
+  const [preset, setPreset] = useState('current_fy');
+  const [selectedFY, setSelectedFY] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [data, setData] = useState(null);
@@ -81,30 +83,23 @@ export default function CashFlowPage() {
   // Apply preset dates
   const handlePresetChange = (selectedPreset) => {
     setPreset(selectedPreset);
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const fyStartYear = now.getMonth() >= 3 ? currentYear : currentYear - 1;
+    setSelectedFY('');
+    const { from, to } = computePeriodDates(selectedPreset, selectedCompany);
+    if (from) setFromDate(from);
+    if (to) setToDate(to);
+  };
 
-    if (selectedPreset === 'this_fy') {
-      setFromDate(`${fyStartYear}-04-01`);
-      setToDate(new Date().toISOString().split('T')[0]);
-    } else if (selectedPreset === 'full_fy') {
-      setFromDate(`${fyStartYear}-04-01`);
-      setToDate(`${fyStartYear + 1}-03-31`);
-    } else if (selectedPreset === 'prev_fy') {
-      setFromDate(`${fyStartYear - 1}-04-01`);
-      setToDate(`${fyStartYear}-03-31`);
-    } else if (selectedPreset === 'this_month') {
-      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0];
-      setFromDate(monthStart);
-      setToDate(monthEnd);
-    } else if (selectedPreset === 'this_quarter') {
-      const q = Math.floor(now.getMonth() / 3);
-      const qStart = new Date(now.getFullYear(), q * 3, 1).toISOString().split('T')[0];
-      const qEnd = new Date(now.getFullYear(), (q + 1) * 3, 0).toISOString().split('T')[0];
-      setFromDate(qStart);
-      setToDate(qEnd);
+  const handleFYChange = (fyValue) => {
+    if (!fyValue) {
+      setSelectedFY('');
+      return;
+    }
+    const match = FINANCIAL_YEARS.find((f) => f.value === fyValue);
+    if (match) {
+      setSelectedFY(fyValue);
+      setPreset('fy_dropdown');
+      setFromDate(match.from);
+      setToDate(match.to);
     }
   };
 
@@ -262,32 +257,13 @@ export default function CashFlowPage() {
           gap: '0.75rem',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#475569' }}>Period:</span>
-          {['this_fy', 'full_fy', 'this_quarter', 'this_month'].map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => handlePresetChange(p)}
-              style={{
-                fontSize: '0.78rem',
-                fontWeight: preset === p ? 600 : 500,
-                padding: '0.3rem 0.65rem',
-                borderRadius: '6px',
-                border: '1px solid',
-                borderColor: preset === p ? '#2563eb' : '#cbd5e1',
-                backgroundColor: preset === p ? '#eff6ff' : '#ffffff',
-                color: preset === p ? '#1d4ed8' : '#475569',
-                cursor: 'pointer',
-              }}
-            >
-              {p === 'this_fy' && 'Current FY (YTD)'}
-              {p === 'full_fy' && 'Full FY'}
-              {p === 'this_quarter' && 'This Quarter'}
-              {p === 'this_month' && 'This Month'}
-            </button>
-          ))}
-        </div>
+        <PeriodQuickFilter
+            activePreset={preset}
+            selectedFY={selectedFY}
+            onApplyPreset={handlePresetChange}
+            onFYChange={handleFYChange}
+            label="Period:"
+          />
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>

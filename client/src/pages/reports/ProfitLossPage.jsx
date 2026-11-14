@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getProfitLossReport } from '../../api/reports.js';
+import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
 import {
   TrendingUp,
@@ -65,7 +66,8 @@ export default function ProfitLossPage() {
   // Filters state
   const [fromDate, setFromDate] = useState(searchParams.get('fromDate') || '');
   const [toDate, setToDate] = useState(searchParams.get('toDate') || '');
-  const [activePreset, setActivePreset] = useState(searchParams.get('preset') || 'all');
+  const [activePreset, setActivePreset] = useState(searchParams.get('preset') || 'current_fy');
+  const [selectedFY, setSelectedFY] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [hideZeroBalances, setHideZeroBalances] = useState(false);
   const [viewMode, setViewMode] = useState('statement'); // 'statement' (vertical) | 'tformat' (side-by-side)
@@ -154,49 +156,43 @@ export default function ProfitLossPage() {
   };
 
   // Period Presets
-  const applyPreset = (preset) => {
+  const applyPreset = useCallback((preset) => {
     setActivePreset(preset);
-    const now = new Date();
+    setSelectedFY('');
+    const { from, to } = computePeriodDates(preset, selectedCompany);
+    setFromDate(from);
+    setToDate(to);
+  }, [selectedCompany]);
 
-    if (preset === 'today') {
-      const todayStr = formatDateLocal(now);
-      setFromDate(todayStr);
-      setToDate(todayStr);
-    } else if (preset === 'yesterday') {
-      const yest = new Date(now);
-      yest.setDate(now.getDate() - 1);
-      const yestStr = formatDateLocal(yest);
-      setFromDate(yestStr);
-      setToDate(yestStr);
-    } else if (preset === 'this_week') {
-      const day = now.getDay();
-      const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-      const monday = new Date(now.setDate(diff));
-      setFromDate(formatDateLocal(monday));
-      setToDate(formatDateLocal(new Date()));
-    } else if (preset === 'this_month') {
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-      setFromDate(formatDateLocal(firstDay));
-      setToDate(formatDateLocal(now));
-    } else if (preset === 'current_fy') {
-      if (selectedCompany?.financialYearFrom) {
-        setFromDate(formatDateLocal(selectedCompany.financialYearFrom));
-      } else {
-        const fyYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
-        setFromDate(formatDateLocal(new Date(fyYear, 3, 1)));
-      }
-      setToDate(formatDateLocal(now));
-    } else if (preset === 'all') {
-      setFromDate('');
-      setToDate('');
+  useEffect(() => {
+    if (selectedCompany && activePreset === 'current_fy' && !fromDate && !toDate) {
+      applyPreset('current_fy');
+    }
+  }, [selectedCompany, activePreset, fromDate, toDate, applyPreset]);
+
+  const handleFYChange = (fyValue) => {
+    if (!fyValue) {
+      setSelectedFY('');
+      return;
+    }
+    const match = FINANCIAL_YEARS.find((f) => f.value === fyValue);
+    if (match) {
+      setSelectedFY(fyValue);
+      setActivePreset('fy_dropdown');
+      setFromDate(match.from);
+      setToDate(match.to);
     }
   };
 
+  const handleCustomDateChange = (from, to) => {
+    setActivePreset('custom');
+    setSelectedFY('');
+    if (from !== undefined) setFromDate(from);
+    if (to !== undefined) setToDate(to);
+  };
+
   const handleResetFilters = () => {
-    setFromDate('');
-    setToDate('');
-    setActivePreset('all');
-    setSearchTerm('');
+    applyPreset('current_fy');
   };
 
   // Drill-down to Ledger Report

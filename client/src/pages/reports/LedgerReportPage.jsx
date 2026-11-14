@@ -3,6 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getLedgerReport } from '../../api/reports.js';
+import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import { listLedgers } from '../../api/ledgers.js';
 import { getVoucher } from '../../api/vouchers.js';
 import VoucherDisplayModal from '../accounting/VoucherDisplayModal.jsx';
@@ -86,7 +87,8 @@ export default function LedgerReportPage() {
   // Filters
   const [fromDate, setFromDate] = useState(searchParams.get('fromDate') || '');
   const [toDate, setToDate] = useState(searchParams.get('toDate') || '');
-  const [activePreset, setActivePreset] = useState(searchParams.get('preset') || 'all');
+  const [activePreset, setActivePreset] = useState(searchParams.get('preset') || 'current_fy');
+  const [selectedFY, setSelectedFY] = useState('');
 
   // Modals
   const [displayModalOpen, setDisplayModalOpen] = useState(false);
@@ -192,54 +194,43 @@ export default function LedgerReportPage() {
   };
 
   // Quick Period Presets
-  const applyPreset = (preset) => {
+  const applyPreset = useCallback((preset) => {
     setActivePreset(preset);
-    const now = new Date();
+    setSelectedFY('');
+    const { from, to } = computePeriodDates(preset, selectedCompany);
+    setFromDate(from);
+    setToDate(to);
+  }, [selectedCompany]);
 
-    if (preset === 'today') {
-      const todayStr = formatDateLocal(now);
-      setFromDate(todayStr);
-      setToDate(todayStr);
-    } else if (preset === 'yesterday') {
-      const yest = new Date(now);
-      yest.setDate(now.getDate() - 1);
-      const yestStr = formatDateLocal(yest);
-      setFromDate(yestStr);
-      setToDate(yestStr);
-    } else if (preset === 'this_week') {
-      const day = now.getDay();
-      const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-      const monday = new Date(now.setDate(diff));
-      setFromDate(formatDateLocal(monday));
-      setToDate(formatDateLocal(new Date()));
-    } else if (preset === 'this_month') {
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-      setFromDate(formatDateLocal(firstDay));
-      setToDate(formatDateLocal(now));
-    } else if (preset === 'current_fy') {
-      if (selectedCompany?.financialYearFrom) {
-        setFromDate(formatDateLocal(selectedCompany.financialYearFrom));
-      } else {
-        const fyYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
-        setFromDate(formatDateLocal(new Date(fyYear, 3, 1)));
-      }
-      setToDate(formatDateLocal(now));
-    } else if (preset === 'all') {
-      setFromDate('');
-      setToDate('');
+  useEffect(() => {
+    if (selectedCompany && activePreset === 'current_fy' && !fromDate && !toDate) {
+      applyPreset('current_fy');
+    }
+  }, [selectedCompany, activePreset, fromDate, toDate, applyPreset]);
+
+  const handleFYChange = (fyValue) => {
+    if (!fyValue) {
+      setSelectedFY('');
+      return;
+    }
+    const match = FINANCIAL_YEARS.find((f) => f.value === fyValue);
+    if (match) {
+      setSelectedFY(fyValue);
+      setActivePreset('fy_dropdown');
+      setFromDate(match.from);
+      setToDate(match.to);
     }
   };
 
   const handleCustomDateChange = (from, to) => {
     setActivePreset('custom');
+    setSelectedFY('');
     if (from !== undefined) setFromDate(from);
     if (to !== undefined) setToDate(to);
   };
 
   const handleResetFilters = () => {
-    setFromDate('');
-    setToDate('');
-    setActivePreset('all');
+    applyPreset('current_fy');
   };
 
   // Open Voucher Display Modal
@@ -385,38 +376,13 @@ export default function LedgerReportPage() {
             >
               Accounting Period
             </label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4rem' }}>
-              {[
-                { id: 'today', label: 'Today' },
-                { id: 'yesterday', label: 'Yesterday' },
-                { id: 'this_week', label: 'This Week' },
-                { id: 'this_month', label: 'This Month' },
-                { id: 'current_fy', label: 'Current FY' },
-                { id: 'all', label: 'All Dates' },
-              ].map((preset) => {
-                const isActive = activePreset === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => applyPreset(preset.id)}
-                    style={{
-                      padding: '0.3rem 0.65rem',
-                      borderRadius: '6px',
-                      fontSize: '0.78rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      border: isActive ? '1px solid #2563eb' : '1px solid #cbd5e1',
-                      background: isActive ? '#eff6ff' : '#ffffff',
-                      color: isActive ? '#1d4ed8' : '#475569',
-                      transition: 'all 0.15s ease',
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
+            <PeriodQuickFilter
+              activePreset={activePreset}
+              selectedFY={selectedFY}
+              onApplyPreset={applyPreset}
+              onFYChange={handleFYChange}
+              label=""
+            />
           </div>
         </div>
 

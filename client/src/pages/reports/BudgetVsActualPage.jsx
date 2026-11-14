@@ -1053,6 +1053,16 @@ export default function BudgetVsActualPage({ embedded = false }) {
             </select>
           </div>
 
+          <div style={{ gridColumn: '1 / -1', marginBottom: '0.25rem' }}>
+            <PeriodQuickFilter
+              activePreset={activePreset}
+              selectedFY={selectedFYFilter}
+              onApplyPreset={handleApplyPreset}
+              onFYChange={handleFYChange}
+              label="Period Quick Filters:"
+            />
+          </div>
+
           {/* Date Range Inputs */}
           <div>
             <label

@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getBalanceSheetReport } from '../../api/reports.js';
+import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
 import {
   FileSpreadsheet,
@@ -76,6 +77,7 @@ export default function BalanceSheetPage() {
   const [asOnDate, setAsOnDate] = useState(
     searchParams.get('asOnDate') || searchParams.get('toDate') || ''
   );
+  const [selectedFY, setSelectedFY] = useState('');
   const [activePreset, setActivePreset] = useState(
     searchParams.get('preset') || (asOnDate ? 'custom' : 'all')
   );
@@ -168,37 +170,35 @@ export default function BalanceSheetPage() {
   };
 
   // Presets
-  const applyPreset = (preset) => {
+  const applyPreset = useCallback((preset) => {
     setActivePreset(preset);
-    const now = new Date();
+    setSelectedFY('');
+    const { to } = computePeriodDates(preset, selectedCompany);
+    setAsOnDate(to);
+  }, [selectedCompany]);
 
-    if (preset === 'today') {
-      const todayStr = formatDateLocal(now);
-      setAsOnDate(todayStr);
-    } else if (preset === 'yesterday') {
-      const yest = new Date(now);
-      yest.setDate(now.getDate() - 1);
-      const yestStr = formatDateLocal(yest);
-      setAsOnDate(yestStr);
-    } else if (preset === 'this_week') {
-      const todayStr = formatDateLocal(now);
-      setAsOnDate(todayStr);
-    } else if (preset === 'this_month') {
-      const todayStr = formatDateLocal(now);
-      setAsOnDate(todayStr);
-    } else if (preset === 'current_fy') {
-      const todayStr = formatDateLocal(now);
-      setAsOnDate(todayStr);
-    } else if (preset === 'all') {
-      setAsOnDate('');
+  useEffect(() => {
+    if (selectedCompany && activePreset === 'current_fy' && !asOnDate) {
+      applyPreset('current_fy');
+    }
+  }, [selectedCompany, activePreset, asOnDate, applyPreset]);
+
+  const handleFYChange = (fyValue) => {
+    if (!fyValue) {
+      setSelectedFY('');
+      return;
+    }
+    const match = FINANCIAL_YEARS.find((f) => f.value === fyValue);
+    if (match) {
+      setSelectedFY(fyValue);
+      setActivePreset('fy_dropdown');
+      setAsOnDate(match.to);
     }
   };
 
   const handleResetFilters = () => {
-    setAsOnDate('');
-    setActivePreset('all');
     setSearchTerm('');
-    setHideZeroBalances(false);
+    applyPreset('current_fy');
   };
 
   // Drill-down to Ledger Report
@@ -921,34 +921,13 @@ export default function BalanceSheetPage() {
               Cut-off:
             </span>
 
-            {[
-              { id: 'today', label: 'Today' },
-              { id: 'yesterday', label: 'Yesterday' },
-              { id: 'this_week', label: 'This Week' },
-              { id: 'this_month', label: 'This Month' },
-              { id: 'current_fy', label: 'Current FY' },
-              { id: 'all', label: 'All Dates' },
-            ].map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => applyPreset(p.id)}
-                style={{
-                  padding: '0.35rem 0.7rem',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  borderRadius: 6,
-                  border: '1px solid',
-                  borderColor: activePreset === p.id ? '#2563eb' : '#cbd5e1',
-                  backgroundColor: activePreset === p.id ? '#eff6ff' : '#ffffff',
-                  color: activePreset === p.id ? '#1d4ed8' : '#475569',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                {p.label}
-              </button>
-            ))}
+            <PeriodQuickFilter
+              activePreset={activePreset}
+              selectedFY={selectedFY}
+              onApplyPreset={applyPreset}
+              onFYChange={handleFYChange}
+              label=""
+            />
 
             {/* As-on Date Picker */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: '0.45rem' }}>

@@ -44,6 +44,28 @@ export default function BankReconciliationReportPage() {
   const [bankAccounts, setBankAccounts] = useState([]);
   const [selectedBankLedgerId, setSelectedBankLedgerId] = useState('');
   const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [activePreset, setActivePreset] = useState('today');
+  const [selectedFY, setSelectedFY] = useState('');
+
+  const handleApplyPreset = (preset) => {
+    setActivePreset(preset);
+    setSelectedFY('');
+    const { to } = computePeriodDates(preset, selectedCompany);
+    if (to) setAsOfDate(to);
+  };
+
+  const handleFYChange = (fyValue) => {
+    if (!fyValue) {
+      setSelectedFY('');
+      return;
+    }
+    const match = FINANCIAL_YEARS.find((f) => f.value === fyValue);
+    if (match) {
+      setSelectedFY(fyValue);
+      setActivePreset('fy_dropdown');
+      setAsOfDate(match.to);
+    }
+  };
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -284,12 +306,20 @@ export default function BankReconciliationReportPage() {
           </select>
         </div>
 
+        <PeriodQuickFilter
+          activePreset={activePreset}
+          selectedFY={selectedFY}
+          onApplyPreset={handleApplyPreset}
+          onFYChange={handleFYChange}
+          label="Period:"
+        />
+
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: '0.825rem', fontWeight: 600, color: '#475569' }}>As of Date:</span>
           <input
             type="date"
             value={asOfDate}
-            onChange={(e) => setAsOfDate(e.target.value)}
+            onChange={(e) => { setAsOfDate(e.target.value); setActivePreset('custom'); setSelectedFY(''); }}
             style={{
               padding: '0.4rem 0.65rem',
               fontSize: '0.825rem',
