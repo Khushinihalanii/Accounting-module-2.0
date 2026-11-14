@@ -709,8 +709,8 @@ export default function TrialBalancePage() {
           style={{
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '1rem',
+            justifyContent: 'center',
+            gap: '1.25rem',
             flexWrap: 'wrap',
           }}
         >

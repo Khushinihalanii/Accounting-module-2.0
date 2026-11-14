@@ -225,9 +225,9 @@ export default function GstReportsPage() {
           boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)',
           display: 'flex',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          justifyContent: 'center',
           flexWrap: 'wrap',
-          gap: '1rem',
+          gap: '1.25rem',
         }}
       >
         <PeriodQuickFilter

@@ -99,7 +99,7 @@ export default function PeriodQuickFilter({
   ];
 
   return (
-    <div style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem', ...style }}>
+    <div style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: '0.45rem', ...style }}>
       {label && (
         <span
           style={{

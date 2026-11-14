@@ -252,9 +252,9 @@ export default function CashFlowPage() {
           border: '1px solid #e2e8f0',
           display: 'flex',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          justifyContent: 'center',
           flexWrap: 'wrap',
-          gap: '0.75rem',
+          gap: '1.25rem',
         }}
       >
         <PeriodQuickFilter
