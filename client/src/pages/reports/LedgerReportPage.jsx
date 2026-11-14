@@ -76,6 +76,8 @@ export default function LedgerReportPage() {
   const { hasPermission, isSuperAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const [groups, setGroups] = useState([]);
+  const [selectedGroupId, setSelectedGroupId] = useState('');
   const [ledgers, setLedgers] = useState([]);
   const [selectedLedgerId, setSelectedLedgerId] = useState(searchParams.get('ledgerId') || '');
   const [loadingLedgers, setLoadingLedgers] = useState(false);
@@ -336,29 +338,19 @@ export default function LedgerReportPage() {
       >
         {/* Row 1: Ledger Selector */}
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ flex: '1 1 320px', minWidth: '260px' }}>
-            <label
-              htmlFor="ledger-select"
-              style={{
-                display: 'block',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                color: '#475569',
-                textTransform: 'uppercase',
-                marginBottom: '0.35rem',
-              }}
-            >
-              Select Ledger Account
-            </label>
-            <SearchableSelect
-              id="ledger-select"
-              name="ledger"
-              value={selectedLedgerId}
-              onChange={handleLedgerChange}
-              options={ledgerOptions}
-              placeholder="Search & choose a ledger..."
-              searchPlaceholder="Type ledger name or group..."
-              noResultsText="No matching ledgers found"
+          <div style={{ flex: '1 1 520px', minWidth: '320px' }}>
+            <GroupLedgerCascadingSelect
+              companyId={selectedCompany?._id}
+              groups={groups}
+              ledgers={ledgers}
+              selectedGroupId={selectedGroupId}
+              selectedLedgerId={selectedLedgerId}
+              onGroupChange={(newGid) => setSelectedGroupId(newGid)}
+              onLedgerChange={handleLedgerChange}
+              groupLabel="Account Group"
+              ledgerLabel="Select Ledger Account"
+              showLabels={true}
+              layout="row"
             />
           </div>
 

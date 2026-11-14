@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
+import { AccountGroupSelect, LedgerSelect, isLedgerInGroupOrSubgroup } from '../../components/common/GroupLedgerCascadingSelect.jsx';
 import { getNextVoucherNumber, createVoucher, updateVoucher } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers, getLedger } from '../../api/ledgers.js';
@@ -2086,7 +2087,7 @@ export default function VoucherFormModal({
                       {/* Expandable Cost Centre Allocation Sub-row */}
                       {isCCApplicable && row.isAllocationsExpanded && (
                         <tr style={{ backgroundColor: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
-                          <td colSpan={6} style={{ padding: '0.75rem 1.25rem 1rem 2rem' }}>
+                          <td colSpan={7} style={{ padding: '0.75rem 1.25rem 1rem 2rem' }}>
                             <div
                               style={{
                                 backgroundColor: '#ffffff',

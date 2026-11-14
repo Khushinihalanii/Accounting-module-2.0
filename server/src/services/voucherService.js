@@ -8,6 +8,7 @@ import Transaction from '../models/Transaction.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import CostCategory from '../models/CostCategory.js';
 import CostCentre from '../models/CostCentre.js';
+import { isDescendantOrSelf } from './accountingGroupService.js';
 import { checkVoucherBudgetImpact } from './budgetService.js';
 import { checkCreditLimit, recordCreditLimitOverride } from './outstandingService.js';
 
@@ -418,6 +419,18 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
       throw err;
     }
 
+    if (item.group) {
+      const isMatch = await isDescendantOrSelf(companyId, ledgerDoc.group, item.group);
+      if (!isMatch) {
+        const err = new Error(
+          `Row #${rowNum}: Selected ledger "${ledgerDoc.name}" does not belong to the selected account group.`
+        );
+        err.code = 'VALIDATION_ERROR';
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
     if (!['Dr', 'Cr'].includes(item.type)) {
       const err = new Error(`Row #${rowNum}: Entry type must be either 'Dr' or 'Cr'.`);
       err.code = 'VALIDATION_ERROR';
@@ -585,6 +598,7 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
 
     processedEntries.push({
       ledger: ledgerDoc._id,
+      group: item.group || ledgerDoc.group,
       type: item.type,
       amount: Math.round(amount * 100) / 100,
       narration: (item.narration || '').trim(),

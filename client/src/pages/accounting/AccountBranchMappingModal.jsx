@@ -4,6 +4,8 @@ import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { accountBranchMappingsApi } from '../../api/accountBranchMappings.js';
 import { listLedgers } from '../../api/ledgers.js';
+import { accountingGroupsApi } from '../../api/accountingGroups.js';
+import GroupLedgerCascadingSelect from '../../components/common/GroupLedgerCascadingSelect.jsx';
 import { companiesApi } from '../../api/companies.js';
 import {
   GitFork,
@@ -42,6 +44,8 @@ export default function AccountBranchMappingModal({
   const [zones, setZones] = useState([]);
 
   // Form Fields
+  const [groups, setGroups] = useState([]);
+  const [selectedGroupId, setSelectedGroupId] = useState('');
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [selectedCompanyId, setSelectedCompanyId] = useState('');
   const [selectedDivisionId, setSelectedDivisionId] = useState('');
@@ -84,6 +88,14 @@ export default function AccountBranchMappingModal({
         })
         .catch((err) => console.warn('Failed to load ledgers:', err.message));
 
+      // Load Groups
+      accountingGroupsApi.list(targetCompId, { limit: 500 })
+        .then((res) => {
+          const list = res?.data?.groups || res?.groups || [];
+          setGroups(list);
+        })
+        .catch((err) => console.warn('Failed to load groups:', err.message));
+
       // Load Divisions
       accountBranchMappingsApi.listDivisions(targetCompId)
         .then((res) => {
@@ -105,7 +117,11 @@ export default function AccountBranchMappingModal({
     if (!isOpen) return;
 
     if (mapping) {
-      setSelectedAccountId(mapping.account?._id || mapping.account || '');
+      const initAccId = mapping.account?._id || mapping.account || '';
+      setSelectedAccountId(initAccId);
+      const initAccDoc = accounts.find((a) => String(a._id) === String(initAccId)) || (typeof mapping.account === 'object' ? mapping.account : null);
+      const initGid = initAccDoc ? (typeof initAccDoc.group === 'object' ? initAccDoc.group?._id : initAccDoc.group) : '';
+      setSelectedGroupId(initGid ? String(initGid) : '');
       setSelectedCompanyId(mapping.company?._id || mapping.company || companyId);
       setSelectedDivisionId(mapping.division?._id || mapping.division || '');
       setSelectedZoneId(mapping.zone?._id || mapping.zone || '');
@@ -122,6 +138,7 @@ export default function AccountBranchMappingModal({
       }
     } else {
       setSelectedAccountId('');
+      setSelectedGroupId('');
       setSelectedCompanyId(companyId || '');
       setSelectedDivisionId('');
       setSelectedZoneId('');
@@ -503,18 +520,25 @@ export default function AccountBranchMappingModal({
               General Information
             </div>
 
-            {/* Account Searchable Select */}
+            {/* Account Cascading Group -> Ledger Select */}
             <div className="form-group" style={{ marginBottom: '0.85rem' }}>
-              <label className="form-label required">Account (Ledger) *</label>
-              <SearchableSelect
-                options={accountOptions}
-                value={selectedAccountId}
-                onChange={setSelectedAccountId}
-                placeholder="Search and select Account (Code / Name)..."
+              <GroupLedgerCascadingSelect
+                companyId={selectedCompanyId || companyId}
+                groups={groups}
+                ledgers={accounts}
+                selectedGroupId={selectedGroupId}
+                selectedLedgerId={selectedAccountId}
+                onGroupChange={setSelectedGroupId}
+                onLedgerChange={setSelectedAccountId}
                 disabled={isEditing}
+                required={true}
+                layout="row"
+                groupLabel="Account Group"
+                ledgerLabel="Account (Ledger)"
+                placeholder="Search & select Account (Code / Name)..."
               />
               <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
-                Select an account from Accounts Master to allocate branch-wise budgets.
+                Select an Account Group and Ledger from Accounts Master to allocate branch-wise budgets.
               </div>
             </div>
 

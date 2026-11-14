@@ -60,7 +60,20 @@ export async function listLedgers(req, res, next) {
     }
 
     if (groupId && mongoose.Types.ObjectId.isValid(groupId)) {
-      filter.group = groupId;
+      const childGroups = await AccountingGroup.find({ company: companyId, parent: groupId }).select('_id').lean();
+      if (childGroups.length > 0) {
+        const allGroupIds = [new mongoose.Types.ObjectId(groupId)];
+        const queue = childGroups.map((c) => c._id);
+        while (queue.length > 0) {
+          const currentGid = queue.shift();
+          allGroupIds.push(currentGid);
+          const subChildren = await AccountingGroup.find({ company: companyId, parent: currentGid }).select('_id').lean();
+          subChildren.forEach((s) => queue.push(s._id));
+        }
+        filter.group = { $in: allGroupIds };
+      } else {
+        filter.group = groupId;
+      }
     }
 
     if (accountType && accountType !== 'All') {

@@ -40,6 +40,11 @@ const voucherEntrySchema = new mongoose.Schema(
       ref: 'Ledger',
       required: [true, 'Ledger reference is required for each voucher entry row'],
     },
+    group: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'AccountingGroup',
+      default: null,
+    },
     type: {
       type: String,
       enum: {

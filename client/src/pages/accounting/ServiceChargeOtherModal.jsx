@@ -21,6 +21,8 @@ import {
 import serviceChargesOthersApi from '../../api/serviceChargesOthers.js';
 import { branchesApi } from '../../api/branches.js';
 import { listLedgers } from '../../api/ledgers.js';
+import { accountingGroupsApi } from '../../api/accountingGroups.js';
+import GroupLedgerCascadingSelect from '../../components/common/GroupLedgerCascadingSelect.jsx';
 import tdsConfigurationsApi from '../../api/tdsConfigurations.js';
 
 export const SERVICE_TYPE_PRESETS = [
@@ -117,6 +119,9 @@ export default function ServiceChargeOtherModal({
 
   // Reference master data
   const [branches, setBranches] = useState([]);
+  const [groups, setGroups] = useState([]);
+  const [allLedgersList, setAllLedgersList] = useState([]);
+  const [expenseGroupId, setExpenseGroupId] = useState('');
   const [expenseLedgers, setExpenseLedgers] = useState([]);
   const [vendorLedgers, setVendorLedgers] = useState([]);
   const [tdsLedgers, setTdsLedgers] = useState([]);
@@ -146,6 +151,9 @@ export default function ServiceChargeOtherModal({
         setBranches(bList);
 
         const allLedgers = ledgerRes?.ledgers || (Array.isArray(ledgerRes) ? ledgerRes : []);
+        setAllLedgersList(allLedgers);
+        const gList = groupRes?.data?.groups || groupRes?.groups || [];
+        setGroups(gList);
 
         // Filter Expense accounts
         const expenses = allLedgers.filter((l) => {
@@ -702,33 +710,27 @@ export default function ServiceChargeOtherModal({
                     </select>
                   </div>
 
-                  {/* Expense Account (Required) */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                      Expense Account (Ledger) <span style={{ color: '#ef4444' }}>*</span>
-                    </label>
-                    <select
-                      name="expenseAccount"
-                      value={formData.expenseAccount}
-                      onChange={handleChange}
-                      style={{
-                        width: '100%',
-                        padding: '9px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid #cbd5e1',
-                        fontSize: '0.875rem',
-                        backgroundColor: '#ffffff',
-                      }}
-                    >
-                      <option value="">Select Expense Ledger...</option>
-                      {expenseLedgers.map((exp) => (
-                        <option key={exp._id} value={exp._id}>
-                          {exp.code ? `[${exp.code}] ` : ''}
-                          {exp.name} {exp?.group?.name ? `(${exp.group.name})` : ''}
-                        </option>
-                      ))}
-                    </select>
-                    <span style={{ fontSize: '0.725rem', color: '#2563eb', marginTop: '2px', display: 'block' }}>
+                  {/* Expense Account Cascading Selection (Required) */}
+                  <div style={{ gridColumn: 'span 2' }}>
+                    <GroupLedgerCascadingSelect
+                      companyId={companyId}
+                      groups={groups}
+                      ledgers={allLedgersList.length > 0 ? allLedgersList : expenseLedgers}
+                      selectedGroupId={expenseGroupId}
+                      selectedLedgerId={formData.expenseAccount}
+                      onGroupChange={(newGid) => setExpenseGroupId(newGid)}
+                      onLedgerChange={(newLedgerId) =>
+                        setFormData((prev) => ({ ...prev, expenseAccount: newLedgerId }))
+                      }
+                      groupLabel="Expense Account Group"
+                      ledgerLabel="Expense Account (Ledger)"
+                      required={true}
+                      layout="row"
+                      placeholder="Search & Select Expense Ledger..."
+                      disabledPlaceholder="Select Account Group first"
+                      noLedgersText="No expense ledgers available under this group"
+                    />
+                    <span style={{ fontSize: '0.725rem', color: '#2563eb', marginTop: '4px', display: 'block' }}>
                       Debit expense posting destination
                     </span>
                   </div>
