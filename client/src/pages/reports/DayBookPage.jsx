@@ -68,6 +68,16 @@ function formatCurrency(val) {
   });
 }
 
+const FINANCIAL_YEARS = [
+  { value: '2020-21', label: 'FY 2020-21', from: '2020-04-01', to: '2021-03-31' },
+  { value: '2021-22', label: 'FY 2021-22', from: '2021-04-01', to: '2022-03-31' },
+  { value: '2022-23', label: 'FY 2022-23', from: '2022-04-01', to: '2023-03-31' },
+  { value: '2023-24', label: 'FY 2023-24', from: '2023-04-01', to: '2024-03-31' },
+  { value: '2024-25', label: 'FY 2024-25', from: '2024-04-01', to: '2025-03-31' },
+  { value: '2025-26', label: 'FY 2025-26', from: '2025-04-01', to: '2026-03-31' },
+  { value: '2026-27', label: 'FY 2026-27', from: '2026-04-01', to: '2027-03-31' },
+];
+
 export default function DayBookPage() {
   const { selectedCompany } = useCompany();
   const { hasPermission, isSuperAdmin } = useAuth();
@@ -95,7 +105,8 @@ export default function DayBookPage() {
   const [selectedType, setSelectedType] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
-  const [activePreset, setActivePreset] = useState('all');
+  const [activePreset, setActivePreset] = useState('current_fy');
+  const [selectedFY, setSelectedFY] = useState('');
 
   // Detailed View
   const [isDetailedView, setIsDetailedView] = useState(false);
@@ -154,46 +165,91 @@ export default function DayBookPage() {
   }, [fetchDayBook]);
 
   // Quick Period Presets
-  const applyPreset = (preset) => {
+  const applyPreset = useCallback((preset) => {
     setActivePreset(preset);
+    setSelectedFY('');
     const now = new Date();
 
     if (preset === 'today') {
       const todayStr = formatDateLocal(now);
       setFromDate(todayStr);
       setToDate(todayStr);
-    } else if (preset === 'yesterday') {
-      const yest = new Date(now);
-      yest.setDate(now.getDate() - 1);
-      const yestStr = formatDateLocal(yest);
-      setFromDate(yestStr);
-      setToDate(yestStr);
     } else if (preset === 'this_week') {
       const day = now.getDay();
-      const diff = now.getDate() - day + (day === 0 ? -6 : 1); // Monday start
-      const monday = new Date(now.setDate(diff));
+      const diffToMonday = day === 0 ? -6 : 1 - day;
+      const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday);
+      const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
       setFromDate(formatDateLocal(monday));
-      setToDate(formatDateLocal(new Date()));
+      setToDate(formatDateLocal(sunday));
     } else if (preset === 'this_month') {
       const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
       setFromDate(formatDateLocal(firstDay));
-      setToDate(formatDateLocal(now));
+      setToDate(formatDateLocal(lastDay));
+    } else if (preset === 'this_quarter') {
+      const m = now.getMonth(); // 0 to 11
+      const year = now.getFullYear();
+      let qStart, qEnd;
+      if (m >= 3 && m <= 5) {
+        // Q1: April – June
+        qStart = new Date(year, 3, 1);
+        qEnd = new Date(year, 6, 0); // 30 June
+      } else if (m >= 6 && m <= 8) {
+        // Q2: July – September
+        qStart = new Date(year, 6, 1);
+        qEnd = new Date(year, 9, 0); // 30 September
+      } else if (m >= 9 && m <= 11) {
+        // Q3: October – December
+        qStart = new Date(year, 9, 1);
+        qEnd = new Date(year, 12, 0); // 31 December
+      } else {
+        // Q4: January – March
+        qStart = new Date(year, 0, 1);
+        qEnd = new Date(year, 3, 0); // 31 March
+      }
+      setFromDate(formatDateLocal(qStart));
+      setToDate(formatDateLocal(qEnd));
     } else if (preset === 'current_fy') {
       if (selectedCompany?.financialYearFrom) {
-        setFromDate(formatDateLocal(selectedCompany.financialYearFrom));
+        const fyStart = new Date(selectedCompany.financialYearFrom);
+        const fyYear = fyStart.getFullYear();
+        const fyEnd = new Date(fyYear + 1, 3, 0); // March 31 of next year
+        setFromDate(formatDateLocal(fyStart));
+        setToDate(formatDateLocal(fyEnd));
       } else {
         const fyYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
-        setFromDate(formatDateLocal(new Date(fyYear, 3, 1)));
+        const fyStart = new Date(fyYear, 3, 1);
+        const fyEnd = new Date(fyYear + 1, 3, 0);
+        setFromDate(formatDateLocal(fyStart));
+        setToDate(formatDateLocal(fyEnd));
       }
-      setToDate(formatDateLocal(now));
-    } else if (preset === 'all') {
-      setFromDate('');
-      setToDate('');
+    }
+  }, [selectedCompany]);
+
+  // Initial load default to Current FY
+  useEffect(() => {
+    if (selectedCompany && activePreset === 'current_fy' && !fromDate && !toDate) {
+      applyPreset('current_fy');
+    }
+  }, [selectedCompany, activePreset, fromDate, toDate, applyPreset]);
+
+  const handleFYChange = (fyValue) => {
+    if (!fyValue) {
+      setSelectedFY('');
+      return;
+    }
+    const match = FINANCIAL_YEARS.find((f) => f.value === fyValue);
+    if (match) {
+      setSelectedFY(fyValue);
+      setActivePreset('fy_dropdown');
+      setFromDate(match.from);
+      setToDate(match.to);
     }
   };
 
   const handleCustomDateChange = (from, to) => {
     setActivePreset('custom');
+    setSelectedFY('');
     if (from !== undefined) setFromDate(from);
     if (to !== undefined) setToDate(to);
   };
@@ -202,9 +258,7 @@ export default function DayBookPage() {
     setSearchTerm('');
     setSelectedType('ALL');
     setSelectedStatus('ALL');
-    setFromDate('');
-    setToDate('');
-    setActivePreset('all');
+    applyPreset('current_fy');
   };
 
   // Expand / Collapse
@@ -426,18 +480,17 @@ export default function DayBookPage() {
           gap: '0.85rem',
         }}
       >
-        {/* Preset Period Buttons */}
+        {/* Preset Period Buttons & FY Dropdown */}
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
           <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#475569', marginRight: '0.25rem' }}>
             Period:
           </span>
           {[
             { id: 'today', label: 'Today' },
-            { id: 'yesterday', label: 'Yesterday' },
             { id: 'this_week', label: 'This Week' },
             { id: 'this_month', label: 'This Month' },
+            { id: 'this_quarter', label: 'This Quarter' },
             { id: 'current_fy', label: 'Current FY' },
-            { id: 'all', label: 'All Dates' },
           ].map((preset) => {
             const isActive = activePreset === preset.id;
             return (
@@ -461,6 +514,32 @@ export default function DayBookPage() {
               </button>
             );
           })}
+
+          {/* Financial Year Dropdown */}
+          <select
+            value={selectedFY}
+            onChange={(e) => handleFYChange(e.target.value)}
+            style={{
+              padding: '0.3rem 0.65rem',
+              borderRadius: '6px',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              border: activePreset === 'fy_dropdown' ? '1px solid #2563eb' : '1px solid #cbd5e1',
+              background: activePreset === 'fy_dropdown' ? '#eff6ff' : '#ffffff',
+              color: activePreset === 'fy_dropdown' ? '#1d4ed8' : '#475569',
+              transition: 'all 0.15s ease',
+              outline: 'none',
+            }}
+            title="Select Financial Year"
+          >
+            <option value="">Select Financial Year</option>
+            {FINANCIAL_YEARS.map((fy) => (
+              <option key={fy.value} value={fy.value}>
+                {fy.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Detailed Controls Row */}
