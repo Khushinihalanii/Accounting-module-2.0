@@ -67,6 +67,52 @@ const voucherEntrySchema = new mongoose.Schema(
   { _id: true }
 );
 
+const editHistoryEntrySchema = new mongoose.Schema(
+  {
+    editedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    editedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    voucherNumber: {
+      type: String,
+      trim: true,
+    },
+    date: {
+      type: Date,
+    },
+    totalDebit: {
+      type: Number,
+      default: 0,
+    },
+    totalCredit: {
+      type: Number,
+      default: 0,
+    },
+    narration: {
+      type: String,
+      default: '',
+    },
+    changeSummary: {
+      type: String,
+      default: '',
+    },
+    previousSnapshot: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    updatedSnapshot: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+  },
+  { _id: true }
+);
+
 const voucherSchema = new mongoose.Schema(
   {
     company: {
@@ -180,6 +226,10 @@ const voucherSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+    },
+    editHistory: {
+      type: [editHistoryEntrySchema],
+      default: [],
     },
   },
   {

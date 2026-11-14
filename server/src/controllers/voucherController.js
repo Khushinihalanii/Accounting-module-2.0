@@ -6,6 +6,7 @@ import {
   postVoucher as servicePostVoucher,
   cancelVoucher as serviceCancelVoucher,
   deleteDraftVoucher as serviceDeleteDraftVoucher,
+  deleteVoucher as serviceDeleteVoucher,
 } from '../services/voucherService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
@@ -161,7 +162,8 @@ export async function getVoucher(req, res, next) {
       .populate('entries.costCentreAllocations.costCentre', 'name code parent')
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email')
-      .populate('cancelledBy', 'name email');
+      .populate('cancelledBy', 'name email')
+      .populate('editHistory.editedBy', 'name email');
 
     if (!voucher) {
       return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);
@@ -187,6 +189,14 @@ export async function createVoucher(req, res, next) {
 
 export async function updateVoucher(req, res, next) {
   try {
+    if (!req.isSuperAdmin) {
+      return errorResponse(
+        res,
+        'Forbidden. Only Super Admin has permission to edit vouchers.',
+        'FORBIDDEN',
+        403
+      );
+    }
     const { companyId, id } = req.params;
     const voucher = await serviceUpdateVoucher(companyId, id, req.body, req.user._id);
     return successResponse(res, { voucher });
@@ -218,13 +228,18 @@ export async function cancelVoucher(req, res, next) {
   }
 }
 
-export async function deleteDraftVoucher(req, res, next) {
+export async function deleteVoucher(req, res, next) {
   try {
     const { companyId, id } = req.params;
-    const result = await serviceDeleteDraftVoucher(companyId, id);
-    return successResponse(res, result);
+    const isSuperAdmin = !!req.isSuperAdmin;
+    const result = await serviceDeleteVoucher(companyId, id, req.user?._id, isSuperAdmin);
+    return successResponse(res, result, 'Voucher successfully deleted.');
   } catch (err) {
     next(err);
   }
+}
+
+export async function deleteDraftVoucher(req, res, next) {
+  return deleteVoucher(req, res, next);
 }
 

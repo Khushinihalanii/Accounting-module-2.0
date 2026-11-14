@@ -1,3 +1,4 @@
+import AuditLog from '../models/AuditLog.js';
 import mongoose from 'mongoose';
 import Voucher from '../models/Voucher.js';
 import VoucherType from '../models/VoucherType.js';
@@ -949,6 +950,65 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
     }
   }
 
+  // Snapshot previous voucher state before applying changes
+  const previousSnapshot = {
+    voucherType: voucher.voucherType,
+    voucherNumber: voucher.voucherNumber,
+    date: voucher.date,
+    branch: voucher.branch,
+    referenceNumber: voucher.referenceNumber,
+    referenceDate: voucher.referenceDate,
+    status: voucher.status,
+    totalDebit: voucher.totalDebit,
+    totalCredit: voucher.totalCredit,
+    narration: voucher.narration,
+    entries: (voucher.entries || []).map((e) => ({
+      ledger: e.ledger,
+      type: e.type,
+      amount: e.amount,
+      narration: e.narration,
+      costCentreAllocations: e.costCentreAllocations,
+    })),
+  };
+  const oldVoucherNumber = voucher.voucherNumber;
+
+  const updatedSnapshot = {
+    voucherType: voucherType._id,
+    voucherNumber: newVoucherNumber,
+    date: newDate,
+    branch: updateData.branch !== undefined ? (updateData.branch || null) : voucher.branch,
+    referenceNumber: updateData.referenceNumber !== undefined ? updateData.referenceNumber.trim() : voucher.referenceNumber,
+    referenceDate: updateData.referenceDate !== undefined ? (updateData.referenceDate ? new Date(updateData.referenceDate) : null) : voucher.referenceDate,
+    status: targetStatus,
+    totalDebit,
+    totalCredit,
+    narration: updateData.narration !== undefined ? updateData.narration.trim() : voucher.narration,
+    entries: processedEntries.map((e) => ({
+      ledger: e.ledger,
+      type: e.type,
+      amount: e.amount,
+      narration: e.narration,
+      costCentreAllocations: e.costCentreAllocations,
+    })),
+  };
+
+  if (!Array.isArray(voucher.editHistory)) {
+    voucher.editHistory = [];
+  }
+  voucher.editHistory.push({
+    editedBy: userId,
+    editedAt: new Date(),
+    voucherNumber: newVoucherNumber,
+    date: newDate,
+    totalDebit,
+    totalCredit,
+    narration: updateData.narration !== undefined ? updateData.narration.trim() : voucher.narration,
+    entries: processedEntries,
+    changeSummary: `Voucher updated by Super Admin at ${new Date().toISOString()}`,
+    previousSnapshot,
+    updatedSnapshot,
+  });
+
   // Update fields
   voucher.voucherType = voucherType._id;
   voucher.voucherNumber = newVoucherNumber;
@@ -978,7 +1038,7 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
       : 'journal';
 
     await Transaction.findOneAndUpdate(
-      { company: companyId, referenceNumber: voucher.voucherNumber },
+      { company: companyId, referenceNumber: oldVoucherNumber },
       {
         company: companyId,
         branch: voucher.branch,
@@ -993,13 +1053,36 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
     );
   }
 
+  if (userId) {
+    try {
+      await AuditLog.create({
+        company: companyId,
+        performedBy: userId,
+        action: 'VOUCHER_UPDATED',
+        targetType: 'VOUCHER',
+        targetId: voucher._id,
+        targetName: newVoucherNumber,
+        details: {
+          voucherNumber: newVoucherNumber,
+          previousVoucherNumber: oldVoucherNumber,
+          date: newDate,
+          totalDebit,
+          totalCredit,
+        },
+      });
+    } catch (auditErr) {
+      console.warn('Failed to record AuditLog on voucher update:', auditErr.message);
+    }
+  }
+
   return await Voucher.findById(voucher._id)
     .populate('voucherType')
     .populate('entries.ledger', 'name code alias group costCentresApplicable')
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent')
     .populate('createdBy', 'name email')
-    .populate('updatedBy', 'name email');
+    .populate('updatedBy', 'name email')
+    .populate('editHistory.editedBy', 'name email');
 }
 
 /**
@@ -1215,7 +1298,7 @@ export async function cancelVoucher(companyId, voucherId, reason, userId = null)
  * Delete a draft voucher.
  * Note: Only draft vouchers can be deleted. Posted or cancelled vouchers must be cancelled, not deleted.
  */
-export async function deleteDraftVoucher(companyId, voucherId) {
+export async function deleteVoucher(companyId, voucherId, userId = null, isSuperAdmin = false) {
   const voucher = await Voucher.findOne({
     _id: voucherId,
     company: companyId,
@@ -1228,14 +1311,50 @@ export async function deleteDraftVoucher(companyId, voucherId) {
     throw err;
   }
 
-  if (voucher.status !== 'draft') {
-    const err = new Error('Only draft vouchers can be deleted. Posted or cancelled vouchers must be cancelled to preserve financial audit trails.');
-    err.code = 'CANNOT_DELETE_POSTED_VOUCHER';
-    err.statusCode = 400;
+  if (voucher.status !== 'draft' && !isSuperAdmin) {
+    const err = new Error('Only Super Admin has permission to delete posted or cancelled accounting vouchers.');
+    err.code = 'SUPER_ADMIN_REQUIRED';
+    err.statusCode = 403;
     throw err;
   }
 
-  await Voucher.deleteOne({ _id: voucherId });
-  return { deleted: true, voucherId };
+  const voucherNumber = voucher.voucherNumber;
+  const status = voucher.status;
+
+  // If posted, remove corresponding Transaction record
+  if (voucher.status === 'posted') {
+    await Transaction.deleteOne({
+      company: companyId,
+      referenceNumber: voucherNumber,
+    });
+  }
+
+  await Voucher.deleteOne({ _id: voucherId, company: companyId });
+
+  if (userId) {
+    try {
+      await AuditLog.create({
+        company: companyId,
+        performedBy: userId,
+        action: 'VOUCHER_DELETED',
+        targetType: 'VOUCHER',
+        targetId: voucherId,
+        targetName: voucherNumber,
+        details: {
+          voucherNumber,
+          status,
+          deletedBySuperAdmin: isSuperAdmin,
+        },
+      });
+    } catch (auditErr) {
+      console.warn('Failed to record AuditLog on voucher delete:', auditErr.message);
+    }
+  }
+
+  return { deleted: true, voucherId, voucherNumber };
+}
+
+export async function deleteDraftVoucher(companyId, voucherId, userId = null, isSuperAdmin = false) {
+  return deleteVoucher(companyId, voucherId, userId, isSuperAdmin);
 }
 

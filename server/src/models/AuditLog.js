@@ -19,6 +19,10 @@ const auditLogSchema = new mongoose.Schema(
         'COST_CENTRE_CREATED',
         'COST_CENTRE_UPDATED',
         'COST_CENTRE_DELETED',
+        'VOUCHER_CREATED',
+        'VOUCHER_UPDATED',
+        'VOUCHER_CANCELLED',
+        'VOUCHER_DELETED',
       ],
     },
     targetType: {

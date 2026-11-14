@@ -8,9 +8,10 @@ import {
   postVoucher,
   cancelVoucher,
   deleteDraftVoucher,
+  deleteVoucher,
 } from '../controllers/voucherController.js';
 import { getDayBookReport } from '../controllers/reportController.js';
-import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireCompanyAccess, requireSuperAdmin } from '../middleware/auth.js';
 
 const router = Router({ mergeParams: true });
 
@@ -49,7 +50,13 @@ router.post(
 
 router.patch(
   '/:id',
-  requirePermission('vouchers.update'),
+  requireSuperAdmin,
+  updateVoucher
+);
+
+router.put(
+  '/:id',
+  requireSuperAdmin,
   updateVoucher
 );
 
@@ -68,7 +75,7 @@ router.post(
 router.delete(
   '/:id',
   requirePermission('vouchers.delete'),
-  deleteDraftVoucher
+  deleteVoucher
 );
 
 export default router;

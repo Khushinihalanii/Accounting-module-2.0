@@ -381,6 +381,11 @@ export default function VoucherDisplayModal({
             <div>
               Created By: <strong>{voucher.createdBy?.name || 'System User'}</strong>
             </div>
+            {voucher.updatedBy && (
+              <div>
+                Updated By: <strong>{voucher.updatedBy?.name || 'Super Admin'}</strong>
+              </div>
+            )}
             {voucher.postedAt && (
               <div>
                 Posted At: <strong>{new Date(voucher.postedAt).toLocaleString()}</strong>
@@ -389,6 +394,11 @@ export default function VoucherDisplayModal({
             <div>
               Last Updated: <strong>{new Date(voucher.updatedAt).toLocaleString()}</strong>
             </div>
+            {voucher.editHistory && voucher.editHistory.length > 0 && (
+              <div style={{ color: '#2563eb', fontWeight: 600 }}>
+                • Edited {voucher.editHistory.length} time(s) by Super Admin
+              </div>
+            )}
           </div>
 
           {/* Action Buttons */}

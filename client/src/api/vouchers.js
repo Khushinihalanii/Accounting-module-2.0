@@ -60,6 +60,12 @@ export async function cancelVoucher(companyId, id, reason) {
   });
 }
 
+export async function deleteVoucher(companyId, id) {
+  return apiRequest(`/companies/${companyId}/vouchers/${id}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function deleteDraftVoucher(companyId, id) {
   return apiRequest(`/companies/${companyId}/vouchers/${id}`, {
     method: 'DELETE',

@@ -8,6 +8,7 @@ import {
   postVoucher,
   cancelVoucher,
   deleteDraftVoucher,
+  deleteVoucher,
 } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { getVoucherDisplayLabel } from '../../utils/voucherUtils.js';
@@ -120,8 +121,13 @@ export default function VouchersPage() {
     setFormModalOpen(true);
   };
 
-  const handleOpenEdit = (v) => {
-    setEditingVoucher(v);
+    const handleOpenEdit = async (v) => {
+    try {
+      const res = await getVoucher(selectedCompany._id, v._id);
+      setEditingVoucher(res.data?.voucher || res.voucher || v);
+    } catch {
+      setEditingVoucher(v);
+    }
     setFormModalOpen(true);
   };
 
@@ -135,15 +141,20 @@ export default function VouchersPage() {
     setDisplayModalOpen(true);
   };
 
-  const handleDeleteDraft = async (v) => {
-    if (!window.confirm(`Are you sure you want to delete draft voucher ${v.voucherNumber}?`)) {
+  const handleDeleteVoucher = async (v) => {
+    const isPosted = v.status === 'posted';
+    const confirmMsg = isPosted
+      ? `Are you sure you want to permanently delete posted voucher "${v.voucherNumber}" (Amount: ₹${Number(v.totalDebit || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })})?\n\nThis will remove the voucher from all ledger accounts, day books, and financial reports.`
+      : `Are you sure you want to delete voucher "${v.voucherNumber}"?`;
+
+    if (!window.confirm(confirmMsg)) {
       return;
     }
     try {
-      await deleteDraftVoucher(selectedCompany._id, v._id);
+      await deleteVoucher(selectedCompany._id, v._id);
       fetchVouchers();
     } catch (err) {
-      alert(err.response?.data?.error?.message || err.message || 'Failed to delete draft voucher');
+      alert(err.response?.data?.error?.message || err.message || 'Failed to delete voucher');
     }
   };
 
@@ -600,8 +611,8 @@ export default function VouchersPage() {
                           <Eye size={16} />
                         </button>
 
-                        {/* Edit Draft Button */}
-                        {isDraft && canUpdate && (
+                        {/* Edit Voucher (Super Admin Only) */}
+                        {isSuperAdmin && v.status !== 'cancelled' && (
                           <button
                             type="button"
                             onClick={() => handleOpenEdit(v)}
@@ -613,7 +624,7 @@ export default function VouchersPage() {
                               padding: '0.25rem',
                               borderRadius: '4px',
                             }}
-                            title="Edit Draft Voucher"
+                            title="Edit Voucher (Super Admin)"
                           >
                             <Edit2 size={16} />
                           </button>
@@ -638,11 +649,11 @@ export default function VouchersPage() {
                           </button>
                         )}
 
-                        {/* Delete Draft Button */}
-                        {isDraft && canDelete && (
+                        {/* Delete Voucher (Super Admin or authorized draft) */}
+                        {(isSuperAdmin || (isDraft && canDelete)) && (
                           <button
                             type="button"
-                            onClick={() => handleDeleteDraft(v)}
+                            onClick={() => handleDeleteVoucher(v)}
                             style={{
                               border: 'none',
                               background: 'transparent',
@@ -651,7 +662,7 @@ export default function VouchersPage() {
                               padding: '0.25rem',
                               borderRadius: '4px',
                             }}
-                            title="Delete Draft Voucher"
+                            title={isSuperAdmin ? (isDraft ? 'Delete Draft Voucher' : 'Delete Voucher (Super Admin)') : 'Delete Draft Voucher'}
                           >
                             <Trash2 size={16} />
                           </button>

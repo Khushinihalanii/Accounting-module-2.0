@@ -119,6 +119,17 @@ export function requirePermission(...permissions) {
   };
 }
 
+
+export function requireSuperAdmin(req, res, next) {
+  if (!req.user) {
+    return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
+  }
+  if (!req.isSuperAdmin) {
+    return errorResponse(res, 'Forbidden. Only Super Admin has permission to edit vouchers.', 'FORBIDDEN', 403);
+  }
+  next();
+}
+
 export function requireCompanyAccess(paramKey = 'companyId') {
   // Direct middleware usage: router.use(requireCompanyAccess)
   if (paramKey && typeof paramKey === 'object' && paramKey.headers && typeof arguments[2] === 'function') {

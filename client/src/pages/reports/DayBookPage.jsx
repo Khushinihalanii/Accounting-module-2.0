@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { getDayBook, getVoucher } from '../../api/vouchers.js';
+import { getDayBook, getVoucher, deleteVoucher } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import VoucherDisplayModal from '../accounting/VoucherDisplayModal.jsx';
 import VoucherFormModal from '../accounting/VoucherFormModal.jsx';
@@ -15,6 +15,7 @@ import {
   Filter,
   Eye,
   Edit2,
+  Trash2,
   Printer,
   ChevronDown,
   ChevronRight,
@@ -241,6 +242,23 @@ export default function DayBookPage() {
   const handleOpenEdit = (v) => {
     setEditingVoucher(v);
     setFormModalOpen(true);
+  };
+
+  const handleDeleteVoucher = async (v) => {
+    const isPosted = v.status === 'posted';
+    const confirmMsg = isPosted
+      ? `Are you sure you want to permanently delete posted voucher "${v.voucherNumber}" (Debit: ₹${Number(v.debitAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })})?\n\nThis will remove the voucher from all ledger accounts, day books, and financial reports.`
+      : `Are you sure you want to delete voucher "${v.voucherNumber}"?`;
+
+    if (!window.confirm(confirmMsg)) {
+      return;
+    }
+    try {
+      await deleteVoucher(selectedCompany._id, v._id);
+      fetchDayBook();
+    } catch (err) {
+      alert(err.response?.data?.error?.message || err.message || 'Failed to delete voucher');
+    }
   };
 
   // Print Day Book
@@ -856,7 +874,7 @@ export default function DayBookPage() {
                             <Eye size={16} />
                           </button>
 
-                          {isDraft && canUpdateVoucher && (
+                          {isSuperAdmin && v.status !== 'cancelled' && (
                             <button
                               type="button"
                               onClick={() => handleOpenEdit(v)}

@@ -194,7 +194,7 @@ export default function VoucherFormModal({
   // Fetch next voucher number
   const fetchNextNumber = useCallback(
     async (typeId, vDate) => {
-      if (!companyId || !typeId || isManualNumberOverride || (initialVoucher && initialVoucher.status !== 'draft')) {
+      if (!companyId || !typeId) {
         return;
       }
       try {
@@ -1663,7 +1663,7 @@ export default function VoucherFormModal({
                 onChange={(e) => {
                   handleVoucherTypeChange(e.target.value);
                 }}
-                disabled={submitting || (initialVoucher && initialVoucher.status !== 'draft')}
+                disabled={submitting}
               >
                 {voucherTypes.map((vt) => (
                   <option key={vt._id} value={vt._id}>
@@ -1679,28 +1679,26 @@ export default function VoucherFormModal({
                 <label className="voucher-field-label">
                   Voucher Number <span style={{ color: '#ef4444' }}>*</span>
                 </label>
-                {!initialVoucher && (
-                  <button
-                    type="button"
-                    onClick={() => fetchNextNumber(voucherTypeId, date)}
-                    style={{
-                      border: 'none',
-                      background: 'transparent',
-                      color: '#2563eb',
-                      fontSize: '0.72rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '3px',
-                      padding: 0,
-                    }}
-                    title="Recalculate next sequential number"
-                  >
-                    <RefreshCw size={11} />
-                    <span>Auto</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => fetchNextNumber(voucherTypeId, date)}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#2563eb',
+                    fontSize: '0.72rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                    padding: 0,
+                  }}
+                  title="Recalculate next sequential number"
+                >
+                  <RefreshCw size={11} />
+                  <span>Auto</span>
+                </button>
               </div>
               <input
                 type="text"
@@ -1711,7 +1709,7 @@ export default function VoucherFormModal({
                   setIsManualNumberOverride(true);
                 }}
                 placeholder="Auto-generated"
-                disabled={submitting || (initialVoucher && initialVoucher.status !== 'draft')}
+                disabled={submitting}
                 style={{ fontWeight: 600, color: '#0f172a' }}
               />
             </div>
@@ -1726,7 +1724,7 @@ export default function VoucherFormModal({
                 className="voucher-input-styled"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                disabled={submitting || (initialVoucher && initialVoucher.status !== 'draft')}
+                disabled={submitting}
               />
             </div>
 
@@ -2856,45 +2854,88 @@ export default function VoucherFormModal({
             <span>{checkingBudget ? 'Checking...' : 'Check Budget'}</span>
           </button>
 
-          {/* Save as Draft */}
-          <button
-            type="button"
-            onClick={() => handleSubmit('draft')}
-            disabled={submitting}
-            className="btn btn-secondary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              padding: '0.6rem 1.25rem',
-              fontWeight: 600,
-            }}
-          >
-            <Save size={16} />
-            <span>{submitting ? 'Saving...' : 'Save as Draft'}</span>
-          </button>
+{initialVoucher ? (
+            <>
+              {initialVoucher.status === 'draft' && (
+                <button
+                  type="button"
+                  onClick={() => handleSubmit('draft')}
+                  disabled={submitting}
+                  className="btn btn-secondary"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    padding: '0.6rem 1.25rem',
+                    fontWeight: 600,
+                  }}
+                >
+                  <Save size={16} />
+                  <span>{submitting ? 'Saving...' : 'Save Draft Changes'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleSubmit(initialVoucher.status === 'draft' ? 'posted' : initialVoucher.status)}
+                disabled={submitting || !isBalanced}
+                className="btn btn-primary"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  padding: '0.6rem 1.5rem',
+                  fontWeight: 700,
+                  opacity: !isBalanced ? 0.6 : 1,
+                  cursor: !isBalanced ? 'not-allowed' : 'pointer',
+                  background: '#2563eb',
+                }}
+                title={!isBalanced ? 'Voucher must be balanced (Debit = Credit) to save changes' : 'Save Changes'}
+              >
+                <Save size={16} />
+                <span>{submitting ? 'Saving Changes...' : 'Save Changes'}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => handleSubmit('draft')}
+                disabled={submitting}
+                className="btn btn-secondary"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  padding: '0.6rem 1.25rem',
+                  fontWeight: 600,
+                }}
+              >
+                <Save size={16} />
+                <span>{submitting ? 'Saving...' : 'Save as Draft'}</span>
+              </button>
 
-          {/* Post Voucher */}
-          <button
-            type="button"
-            onClick={() => handleSubmit('posted')}
-            disabled={submitting || !isBalanced}
-            className="btn btn-primary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              padding: '0.6rem 1.5rem',
-              fontWeight: 700,
-              opacity: !isBalanced ? 0.6 : 1,
-              cursor: !isBalanced ? 'not-allowed' : 'pointer',
-              background: '#2563eb',
-            }}
-            title={!isBalanced ? 'Voucher must be balanced (Debit = Credit) to post' : 'Post Voucher to books'}
-          >
-            <Send size={16} />
-            <span>{submitting ? 'Posting Voucher...' : 'Post Voucher'}</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => handleSubmit('posted')}
+                disabled={submitting || !isBalanced}
+                className="btn btn-primary"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  padding: '0.6rem 1.5rem',
+                  fontWeight: 700,
+                  opacity: !isBalanced ? 0.6 : 1,
+                  cursor: !isBalanced ? 'not-allowed' : 'pointer',
+                  background: '#2563eb',
+                }}
+                title={!isBalanced ? 'Voucher must be balanced (Debit = Credit) to post' : 'Post Voucher to books'}
+              >
+                <Send size={16} />
+                <span>{submitting ? 'Posting Voucher...' : 'Post Voucher'}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </Modal>
