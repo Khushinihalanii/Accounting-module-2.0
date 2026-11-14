@@ -665,39 +665,13 @@ export default function ProfitLossPage() {
             flexWrap: 'wrap',
           }}
         >
-          {/* Quick Period Presets */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#64748b', marginRight: 4 }}>
-              Period:
-            </span>
-            {[
-              { id: 'today', label: 'Today' },
-              { id: 'yesterday', label: 'Yesterday' },
-              { id: 'this_week', label: 'This Week' },
-              { id: 'this_month', label: 'This Month' },
-              { id: 'current_fy', label: 'Current FY' },
-              { id: 'all', label: 'All Dates' },
-            ].map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => applyPreset(p.id)}
-                style={{
-                  padding: '0.3rem 0.65rem',
-                  fontSize: '0.78rem',
-                  fontWeight: activePreset === p.id ? 700 : 500,
-                  borderRadius: 5,
-                  border: `1px solid ${activePreset === p.id ? '#2563eb' : '#e2e8f0'}`,
-                  backgroundColor: activePreset === p.id ? '#eff6ff' : '#ffffff',
-                  color: activePreset === p.id ? '#1e40af' : '#475569',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+          <PeriodQuickFilter
+            activePreset={activePreset}
+            selectedFY={selectedFY}
+            onApplyPreset={applyPreset}
+            onFYChange={handleFYChange}
+            label="Period:"
+          />
 
           {/* Custom Date Inputs */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
