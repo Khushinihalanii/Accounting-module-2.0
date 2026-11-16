@@ -8,6 +8,8 @@ import { listLedgers } from '../../api/ledgers.js';
 import { getVoucher } from '../../api/vouchers.js';
 import VoucherDisplayModal from '../accounting/VoucherDisplayModal.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
+import GroupLedgerCascadingSelect from '../../components/common/GroupLedgerCascadingSelect.jsx';
+import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { LoadingState } from '../../components/common/Feedback.jsx';
 import {
   BookOpen,
@@ -101,10 +103,21 @@ export default function LedgerReportPage() {
   const canUpdateVoucher = isSuperAdmin || hasPermission('vouchers.update');
   const canCancelVoucher = isSuperAdmin || hasPermission('vouchers.delete');
 
-  // 1. Fetch available ledgers for company
+  // 1. Fetch available ledgers and groups for company
   useEffect(() => {
     if (!selectedCompany?._id) return;
     setLoadingLedgers(true);
+
+    accountingGroupsApi
+      .list(selectedCompany._id, { limit: 500 })
+      .then((res) => {
+        const data = res.data || res;
+        setGroups(data.groups || []);
+      })
+      .catch((err) => {
+        console.warn('Failed to load groups for company:', err.message);
+      });
+
     listLedgers(selectedCompany._id, { limit: 500 })
       .then((res) => {
         const data = res.data || res;
