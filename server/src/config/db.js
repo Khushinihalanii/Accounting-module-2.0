@@ -1,7 +1,31 @@
 import mongoose from 'mongoose';
+import { execSync } from 'child_process';
 import { env } from './env.js';
 
 let isConnecting = false;
+
+function resolveSrvFallback(uri) {
+  if (!uri || !uri.startsWith('mongodb+srv://')) return null;
+  const match = uri.match(/^mongodb\+srv:\/\/([^@]+)@([^/?]+)(\/[^?]*)?(\?.*)?$/);
+  if (!match) return null;
+  const [, auth, host, db = '', query = ''] = match;
+  try {
+    const out = execSync(`nslookup -type=SRV _mongodb._tcp.${host}`, { timeout: 5000 }).toString();
+    const hosts = [];
+    const lines = out.split(/\r?\n/);
+    for (const line of lines) {
+      const m = line.match(/svr hostname\s*=\s*([^\s]+)/i);
+      if (m) hosts.push(m[1].replace(/\.$/, '') + ':27017');
+    }
+    if (hosts.length === 0) return null;
+    const searchParams = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query);
+    if (!searchParams.has('ssl')) searchParams.set('ssl', 'true');
+    if (!searchParams.has('authSource')) searchParams.set('authSource', 'admin');
+    return `mongodb://${auth}@${hosts.join(',')}${db || '/'}?${searchParams.toString()}`;
+  } catch {
+    return null;
+  }
+}
 
 export async function connectDB(uri = env.mongodbUri) {
   if (!uri) {
@@ -32,6 +56,23 @@ export async function connectDB(uri = env.mongodbUri) {
     console.log('[Database] MongoDB connection established successfully.');
     return mongoose.connection;
   } catch (error) {
+    if (uri.startsWith('mongodb+srv://') && error.message.includes('querySrv')) {
+      console.warn('[Database] SRV DNS resolution failed in Node.js. Attempting system DNS fallback resolution...');
+      const fallbackUri = resolveSrvFallback(uri);
+      if (fallbackUri) {
+        try {
+          await mongoose.connect(fallbackUri, {
+            serverSelectionTimeoutMS: 5000,
+            connectTimeoutMS: 10000,
+            autoIndex: true,
+          });
+          console.log('[Database] MongoDB connection established successfully via fallback replica set URI.');
+          return mongoose.connection;
+        } catch (fallbackError) {
+          console.error('[Database] Fallback MongoDB connection failed:', fallbackError.message);
+        }
+      }
+    }
     console.error('[Database] MongoDB connection failed:', error.message);
     throw error;
   } finally {
