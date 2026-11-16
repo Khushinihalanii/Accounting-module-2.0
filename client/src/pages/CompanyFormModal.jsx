@@ -169,6 +169,17 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
   const handlePrev = () => setStep((p) => Math.max(p - 1, 0));
 
+  const handleNext = () => {
+    if (validateStep(step)) {
+      setStep((p) => Math.min(p + 1, 3));
+    } else {
+      if (step === 0 && !form.name.trim()) {
+        const nameInput = document.querySelector('input[name="name"]');
+        if (nameInput) nameInput.focus();
+      }
+    }
+  };
+
   const handleSubmit = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
     setError("");
@@ -628,6 +639,17 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
             {step > 0 && (
               <button type="button" className="btn btn-secondary" onClick={handlePrev} disabled={loading}>
                 {"← Previous"}
+              </button>
+            )}
+            {step < 3 && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleNext}
+                disabled={loading}
+                style={{ minWidth: "90px" }}
+              >
+                {"Next →"}
               </button>
             )}
             {step === 3 && (
