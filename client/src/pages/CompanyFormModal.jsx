@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import Modal from "../components/common/Modal.jsx";
 import SearchableSelect from "../components/common/SearchableSelect.jsx";
 import {
@@ -25,7 +25,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   const initialForm = {
     name: "", mailingName: "", address: "", country: "India", state: "", city: "", pinCode: "",
     financialYearFrom: "2026-04-01", booksBeginningFrom: "2026-04-01",
-    currencyCode: "INR", currencySymbol: "\u20B9", currencyFormalName: "Indian Rupees",
+    currencyCode: "INR", currencySymbol: "₹", currencyFormalName: "Indian Rupees",
     suffixSymbolToAmount: false, addSpaceBetweenAmountAndSymbol: true, showAmountInMillions: false,
     decimalPlaces: 2, wordRepresentingAmountAfterDecimal: "Paise", decimalPlacesForAmountInWords: 2,
     phone: "", mobile: "", fax: "", email: "", website: "", whatsapp: "", group: "",
@@ -39,6 +39,9 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState(0);
 
+  const stepContainerRef = useRef(null);
+  const submitBtnRef = useRef(null);
+
   useEffect(() => {
     if (!isOpen) return;
     groupsApi.list().then((res) => setGroups(res.groups || [])).catch(() => {});
@@ -48,7 +51,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         : "";
       let savedCity = "";
       if (savedState && company.city) {
-        // Automatically display as selected provided it belongs to the saved state
         if (isCityInState(savedState, company.city)) {
           savedCity = findOfficialCityName(savedState, company.city);
         }
@@ -60,7 +62,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         state: savedState, city: savedCity, pinCode: company.pinCode || "",
         financialYearFrom: company.financialYearFrom ? new Date(company.financialYearFrom).toISOString().split("T")[0] : "2026-04-01",
         booksBeginningFrom: company.booksBeginningFrom ? new Date(company.booksBeginningFrom).toISOString().split("T")[0] : "2026-04-01",
-        currencyCode: company.currencyCode || "INR", currencySymbol: company.currencySymbol || "\u20B9",
+        currencyCode: company.currencyCode || "INR", currencySymbol: company.currencySymbol || "₹",
         currencyFormalName: company.currencyFormalName || "Indian Rupees",
         suffixSymbolToAmount: company.suffixSymbolToAmount ?? false,
         addSpaceBetweenAmountAndSymbol: company.addSpaceBetweenAmountAndSymbol ?? true,
@@ -78,14 +80,33 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     } else {
       setForm(initialForm);
     }
-    setError(""); setStep(0);
+    setError("");
+    setStep(0);
   }, [isOpen, company]);
+
+  // Auto-focus first input on modal open or step change
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = setTimeout(() => {
+      if (stepContainerRef.current) {
+        if (step === 3) {
+          if (submitBtnRef.current) submitBtnRef.current.focus();
+        } else {
+          const firstInput = stepContainerRef.current.querySelector(
+            'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), button.form-input:not([disabled])'
+          );
+          if (firstInput) firstInput.focus();
+        }
+      }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [step, isOpen]);
 
   const handleStateChange = (newState) => {
     setForm((prev) => ({
       ...prev,
       state: newState,
-      city: "", // Clear previously selected city when state changes
+      city: "",
     }));
   };
 
@@ -102,6 +123,9 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
+    if (error && name === "name" && value.trim()) {
+      setError("");
+    }
     setForm((prev) => {
       const updated = { ...prev, [name]: type === "checkbox" ? checked : value };
       if (name === "name" && (!prev.mailingName || prev.mailingName === prev.name)) updated.mailingName = value;
@@ -111,31 +135,135 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
   const validateStep = (s) => {
     setError("");
-    if (s === 0 && !form.name.trim()) { setError("Company Name is required."); return false; }
+    if (s === 0) {
+      if (!form.name.trim()) {
+        setError("Company Name is required.");
+        setStep(0);
+        return false;
+      }
+    }
     if (s === 1) {
-      if (!form.financialYearFrom) { setError("Financial Year From is required."); return false; }
-      if (!form.booksBeginningFrom) { setError("Books Beginning From is required."); return false; }
-      if (new Date(form.booksBeginningFrom) < new Date(form.financialYearFrom)) { setError("Books beginning date cannot precede financial year start."); return false; }
-      if (!form.currencyCode.trim()) { setError("Currency Code is required."); return false; }
-      if (!form.currencySymbol.trim()) { setError("Currency Symbol is required."); return false; }
+      if (!form.financialYearFrom) {
+        setError("Financial Year From is required.");
+        return false;
+      }
+      if (!form.booksBeginningFrom) {
+        setError("Books Beginning From is required.");
+        return false;
+      }
+      if (new Date(form.booksBeginningFrom) < new Date(form.financialYearFrom)) {
+        setError("Books beginning date cannot precede financial year start.");
+        return false;
+      }
+      if (!form.currencyCode.trim()) {
+        setError("Currency Code is required.");
+        return false;
+      }
+      if (!form.currencySymbol.trim()) {
+        setError("Currency Symbol is required.");
+        return false;
+      }
     }
     return true;
   };
 
-  const handleNext = () => { if (validateStep(step)) setStep((p) => Math.min(p + 1, 3)); };
   const handlePrev = () => setStep((p) => Math.max(p - 1, 0));
 
   const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!validateStep(0) || !validateStep(1)) { setStep(0); return; }
+    if (e && e.preventDefault) e.preventDefault();
+    setError("");
+
+    // If Company Name is missing, immediately reflect error on the 1st step!
+    if (!form.name.trim()) {
+      setError("Company Name is required.");
+      setStep(0);
+      const nameInput = document.querySelector('input[name="name"]');
+      if (nameInput) nameInput.focus();
+      return;
+    }
+
+    if (!validateStep(1)) {
+      setStep(1);
+      return;
+    }
+
     setLoading(true);
     try {
       const payload = { ...form, group: form.group || null };
       const result = isEditing ? await companiesApi.update(company._id, payload) : await companiesApi.create(payload);
-      onSuccess(result.company); onClose();
+      onSuccess(result.company);
+      onClose();
     } catch (err) {
-      setError(err.message || "Failed to save company.");
-    } finally { setLoading(false); }
+      const msg = err.response?.data?.error?.message || err.message || "Failed to save company.";
+      setError(msg);
+      // Reflect name/company errors on 1st step
+      if (msg.toLowerCase().includes("name") || msg.toLowerCase().includes("company")) {
+        setStep(0);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Keyboard Enter navigation: Moves from field to field and advances step when finishing a section
+  const handleFormKeyDown = (e) => {
+    if (e.key === "Enter") {
+      // Don't interfere if user is searching inside an open SearchableSelect dropdown
+      if (
+        e.target.closest(".searchable-select-dropdown") ||
+        e.target.classList.contains("searchable-select-input") ||
+        e.target.getAttribute("role") === "listbox"
+      ) {
+        return;
+      }
+
+      // If user is explicitly on a secondary button (Reset, Cancel, Previous), let native click work
+      if (e.target.tagName === "BUTTON" && e.target.type === "button" && !e.target.classList.contains("form-input")) {
+        return;
+      }
+
+      // In textarea, Shift+Enter creates a new line; plain Enter moves to the next field
+      if (e.target.tagName === "TEXTAREA" && e.shiftKey) {
+        return;
+      }
+
+      e.preventDefault();
+
+      // Check step 0 Company Name
+      if (step === 0 && !form.name.trim()) {
+        setError("Company Name is required.");
+        setStep(0);
+        const nameInput = document.querySelector('input[name="name"]');
+        if (nameInput) nameInput.focus();
+        return;
+      }
+
+      const container = stepContainerRef.current;
+      if (!container) return;
+
+      // Find all navigable focusables inside the current step
+      const focusables = Array.from(
+        container.querySelectorAll(
+          'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), button.form-input:not([disabled])'
+        )
+      );
+
+      const currentIndex = focusables.indexOf(e.target);
+
+      // If there is another field in the current step, move to it
+      if (currentIndex >= 0 && currentIndex < focusables.length - 1) {
+        focusables[currentIndex + 1].focus();
+      } else {
+        // Last field of the current step: validate and advance to next step, or submit if on review step
+        if (validateStep(step)) {
+          if (step < 3) {
+            setStep((prev) => prev + 1);
+          } else {
+            handleSubmit(e);
+          }
+        }
+      }
+    }
   };
 
   const SH = ({ children }) => (
@@ -155,22 +283,52 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     </div>
   );
 
+  const isNameInvalid = Boolean(error && !form.name.trim() && step === 0);
+
   const renderStep = () => {
     if (step === 0) return (
       <div>
         <SH>Primary Mailing Details</SH>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
-          <div className="form-group"><label className="form-label required">Company Name</label>
-            <input type="text" name="name" className="form-input" required placeholder="e.g. National Enterprises" value={form.name} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label">Mailing Name</label>
-            <input type="text" name="mailingName" className="form-input" placeholder="Defaults to company name" value={form.mailingName} onChange={handleChange} /></div>
+          <div className="form-group">
+            <label className="form-label required">Company Name</label>
+            <input
+              type="text"
+              name="name"
+              className="form-input"
+              required
+              placeholder="e.g. National Enterprises"
+              value={form.name}
+              onChange={handleChange}
+              style={
+                isNameInvalid
+                  ? { borderColor: "#ef4444", backgroundColor: "#fef2f2", boxShadow: "0 0 0 2px rgba(239, 68, 68, 0.2)" }
+                  : {}
+              }
+              autoFocus
+            />
+            {isNameInvalid && (
+              <div style={{ color: "#ef4444", fontSize: "0.75rem", marginTop: 4, fontWeight: 600, display: "flex", alignItems: "center", gap: 4 }}>
+                ⚠ Company Name is required.
+              </div>
+            )}
+          </div>
+          <div className="form-group">
+            <label className="form-label">Mailing Name</label>
+            <input type="text" name="mailingName" className="form-input" placeholder="Defaults to company name" value={form.mailingName} onChange={handleChange} />
+          </div>
         </div>
-        <div className="form-group" style={{ marginTop: "0.5rem" }}><label className="form-label">Registered Address</label>
-          <textarea name="address" rows="2" className="form-textarea" placeholder="Building, street, area..." value={form.address} onChange={handleChange} /></div>
+        <div className="form-group" style={{ marginTop: "0.5rem" }}>
+          <label className="form-label">Registered Address</label>
+          <textarea name="address" rows="2" className="form-textarea" placeholder="Building, street, area... (Press Enter for next field)" value={form.address} onChange={handleChange} />
+        </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "0.75rem", marginTop: "0.5rem" }}>
-          <div className="form-group"><label className="form-label">Country</label>
-            <input type="text" name="country" className="form-input" value={form.country} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label">State / Region</label>
+          <div className="form-group">
+            <label className="form-label">Country</label>
+            <input type="text" name="country" className="form-input" value={form.country} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">State / Region</label>
             <SearchableSelect
               id="company-state-select"
               name="state"
@@ -179,8 +337,10 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               options={INDIAN_STATES}
               placeholder="Select State / UT"
               searchPlaceholder="Search state or UT..."
-            /></div>
-          <div className="form-group"><label className="form-label">City</label>
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">City</label>
             <SearchableSelect
               id="company-city-select"
               name="city"
@@ -191,9 +351,12 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               placeholder="Select City"
               disabledPlaceholder="Select a state first"
               searchPlaceholder="Search city or town..."
-            /></div>
-          <div className="form-group"><label className="form-label">PIN / Postal Code</label>
-            <input type="text" name="pinCode" className="form-input" placeholder="e.g. 560068" value={form.pinCode} onChange={handleChange} /></div>
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label">PIN / Postal Code</label>
+            <input type="text" name="pinCode" className="form-input" placeholder="e.g. 560068" value={form.pinCode} onChange={handleChange} />
+          </div>
         </div>
       </div>
     );
@@ -202,27 +365,43 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       <div>
         <SH>Books and Financial Year Details</SH>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
-          <div className="form-group"><label className="form-label required">Financial Year Begins From</label>
-            <input type="date" name="financialYearFrom" className="form-input" required value={form.financialYearFrom} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label required">Books Beginning From</label>
-            <input type="date" name="booksBeginningFrom" className="form-input" required value={form.booksBeginningFrom} onChange={handleChange} /></div>
+          <div className="form-group">
+            <label className="form-label required">Financial Year Begins From</label>
+            <input type="date" name="financialYearFrom" className="form-input" required value={form.financialYearFrom} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label required">Books Beginning From</label>
+            <input type="date" name="booksBeginningFrom" className="form-input" required value={form.booksBeginningFrom} onChange={handleChange} />
+          </div>
         </div>
         <SH>Base Currency Information</SH>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.75rem" }}>
-          <div className="form-group"><label className="form-label required">Base Currency Symbol</label>
-            <input type="text" name="currencySymbol" className="form-input" required placeholder="\u20B9" value={form.currencySymbol} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label required">Currency Code</label>
-            <input type="text" name="currencyCode" className="form-input" required placeholder="INR" value={form.currencyCode} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label">Formal Name</label>
-            <input type="text" name="currencyFormalName" className="form-input" placeholder="Indian Rupees" value={form.currencyFormalName} onChange={handleChange} /></div>
+          <div className="form-group">
+            <label className="form-label required">Base Currency Symbol</label>
+            <input type="text" name="currencySymbol" className="form-input" required placeholder="₹" value={form.currencySymbol} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label required">Currency Code</label>
+            <input type="text" name="currencyCode" className="form-input" required placeholder="INR" value={form.currencyCode} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Formal Name</label>
+            <input type="text" name="currencyFormalName" className="form-input" placeholder="Indian Rupees" value={form.currencyFormalName} onChange={handleChange} />
+          </div>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.75rem", marginTop: "0.5rem" }}>
-          <div className="form-group"><label className="form-label">Number of Decimal Places</label>
-            <input type="number" name="decimalPlaces" className="form-input" min="0" max="4" value={form.decimalPlaces} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label">Word Representing Amount After Decimal</label>
-            <input type="text" name="wordRepresentingAmountAfterDecimal" className="form-input" placeholder="Paise" value={form.wordRepresentingAmountAfterDecimal} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label">Decimal Places for Amount in Words</label>
-            <input type="number" name="decimalPlacesForAmountInWords" className="form-input" min="0" max="4" value={form.decimalPlacesForAmountInWords} onChange={handleChange} /></div>
+          <div className="form-group">
+            <label className="form-label">Number of Decimal Places</label>
+            <input type="number" name="decimalPlaces" className="form-input" min="0" max="4" value={form.decimalPlaces} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Word Representing Amount After Decimal</label>
+            <input type="text" name="wordRepresentingAmountAfterDecimal" className="form-input" placeholder="Paise" value={form.wordRepresentingAmountAfterDecimal} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Decimal Places for Amount in Words</label>
+            <input type="number" name="decimalPlacesForAmountInWords" className="form-input" min="0" max="4" value={form.decimalPlacesForAmountInWords} onChange={handleChange} />
+          </div>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.75rem", marginTop: "0.75rem" }}>
           <CB name="suffixSymbolToAmount" label="Suffix Symbol to Amount?" />
@@ -236,22 +415,35 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       <div>
         <SH>Contact Details</SH>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.75rem" }}>
-          <div className="form-group"><label className="form-label">Phone No.</label>
-            <input type="text" name="phone" className="form-input" placeholder="080-22282982" value={form.phone} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label">Mobile No.</label>
-            <input type="text" name="mobile" className="form-input" placeholder="+91 9925229528" value={form.mobile} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label">Fax No.</label>
-            <input type="text" name="fax" className="form-input" placeholder="080-33330003" value={form.fax} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label">E-mail</label>
-            <input type="email" name="email" className="form-input" placeholder="info@company.com" value={form.email} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label">Website</label>
-            <input type="text" name="website" className="form-input" placeholder="https://www.company.com" value={form.website} onChange={handleChange} /></div>
-          <div className="form-group"><label className="form-label">WhatsApp Number</label>
-            <input type="text" name="whatsapp" className="form-input" placeholder="+91..." value={form.whatsapp} onChange={handleChange} /></div>
+          <div className="form-group">
+            <label className="form-label">Phone No.</label>
+            <input type="text" name="phone" className="form-input" placeholder="080-22282982" value={form.phone} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Mobile No.</label>
+            <input type="text" name="mobile" className="form-input" placeholder="+91 9925229528" value={form.mobile} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Fax No.</label>
+            <input type="text" name="fax" className="form-input" placeholder="080-33330003" value={form.fax} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">E-mail</label>
+            <input type="email" name="email" className="form-input" placeholder="info@company.com" value={form.email} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Website</label>
+            <input type="text" name="website" className="form-input" placeholder="https://www.company.com" value={form.website} onChange={handleChange} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">WhatsApp Number</label>
+            <input type="text" name="whatsapp" className="form-input" placeholder="+91..." value={form.whatsapp} onChange={handleChange} />
+          </div>
         </div>
         <SH>Organization</SH>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
-          <div className="form-group"><label className="form-label">Group Company</label>
+          <div className="form-group">
+            <label className="form-label">Group Company</label>
             <select name="group" className="form-select" value={form.group} onChange={handleChange}>
               <option value="">(None - Independent)</option>
               {groups.map((g) => <option key={g._id} value={g._id}>{g.name}</option>)}
@@ -296,15 +488,50 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       {STEP_TITLES.map((title, idx) => (
         <React.Fragment key={idx}>
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-            <div onClick={() => idx < step && setStep(idx)} style={{
-              width: 32, height: 32, borderRadius: "50%",
-              backgroundColor: step > idx ? "#10b981" : step === idx ? "#2563eb" : "#e5e7eb",
-              color: "#fff", display: "flex", alignItems: "center", justifyContent: "center",
-              fontWeight: 700, fontSize: "0.8rem", cursor: idx < step ? "pointer" : "default",
-            }}>
-              {step > idx ? "\u2713" : idx + 1}
+            <div
+              onClick={() => {
+                if (idx > 0 && !form.name.trim()) {
+                  setError("Company Name is required.");
+                  setStep(0);
+                } else {
+                  setStep(idx);
+                }
+              }}
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: "50%",
+                backgroundColor: step > idx ? "#10b981" : step === idx ? "#2563eb" : "#e5e7eb",
+                color: "#fff",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontWeight: 700,
+                fontSize: "0.8rem",
+                cursor: "pointer",
+                transition: "all 0.2s ease",
+              }}
+              title={`Go to Step ${idx + 1}: ${title}`}
+            >
+              {step > idx ? "✓" : idx + 1}
             </div>
-            <span style={{ fontSize: "0.68rem", fontWeight: step === idx ? 700 : 400, color: step === idx ? "#2563eb" : "#6b7280", whiteSpace: "nowrap" }}>
+            <span
+              onClick={() => {
+                if (idx > 0 && !form.name.trim()) {
+                  setError("Company Name is required.");
+                  setStep(0);
+                } else {
+                  setStep(idx);
+                }
+              }}
+              style={{
+                fontSize: "0.68rem",
+                fontWeight: step === idx ? 700 : 400,
+                color: step === idx ? "#2563eb" : "#6b7280",
+                whiteSpace: "nowrap",
+                cursor: "pointer",
+              }}
+            >
               {title}
             </span>
           </div>
@@ -317,31 +544,98 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   );
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={isEditing ? "Alter Company \u2014 " + company.name : "Create New Company"} maxWidth="780px">
-      <form onSubmit={handleSubmit}>
+    <Modal isOpen={isOpen} onClose={onClose} title={isEditing ? `Alter Company — ${company.name}` : "Create New Company"} maxWidth="780px">
+      <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown}>
         <div className="modal-body">
           {error && (
-            <div style={{ backgroundColor: "#fef2f2", border: "1px solid #fecaca", padding: "0.65rem 0.85rem", borderRadius: 6, color: "#b91c1c", fontSize: "0.84rem", marginBottom: "1rem" }}>
-              {"\u26A0 " + error}
+            <div
+              style={{
+                backgroundColor: "#fef2f2",
+                border: "1px solid #fecaca",
+                padding: "0.65rem 0.85rem",
+                borderRadius: 6,
+                color: "#b91c1c",
+                fontSize: "0.84rem",
+                marginBottom: "1rem",
+                display: "flex",
+                alignItems: "center",
+                gap: "0.4rem",
+              }}
+            >
+              <span>⚠</span>
+              <span>{error}</span>
             </div>
           )}
+
           {renderStepper()}
+
           <div style={{ marginBottom: "0.75rem" }}>
             <h5 style={{ margin: 0, color: "#1e3a8a", fontSize: "0.95rem" }}>{STEP_TITLES[step]}</h5>
             <p style={{ margin: "0.2rem 0 0", fontSize: "0.82rem", color: "#6b7280" }}>{STEP_DESCRIPTIONS[step]}</p>
           </div>
-          {renderStep()}
+
+          <div ref={stepContainerRef}>
+            {renderStep()}
+          </div>
         </div>
-        <div className="modal-footer">
-          <button type="button" className="btn btn-secondary" onClick={() => { setForm(initialForm); setStep(0); }} disabled={loading}>Reset</button>
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>Cancel</button>
-          {step > 0 && <button type="button" className="btn btn-secondary" onClick={handlePrev} disabled={loading}>{"\u2190 Previous"}</button>}
-          {step < 3 && <button type="button" className="btn btn-primary" onClick={handleNext} disabled={loading}>{"Next \u2192"}</button>}
-          {step === 3 && (
-            <button type="submit" className="btn btn-primary" disabled={loading}>
-              {loading ? <span className="loading-spinner" /> : isEditing ? "Save Changes" : "Create Company"}
+
+        <div
+          className="modal-footer"
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "0.75rem",
+          }}
+        >
+          {/* Helpful keyboard shortcut badge */}
+          <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.78rem", color: "#64748b" }}>
+            <span>💡 Press</span>
+            <kbd
+              style={{
+                padding: "2px 6px",
+                background: "#f1f5f9",
+                border: "1px solid #cbd5e1",
+                borderRadius: 4,
+                fontWeight: 700,
+                fontSize: "0.72rem",
+                color: "#1e293b",
+              }}
+            >
+              Enter ↵
+            </kbd>
+            <span>to move to next information</span>
+          </div>
+
+          {/* Action buttons (Next button completely removed as requested) */}
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setForm(initialForm);
+                setStep(0);
+                setError("");
+              }}
+              disabled={loading}
+            >
+              Reset
             </button>
-          )}
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
+              Cancel
+            </button>
+            {step > 0 && (
+              <button type="button" className="btn btn-secondary" onClick={handlePrev} disabled={loading}>
+                {"← Previous"}
+              </button>
+            )}
+            {step === 3 && (
+              <button ref={submitBtnRef} type="submit" className="btn btn-primary" disabled={loading}>
+                {loading ? <span className="loading-spinner" /> : isEditing ? "Save Changes" : "Create Company"}
+              </button>
+            )}
+          </div>
         </div>
       </form>
     </Modal>
