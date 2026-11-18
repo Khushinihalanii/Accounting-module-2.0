@@ -396,7 +396,8 @@ export async function listInventoryVouchers(companyId, query = {}) {
     search,
   } = query;
 
-  const filter = { company: new mongoose.Types.ObjectId(companyId) };
+  const compId = new mongoose.Types.ObjectId(companyId);
+  const filter = { company: compId };
 
   if (voucherType) filter.voucherType = voucherType;
   if (status) filter.status = status;
@@ -433,7 +434,7 @@ export async function listInventoryVouchers(companyId, query = {}) {
   const skip = (Math.max(1, Number(page)) - 1) * Math.max(1, Number(limit));
   const pageLimit = Math.max(1, Math.min(100, Number(limit)));
 
-  const [vouchers, total] = await Promise.all([
+  const [vouchers, total, statsAgg] = await Promise.all([
     InventoryVoucher.find(filter)
       .populate('party', 'name code alias accountType')
       .populate('branch', 'name code')
@@ -448,7 +449,25 @@ export async function listInventoryVouchers(companyId, query = {}) {
       .limit(pageLimit)
       .lean(),
     InventoryVoucher.countDocuments(filter),
+    InventoryVoucher.aggregate([
+      { $match: { company: compId } },
+      {
+        $group: {
+          _id: '$status',
+          count: { $sum: 1 },
+          totalValue: { $sum: '$grandTotal' },
+        },
+      },
+    ]),
   ]);
+
+  const stats = {
+    totalCount: total,
+    postedCount: statsAgg.find((s) => s._id === 'posted')?.count || 0,
+    draftCount: statsAgg.find((s) => s._id === 'draft')?.count || 0,
+    cancelledCount: statsAgg.find((s) => s._id === 'cancelled')?.count || 0,
+    totalValue: statsAgg.reduce((acc, curr) => acc + (curr.totalValue || 0), 0),
+  };
 
   return {
     vouchers,
@@ -456,6 +475,7 @@ export async function listInventoryVouchers(companyId, query = {}) {
     page: Number(page),
     limit: pageLimit,
     totalPages: Math.ceil(total / pageLimit),
+    stats,
   };
 }
 

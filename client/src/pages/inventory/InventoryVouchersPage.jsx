@@ -136,9 +136,12 @@ export default function InventoryVouchersPage() {
       ]);
 
       if (res.success) {
-        setVouchers(res.data || []);
+        const voucherList = Array.isArray(res.data) ? res.data : (res.data?.vouchers || []);
+        setVouchers(voucherList);
         if (res.meta?.stats) {
           setStats(res.meta.stats);
+        } else if (res.data?.stats) {
+          setStats(res.data.stats);
         }
       } else {
         setError(res.message || 'Failed to fetch inventory vouchers');

@@ -26,7 +26,13 @@ export async function listVouchers(req, res, next) {
   try {
     const { companyId } = req.params;
     const result = await listInventoryVouchers(companyId, req.query);
-    return successResponse(res, result);
+    return successResponse(res, result.vouchers || [], 200, {
+      total: result.total || 0,
+      page: result.page || 1,
+      limit: result.limit || 25,
+      totalPages: result.totalPages || 0,
+      stats: result.stats || {},
+    });
   } catch (err) {
     next(err);
   }
