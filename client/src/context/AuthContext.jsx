@@ -12,6 +12,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(() => {
     localStorage.removeItem('fids_token');
     localStorage.removeItem('fids_active_company_id');
+    localStorage.removeItem('fids_active_branch_id');
     setToken(null);
     setUser(null);
     authApi.logout().catch(() => {});

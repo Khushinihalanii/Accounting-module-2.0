@@ -11,7 +11,7 @@ import {
   deleteVoucher,
 } from '../controllers/voucherController.js';
 import { getDayBookReport } from '../controllers/reportController.js';
-import { authenticate, requirePermission, requireCompanyAccess, requireSuperAdmin } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireCompanyAccess, requireBranchAccess, requireSuperAdmin } from '../middleware/auth.js';
 
 const router = Router({ mergeParams: true });
 

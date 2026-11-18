@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { useBranch } from '../../context/BranchContext.jsx';
 import {
   listVouchers,
   getVoucher,
@@ -35,6 +36,7 @@ import {
   Sparkles,
   RotateCcw,
   CalendarDays,
+  GitBranch,
 } from 'lucide-react';
 
 const CATEGORY_STYLES = {
@@ -51,6 +53,7 @@ const CATEGORY_STYLES = {
 export default function VouchersPage() {
   const { selectedCompany } = useCompany();
   const { hasPermission, isSuperAdmin } = useAuth();
+  const { selectedBranch, isConsolidated, authorizedBranches } = useBranch();
 
   const [vouchers, setVouchers] = useState([]);
   const [voucherTypes, setVoucherTypes] = useState([]);
@@ -68,6 +71,7 @@ export default function VouchersPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedType, setSelectedType] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
+  const [selectedBranchFilter, setSelectedBranchFilter] = useState('ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
 
@@ -93,6 +97,7 @@ export default function VouchersPage() {
       if (fromDate) params.fromDate = fromDate;
       if (toDate) params.toDate = toDate;
       if (searchTerm.trim()) params.search = searchTerm.trim();
+      if (selectedBranchFilter !== 'ALL') params.branch = selectedBranchFilter;
 
       const [vRes, vtRes] = await Promise.all([
         listVouchers(selectedCompany._id, params),
@@ -110,7 +115,7 @@ export default function VouchersPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedCompany, selectedType, selectedStatus, fromDate, toDate, searchTerm]);
+  }, [selectedCompany, selectedType, selectedStatus, selectedBranchFilter, selectedBranch, fromDate, toDate, searchTerm]);
 
   useEffect(() => {
     fetchVouchers();
@@ -327,6 +332,32 @@ export default function VouchersPage() {
             <option value="cancelled">Cancelled Only</option>
           </select>
 
+          {/* Branch Filter (if multiple branches or in consolidated view) */}
+          {(isConsolidated || authorizedBranches.length > 1) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <GitBranch size={15} color="#64748b" />
+              <select
+                value={selectedBranchFilter}
+                onChange={(e) => setSelectedBranchFilter(e.target.value)}
+                style={{
+                  padding: '0.5rem 0.65rem',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '0.85rem',
+                  background: '#ffffff',
+                }}
+              >
+                <option value="ALL">All Branches</option>
+                {authorizedBranches.map((b) => (
+                  <option key={b._id} value={b._id}>
+                    {b.name} ({b.code || 'BR'})
+                  </option>
+                ))}
+                <option value="legacy">Legacy (Unassigned)</option>
+              </select>
+            </div>
+          )}
+
           {/* From Date */}
           <input
             type="date"
@@ -356,7 +387,7 @@ export default function VouchersPage() {
           />
         </div>
 
-        {(searchTerm || selectedType !== 'ALL' || selectedStatus !== 'ALL' || fromDate || toDate) && (
+        {(searchTerm || selectedType !== 'ALL' || selectedStatus !== 'ALL' || selectedBranchFilter !== 'ALL' || fromDate || toDate) && (
           <button
             type="button"
             className="btn btn-secondary"
@@ -368,6 +399,31 @@ export default function VouchersPage() {
           </button>
         )}
       </div>
+
+      {/* Consolidated View Banner */}
+      {isConsolidated && (
+        <div
+          style={{
+            marginBottom: '1rem',
+            padding: '0.75rem 1rem',
+            borderRadius: '6px',
+            backgroundColor: '#eff6ff',
+            border: '1px solid #bfdbfe',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: '0.85rem',
+            color: '#1e40af',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            <Layers size={18} color="#2563eb" />
+            <span>
+              <strong>Consolidated View (All Branches):</strong> Showing vouchers across all operational branches and legacy unassigned records. Select an operational branch to record or post new vouchers.
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Main Table / Data View */}
       {loading ? (
@@ -444,6 +500,9 @@ export default function VouchersPage() {
                 </th>
                 <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b', width: '140px' }}>
                   Voucher No.
+                </th>
+                <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b', width: '130px' }}>
+                  Branch
                 </th>
                 <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b' }}>
                   Particulars / Ledgers
@@ -524,6 +583,42 @@ export default function VouchersPage() {
                         <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
                           Ref: {v.referenceNumber}
                         </div>
+                      )}
+                    </td>
+
+                    {/* Branch */}
+                    <td style={{ padding: '0.75rem 1rem' }}>
+                      {v.branch ? (
+                        <span
+                          style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 600,
+                            padding: '0.2rem 0.45rem',
+                            borderRadius: '4px',
+                            backgroundColor: '#eff6ff',
+                            color: '#1d4ed8',
+                            border: '1px solid #bfdbfe',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={`${v.branch.name} (${v.branch.code || 'BR'})`}
+                        >
+                          {v.branch.name}
+                        </span>
+                      ) : (
+                        <span
+                          style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 500,
+                            padding: '0.15rem 0.4rem',
+                            borderRadius: '4px',
+                            backgroundColor: '#f1f5f9',
+                            color: '#64748b',
+                            border: '1px solid #e2e8f0',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Unassigned (Legacy)
+                        </span>
                       )}
                     </td>
 

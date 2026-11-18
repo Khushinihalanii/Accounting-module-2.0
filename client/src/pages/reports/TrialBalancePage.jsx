@@ -4,6 +4,7 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getTrialBalanceReport } from '../../api/reports.js';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
+import ReportHeader from '../../components/common/ReportHeader.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
 import {
   Scale,
@@ -547,234 +548,187 @@ export default function TrialBalancePage() {
   return (
     <div className="report-page-container">
       {/* 1. Header Section */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          marginBottom: '1rem',
-          flexWrap: 'wrap',
-          gap: '0.75rem',
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <h1
-              style={{
-                fontSize: '1.5rem',
-                fontWeight: 700,
-                margin: 0,
-                color: '#0f172a',
-                letterSpacing: '-0.02em',
-              }}
-            >
-              Trial Balance
-            </h1>
-            <span
-              style={{
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 12,
-                backgroundColor: '#dbeafe',
-                color: '#1e40af',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-              }}
-            >
-              Statement of Balances
-            </span>
-          </div>
-
-          <div
+      <ReportHeader
+        icon={Scale}
+        title="Trial Balance"
+        badge={
+          <span
             style={{
-              marginTop: 4,
-              fontSize: '0.85rem',
-              color: '#64748b',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              flexWrap: 'wrap',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              padding: '2px 8px',
+              borderRadius: 12,
+              backgroundColor: '#dbeafe',
+              color: '#1e40af',
+              border: '1px solid #bfdbfe',
+              textTransform: 'uppercase',
+              letterSpacing: '0.04em',
             }}
           >
-            <span>
-              Company: <strong>{selectedCompany?.name || 'Default Company'}</strong>
-            </span>
-            <span>•</span>
-            <span>
-              Period:{' '}
-              <strong>
-                {fromDate && toDate
-                  ? `${formatDisplayDate(fromDate)} to ${formatDisplayDate(toDate)}`
-                  : fromDate
-                  ? `From ${formatDisplayDate(fromDate)}`
-                  : toDate
-                  ? `Up to ${formatDisplayDate(toDate)}`
-                  : 'All Dates'}
-              </strong>
-            </span>
+            Statement of Balances
+          </span>
+        }
+        subtitle={
+          <span>
+            Company: <strong>{selectedCompany?.name || 'Default Company'}</strong>
+            {' • '}
+            Period:{' '}
+            <strong>
+              {fromDate && toDate
+                ? `${formatDisplayDate(fromDate)} to ${formatDisplayDate(toDate)}`
+                : fromDate
+                ? `From ${formatDisplayDate(fromDate)}`
+                : toDate
+                ? `Up to ${formatDisplayDate(toDate)}`
+                : 'All Dates'}
+            </strong>
             {selectedCompany?.financialYearFrom && (
               <>
-                <span>•</span>
-                <span>
-                  FY Starting:{' '}
-                  <strong>{formatDisplayDate(selectedCompany.financialYearFrom)}</strong>
-                </span>
+                {' • '}
+                FY Starting: <strong>{formatDisplayDate(selectedCompany.financialYearFrom)}</strong>
               </>
             )}
-          </div>
-        </div>
+          </span>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={fetchReport}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.825rem' }}
+              title="Refresh Trial Balance"
+            >
+              <RotateCcw size={14} />
+              <span>Refresh</span>
+            </button>
 
-        {/* Action and Navigation Links */}
-        <div
-          className="no-print"
-          style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}
-        >
-          <Link
-            to="/reports/daybook"
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              textDecoration: 'none',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              fontWeight: 600,
-              borderRadius: 6,
-            }}
-          >
-            <CalendarDays size={14} style={{ color: '#2563eb' }} /> Day Book
-          </Link>
+            <Link
+              to="/reports/daybook"
+              className="btn btn-secondary"
+              style={{
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                textDecoration: 'none',
+              }}
+            >
+              <CalendarDays size={14} style={{ color: '#2563eb' }} /> Day Book
+            </Link>
 
-          <Link
-            to="/reports/ledger"
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              textDecoration: 'none',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              fontWeight: 600,
-              borderRadius: 6,
-            }}
-          >
-            <BookOpen size={14} style={{ color: '#0284c7' }} /> Ledger Report
-          </Link>
+            <Link
+              to="/reports/ledger"
+              className="btn btn-secondary"
+              style={{
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                textDecoration: 'none',
+              }}
+            >
+              <BookOpen size={14} style={{ color: '#0284c7' }} /> Ledger Report
+            </Link>
 
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handlePrint}
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#1e293b',
-              fontWeight: 600,
-              borderRadius: 6,
-              cursor: 'pointer',
-            }}
-          >
-            <Printer size={14} /> Print Statement
-          </button>
-        </div>
-      </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handlePrint}
+              style={{
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+              }}
+            >
+              <Printer size={14} /> Print Statement
+            </button>
+          </>
+        }
+      />
 
       {/* 2. Filter & Period Presets Bar */}
       <div
-        className="no-print"
+        className="card report-filter-card no-print"
         style={{
           backgroundColor: '#ffffff',
           border: '1px solid #e2e8f0',
-          borderRadius: 8,
-          padding: '0.75rem 1rem',
-          marginBottom: '1rem',
-          boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
+          borderRadius: 10,
+          padding: '1rem 1.25rem',
+          marginBottom: '1.25rem',
+          boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
         }}
       >
         <div
           style={{
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
+            alignItems: 'flex-end',
+            justifyContent: 'flex-start',
             gap: '1.25rem',
             flexWrap: 'wrap',
           }}
         >
-          <PeriodQuickFilter
-            activePreset={activePreset}
-            selectedFY={selectedFY}
-            onApplyPreset={applyPreset}
-            onFYChange={handleFYChange}
-            label="Period:"
-          />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#475569', textTransform: 'uppercase' }}>
+              Accounting Period
+            </span>
+            <PeriodQuickFilter
+              activePreset={activePreset}
+              selectedFY={selectedFY}
+              onApplyPreset={applyPreset}
+              onFYChange={handleFYChange}
+              label=""
+            />
+          </div>
 
           {/* Custom Date Inputs */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 500 }}>From:</span>
+          <div className="report-date-range-group" style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem', minWidth: '290px' }}>
+            <div className="report-date-input-wrapper" style={{ flex: 1, minWidth: '135px' }}>
+              <span style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.35rem', textTransform: 'uppercase' }}>
+                From Date
+              </span>
               <input
                 type="date"
+                className="form-input"
                 value={fromDate}
                 onChange={(e) => {
                   setFromDate(e.target.value);
                   setActivePreset('custom');
                 }}
-                style={{
-                  padding: '0.3rem 0.5rem',
-                  fontSize: '0.8rem',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: 5,
-                }}
+                style={{ width: '100%', height: '34px', fontSize: '0.85rem' }}
               />
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 500 }}>To:</span>
+            <div className="report-date-input-wrapper" style={{ flex: 1, minWidth: '135px' }}>
+              <span style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.35rem', textTransform: 'uppercase' }}>
+                To Date
+              </span>
               <input
                 type="date"
+                className="form-input"
                 value={toDate}
                 onChange={(e) => {
                   setToDate(e.target.value);
                   setActivePreset('custom');
                 }}
-                style={{
-                  padding: '0.3rem 0.5rem',
-                  fontSize: '0.8rem',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: 5,
-                }}
+                style={{ width: '100%', height: '34px', fontSize: '0.85rem' }}
               />
             </div>
 
             {(fromDate || toDate) && (
               <button
                 type="button"
+                className="btn btn-secondary"
                 onClick={handleResetFilters}
                 style={{
-                  padding: '0.3rem 0.6rem',
+                  height: '34px',
+                  padding: '0 0.65rem',
                   fontSize: '0.78rem',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 5,
-                  backgroundColor: '#f8fafc',
-                  color: '#64748b',
-                  cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 3,
+                  gap: 4,
                 }}
                 title="Reset date filter"
               >
@@ -920,7 +874,7 @@ export default function TrialBalancePage() {
 
       {/* 3. Summary KPI Cards */}
       <div
-        className="no-print"
+        className="report-summary-grid no-print"
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',

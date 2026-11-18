@@ -4,6 +4,7 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getBalanceSheetReport } from '../../api/reports.js';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
+import ReportHeader from '../../components/common/ReportHeader.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
 import {
   FileSpreadsheet,
@@ -543,177 +544,355 @@ export default function BalanceSheetPage() {
 
   return (
     <div className="report-page-container">
-      {/* 1. Page Header */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          marginBottom: '1rem',
-          flexWrap: 'wrap',
-          gap: '0.75rem',
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <h1
-              style={{
-                fontSize: '1.5rem',
-                fontWeight: 700,
-                margin: 0,
-                color: '#0f172a',
-                letterSpacing: '-0.02em',
-              }}
-            >
-              Balance Sheet
-            </h1>
-            <span
-              style={{
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 12,
-                backgroundColor: summary.isBalanced ? '#dcfce7' : '#fee2e2',
-                color: summary.isBalanced ? '#15803d' : '#b91c1c',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-              }}
-            >
-              {summary.isBalanced ? (
-                <>
-                  <CheckCircle2 size={12} /> Balanced
-                </>
-              ) : (
-                <>
-                  <AlertCircle size={12} /> Imbalance ₹{formatCurrency(Math.abs(summary.difference))}
-                </>
-              )}
-            </span>
-          </div>
-
-          <div
+      {/* 1. Header Section */}
+      <ReportHeader
+        icon={FileSpreadsheet}
+        title="Balance Sheet"
+        badge={
+          <span
             style={{
-              marginTop: 4,
-              fontSize: '0.85rem',
-              color: '#64748b',
-              display: 'flex',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              padding: '2px 8px',
+              borderRadius: 12,
+              backgroundColor: summary.isBalanced ? '#dcfce7' : '#fee2e2',
+              color: summary.isBalanced ? '#15803d' : '#b91c1c',
+              border: `1px solid ${summary.isBalanced ? '#bbf7d0' : '#fecaca'}`,
+              textTransform: 'uppercase',
+              letterSpacing: '0.04em',
+              display: 'inline-flex',
               alignItems: 'center',
-              gap: 12,
-              flexWrap: 'wrap',
+              gap: 4,
             }}
           >
-            <span>
-              Company: <strong>{selectedCompany?.name || 'Default Company'}</strong>
-            </span>
-            <span>•</span>
-            <span>
-              As on: <strong>{reportData?.period?.displayAsOnDate || (asOnDate ? formatDisplayDate(asOnDate) : 'All Dates')}</strong>
-            </span>
-            {selectedCompany?.financialYearFrom && (
+            {summary.isBalanced ? (
               <>
-                <span>•</span>
-                <span>
-                  FY: <strong>{formatDisplayDate(selectedCompany.financialYearFrom)}</strong>
-                </span>
+                <CheckCircle2 size={12} /> Balanced
+              </>
+            ) : (
+              <>
+                <AlertCircle size={12} /> Imbalance ₹{formatCurrency(Math.abs(summary.difference))}
               </>
             )}
+          </span>
+        }
+        subtitle={
+          <span>
+            Company: <strong>{selectedCompany?.name || 'Default Company'}</strong>
+            {' • '}
+            As on: <strong>{reportData?.period?.displayAsOnDate || (asOnDate ? formatDisplayDate(asOnDate) : 'All Dates')}</strong>
+            {selectedCompany?.financialYearFrom && (
+              <>
+                {' • '}
+                FY: <strong>{formatDisplayDate(selectedCompany.financialYearFrom)}</strong>
+              </>
+            )}
+          </span>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={fetchReport}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.825rem' }}
+              title="Refresh Balance Sheet"
+            >
+              <RotateCcw size={14} />
+              <span>Refresh</span>
+            </button>
+
+            <Link
+              to="/reports/profit-loss"
+              className="btn btn-secondary"
+              style={{
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                textDecoration: 'none',
+              }}
+            >
+              <TrendingUp size={14} style={{ color: '#16a34a' }} /> Profit & Loss A/c
+            </Link>
+
+            <Link
+              to="/reports/trial-balance"
+              className="btn btn-secondary"
+              style={{
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                textDecoration: 'none',
+              }}
+            >
+              <Scale size={14} style={{ color: '#2563eb' }} /> Trial Balance
+            </Link>
+
+            <Link
+              to="/reports/daybook"
+              className="btn btn-secondary"
+              style={{
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                textDecoration: 'none',
+              }}
+            >
+              <CalendarDays size={14} style={{ color: '#0891b2' }} /> Day Book
+            </Link>
+
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="btn btn-secondary"
+              style={{
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+              }}
+            >
+              <Printer size={14} /> Print Statement
+            </button>
+          </>
+        }
+      />
+
+      {/* 2. Filter Bar & Controls */}
+      <div
+        className="card report-filter-card no-print"
+        style={{
+          backgroundColor: '#ffffff',
+          borderRadius: 10,
+          border: '1px solid #e2e8f0',
+          padding: '1rem 1.25rem',
+          marginBottom: '1.25rem',
+          boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-end',
+            justifyContent: 'flex-start',
+            gap: '1.25rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#475569', textTransform: 'uppercase' }}>
+              Cut-off Period
+            </span>
+            <PeriodQuickFilter
+              activePreset={activePreset}
+              selectedFY={selectedFY}
+              onApplyPreset={applyPreset}
+              onFYChange={handleFYChange}
+              label=""
+            />
+          </div>
+
+          {/* As-on Date Picker */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: '160px' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#475569', textTransform: 'uppercase' }}>
+              As On Date
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <input
+                type="date"
+                className="form-input"
+                value={asOnDate}
+                onChange={(e) => {
+                  setAsOnDate(e.target.value);
+                  setActivePreset('custom');
+                }}
+                style={{ height: '34px', fontSize: '0.85rem' }}
+              />
+              {(asOnDate || searchTerm || hideZeroBalances) && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleResetFilters}
+                  style={{
+                    height: '34px',
+                    padding: '0 0.65rem',
+                    fontSize: '0.78rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                  title="Reset filters"
+                >
+                  <RotateCcw size={12} /> Clear
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Action and Navigation Links */}
+        {/* Second row: Search, Zero-Balance Toggle, Expand/Collapse, View Mode */}
         <div
-          className="no-print"
-          style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '1rem',
+            marginTop: '0.65rem',
+            paddingTop: '0.65rem',
+            borderTop: '1px solid #f1f5f9',
+            flexWrap: 'wrap',
+          }}
         >
-          <Link
-            to="/reports/profit-loss"
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              textDecoration: 'none',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              fontWeight: 600,
-              borderRadius: 6,
-            }}
-          >
-            <TrendingUp size={14} style={{ color: '#16a34a' }} /> Profit & Loss A/c
-          </Link>
+          {/* Search Input */}
+          <div style={{ position: 'relative', width: 220, maxWidth: '100%' }}>
+            <Search
+              size={14}
+              style={{
+                position: 'absolute',
+                left: 10,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: '#94a3b8',
+              }}
+            />
+            <input
+              type="text"
+              placeholder="Search ledger / group..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              style={{
+                width: '100%',
+                padding: '0.35rem 0.65rem 0.35rem 2rem',
+                fontSize: '0.8rem',
+                borderRadius: 5,
+                border: '1px solid #cbd5e1',
+                outline: 'none',
+              }}
+            />
+          </div>
 
-          <Link
-            to="/reports/trial-balance"
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              textDecoration: 'none',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              fontWeight: 600,
-              borderRadius: 6,
-            }}
-          >
-            <Scale size={14} style={{ color: '#2563eb' }} /> Trial Balance
-          </Link>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+            {/* Hide Zero Balances Toggle */}
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: '0.78rem',
+                color: '#475569',
+                cursor: 'pointer',
+                userSelect: 'none',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={hideZeroBalances}
+                onChange={(e) => setHideZeroBalances(e.target.checked)}
+                style={{ cursor: 'pointer', accentColor: '#2563eb' }}
+              />
+              Hide Zero Balances
+            </label>
 
-          <Link
-            to="/reports/daybook"
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              textDecoration: 'none',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              fontWeight: 600,
-              borderRadius: 6,
-            }}
-          >
-            <CalendarDays size={14} style={{ color: '#0891b2' }} /> Day Book
-          </Link>
+            {/* Expand / Collapse All */}
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button
+                type="button"
+                onClick={handleExpandAll}
+                style={{
+                  padding: '0.3rem 0.6rem',
+                  fontSize: '0.75rem',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 5,
+                  backgroundColor: '#ffffff',
+                  color: '#334155',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  fontWeight: 500,
+                }}
+                title="Expand All Groups"
+              >
+                <ChevronsDown size={13} /> Expand All
+              </button>
+              <button
+                type="button"
+                onClick={handleCollapseAll}
+                style={{
+                  padding: '0.3rem 0.6rem',
+                  fontSize: '0.75rem',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 5,
+                  backgroundColor: '#ffffff',
+                  color: '#334155',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  fontWeight: 500,
+                }}
+                title="Collapse All Groups"
+              >
+                <ChevronsUp size={13} /> Collapse All
+              </button>
+            </div>
 
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="btn btn-primary"
-            style={{
-              padding: '0.45rem 0.95rem',
-              fontSize: '0.825rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              backgroundColor: '#2563eb',
-              color: '#ffffff',
-              border: 'none',
-              fontWeight: 600,
-              borderRadius: 6,
-              cursor: 'pointer',
-            }}
-          >
-            <Printer size={15} /> Print Statement
-          </button>
+            {/* View Mode Toggle: Two-Sided (Horizontal) vs Statement (Vertical) */}
+            <div style={{ display: 'flex', backgroundColor: '#f1f5f9', borderRadius: 6, padding: 2 }}>
+              <button
+                type="button"
+                onClick={() => setViewMode('horizontal')}
+                style={{
+                  padding: '0.25rem 0.55rem',
+                  fontSize: '0.75rem',
+                  border: 'none',
+                  borderRadius: 4,
+                  fontWeight: viewMode === 'horizontal' ? 700 : 500,
+                  backgroundColor: viewMode === 'horizontal' ? '#ffffff' : 'transparent',
+                  color: viewMode === 'horizontal' ? '#2563eb' : '#64748b',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  boxShadow: viewMode === 'horizontal' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                }}
+                title="Horizontal Two-Sided View"
+              >
+                <Columns size={13} /> Two-Sided
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('vertical')}
+                style={{
+                  padding: '0.25rem 0.55rem',
+                  fontSize: '0.75rem',
+                  border: 'none',
+                  borderRadius: 4,
+                  fontWeight: viewMode === 'vertical' ? 700 : 500,
+                  backgroundColor: viewMode === 'vertical' ? '#ffffff' : 'transparent',
+                  color: viewMode === 'vertical' ? '#2563eb' : '#64748b',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  boxShadow: viewMode === 'vertical' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                }}
+                title="Vertical Statement View"
+              >
+                <List size={13} /> Statement
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* 2. KPI Summary Cards */}
+      {/* 3. KPI Summary Cards */}
       <div
-        className="bs-kpi-grid"
+        className="report-summary-grid bs-kpi-grid no-print"
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
@@ -890,235 +1069,6 @@ export default function BalanceSheetPage() {
               : summary.difference > 0
               ? 'Assets exceed Liabilities & Equity'
               : 'Liabilities & Equity exceed Assets'}
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Filter Bar & Controls */}
-      <div
-        className="no-print"
-        style={{
-          backgroundColor: '#ffffff',
-          borderRadius: 8,
-          border: '1px solid #e2e8f0',
-          padding: '0.85rem 1rem',
-          marginBottom: '1rem',
-          boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '0.75rem',
-          }}
-        >
-          {/* Left: Presets and Date Picker */}
-          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
-              Cut-off:
-            </span>
-
-            <PeriodQuickFilter
-              activePreset={activePreset}
-              selectedFY={selectedFY}
-              onApplyPreset={applyPreset}
-              onFYChange={handleFYChange}
-              label=""
-            />
-
-            {/* As-on Date Picker */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: '0.45rem' }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>As on:</span>
-              <input
-                type="date"
-                value={asOnDate}
-                onChange={(e) => {
-                  setAsOnDate(e.target.value);
-                  setActivePreset('custom');
-                }}
-                style={{
-                  padding: '0.35rem 0.6rem',
-                  fontSize: '0.78rem',
-                  borderRadius: 6,
-                  border: '1px solid #cbd5e1',
-                  color: '#1e293b',
-                  backgroundColor: '#ffffff',
-                  outline: 'none',
-                }}
-              />
-            </div>
-
-            {/* Reset */}
-            {(asOnDate || searchTerm || hideZeroBalances) && (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                style={{
-                  padding: '0.35rem 0.6rem',
-                  fontSize: '0.75rem',
-                  borderRadius: 6,
-                  border: '1px solid #e2e8f0',
-                  backgroundColor: '#f8fafc',
-                  color: '#64748b',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-                title="Reset filters"
-              >
-                <RotateCcw size={12} /> Reset
-              </button>
-            )}
-          </div>
-
-          {/* Right: Search, Zero-Balance Toggle, Expand/Collapse, View Mode */}
-          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.65rem' }}>
-            {/* Search Input */}
-            <div style={{ position: 'relative', width: 190 }}>
-              <Search
-                size={14}
-                style={{
-                  position: 'absolute',
-                  left: 8,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: '#94a3b8',
-                }}
-              />
-              <input
-                type="text"
-                placeholder="Search ledger / group..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '0.35rem 0.6rem 0.35rem 1.7rem',
-                  fontSize: '0.78rem',
-                  borderRadius: 6,
-                  border: '1px solid #cbd5e1',
-                  color: '#1e293b',
-                  outline: 'none',
-                  backgroundColor: '#ffffff',
-                }}
-              />
-            </div>
-
-            {/* Hide Zero Balances Toggle */}
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: '0.78rem',
-                color: '#475569',
-                cursor: 'pointer',
-                userSelect: 'none',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={hideZeroBalances}
-                onChange={(e) => setHideZeroBalances(e.target.checked)}
-                style={{ cursor: 'pointer', accentColor: '#2563eb' }}
-              />
-              Hide Zero Balances
-            </label>
-
-            {/* Expand / Collapse All */}
-            <div style={{ display: 'flex', alignItems: 'center', border: '1px solid #cbd5e1', borderRadius: 6 }}>
-              <button
-                type="button"
-                onClick={handleExpandAll}
-                style={{
-                  padding: '0.35rem 0.55rem',
-                  fontSize: '0.75rem',
-                  border: 'none',
-                  backgroundColor: '#ffffff',
-                  color: '#475569',
-                  cursor: 'pointer',
-                  borderRight: '1px solid #cbd5e1',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  borderTopLeftRadius: 5,
-                  borderBottomLeftRadius: 5,
-                }}
-                title="Expand All Groups"
-              >
-                <ChevronsDown size={13} /> Expand
-              </button>
-              <button
-                type="button"
-                onClick={handleCollapseAll}
-                style={{
-                  padding: '0.35rem 0.55rem',
-                  fontSize: '0.75rem',
-                  border: 'none',
-                  backgroundColor: '#ffffff',
-                  color: '#475569',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  borderTopRightRadius: 5,
-                  borderBottomRightRadius: 5,
-                }}
-                title="Collapse All Groups"
-              >
-                <ChevronsUp size={13} /> Collapse
-              </button>
-            </div>
-
-            {/* View Mode Toggle: Two-Sided (Horizontal) vs Statement (Vertical) */}
-            <div style={{ display: 'flex', alignItems: 'center', border: '1px solid #cbd5e1', borderRadius: 6 }}>
-              <button
-                type="button"
-                onClick={() => setViewMode('horizontal')}
-                style={{
-                  padding: '0.35rem 0.6rem',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  border: 'none',
-                  backgroundColor: viewMode === 'horizontal' ? '#eff6ff' : '#ffffff',
-                  color: viewMode === 'horizontal' ? '#1d4ed8' : '#64748b',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  borderTopLeftRadius: 5,
-                  borderBottomLeftRadius: 5,
-                  borderRight: '1px solid #cbd5e1',
-                }}
-                title="Horizontal Two-Sided View"
-              >
-                <Columns size={13} /> Two-Sided
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('vertical')}
-                style={{
-                  padding: '0.35rem 0.6rem',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  border: 'none',
-                  backgroundColor: viewMode === 'vertical' ? '#eff6ff' : '#ffffff',
-                  color: viewMode === 'vertical' ? '#1d4ed8' : '#64748b',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  borderTopRightRadius: 5,
-                  borderBottomRightRadius: 5,
-                }}
-                title="Vertical Statement View"
-              >
-                <List size={13} /> Statement
-              </button>
-            </div>
           </div>
         </div>
       </div>

@@ -2171,7 +2171,7 @@ export async function getBrsReport(companyId, query = {}) {
  */
 export async function getCashOrBankBook(companyId, type = 'bank', query = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
-  const { ledgerId, fromDate: rawFromDate, toDate: rawToDate, search } = query;
+  const { ledgerId, fromDate: rawFromDate, toDate: rawToDate, search, branch, branchId } = query;
 
   const toDate = rawToDate ? new Date(rawToDate) : new Date();
   toDate.setHours(23, 59, 59, 999);
@@ -2183,6 +2183,17 @@ export async function getCashOrBankBook(companyId, type = 'bank', query = {}) {
   } else {
     fromDate = new Date(toDate.getFullYear(), 3, 1);
     if (toDate < fromDate) fromDate = new Date(toDate.getFullYear() - 1, 3, 1);
+  }
+
+  // Branch filtering
+  const effectiveBranch = branchId || branch;
+  const branchFilter = {};
+  if (effectiveBranch) {
+    if (effectiveBranch === 'legacy' || effectiveBranch === 'unassigned') {
+      branchFilter.branch = null;
+    } else if (effectiveBranch !== 'all' && effectiveBranch !== 'consolidated' && mongoose.Types.ObjectId.isValid(effectiveBranch)) {
+      branchFilter.branch = new mongoose.Types.ObjectId(effectiveBranch);
+    }
   }
 
   // Find candidate ledgers
@@ -2212,6 +2223,7 @@ export async function getCashOrBankBook(companyId, type = 'bank', query = {}) {
     status: 'posted',
     date: { $lt: fromDate },
     'entries.ledger': { $in: ledgerIds },
+    ...branchFilter,
   })
     .select('entries')
     .lean();
@@ -2236,9 +2248,11 @@ export async function getCashOrBankBook(companyId, type = 'bank', query = {}) {
     status: 'posted',
     date: { $gte: fromDate, $lte: toDate },
     'entries.ledger': { $in: ledgerIds },
+    ...branchFilter,
   })
     .populate('voucherType', 'name category')
     .populate('entries.ledger', 'name code')
+    .populate('branch', 'name code')
     .sort({ date: 1, createdAt: 1 })
     .lean();
 
@@ -2268,6 +2282,7 @@ export async function getCashOrBankBook(companyId, type = 'bank', query = {}) {
         voucherDate: v.date,
         voucherNumber: v.voucherNumber,
         voucherType: v.voucherType?.name || 'Voucher',
+        branch: v.branch ? { _id: v.branch._id, name: v.branch.name, code: v.branch.code } : null,
         accountName: e.ledger?.name || 'Account',
         particulars: counterPart.particulars,
         instrumentNumber: v.referenceNumber || '',

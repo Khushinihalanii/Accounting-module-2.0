@@ -7,6 +7,7 @@ import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers, getLedger } from '../../api/ledgers.js';
 import { normalizeIndianState, determineGstSupplyType } from '../../utils/gstUtils.js';
 import { branchesApi } from '../../api/branches.js';
+import { useBranch } from '../../context/BranchContext.jsx';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
 import { costCentresApi } from '../../api/costCentres.js';
@@ -66,6 +67,12 @@ export default function VoucherFormModal({
   const [overrideReasonInput, setOverrideReasonInput] = useState('');
   const [checkingBudget, setCheckingBudget] = useState(false);
   const [error, setError] = useState(null);
+
+  const {
+    selectedBranch,
+    isConsolidated,
+    authorizedBranches = [],
+  } = useBranch() || {};
 
   // Form fields
   const [voucherTypeId, setVoucherTypeId] = useState('');
@@ -134,7 +141,7 @@ export default function VoucherFormModal({
             initialVoucher.referenceDate ? new Date(initialVoucher.referenceDate).toISOString().split('T')[0] : ''
           );
           setNarration(initialVoucher.narration || '');
-          setBranchId(initialVoucher.branch || '');
+          setBranchId(initialVoucher.branch?._id || initialVoucher.branch || '');
 
           if (Array.isArray(initialVoucher.entries) && initialVoucher.entries.length > 0) {
             setEntries(
@@ -171,7 +178,15 @@ export default function VoucherFormModal({
           setReferenceNumber('');
           setReferenceDate('');
           setNarration('');
-          setBranchId(bList.length > 0 ? bList[0]._id : '');
+          let initialBranchId = '';
+          if (selectedBranch?._id) {
+            initialBranchId = selectedBranch._id;
+          } else if (!isConsolidated && authorizedBranches && authorizedBranches.length > 0) {
+            initialBranchId = authorizedBranches[0]._id;
+          } else if (!isConsolidated && bList.length > 0) {
+            initialBranchId = bList[0]._id;
+          }
+          setBranchId(initialBranchId);
           setEntries([
             { id: '1', type: 'Dr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
             { id: '2', type: 'Cr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
@@ -190,16 +205,21 @@ export default function VoucherFormModal({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, companyId, initialVoucher]);
+  }, [isOpen, companyId, initialVoucher, selectedBranch, isConsolidated, authorizedBranches]);
 
   // Fetch next voucher number
   const fetchNextNumber = useCallback(
-    async (typeId, vDate) => {
+    async (typeId, vDate, bId) => {
       if (!companyId || !typeId) {
         return;
       }
+      const targetBranchId = bId !== undefined ? bId : branchId;
+      if (isConsolidated && !targetBranchId) {
+        setVoucherNumber('');
+        return;
+      }
       try {
-        const res = await getNextVoucherNumber(companyId, typeId, vDate);
+        const res = await getNextVoucherNumber(companyId, typeId, vDate, targetBranchId || null);
         const data = res.data || res;
         if (data.nextNumber !== undefined) {
           setVoucherNumber(data.nextNumber);
@@ -214,14 +234,14 @@ export default function VoucherFormModal({
         console.warn('Could not auto-fetch next voucher number:', err.message);
       }
     },
-    [companyId, isManualNumberOverride, initialVoucher]
+    [companyId, branchId, isConsolidated]
   );
 
   useEffect(() => {
     if (voucherTypeId && date && !initialVoucher) {
-      fetchNextNumber(voucherTypeId, date);
+      fetchNextNumber(voucherTypeId, date, branchId);
     }
-  }, [voucherTypeId, date, fetchNextNumber, initialVoucher]);
+  }, [voucherTypeId, date, branchId, fetchNextNumber, initialVoucher]);
 
   // Selected voucher type object
   const currentVoucherType = useMemo(() => {
@@ -884,6 +904,14 @@ export default function VoucherFormModal({
     }
   };
 
+  const handleBranchChange = (e) => {
+    const newBranchId = e.target.value;
+    setBranchId(newBranchId);
+    if (!initialVoucher && voucherTypeId && date) {
+      fetchNextNumber(voucherTypeId, date, newBranchId);
+    }
+  };
+
   const handleRowTypeChange = (id, newType) => {
     const category = currentVoucherType?.category;
     setEntries((prev) =>
@@ -1140,6 +1168,11 @@ export default function VoucherFormModal({
 
   const handleSubmit = async (targetStatus, overrideParam = null) => {
     setError(null);
+
+    if (isConsolidated && !branchId) {
+      setError('Voucher creation is not allowed in consolidated view. Please select an operational branch.');
+      return;
+    }
 
     if (!voucherTypeId) {
       setError('Please select a voucher type.');
@@ -1623,6 +1656,31 @@ export default function VoucherFormModal({
           </div>
         )}
 
+        {/* Consolidated View Warning Banner */}
+        {isConsolidated && !branchId && (
+          <div
+            style={{
+              marginBottom: '1.25rem',
+              padding: '0.85rem 1.15rem',
+              borderRadius: '8px',
+              backgroundColor: '#fffbeb',
+              border: '1px solid #fde68a',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '0.75rem',
+              color: '#92400e',
+              fontSize: '0.86rem',
+              lineHeight: 1.4,
+            }}
+          >
+            <AlertCircle size={18} color="#d97706" style={{ flexShrink: 0, marginTop: '2px' }} />
+            <div>
+              <strong style={{ display: 'block', marginBottom: '2px' }}>Consolidated View Active</strong>
+              Vouchers cannot be recorded in consolidated mode. Please select an operational branch below to generate numbers and post this voucher.
+            </div>
+          </div>
+        )}
+
         {/* Section 1: Voucher Details */}
         <div className="voucher-card-section">
           <div className="voucher-card-title-bar">
@@ -1682,7 +1740,7 @@ export default function VoucherFormModal({
                 </label>
                 <button
                   type="button"
-                  onClick={() => fetchNextNumber(voucherTypeId, date)}
+                  onClick={() => fetchNextNumber(voucherTypeId, date, branchId)}
                   style={{
                     border: 'none',
                     background: 'transparent',
@@ -1709,7 +1767,7 @@ export default function VoucherFormModal({
                   setVoucherNumber(e.target.value);
                   setIsManualNumberOverride(true);
                 }}
-                placeholder="Auto-generated"
+                placeholder={isConsolidated && !branchId ? 'Select branch first' : 'Auto-generated'}
                 disabled={submitting}
                 style={{ fontWeight: 600, color: '#0f172a' }}
               />
@@ -1743,17 +1801,20 @@ export default function VoucherFormModal({
             </div>
 
             {/* Branch (if branches configured) */}
-            {branches.length > 0 && (
+            {(branches.length > 0 || (authorizedBranches && authorizedBranches.length > 0)) && (
               <div>
-                <label className="voucher-field-label">Operational Branch</label>
+                <label className="voucher-field-label">
+                  Operational Branch {isConsolidated && <span style={{ color: '#ef4444' }}>*</span>}
+                </label>
                 <select
                   className="voucher-input-styled"
                   value={branchId}
-                  onChange={(e) => setBranchId(e.target.value)}
+                  onChange={handleBranchChange}
                   disabled={submitting}
+                  style={isConsolidated && !branchId ? { borderColor: '#f59e0b', backgroundColor: '#fffbeb' } : {}}
                 >
-                  <option value="">Main Branch / Head Office</option>
-                  {branches.map((b) => (
+                  <option value="">{isConsolidated ? '-- Select Operational Branch --' : 'Main Branch / Head Office'}</option>
+                  {(branches.length > 0 ? branches : authorizedBranches).map((b) => (
                     <option key={b._id} value={b._id}>
                       {b.name} ({b.code || 'Branch'})
                     </option>

@@ -142,6 +142,8 @@ export const bankingApi = {
     if (params.fromDate) query.append('fromDate', params.fromDate);
     if (params.toDate) query.append('toDate', params.toDate);
     if (params.search) query.append('search', params.search);
+    if (params.branchId) query.append('branchId', params.branchId);
+    if (params.branch) query.append('branch', params.branch);
     const qs = query.toString();
     return apiRequest(`/companies/${companyId}/banking/reports/bank-book${qs ? `?${qs}` : ''}`);
   },
@@ -152,6 +154,8 @@ export const bankingApi = {
     if (params.fromDate) query.append('fromDate', params.fromDate);
     if (params.toDate) query.append('toDate', params.toDate);
     if (params.search) query.append('search', params.search);
+    if (params.branchId) query.append('branchId', params.branchId);
+    if (params.branch) query.append('branch', params.branch);
     const qs = query.toString();
     return apiRequest(`/companies/${companyId}/banking/reports/cash-book${qs ? `?${qs}` : ''}`);
   },

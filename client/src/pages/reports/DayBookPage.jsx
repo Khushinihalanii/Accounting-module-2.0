@@ -5,6 +5,7 @@ import { getDayBook, getVoucher, deleteVoucher } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import VoucherDisplayModal from '../accounting/VoucherDisplayModal.jsx';
 import VoucherFormModal from '../accounting/VoucherFormModal.jsx';
+import ReportHeader from '../../components/common/ReportHeader.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
 import Badge from '../../components/common/Badge.jsx';
 import {
@@ -349,129 +350,69 @@ export default function DayBookPage() {
   return (
     <div className="report-page-container">
       {/* Header */}
-      <div className="page-header" style={{ marginBottom: '1.25rem' }}>
-        <div>
-          <h1 className="page-title">Day Book</h1>
-          <p className="page-subtitle">
-            Accounting voucher register for {selectedCompany.name} • {periodLabel}
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          {/* Detailed View Toggle */}
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={toggleAllDetailed}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
-            title={isDetailedView ? 'Switch to Condensed View' : 'Switch to Detailed View'}
-          >
-            {isDetailedView ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-            <span>{isDetailedView ? 'Condensed View' : 'Detailed View'}</span>
-          </button>
-
-          {/* Print Day Book */}
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handlePrint}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
-            title="Print Day Book Statement"
-          >
-            <Printer size={16} />
-            <span>Print Report</span>
-          </button>
-
-          {/* New Voucher Shortcut */}
-          {canCreateVoucher && (
+      <ReportHeader
+        icon={CalendarDays}
+        title="Day Book"
+        subtitle={`Accounting voucher register for ${selectedCompany.name} • ${periodLabel}`}
+        actions={
+          <>
             <button
               type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setEditingVoucher(null);
-                setFormModalOpen(true);
-              }}
+              className="btn btn-secondary"
+              onClick={fetchDayBook}
               style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+              title="Refresh Day Book"
             >
-              <Plus size={16} />
-              <span>New Voucher</span>
+              <RotateCcw size={15} />
+              <span>Refresh</span>
             </button>
-          )}
-        </div>
-      </div>
 
-      {/* KPI Stats Strip (Period-Aware) */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-          gap: '1rem',
-          marginBottom: '1.25rem',
-        }}
-      >
-        {/* Total Vouchers */}
-        <div className="card" style={{ padding: '0.9rem 1.25rem' }}>
-          <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-            Period Transactions
-          </div>
-          <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem' }}>
-            {totals.totalVouchers}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.15rem' }}>
-            {totals.postedCount} posted • {totals.draftCount} draft • {totals.cancelledCount} cancelled
-          </div>
-        </div>
+            {/* Detailed View Toggle */}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={toggleAllDetailed}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+              title={isDetailedView ? 'Switch to Condensed View' : 'Switch to Detailed View'}
+            >
+              {isDetailedView ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              <span>{isDetailedView ? 'Condensed View' : 'Detailed View'}</span>
+            </button>
 
-        {/* Total Debit (Posted) */}
-        <div className="card" style={{ padding: '0.9rem 1.25rem' }}>
-          <div style={{ fontSize: '0.75rem', color: '#047857', fontWeight: 600, textTransform: 'uppercase' }}>
-            Total Debit (Posted)
-          </div>
-          <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#047857', marginTop: '0.2rem' }}>
-            ₹{formatCurrency(totals.totalDebit)}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#059669', marginTop: '0.15rem' }}>
-            Across {totals.postedCount} posted voucher(s)
-          </div>
-        </div>
+            {/* Print Day Book */}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handlePrint}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+              title="Print Day Book Statement"
+            >
+              <Printer size={16} />
+              <span>Print Report</span>
+            </button>
 
-        {/* Total Credit (Posted) */}
-        <div className="card" style={{ padding: '0.9rem 1.25rem' }}>
-          <div style={{ fontSize: '0.75rem', color: '#047857', fontWeight: 600, textTransform: 'uppercase' }}>
-            Total Credit (Posted)
-          </div>
-          <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#047857', marginTop: '0.2rem' }}>
-            ₹{formatCurrency(totals.totalCredit)}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: '#059669', marginTop: '0.15rem' }}>
-            Balanced double-entry books
-          </div>
-        </div>
-
-        {/* Balance Status */}
-        <div className="card" style={{ padding: '0.9rem 1.25rem' }}>
-          <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-            Accounting Difference
-          </div>
-          <div
-            style={{
-              fontSize: '1.65rem',
-              fontWeight: 800,
-              color: totals.difference === 0 ? '#047857' : '#b91c1c',
-              marginTop: '0.2rem',
-            }}
-          >
-            ₹{formatCurrency(Math.abs(totals.difference))}
-          </div>
-          <div style={{ fontSize: '0.75rem', color: totals.difference === 0 ? '#059669' : '#dc2626', marginTop: '0.15rem' }}>
-            {totals.difference === 0 ? 'Double-entry fully verified' : 'Voucher ledger difference detected'}
-          </div>
-        </div>
-      </div>
+            {/* New Voucher Shortcut */}
+            {canCreateVoucher && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setEditingVoucher(null);
+                  setFormModalOpen(true);
+                }}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+              >
+                <Plus size={16} />
+                <span>New Voucher</span>
+              </button>
+            )}
+          </>
+        }
+      />
 
       {/* Filter and Period Selection Toolbar */}
       <div
-        className="card"
+        className="card report-filter-card"
         style={{
           padding: '1rem 1.25rem',
           marginBottom: '1.25rem',
@@ -482,7 +423,7 @@ export default function DayBookPage() {
       >
         {/* Preset Period Buttons & FY Dropdown */}
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#475569', marginRight: '0.25rem' }}>
+          <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#475569', textTransform: 'uppercase', marginRight: '0.25rem' }}>
             Period:
           </span>
           {[
@@ -499,7 +440,7 @@ export default function DayBookPage() {
                 type="button"
                 onClick={() => applyPreset(preset.id)}
                 style={{
-                  padding: '0.3rem 0.65rem',
+                  padding: '0.35rem 0.7rem',
                   borderRadius: '6px',
                   fontSize: '0.78rem',
                   fontWeight: 600,
@@ -520,7 +461,7 @@ export default function DayBookPage() {
             value={selectedFY}
             onChange={(e) => handleFYChange(e.target.value)}
             style={{
-              padding: '0.3rem 0.65rem',
+              padding: '0.35rem 0.65rem',
               borderRadius: '6px',
               fontSize: '0.78rem',
               fontWeight: 600,
@@ -580,6 +521,7 @@ export default function DayBookPage() {
                 borderRadius: '6px',
                 border: '1px solid #cbd5e1',
                 fontSize: '0.82rem',
+                height: '36px',
               }}
             />
           </div>
@@ -595,6 +537,7 @@ export default function DayBookPage() {
               fontSize: '0.82rem',
               color: '#334155',
               background: '#ffffff',
+              height: '36px',
             }}
           >
             <option value="ALL">All Voucher Types</option>
@@ -616,6 +559,7 @@ export default function DayBookPage() {
               fontSize: '0.82rem',
               color: '#334155',
               background: '#ffffff',
+              height: '36px',
             }}
           >
             <option value="ALL">All Statuses</option>
@@ -625,35 +569,39 @@ export default function DayBookPage() {
           </select>
 
           {/* From Date */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <span style={{ fontSize: '0.78rem', color: '#64748b' }}>From:</span>
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => handleCustomDateChange(e.target.value, undefined)}
-              style={{
-                padding: '0.42rem 0.6rem',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                fontSize: '0.82rem',
-              }}
-            />
-          </div>
+          <div className="report-date-range-group" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: '0 0 auto', minWidth: '280px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#64748b' }}>From:</span>
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => handleCustomDateChange(e.target.value, undefined)}
+                style={{
+                  padding: '0.42rem 0.6rem',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '0.82rem',
+                  height: '36px',
+                }}
+              />
+            </div>
 
-          {/* To Date */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <span style={{ fontSize: '0.78rem', color: '#64748b' }}>To:</span>
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => handleCustomDateChange(undefined, e.target.value)}
-              style={{
-                padding: '0.42rem 0.6rem',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                fontSize: '0.82rem',
-              }}
-            />
+            {/* To Date */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#64748b' }}>To:</span>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => handleCustomDateChange(undefined, e.target.value)}
+                style={{
+                  padding: '0.42rem 0.6rem',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '0.82rem',
+                  height: '36px',
+                }}
+              />
+            </div>
           </div>
 
           {/* Reset Filters */}
@@ -662,12 +610,82 @@ export default function DayBookPage() {
               type="button"
               className="btn btn-secondary"
               onClick={handleResetFilters}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem', height: '36px' }}
             >
               <RotateCcw size={14} />
               <span>Reset</span>
             </button>
           )}
+        </div>
+      </div>
+
+      {/* KPI Stats Strip (Period-Aware) */}
+      <div
+        className="report-summary-grid"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+          gap: '1rem',
+          marginBottom: '1.25rem',
+        }}
+      >
+        {/* Total Vouchers */}
+        <div className="card report-summary-card" style={{ padding: '1rem 1.25rem' }}>
+          <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+            Period Transactions
+          </div>
+          <div style={{ fontSize: '1.4rem', fontWeight: 700, color: '#0f172a', margin: '0.25rem 0' }}>
+            {totals.totalVouchers}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+            {totals.postedCount} posted • {totals.draftCount} draft • {totals.cancelledCount} cancelled
+          </div>
+        </div>
+
+        {/* Total Debit (Posted) */}
+        <div className="card report-summary-card" style={{ padding: '1rem 1.25rem' }}>
+          <div style={{ fontSize: '0.75rem', color: '#047857', fontWeight: 600, textTransform: 'uppercase' }}>
+            Total Debit (Posted)
+          </div>
+          <div style={{ fontSize: '1.4rem', fontWeight: 700, color: '#047857', margin: '0.25rem 0' }}>
+            ₹{formatCurrency(totals.totalDebit)}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: '#059669' }}>
+            Across {totals.postedCount} posted voucher(s)
+          </div>
+        </div>
+
+        {/* Total Credit (Posted) */}
+        <div className="card report-summary-card" style={{ padding: '1rem 1.25rem' }}>
+          <div style={{ fontSize: '0.75rem', color: '#047857', fontWeight: 600, textTransform: 'uppercase' }}>
+            Total Credit (Posted)
+          </div>
+          <div style={{ fontSize: '1.4rem', fontWeight: 700, color: '#047857', margin: '0.25rem 0' }}>
+            ₹{formatCurrency(totals.totalCredit)}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: '#059669' }}>
+            Balanced double-entry books
+          </div>
+        </div>
+
+        {/* Balance Status */}
+        <div className="card report-summary-card" style={{ padding: '1rem 1.25rem' }}>
+          <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+            Accounting Difference
+          </div>
+          <div
+            style={{
+              fontSize: '1.4rem',
+              fontWeight: 700,
+              color: totals.difference === 0 ? '#047857' : '#b91c1c',
+              margin: '0.25rem 0',
+            }}
+          >
+            ₹{formatCurrency(Math.abs(totals.difference))}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: totals.difference === 0 ? '#059669' : '#dc2626' }}>
+            {totals.difference === 0 ? 'Double-entry fully verified' : 'Voucher ledger difference detected'}
+          </div>
         </div>
       </div>
 

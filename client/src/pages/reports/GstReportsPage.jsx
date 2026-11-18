@@ -4,6 +4,7 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getGstReport } from '../../api/reports.js';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
+import ReportHeader from '../../components/common/ReportHeader.jsx';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import {
   FileSpreadsheet,
@@ -22,6 +23,7 @@ import {
   Scale,
   Building2,
   TrendingUp,
+  BadgePercent,
 } from 'lucide-react';
 
 function formatCurrency(val, symbol = '₹') {
@@ -163,139 +165,122 @@ export default function GstReportsPage() {
   };
 
   return (
-    <div className="page-container" style={{ padding: '1.25rem', maxWidth: '1280px', margin: '0 auto' }}>
+    <div className="report-page-container">
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <h1 style={{ fontSize: '1.4rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-              GST Reports & Statutory Statements
-            </h1>
-            <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '0.15rem 0.5rem', borderRadius: '4px', backgroundColor: '#ecfdf5', color: '#047857' }}>
-              Statutory Return
-            </span>
-          </div>
-          <p style={{ margin: '0.25rem 0 0', fontSize: '0.85rem', color: '#64748b' }}>
-            GST output liability, input tax credits (ITC), GSTR-1 outward register, and duties ledger balances.
-          </p>
-        </div>
-
-        {/* Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <button
-            type="button"
-            onClick={fetchReport}
-            className="btn btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.45rem 0.75rem', fontSize: '0.825rem' }}
+      <ReportHeader
+        icon={BadgePercent}
+        title="GST Reports & Statutory Statements"
+        badge={
+          <span
+            style={{
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              padding: '2px 8px',
+              borderRadius: 12,
+              backgroundColor: '#ecfdf5',
+              color: '#047857',
+              border: '1px solid #a7f3d0',
+            }}
           >
-            <RotateCcw size={14} />
-            <span>Refresh</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="btn btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.45rem 0.75rem', fontSize: '0.825rem' }}
-          >
-            <Printer size={14} />
-            <span>Print</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            disabled={!data}
-            className="btn btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.45rem 0.75rem', fontSize: '0.825rem' }}
-          >
-            <Download size={14} />
-            <span>Export CSV</span>
-          </button>
-        </div>
-      </div>
+            Statutory Return
+          </span>
+        }
+        subtitle="GST output liability, input tax credits (ITC), GSTR-1 outward register, and duties ledger balances."
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={fetchReport}
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.45rem 0.75rem', fontSize: '0.825rem' }}
+            >
+              <RotateCcw size={14} />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.45rem 0.75rem', fontSize: '0.825rem' }}
+            >
+              <Printer size={14} />
+              <span>Print</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              disabled={!data}
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.45rem 0.75rem', fontSize: '0.825rem' }}
+            >
+              <Download size={14} />
+              <span>Export CSV</span>
+            </button>
+          </>
+        }
+      />
 
       {/* Filter Toolbar */}
       <div
-        className="card"
+        className="card report-filter-card"
         style={{
-          padding: '0.85rem 1.25rem',
+          padding: '1rem 1.25rem',
           marginBottom: '1.25rem',
           backgroundColor: '#ffffff',
           borderRadius: '10px',
           border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.03)',
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
+          alignItems: 'flex-end',
+          justifyContent: 'flex-start',
           flexWrap: 'wrap',
           gap: '1.25rem',
         }}
       >
-        <PeriodQuickFilter
-          activePreset={preset}
-          selectedFY={selectedFY}
-          onApplyPreset={handlePresetChange}
-          onFYChange={handleFYChange}
-          label="Period:"
-        />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+          <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#475569', textTransform: 'uppercase' }}>
+            Accounting Period
+          </span>
+          <PeriodQuickFilter
+            activePreset={preset}
+            selectedFY={selectedFY}
+            onApplyPreset={handlePresetChange}
+            onFYChange={handleFYChange}
+            label=""
+          />
+        </div>
 
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-            background: '#f8fafc',
-            padding: '0.25rem 0.65rem',
-            borderRadius: '8px',
-            border: '1px solid #e2e8f0',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>From:</span>
+        <div className="report-date-range-group" style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem', minWidth: '290px' }}>
+          <div className="report-date-input-wrapper" style={{ flex: 1, minWidth: '135px' }}>
+            <span style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.35rem', textTransform: 'uppercase' }}>
+              From Date
+            </span>
             <input
               type="date"
+              className="form-input"
               value={fromDate}
               onChange={(e) => {
                 setPreset('custom');
                 setSelectedFY('');
                 setFromDate(e.target.value);
               }}
-              style={{
-                height: '28px',
-                padding: '0 0.5rem',
-                fontSize: '0.78rem',
-                fontWeight: 500,
-                color: '#1e293b',
-                backgroundColor: '#ffffff',
-                borderRadius: '5px',
-                border: '1px solid #cbd5e1',
-                outline: 'none',
-              }}
+              style={{ width: '100%', height: '34px', fontSize: '0.85rem' }}
             />
           </div>
 
-          <span style={{ color: '#94a3b8', fontSize: '0.8rem', fontWeight: 600 }}>→</span>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>To:</span>
+          <div className="report-date-input-wrapper" style={{ flex: 1, minWidth: '135px' }}>
+            <span style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.35rem', textTransform: 'uppercase' }}>
+              To Date
+            </span>
             <input
               type="date"
+              className="form-input"
               value={toDate}
               onChange={(e) => {
                 setPreset('custom');
                 setSelectedFY('');
                 setToDate(e.target.value);
               }}
-              style={{
-                height: '28px',
-                padding: '0 0.5rem',
-                fontSize: '0.78rem',
-                fontWeight: 500,
-                color: '#1e293b',
-                backgroundColor: '#ffffff',
-                borderRadius: '5px',
-                border: '1px solid #cbd5e1',
-                outline: 'none',
-              }}
+              style={{ width: '100%', height: '34px', fontSize: '0.85rem' }}
             />
           </div>
         </div>
@@ -338,39 +323,39 @@ export default function GstReportsPage() {
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
             <div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
-                <div className="card" style={{ padding: '1rem', borderLeft: '4px solid #ef4444' }}>
+              <div className="report-summary-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
+                <div className="card report-summary-card" style={{ padding: '1rem 1.25rem', borderLeft: '4px solid #ef4444' }}>
                   <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
                     Total Output GST (Sales)
                   </div>
-                  <div style={{ fontSize: '1.35rem', fontWeight: 700, color: '#b91c1c', marginTop: '0.35rem' }}>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 700, color: '#b91c1c', margin: '0.25rem 0' }}>
                     {formatCurrency(data.taxLiabilitySummary?.totalOutputTax, currencySymbol)}
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.2rem' }}>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                     CGST: {formatCurrency(data.gstr1?.summary?.cgst, currencySymbol)} | SGST: {formatCurrency(data.gstr1?.summary?.sgst, currencySymbol)} | IGST: {formatCurrency(data.gstr1?.summary?.igst, currencySymbol)}
                   </div>
                 </div>
 
-                <div className="card" style={{ padding: '1rem', borderLeft: '4px solid #10b981' }}>
+                <div className="card report-summary-card" style={{ padding: '1rem 1.25rem', borderLeft: '4px solid #10b981' }}>
                   <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
                     Input Tax Credit (ITC Available)
                   </div>
-                  <div style={{ fontSize: '1.35rem', fontWeight: 700, color: '#047857', marginTop: '0.35rem' }}>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 700, color: '#047857', margin: '0.25rem 0' }}>
                     {formatCurrency(data.taxLiabilitySummary?.totalInputTaxCredit, currencySymbol)}
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.2rem' }}>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                     CGST: {formatCurrency(data.gstr2?.summary?.cgst, currencySymbol)} | SGST: {formatCurrency(data.gstr2?.summary?.sgst, currencySymbol)} | IGST: {formatCurrency(data.gstr2?.summary?.igst, currencySymbol)}
                   </div>
                 </div>
 
-                <div className="card" style={{ padding: '1rem', borderLeft: `4px solid ${data.taxLiabilitySummary?.netPayable >= 0 ? '#f59e0b' : '#3b82f6'}` }}>
+                <div className="card report-summary-card" style={{ padding: '1rem 1.25rem', borderLeft: `4px solid ${data.taxLiabilitySummary?.netPayable >= 0 ? '#f59e0b' : '#3b82f6'}` }}>
                   <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
                     Net GST Payable / (Credit)
                   </div>
-                  <div style={{ fontSize: '1.35rem', fontWeight: 700, color: data.taxLiabilitySummary?.netPayable >= 0 ? '#b45309' : '#1d4ed8', marginTop: '0.35rem' }}>
+                  <div style={{ fontSize: '1.35rem', fontWeight: 700, color: data.taxLiabilitySummary?.netPayable >= 0 ? '#b45309' : '#1d4ed8', margin: '0.25rem 0' }}>
                     {formatCurrency(data.taxLiabilitySummary?.netPayable, currencySymbol)}
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.2rem' }}>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                     {data.taxLiabilitySummary?.status}
                   </div>
                 </div>

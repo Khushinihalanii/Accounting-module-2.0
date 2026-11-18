@@ -30,6 +30,7 @@ import interestRoutes from './routes/interest.js';
 import outstandingRoutes from './routes/outstanding.js';
 import bankingRoutes from './routes/banking.js';
 import reportRoutes from './routes/reports.js';
+import branchVoucherNumberingRoutes from './routes/branchVoucherNumbering.js';
 
 const app = express();
 
@@ -55,7 +56,7 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Branch-Id', 'X-Company-Id'],
   })
 );
 
@@ -102,6 +103,7 @@ app.use('/api/companies/:companyId/budgets', budgetRoutes);
 app.use('/api/companies/:companyId/interest', interestRoutes);
 app.use('/api/companies/:companyId/outstanding', outstandingRoutes);
 app.use('/api/companies/:companyId/banking', bankingRoutes);
+app.use('/api/companies/:companyId/branch-voucher-numbering', branchVoucherNumberingRoutes);
 app.use('/api/cost-categories', costCategoryRoutes);
 app.use('/api/cost-centres', costCentreRoutes);
 app.use('/api/companies/:companyId/reports', reportRoutes);

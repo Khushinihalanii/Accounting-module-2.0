@@ -1,5 +1,7 @@
+import mongoose from 'mongoose';
 import { verifyToken } from '../utils/token.js';
 import User from '../models/User.js';
+import Branch from '../models/Branch.js';
 import { expandEffectivePermissions } from '../config/modulesRegistry.js';
 import { errorResponse } from '../utils/response.js';
 
@@ -20,7 +22,10 @@ export async function authenticate(req, res, next) {
     }
 
     const decoded = verifyToken(token);
-    const user = await User.findById(decoded.id).populate('roles');
+    const user = await User.findById(decoded.id)
+      .populate('roles')
+      .populate('assignedBranches')
+      .populate('defaultBranch');
 
     if (!user) {
       return errorResponse(res, 'User account no longer exists.', 'UNAUTHORIZED', 401);
@@ -69,10 +74,17 @@ export async function authenticate(req, res, next) {
     const expanded = expandEffectivePermissions(rawPermissions);
     const effectivePermissions = expanded.filter((p) => !revokedPermissions.has(p));
 
+    const canAccessAllBranches = isSuperAdmin || (user.allBranchesAccess === true) || (
+      user.allBranchesAccess !== false && (
+        effectivePermissions.includes('companies.manage') || effectivePermissions.includes('branches.manage')
+      )
+    );
+
     req.user = user;
     req.userPermissions = effectivePermissions;
     req.isSuperAdmin = isSuperAdmin;
     req.hasActiveRole = hasActiveRole;
+    req.canAccessAllBranches = Boolean(canAccessAllBranches);
 
     next();
   } catch (error) {
@@ -173,4 +185,162 @@ function _checkCompanyAccess(req, res, next, paramKey) {
   }
 
   next();
+}
+
+/**
+ * Branch-level authorization middleware.
+ *
+ * Validates:
+ * 1. That the requested branch exists and belongs to the selected company.
+ * 2. That the user is authorized to access the branch (Super Admin, allBranchesAccess, or explicit assignedBranches).
+ * 3. Never trusts a branch ID without server-side validation.
+ * 4. Rejects unauthorized access with HTTP 403 Forbidden.
+ * 5. Supports optional vs required branch scope, and controls whether consolidated view is allowed.
+ *
+ * @param {object} options
+ * @param {boolean} options.required - If true, a branch must be specified (or user's default/sole branch is auto-selected).
+ * @param {boolean} options.allowConsolidated - If false, consolidated multi-branch view is disallowed even for admins.
+ */
+export function requireBranchAccess(options = {}) {
+  // Direct middleware usage: router.use(requireBranchAccess)
+  if (options && typeof options === 'object' && options.headers && typeof arguments[2] === 'function') {
+    return _checkBranchAccess(options, arguments[1], arguments[2], {});
+  }
+
+  return (req, res, next) => {
+    _checkBranchAccess(req, res, next, options);
+  };
+}
+
+async function _checkBranchAccess(req, res, next, options = {}) {
+  try {
+    if (!req.user) {
+      return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
+    }
+
+    const { required = false, allowConsolidated = true } = options;
+
+    // 1. Resolve Company ID from route params, query, body, or header
+    const companyId =
+      req.params.companyId ||
+      req.query.companyId ||
+      req.body?.companyId ||
+      req.body?.company ||
+      req.headers['x-company-id'];
+
+    // 2. Resolve Branch ID from header, query, body, or params
+    let branchId =
+      req.headers['x-branch-id'] ||
+      req.query.branchId ||
+      req.query.branch ||
+      req.body?.branchId ||
+      req.body?.branch ||
+      req.params.branchId;
+
+    // Cleanse empty strings, 'all', 'null', 'consolidated'
+    if (
+      branchId === 'null' ||
+      branchId === 'all' ||
+      branchId === 'consolidated' ||
+      branchId === '' ||
+      branchId === 'undefined' ||
+      branchId === undefined
+    ) {
+      branchId = null;
+    }
+
+    const isSuper = !!req.isSuperAdmin;
+    const canAccessAll = isSuper || (req.user.allBranchesAccess === true) || (
+      req.user.allBranchesAccess !== false && (
+        (req.userPermissions || []).includes('branches.manage') ||
+        (req.userPermissions || []).includes('companies.manage')
+      )
+    );
+
+    // If no branch ID provided (Request is targeting Consolidated or Company-level)
+    if (!branchId) {
+      if (required) {
+        // If a non-admin user has a default branch or exactly one assigned branch, auto-resolve it
+        const userAssigned = (req.user.assignedBranches || []).map((b) => (b._id || b).toString());
+        if (!canAccessAll && userAssigned.length === 1) {
+          branchId = userAssigned[0];
+        } else if (!canAccessAll && req.user.defaultBranch) {
+          branchId = (req.user.defaultBranch._id || req.user.defaultBranch).toString();
+        } else {
+          return errorResponse(
+            res,
+            'Branch ID is required for this operation.',
+            'BRANCH_REQUIRED',
+            400
+          );
+        }
+      } else {
+        // Consolidated / Company-level request
+        if (!canAccessAll) {
+          // Regular branch users cannot access consolidated view
+          return errorResponse(
+            res,
+            'Access denied. You do not have permission to access consolidated data across all branches.',
+            'FORBIDDEN',
+            403
+          );
+        }
+
+        if (!allowConsolidated && !isSuper) {
+          return errorResponse(
+            res,
+            'A specific branch selection is required for this action.',
+            'BRANCH_REQUIRED',
+            400
+          );
+        }
+
+        req.branchId = null;
+        req.branch = null;
+        req.isConsolidated = true;
+        return next();
+      }
+    }
+
+    // Branch ID is provided: validate ObjectId format
+    if (!mongoose.Types.ObjectId.isValid(branchId)) {
+      return errorResponse(res, 'Invalid branch ID format.', 'INVALID_BRANCH_ID', 400);
+    }
+
+    // Server-side lookup: NEVER trust frontend branch ID without database verification
+    const branch = await Branch.findById(branchId).lean();
+    if (!branch) {
+      return errorResponse(res, 'Branch not found.', 'NOT_FOUND', 404);
+    }
+
+    // Validate that the branch belongs to the selected company
+    if (companyId && branch.company.toString() !== companyId.toString()) {
+      return errorResponse(
+        res,
+        'Branch does not belong to the selected company.',
+        'INVALID_BRANCH_COMPANY',
+        400
+      );
+    }
+
+    // Authorization check: User must have all-branches access OR explicit assignedBranches access
+    if (!canAccessAll) {
+      const userAssigned = (req.user.assignedBranches || []).map((b) => (b._id || b).toString());
+      if (!userAssigned.includes(branch._id.toString())) {
+        return errorResponse(
+          res,
+          'Access denied. You do not have permission to access records for this branch.',
+          'FORBIDDEN',
+          403
+        );
+      }
+    }
+
+    req.branchId = branch._id.toString();
+    req.branch = branch;
+    req.isConsolidated = false;
+    next();
+  } catch (err) {
+    next(err);
+  }
 }

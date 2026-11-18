@@ -26,11 +26,23 @@ export async function getVoucher(companyId, id) {
   return apiRequest(`/companies/${companyId}/vouchers/${id}`);
 }
 
-export async function getNextVoucherNumber(companyId, voucherTypeId, date) {
+export async function getNextVoucherNumber(companyId, voucherTypeId, date, branchId = null) {
   const query = new URLSearchParams();
   if (voucherTypeId) query.append('voucherTypeId', voucherTypeId);
   if (date) query.append('date', date);
+  if (branchId && branchId !== 'all') query.append('branchId', branchId);
   return apiRequest(`/companies/${companyId}/vouchers/next-number?${query.toString()}`);
+}
+
+export async function listBranchVoucherNumbering(companyId, branchId) {
+  return apiRequest(`/companies/${companyId}/branch-voucher-numbering/${branchId}`);
+}
+
+export async function updateBranchVoucherNumbering(companyId, branchId, voucherTypeId, data) {
+  return apiRequest(`/companies/${companyId}/branch-voucher-numbering/${branchId}/${voucherTypeId}`, {
+    method: 'PUT',
+    body: data,
+  });
 }
 
 export async function createVoucher(companyId, data) {

@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { GitBranch, Plus, Search, Edit2, Power, Trash2, AlertTriangle, CheckCircle, X } from 'lucide-react';
+import { GitBranch, Plus, Search, Edit2, Power, Trash2, AlertTriangle, CheckCircle, X, Hash } from 'lucide-react';
 import { branchesApi } from '../api/branches.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useCompany } from '../context/CompanyContext.jsx';
 import Badge from '../components/common/Badge.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../components/common/Feedback.jsx';
 import BranchFormModal from './BranchFormModal.jsx';
+import BranchNumberingModal from './accounting/BranchNumberingModal.jsx';
 
 export default function BranchesPage() {
   const { hasPermission } = useAuth();
@@ -19,6 +20,10 @@ export default function BranchesPage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingBranch, setEditingBranch] = useState(null);
+
+  // Branch Voucher Numbering Modal State
+  const [numberingModalOpen, setNumberingModalOpen] = useState(false);
+  const [numberingBranch, setNumberingBranch] = useState(null);
 
   // Branch Deletion Confirmation State
   const [branchToDelete, setBranchToDelete] = useState(null);
@@ -62,6 +67,11 @@ export default function BranchesPage() {
   const handleOpenEdit = (branch) => {
     setEditingBranch(branch);
     setModalOpen(true);
+  };
+
+  const handleOpenNumbering = (branch) => {
+    setNumberingBranch(branch);
+    setNumberingModalOpen(true);
   };
 
   const handleToggleStatus = async (branch) => {
@@ -264,6 +274,7 @@ export default function BranchesPage() {
                 <th>Branch Name</th>
                 <th>Code</th>
                 <th>Location</th>
+                <th>GST / Statutory</th>
                 <th>Contact</th>
                 <th>Status</th>
                 <th style={{ textAlign: 'right', minWidth: '130px' }}>Actions</th>
@@ -312,6 +323,59 @@ export default function BranchesPage() {
                     {branch.city ? `${branch.city}, ${branch.state || branch.country}` : '—'}
                   </td>
                   <td style={{ fontSize: '0.85rem' }}>
+                    {branch.gstin ? (
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.2rem' }}>
+                          <span
+                            style={{
+                              fontSize: '0.68rem',
+                              fontWeight: 700,
+                              padding: '0.1rem 0.4rem',
+                              borderRadius: '4px',
+                              backgroundColor: branch.gstRegistrationType === 'Composition' ? '#fef3c7' : '#ecfdf5',
+                              color: branch.gstRegistrationType === 'Composition' ? '#92400e' : '#065f46',
+                              border: branch.gstRegistrationType === 'Composition' ? '1px solid #fde68a' : '1px solid #a7f3d0',
+                            }}
+                          >
+                            {branch.gstRegistrationType || 'Regular'}
+                          </span>
+                          {branch.stateCode && (
+                            <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>
+                              ({branch.stateCode})
+                            </span>
+                          )}
+                        </div>
+                        <code
+                          style={{
+                            fontSize: '0.75rem',
+                            fontWeight: 600,
+                            letterSpacing: '0.04em',
+                            color: '#1e293b',
+                            backgroundColor: '#f8fafc',
+                            padding: '0.1rem 0.3rem',
+                            borderRadius: '3px',
+                            border: '1px solid #e2e8f0',
+                            display: 'inline-block',
+                          }}
+                        >
+                          {branch.gstin}
+                        </code>
+                      </div>
+                    ) : (
+                      <span
+                        style={{
+                          fontSize: '0.72rem',
+                          color: '#64748b',
+                          backgroundColor: '#f1f5f9',
+                          padding: '0.15rem 0.45rem',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        Unregistered
+                      </span>
+                    )}
+                  </td>
+                  <td style={{ fontSize: '0.85rem' }}>
                     {branch.phone || branch.email || '—'}
                   </td>
                   <td>
@@ -321,6 +385,15 @@ export default function BranchesPage() {
                     <div style={{ display: 'inline-flex', gap: '0.45rem', alignItems: 'center' }}>
                       {hasPermission('branches.manage') && (
                         <>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '0.35rem 0.55rem', color: '#2563eb' }}
+                            title="Configure Voucher Numbering"
+                            onClick={() => handleOpenNumbering(branch)}
+                          >
+                            <Hash size={14} />
+                          </button>
                           <button
                             type="button"
                             className="btn btn-secondary"
@@ -572,6 +645,15 @@ export default function BranchesPage() {
         onClose={() => setModalOpen(false)}
         companyId={selectedCompany._id}
         branch={editingBranch}
+        onSuccess={fetchBranches}
+      />
+
+      {/* Configure Branch Voucher Numbering Modal */}
+      <BranchNumberingModal
+        isOpen={numberingModalOpen}
+        onClose={() => setNumberingModalOpen(false)}
+        companyId={selectedCompany._id}
+        branch={numberingBranch}
         onSuccess={fetchBranches}
       />
     </div>

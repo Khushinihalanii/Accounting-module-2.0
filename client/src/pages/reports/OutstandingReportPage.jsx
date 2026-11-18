@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { outstandingApi } from '../../api/outstanding.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
+import ReportHeader from '../../components/common/ReportHeader.jsx';
 import {
   FileText,
   Calendar,
@@ -392,145 +393,108 @@ export default function OutstandingReportPage() {
   };
 
   return (
-    <div className="report-page-container" style={{ padding: '1.5rem', maxWidth: '1440px', margin: '0 auto' }}>
+    <div className="report-page-container">
       {/* Header */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          marginBottom: '1.5rem',
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
-            <div
+      <ReportHeader
+        icon={CreditCard}
+        title="Credit Limits & Outstanding Management"
+        badge={
+          <span
+            style={{
+              fontSize: '0.75rem',
+              padding: '2px 8px',
+              borderRadius: 12,
+              backgroundColor: '#eff6ff',
+              color: '#1d4ed8',
+              fontWeight: 600,
+              border: '1px solid #bfdbfe',
+            }}
+          >
+            {currentFYInfo.display}
+          </span>
+        }
+        subtitle="Consolidated bills receivable, payable, credit limit utilization, overdue tracking & ageing analysis"
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => navigate('/reports/interest-calculation')}
+              className="btn btn-secondary"
               style={{
-                width: 34,
-                height: 34,
-                borderRadius: 8,
-                backgroundColor: '#eff6ff',
+                fontSize: '0.825rem',
+                backgroundColor: '#ecfdf5',
+                border: '1px solid #a7f3d0',
+                color: '#047857',
+                fontWeight: 600,
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'center',
-                color: '#2563eb',
+                gap: 6,
+                cursor: 'pointer',
               }}
             >
-              <CreditCard size={18} />
-            </div>
-            <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-              Credit Limits & Outstanding Management
-            </h1>
-            <span
+              <Percent size={14} style={{ color: '#059669' }} />
+              <span>Interest Calculation</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="btn btn-secondary"
               style={{
-                fontSize: '0.75rem',
-                padding: '2px 8px',
-                borderRadius: 12,
-                backgroundColor: '#eff6ff',
-                color: '#1d4ed8',
-                fontWeight: 600,
-                border: '1px solid #bfdbfe',
+                fontSize: '0.825rem',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
               }}
+              title="Export CSV"
             >
-              {currentFYInfo.display}
-            </span>
-          </div>
-          <p style={{ margin: 0, fontSize: '0.875rem', color: '#64748b' }}>
-            Consolidated bills receivable, payable, credit limit utilization, overdue tracking & ageing analysis.
-          </p>
-        </div>
+              <Download size={14} />
+              <span>CSV</span>
+            </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() => navigate('/reports/interest-calculation')}
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              backgroundColor: '#ecfdf5',
-              border: '1px solid #a7f3d0',
-              color: '#047857',
-              fontWeight: 600,
-              borderRadius: 6,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              cursor: 'pointer',
-            }}
-          >
-            <Percent size={15} style={{ color: '#059669' }} />
-            Interest Calculation
-          </button>
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="btn btn-secondary"
+              style={{
+                fontSize: '0.825rem',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+              }}
+              title="Print Report"
+            >
+              <Printer size={14} />
+              <span>Print</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.75rem',
-              fontSize: '0.825rem',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              borderRadius: 6,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-            }}
-            title="Export CSV"
-          >
-            <Download size={14} />
-            CSV
-          </button>
-
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.75rem',
-              fontSize: '0.825rem',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              borderRadius: 6,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 5,
-            }}
-            title="Print Report"
-          >
-            <Printer size={14} />
-          </button>
-
-          <button
-            type="button"
-            onClick={fetchData}
-            className="btn btn-secondary"
-            style={{
-              padding: '0.45rem 0.75rem',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              borderRadius: 6,
-              cursor: 'pointer',
-            }}
-            title="Refresh"
-          >
-            <RotateCcw size={15} />
-          </button>
-        </div>
-      </div>
+            <button
+              type="button"
+              onClick={fetchData}
+              className="btn btn-secondary"
+              style={{
+                fontSize: '0.825rem',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+              title="Refresh"
+            >
+              <RotateCcw size={14} />
+              <span>Refresh</span>
+            </button>
+          </>
+        }
+      />
 
       {error && <ErrorBanner error={error} onDismiss={() => setError(null)} />}
 
       {/* KPI Cards (Synchronized with Tab) */}
       <div
+        className="report-summary-grid no-print"
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
@@ -645,6 +609,7 @@ export default function OutstandingReportPage() {
 
       {/* Primary Tab Navigation & Filter Bar */}
       <div
+        className="card report-filter-card no-print"
         style={{
           backgroundColor: '#ffffff',
           borderRadius: 8,

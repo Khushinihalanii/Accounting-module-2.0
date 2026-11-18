@@ -153,6 +153,7 @@ export default function UsersPage() {
                 <th>User Details</th>
                 <th>Assigned Roles</th>
                 <th>Company Access</th>
+                <th>Branch Access</th>
                 <th>Last Login</th>
                 <th>Status</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
@@ -214,6 +215,37 @@ export default function UsersPage() {
                         </span>
                       ) : (
                         <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>None Assigned</span>
+                      )}
+                    </td>
+
+                    <td>
+                      {isSuperAdminUser || u.allBranchesAccess ? (
+                        <span style={{ fontSize: '0.78rem', color: '#4338ca', fontWeight: 600, background: '#e0e7ff', padding: '0.15rem 0.45rem', borderRadius: '4px' }}>
+                          All Branches
+                        </span>
+                      ) : (u.assignedBranches || []).length > 0 ? (
+                        <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+                          {u.assignedBranches.map((b) => (
+                            <span
+                              key={b._id}
+                              style={{
+                                fontSize: '0.72rem',
+                                color: '#065f46',
+                                fontWeight: 600,
+                                background: '#d1fae5',
+                                padding: '0.12rem 0.4rem',
+                                borderRadius: '4px',
+                              }}
+                              title={b.name}
+                            >
+                              {b.code || b.name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span style={{ fontSize: '0.78rem', color: '#dc2626', fontWeight: 500 }}>
+                          No Branches
+                        </span>
                       )}
                     </td>
 
