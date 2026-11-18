@@ -33,7 +33,13 @@ import {
   ChevronRight,
   Percent,
   Calculator,
+  Package,
+  Boxes,
+  ShoppingCart,
+  ArrowRightLeft,
+  Layers,
 } from 'lucide-react';
+import { getInventoryMasters, calculateInventoryAccountingEntries } from '../../api/inventory.js';
 
 const VOUCHER_SHORTCUTS = [
   { key: 'F4', label: 'Contra', category: 'Contra', color: '#1d4ed8' },
@@ -65,6 +71,8 @@ export default function VoucherFormModal({
   const [creditLimitBlock, setCreditLimitBlock] = useState(null);
   const [overrideReasonInput, setOverrideReasonInput] = useState('');
   const [checkingBudget, setCheckingBudget] = useState(false);
+  const [budgetCheckResult, setBudgetCheckResult] = useState(null);
+  const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [error, setError] = useState(null);
 
   // Form fields
@@ -84,6 +92,22 @@ export default function VoucherFormModal({
     suffix: '',
     preventDuplicates: true,
   });
+
+  // Inventory state
+  const [inventoryMasters, setInventoryMasters] = useState({
+    items: [],
+    categories: [],
+    uoms: [],
+    warehouses: [],
+    parties: [],
+    defaultSalesLedgerId: null,
+    defaultPurchaseLedgerId: null,
+  });
+  const [partyLedgerId, setPartyLedgerId] = useState('');
+  const [inventoryItems, setInventoryItems] = useState([]);
+  const [showInventorySection, setShowInventorySection] = useState(false);
+  const [isAccountingManuallyEdited, setIsAccountingManuallyEdited] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState(null);
 
   // Entry rows
   const [gstSupplyType, setGstSupplyType] = useState('auto'); // 'auto' | 'intra' | 'inter'
@@ -107,8 +131,17 @@ export default function VoucherFormModal({
       branchesApi.listByCompany(companyId).catch(() => ({ branches: [] })),
       costCategoriesApi.list(companyId, { status: 'active' }).catch(() => ({ categories: [] })),
       costCentresApi.list(companyId, { status: 'active' }).catch(() => ({ centres: [] })),
+      getInventoryMasters(companyId).catch(() => ({
+        items: [],
+        categories: [],
+        uoms: [],
+        warehouses: [],
+        parties: [],
+        defaultSalesLedgerId: null,
+        defaultPurchaseLedgerId: null,
+      })),
     ])
-      .then(([vtRes, lRes, gRes, bRes, catRes, centreRes]) => {
+      .then(([vtRes, lRes, gRes, bRes, catRes, centreRes, invRes]) => {
         if (!isMounted) return;
         const vtList = (vtRes.data?.voucherTypes || vtRes.voucherTypes || []).filter((v) => v.isActive);
         const lList = (lRes.data?.ledgers || lRes.ledgers || []).filter((l) => l.isActive);
@@ -124,6 +157,17 @@ export default function VoucherFormModal({
         setCostCategories(catList);
         setCostCentres(cList);
 
+        const invData = invRes.data || invRes || {};
+        setInventoryMasters({
+          items: invData.items || [],
+          categories: invData.categories || [],
+          uoms: invData.uoms || [],
+          warehouses: invData.warehouses || [],
+          parties: invData.parties || [],
+          defaultSalesLedgerId: invData.defaultSalesLedgerId || null,
+          defaultPurchaseLedgerId: invData.defaultPurchaseLedgerId || null,
+        });
+
         if (initialVoucher) {
           // Edit mode
           setVoucherTypeId(initialVoucher.voucherType?._id || initialVoucher.voucherType || '');
@@ -135,6 +179,41 @@ export default function VoucherFormModal({
           );
           setNarration(initialVoucher.narration || '');
           setBranchId(initialVoucher.branch || '');
+
+          setPartyLedgerId(
+            typeof initialVoucher.party === 'object'
+              ? initialVoucher.party?._id || ''
+              : initialVoucher.party || ''
+          );
+
+          if (Array.isArray(initialVoucher.inventoryItems) && initialVoucher.inventoryItems.length > 0) {
+            setInventoryItems(
+              initialVoucher.inventoryItems.map((item, idx) => ({
+                id: item._id || String(idx + 1),
+                stockItem: typeof item.stockItem === 'object' ? item.stockItem?._id : item.stockItem,
+                itemCode: item.itemCode || '',
+                itemName: item.itemName || '',
+                itemCategory: typeof item.itemCategory === 'object' ? item.itemCategory?._id : item.itemCategory,
+                categoryName: item.stockItem?.category?.name || '',
+                warehouse: typeof item.warehouse === 'object' ? item.warehouse?._id : item.warehouse,
+                quantity: item.quantity !== undefined ? String(item.quantity) : '1',
+                uom: item.uom || 'PCS',
+                rate: item.rate !== undefined ? String(item.rate) : '0',
+                discount: item.discount !== undefined ? String(item.discount) : '0',
+                discountType: item.discountType || 'percent',
+                taxableAmount: item.taxableAmount !== undefined ? item.taxableAmount : 0,
+                gstRate: item.gstRate !== undefined ? item.gstRate : 18,
+                gstAmount: item.gstAmount !== undefined ? item.gstAmount : 0,
+                cgstAmount: item.cgstAmount !== undefined ? item.cgstAmount : 0,
+                sgstAmount: item.sgstAmount !== undefined ? item.sgstAmount : 0,
+                igstAmount: item.igstAmount !== undefined ? item.igstAmount : 0,
+                totalAmount: item.totalAmount !== undefined ? item.totalAmount : 0,
+                availableStock: 0,
+                narration: item.narration || '',
+              }))
+            );
+            setShowInventorySection(true);
+          }
 
           if (Array.isArray(initialVoucher.entries) && initialVoucher.entries.length > 0) {
             setEntries(
@@ -172,6 +251,9 @@ export default function VoucherFormModal({
           setReferenceDate('');
           setNarration('');
           setBranchId(bList.length > 0 ? bList[0]._id : '');
+          setPartyLedgerId('');
+          setInventoryItems([]);
+          setIsAccountingManuallyEdited(false);
           setEntries([
             { id: '1', type: 'Dr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
             { id: '2', type: 'Cr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
@@ -227,6 +309,499 @@ export default function VoucherFormModal({
   const currentVoucherType = useMemo(() => {
     return voucherTypes.find((vt) => vt._id === voucherTypeId) || null;
   }, [voucherTypes, voucherTypeId]);
+
+  const isTradeVoucher = useMemo(() => {
+    const cat = (currentVoucherType?.category || '').toLowerCase();
+    return ['sales', 'purchase', 'credit note', 'debit note'].includes(cat);
+  }, [currentVoucherType]);
+
+  const calculateInventoryLine = useCallback((row, isInterstate = false) => {
+    const quantity = Math.max(0, parseFloat(row.quantity) || 0);
+    const rate = Math.max(0, parseFloat(row.rate) || 0);
+    const gross = Math.round(quantity * rate * 100) / 100;
+
+    const discountVal = Math.max(0, parseFloat(row.discount) || 0);
+    let discountAmount = 0;
+    if (row.discountType === 'amount') {
+      discountAmount = Math.min(gross, discountVal);
+    } else {
+      discountAmount = Math.round((gross * (discountVal / 100)) * 100) / 100;
+    }
+    discountAmount = Math.min(gross, discountAmount);
+
+    const taxableAmount = Math.max(0, Math.round((gross - discountAmount) * 100) / 100);
+    const gstRate = Math.max(0, parseFloat(row.gstRate) || 0);
+    const gstAmount = Math.round((taxableAmount * (gstRate / 100)) * 100) / 100;
+
+    let cgstAmount = 0;
+    let sgstAmount = 0;
+    let igstAmount = 0;
+
+    if (isInterstate) {
+      igstAmount = gstAmount;
+    } else {
+      cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+      sgstAmount = Math.round((gstAmount - cgstAmount) * 100) / 100;
+    }
+
+    const totalAmount = Math.round((taxableAmount + gstAmount) * 100) / 100;
+
+    return {
+      grossAmount: gross,
+      discountAmount,
+      taxableAmount,
+      gstAmount,
+      cgstAmount,
+      sgstAmount,
+      igstAmount,
+      totalAmount,
+    };
+  }, []);
+
+  const inventoryTotals = useMemo(() => {
+    const isInter = gstSupplyType === 'inter';
+    let totalQty = 0;
+    let subtotal = 0;
+    let cgstTotal = 0;
+    let sgstTotal = 0;
+    let igstTotal = 0;
+    let grandTotal = 0;
+
+    inventoryItems.forEach((row) => {
+      if (!row.stockItem) return;
+      const calc = calculateInventoryLine(row, isInter);
+      totalQty += parseFloat(row.quantity) || 0;
+      subtotal += calc.taxableAmount;
+      cgstTotal += calc.cgstAmount;
+      sgstTotal += calc.sgstAmount;
+      igstTotal += calc.igstAmount;
+      grandTotal += calc.totalAmount;
+    });
+
+    subtotal = Math.round(subtotal * 100) / 100;
+    cgstTotal = Math.round(cgstTotal * 100) / 100;
+    sgstTotal = Math.round(sgstTotal * 100) / 100;
+    igstTotal = Math.round(igstTotal * 100) / 100;
+    const taxTotal = Math.round((cgstTotal + sgstTotal + igstTotal) * 100) / 100;
+    grandTotal = Math.round((subtotal + taxTotal) * 100) / 100;
+
+    return {
+      totalQty,
+      subtotal,
+      cgstTotal,
+      sgstTotal,
+      igstTotal,
+      taxTotal,
+      grandTotal,
+    };
+  }, [inventoryItems, gstSupplyType, calculateInventoryLine]);
+
+  const syncInventoryToAccounting = useCallback((customPartyId = null, customSupplyType = null) => {
+    const category = (currentVoucherType?.category || '').toLowerCase();
+    if (!['purchase', 'sales', 'credit note', 'debit note'].includes(category)) {
+      return;
+    }
+
+    const partyId = customPartyId !== null ? customPartyId : partyLedgerId;
+    const isInter = (customSupplyType !== null ? customSupplyType : gstSupplyType) === 'inter';
+
+    let subtotal = 0;
+    let totalCGST = 0;
+    let totalSGST = 0;
+    let totalIGST = 0;
+    let grandTotal = 0;
+
+    const validItems = inventoryItems.filter((i) => i.stockItem);
+    if (validItems.length === 0) return;
+
+    validItems.forEach((item) => {
+      const calc = calculateInventoryLine(item, isInter);
+      subtotal += calc.taxableAmount;
+      totalCGST += calc.cgstAmount;
+      totalSGST += calc.sgstAmount;
+      totalIGST += calc.igstAmount;
+      grandTotal += calc.totalAmount;
+    });
+
+    subtotal = Math.round(subtotal * 100) / 100;
+    totalCGST = Math.round(totalCGST * 100) / 100;
+    totalSGST = Math.round(totalSGST * 100) / 100;
+    totalIGST = Math.round(totalIGST * 100) / 100;
+    grandTotal = Math.round(grandTotal * 100) / 100;
+
+    const findLedger = (...names) => {
+      for (const name of names) {
+        const match = ledgers.find((l) => (l.name || '').trim().toLowerCase() === name.toLowerCase());
+        if (match) return match;
+      }
+      return null;
+    };
+
+    const purchaseLedger =
+      (inventoryMasters.defaultPurchaseLedgerId && ledgers.find((l) => l._id === inventoryMasters.defaultPurchaseLedgerId)) ||
+      findLedger('Purchase Account', 'Purchases', 'Raw Material Purchases') ||
+      ledgers.find((l) => l.group?.name === 'Purchase Accounts');
+
+    const salesLedger =
+      (inventoryMasters.defaultSalesLedgerId && ledgers.find((l) => l._id === inventoryMasters.defaultSalesLedgerId)) ||
+      findLedger('Sales Account', 'Sales', 'Domestic Sales') ||
+      ledgers.find((l) => l.group?.name === 'Sales Accounts');
+
+    const inputCgst = findLedger('Input CGST', 'CGST Input');
+    const inputSgst = findLedger('Input SGST', 'SGST Input');
+    const inputIgst = findLedger('Input IGST', 'IGST Input');
+    const outputCgst = findLedger('Output CGST', 'CGST Output');
+    const outputSgst = findLedger('Output SGST', 'SGST Output');
+    const outputIgst = findLedger('Output IGST', 'IGST Output');
+
+    const newEntries = [];
+    let rowIdx = 1;
+
+    if (category === 'purchase') {
+      if (purchaseLedger) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Dr',
+          ledger: purchaseLedger._id,
+          debit: String(subtotal),
+          credit: '',
+          narration: 'Purchase of inventory items',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalCGST > 0 && inputCgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Dr',
+          ledger: inputCgst._id,
+          debit: String(totalCGST),
+          credit: '',
+          narration: 'Input CGST on purchases',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalSGST > 0 && inputSgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Dr',
+          ledger: inputSgst._id,
+          debit: String(totalSGST),
+          credit: '',
+          narration: 'Input SGST on purchases',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalIGST > 0 && inputIgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Dr',
+          ledger: inputIgst._id,
+          debit: String(totalIGST),
+          credit: '',
+          narration: 'Input IGST on purchases',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      newEntries.push({
+        id: String(rowIdx++),
+        type: 'Cr',
+        ledger: partyId || '',
+        debit: '',
+        credit: String(grandTotal),
+        narration: 'Payable to supplier',
+        costCentreAllocations: [],
+        isAllocationsExpanded: false,
+      });
+    } else if (category === 'sales') {
+      newEntries.push({
+        id: String(rowIdx++),
+        type: 'Dr',
+        ledger: partyId || '',
+        debit: String(grandTotal),
+        credit: '',
+        narration: 'Receivable from customer',
+        costCentreAllocations: [],
+        isAllocationsExpanded: false,
+      });
+      if (salesLedger) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Cr',
+          ledger: salesLedger._id,
+          debit: '',
+          credit: String(subtotal),
+          narration: 'Sales of inventory items',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalCGST > 0 && outputCgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Cr',
+          ledger: outputCgst._id,
+          debit: '',
+          credit: String(totalCGST),
+          narration: 'Output CGST on sales',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalSGST > 0 && outputSgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Cr',
+          ledger: outputSgst._id,
+          debit: '',
+          credit: String(totalSGST),
+          narration: 'Output SGST on sales',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalIGST > 0 && outputIgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Cr',
+          ledger: outputIgst._id,
+          debit: '',
+          credit: String(totalIGST),
+          narration: 'Output IGST on sales',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+    } else if (category === 'credit note') {
+      if (salesLedger) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Dr',
+          ledger: salesLedger._id,
+          debit: String(subtotal),
+          credit: '',
+          narration: 'Sales return inward',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalCGST > 0 && outputCgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Dr',
+          ledger: outputCgst._id,
+          debit: String(totalCGST),
+          credit: '',
+          narration: 'Output CGST reversal',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalSGST > 0 && outputSgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Dr',
+          ledger: outputSgst._id,
+          debit: String(totalSGST),
+          credit: '',
+          narration: 'Output SGST reversal',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalIGST > 0 && outputIgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Dr',
+          ledger: outputIgst._id,
+          debit: String(totalIGST),
+          credit: '',
+          narration: 'Output IGST reversal',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      newEntries.push({
+        id: String(rowIdx++),
+        type: 'Cr',
+        ledger: partyId || '',
+        debit: '',
+        credit: String(grandTotal),
+        narration: 'Credit given to customer',
+        costCentreAllocations: [],
+        isAllocationsExpanded: false,
+      });
+    } else if (category === 'debit note') {
+      newEntries.push({
+        id: String(rowIdx++),
+        type: 'Dr',
+        ledger: partyId || '',
+        debit: String(grandTotal),
+        credit: '',
+        narration: 'Debit note issued to supplier',
+        costCentreAllocations: [],
+        isAllocationsExpanded: false,
+      });
+      if (purchaseLedger) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Cr',
+          ledger: purchaseLedger._id,
+          debit: '',
+          credit: String(subtotal),
+          narration: 'Purchase return outward',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalCGST > 0 && inputCgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Cr',
+          ledger: inputCgst._id,
+          debit: '',
+          credit: String(totalCGST),
+          narration: 'Input CGST reversal',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalSGST > 0 && inputSgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Cr',
+          ledger: inputSgst._id,
+          debit: '',
+          credit: String(totalSGST),
+          narration: 'Input SGST reversal',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+      if (totalIGST > 0 && inputIgst) {
+        newEntries.push({
+          id: String(rowIdx++),
+          type: 'Cr',
+          ledger: inputIgst._id,
+          debit: '',
+          credit: String(totalIGST),
+          narration: 'Input IGST reversal',
+          costCentreAllocations: [],
+          isAllocationsExpanded: false,
+        });
+      }
+    }
+
+    if (newEntries.length > 0) {
+      setEntries(newEntries);
+      setIsAccountingManuallyEdited(false);
+      setSyncFeedback('Accounting entries synchronized with inventory!');
+      setTimeout(() => setSyncFeedback(null), 3000);
+    }
+  }, [currentVoucherType, partyLedgerId, gstSupplyType, inventoryItems, ledgers, inventoryMasters, calculateInventoryLine]);
+
+  const handleAddInventoryRow = () => {
+    const defaultWarehouse = inventoryMasters.warehouses?.find((w) => w.isDefault) || inventoryMasters.warehouses?.[0];
+    setInventoryItems((prev) => [
+      ...prev,
+      {
+        id: String(Date.now() + Math.random()),
+        stockItem: '',
+        itemCode: '',
+        itemName: '',
+        itemCategory: '',
+        categoryName: '',
+        warehouse: defaultWarehouse ? defaultWarehouse._id : '',
+        quantity: '1',
+        uom: 'PCS',
+        rate: '',
+        discount: '0',
+        discountType: 'percent',
+        taxableAmount: 0,
+        gstRate: 18,
+        gstAmount: 0,
+        cgstAmount: 0,
+        sgstAmount: 0,
+        igstAmount: 0,
+        totalAmount: 0,
+        availableStock: 0,
+        narration: '',
+      },
+    ]);
+    setShowInventorySection(true);
+  };
+
+  const handleRemoveInventoryRow = (id) => {
+    setInventoryItems((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleStockItemSelect = (rowId, stockItemId) => {
+    const item = inventoryMasters.items?.find((i) => i._id === stockItemId);
+    if (!item) return;
+
+    const category = (currentVoucherType?.category || '').toLowerCase();
+    const isSales = category === 'sales' || category === 'credit note';
+    const defaultRate = isSales
+      ? item.standardSellingRate || item.openingRate || 0
+      : item.standardPurchaseRate || item.openingRate || 0;
+    const defaultWarehouse =
+      item.defaultWarehouse?._id ||
+      inventoryMasters.warehouses?.find((w) => w.isDefault)?._id ||
+      (inventoryMasters.warehouses?.[0]?._id || '');
+
+    setInventoryItems((prev) => {
+      const updatedList = prev.map((row) => {
+        if (row.id !== rowId) return row;
+        const updatedRow = {
+          ...row,
+          stockItem: item._id,
+          itemCode: item.code || '',
+          itemName: item.name,
+          itemCategory: item.category?._id || item.category || '',
+          categoryName: item.category?.name || '',
+          warehouse: row.warehouse || defaultWarehouse,
+          uom: item.uom?.symbol || 'PCS',
+          rate: String(defaultRate),
+          gstRate: item.gstRate !== undefined ? item.gstRate : 18,
+          availableStock: item.currentStock || 0,
+        };
+        const math = calculateInventoryLine(updatedRow, gstSupplyType === 'inter');
+        return {
+          ...updatedRow,
+          ...math,
+        };
+      });
+
+      // Auto sync if user hasn't modified accounting
+      if (!isAccountingManuallyEdited) {
+        setTimeout(() => syncInventoryToAccounting(), 0);
+      }
+      return updatedList;
+    });
+  };
+
+  const handleInventoryRowChange = (rowId, field, val) => {
+    setInventoryItems((prev) => {
+      const updatedList = prev.map((row) => {
+        if (row.id !== rowId) return row;
+        const updated = { ...row, [field]: val };
+        const math = calculateInventoryLine(updated, gstSupplyType === 'inter');
+        return {
+          ...updated,
+          ...math,
+        };
+      });
+
+      // Auto sync if user hasn't modified accounting
+      if (!isAccountingManuallyEdited) {
+        setTimeout(() => syncInventoryToAccounting(), 0);
+      }
+      return updatedList;
+    });
+  };
 
   // Ancestry-aware group map
   const groupMap = useMemo(() => {
@@ -951,6 +1526,7 @@ export default function VoucherFormModal({
 
   // Add row with smart auto-balancing
   const handleAddRow = () => {
+    setIsAccountingManuallyEdited(true);
     setEntries((prev) => {
       let currentDr = 0;
       let currentCr = 0;
@@ -990,6 +1566,7 @@ export default function VoucherFormModal({
 
   const handleRemoveRow = (id) => {
     if (entries.length <= 1) return;
+    setIsAccountingManuallyEdited(true);
     setEntries((prev) => prev.filter((r) => r.id !== id));
   };
 
@@ -1110,6 +1687,8 @@ export default function VoucherFormModal({
   const handleCheckBudget = async () => {
     try {
       setCheckingBudget(true);
+      setError(null);
+
       const rowsForCheck = entries
         .filter((e) => e.ledger && ((parseFloat(e.debit) || 0) > 0 || (parseFloat(e.credit) || 0) > 0))
         .map((e) => ({
@@ -1120,19 +1699,28 @@ export default function VoucherFormModal({
         }));
 
       if (rowsForCheck.length === 0) {
-        setBudgetWarnings([]);
+        setError('Please select at least one ledger account and enter an amount before checking budget.');
+        setCheckingBudget(false);
         return;
       }
 
       const res = await budgetsApi.checkVoucherBudget(companyId, {
-        date,
+        branch: branchId || null,
+        date: date || new Date().toISOString().split('T')[0],
         entries: rowsForCheck,
+        voucherId: initialVoucher?._id || null,
       });
 
-      const warnings = res.data?.warnings || res.warnings || [];
+      const resData = res.data?.data || res.data || res;
+      setBudgetCheckResult(resData);
+      setBudgetModalOpen(true);
+
+      const warnings = resData.warnings || [];
       setBudgetWarnings(warnings);
-    } catch {
-      // Non-blocking
+    } catch (err) {
+      console.error('Failed to validate budget:', err);
+      const msg = err.response?.data?.message || err.message || 'Failed to check budget allocations.';
+      setError(msg);
     } finally {
       setCheckingBudget(false);
     }
@@ -1158,6 +1746,37 @@ export default function VoucherFormModal({
       vDate.setHours(0, 0, 0, 0);
       if (vDate < booksDate) {
         setError(`Voucher date cannot precede Company books beginning date (${booksDate.toISOString().split('T')[0]}).`);
+        return;
+      }
+    }
+
+    const validInventoryItems = inventoryItems.filter((i) => i.stockItem);
+    if (isTradeVoucher && targetStatus === 'posted') {
+      if (validInventoryItems.length === 0) {
+        setError('Section A: Please add at least one stock item in Inventory Details for this trade voucher.');
+        return;
+      }
+      if (!partyLedgerId) {
+        setError('Please select a Party / Supplier / Customer for this trade voucher.');
+        return;
+      }
+    }
+
+    for (let idx = 0; idx < validInventoryItems.length; idx++) {
+      const itm = validInventoryItems[idx];
+      const rowNum = idx + 1;
+      const q = parseFloat(itm.quantity) || 0;
+      if (q <= 0) {
+        setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Quantity must be greater than zero.`);
+        return;
+      }
+      const r = parseFloat(itm.rate) || 0;
+      if (r < 0) {
+        setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Rate cannot be negative.`);
+        return;
+      }
+      if (!itm.warehouse) {
+        setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Warehouse / Godown selection is required.`);
         return;
       }
     }
@@ -1314,6 +1933,28 @@ export default function VoucherFormModal({
         branch: branchId || null,
         narration: narration.trim(),
         status: targetStatus,
+        party: partyLedgerId || null,
+        isInterstate: gstSupplyType === 'inter',
+        inventoryItems: validInventoryItems.map((i) => ({
+          stockItem: i.stockItem,
+          itemCode: i.itemCode || '',
+          itemName: i.itemName || '',
+          itemCategory: i.itemCategory || null,
+          warehouse: i.warehouse || null,
+          quantity: Number(i.quantity || 0),
+          uom: i.uom || 'PCS',
+          rate: Number(i.rate || 0),
+          discount: Number(i.discount || 0),
+          discountType: i.discountType || 'percent',
+          taxableAmount: Number(i.taxableAmount || 0),
+          gstRate: Number(i.gstRate || 0),
+          gstAmount: Number(i.gstAmount || 0),
+          cgstAmount: Number(i.cgstAmount || 0),
+          sgstAmount: Number(i.sgstAmount || 0),
+          igstAmount: Number(i.igstAmount || 0),
+          totalAmount: Number(i.totalAmount || 0),
+          narration: i.narration || '',
+        })),
         entries: cleanedEntries.filter((e) => e.ledger),
       };
 
@@ -1761,15 +2402,553 @@ export default function VoucherFormModal({
                 </select>
               </div>
             )}
+
+            {/* Party / Supplier / Customer */}
+            {(isTradeVoucher || inventoryMasters.parties?.length > 0) && (
+              <div>
+                <label className="voucher-field-label">
+                  Party / Supplier / Customer {isTradeVoucher && <span style={{ color: '#ef4444' }}>*</span>}
+                </label>
+                <select
+                  className="voucher-input-styled"
+                  value={partyLedgerId}
+                  onChange={(e) => {
+                    const pId = e.target.value;
+                    setPartyLedgerId(pId);
+                    const partyDoc = ledgers.find((l) => l._id === pId);
+                    let supply = gstSupplyType;
+                    if (partyDoc?.mailingDetails?.state && selectedCompany?.state) {
+                      supply = determineGstSupplyType(selectedCompany.state, partyDoc.mailingDetails.state);
+                      setGstSupplyType(supply);
+                    }
+                    if (!isAccountingManuallyEdited && inventoryItems.some((i) => i.stockItem)) {
+                      syncInventoryToAccounting(pId, supply);
+                    }
+                  }}
+                  disabled={submitting}
+                  style={{ fontWeight: 600, color: '#0f172a' }}
+                >
+                  <option value="">-- Select Party Account --</option>
+                  {inventoryMasters.parties?.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name} ({p.accountType || p.group?.name || 'Party'})
+                    </option>
+                  ))}
+                </select>
+                {partyLedgerId && (() => {
+                  const pDoc = ledgers.find((l) => l._id === partyLedgerId);
+                  return pDoc ? (
+                    <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                      <span>State: <b>{pDoc.mailingDetails?.state || selectedCompany?.state || 'Local'}</b></span>
+                      <span>• GSTIN: <b>{pDoc.taxDetails?.gstin || 'Unregistered'}</b></span>
+                    </div>
+                  ) : null;
+                })()}
+              </div>
+            )}
+
+            {/* GST Supply Jurisdiction */}
+            <div>
+              <label className="voucher-field-label">GST Supply Jurisdiction</label>
+              <select
+                className="voucher-input-styled"
+                value={gstSupplyType}
+                onChange={(e) => {
+                  const supply = e.target.value;
+                  setGstSupplyType(supply);
+                  if (!isAccountingManuallyEdited && inventoryItems.some((i) => i.stockItem)) {
+                    syncInventoryToAccounting(partyLedgerId, supply);
+                  }
+                }}
+                disabled={submitting}
+              >
+                <option value="intra">Intra-State (CGST + SGST)</option>
+                <option value="inter">Inter-State (IGST)</option>
+              </select>
+            </div>
           </div>
         </div>
 
-        {/* Section 2: Accounting Entries (Double Entry Table) */}
+        {/* Section A: Inventory Details */}
+        {(isTradeVoucher || showInventorySection || inventoryItems.length > 0) && (
+          <div className="voucher-card-section" style={{ borderLeft: '4px solid #0f766e' }}>
+            <div className="voucher-card-title-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                <div
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '6px',
+                    background: '#f0fdfa',
+                    color: '#0f766e',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Package size={18} />
+                </div>
+                <div>
+                  <div className="voucher-card-title" style={{ color: '#0f766e', fontSize: '1rem' }}>
+                    Section A: Inventory Details
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                    Stock items, godown, quantities, rates, discounts and taxes
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+                {syncFeedback && (
+                  <span
+                    style={{
+                      fontSize: '0.78rem',
+                      color: '#047857',
+                      fontWeight: 600,
+                      background: '#ecfdf5',
+                      padding: '0.25rem 0.65rem',
+                      borderRadius: '4px',
+                      border: '1px solid #a7f3d0',
+                    }}
+                  >
+                    ✓ {syncFeedback}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => syncInventoryToAccounting()}
+                  className="btn btn-secondary"
+                  style={{
+                    padding: '0.35rem 0.75rem',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    color: '#0f766e',
+                    border: '1px solid #99f6e4',
+                    background: '#f0fdfa',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                  }}
+                  title="Generate/update balanced double-entry rows in Section B from this inventory list"
+                >
+                  <Sparkles size={14} color="#0d9488" />
+                  <span>Sync to Accounting Entries</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleAddInventoryRow}
+                  className="btn btn-secondary"
+                  style={{
+                    padding: '0.35rem 0.75rem',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    color: '#1e293b',
+                  }}
+                >
+                  <Plus size={14} />
+                  <span>Add Stock Item</span>
+                </button>
+              </div>
+            </div>
+
+            {inventoryItems.length === 0 ? (
+              <div
+                style={{
+                  padding: '2rem',
+                  textAlign: 'center',
+                  background: '#f8fafc',
+                  border: '1px dashed #cbd5e1',
+                  borderRadius: '6px',
+                  color: '#64748b',
+                }}
+              >
+                <Boxes size={32} style={{ color: '#94a3b8', margin: '0 auto 0.5rem auto' }} />
+                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: '#334155' }}>
+                  No inventory items added yet
+                </div>
+                <div style={{ fontSize: '0.8rem', marginTop: '4px' }}>
+                  Click "Add Stock Item" to enter goods with godown, quantity, rate and GST.
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddInventoryRow}
+                  className="btn btn-primary"
+                  style={{
+                    marginTop: '0.85rem',
+                    padding: '0.45rem 1rem',
+                    fontSize: '0.82rem',
+                    background: '#0f766e',
+                  }}
+                >
+                  <Plus size={14} style={{ marginRight: '4px' }} />
+                  Add First Item
+                </button>
+              </div>
+            ) : (
+              <div className="voucher-entries-table-wrapper" style={{ maxHeight: '420px', overflowY: 'auto' }}>
+                <table className="voucher-entries-table">
+                  <thead>
+                    <tr style={{ background: '#f8fafc' }}>
+                      <th style={{ width: '35px', textAlign: 'center' }}>#</th>
+                      <th style={{ minWidth: '220px' }}>
+                        Stock Item <span style={{ color: '#ef4444' }}>*</span>
+                      </th>
+                      <th style={{ width: '150px' }}>
+                        Godown / Warehouse <span style={{ color: '#ef4444' }}>*</span>
+                      </th>
+                      <th style={{ width: '100px', textAlign: 'right' }}>Qty</th>
+                      <th style={{ width: '65px', textAlign: 'center' }}>UOM</th>
+                      <th style={{ width: '115px', textAlign: 'right' }}>Rate (₹)</th>
+                      <th style={{ width: '115px', textAlign: 'right' }}>Discount</th>
+                      <th style={{ width: '125px', textAlign: 'right' }}>Taxable Amt (₹)</th>
+                      <th style={{ width: '85px', textAlign: 'center' }}>GST Rate</th>
+                      <th style={{ width: '105px', textAlign: 'right' }}>GST Amt (₹)</th>
+                      <th style={{ width: '125px', textAlign: 'right' }}>Total (₹)</th>
+                      <th style={{ width: '40px', textAlign: 'center' }}></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {inventoryItems.map((item, idx) => {
+                      const itemStockDoc = inventoryMasters.items?.find((i) => i._id === item.stockItem);
+                      const isOutward = ['sales', 'debit note'].includes(
+                        (currentVoucherType?.category || '').toLowerCase()
+                      );
+                      const isStockShortage =
+                        isOutward &&
+                        item.stockItem &&
+                        (parseFloat(item.quantity) || 0) > (item.availableStock || 0);
+
+                      return (
+                        <React.Fragment key={item.id}>
+                          <tr style={{ background: idx % 2 === 0 ? '#ffffff' : '#fcfcfd' }}>
+                            <td
+                              style={{
+                                textAlign: 'center',
+                                fontSize: '0.8rem',
+                                color: '#94a3b8',
+                                fontWeight: 700,
+                              }}
+                            >
+                              {idx + 1}
+                            </td>
+                            <td>
+                              <select
+                                className="voucher-input-styled"
+                                value={item.stockItem}
+                                onChange={(e) => handleStockItemSelect(item.id, e.target.value)}
+                                style={{ fontSize: '0.82rem', height: '34px' }}
+                              >
+                                <option value="">-- Select Stock Item --</option>
+                                {inventoryMasters.items?.map((stk) => (
+                                  <option key={stk._id} value={stk._id}>
+                                    {stk.name} [{stk.code}] (Stock: {stk.currentStock} {stk.uom?.symbol || ''})
+                                  </option>
+                                ))}
+                              </select>
+                              {item.categoryName && (
+                                <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
+                                  Category: {item.categoryName} • HSN: {itemStockDoc?.hsnCode || 'N/A'}
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              <select
+                                className="voucher-input-styled"
+                                value={item.warehouse}
+                                onChange={(e) => handleInventoryRowChange(item.id, 'warehouse', e.target.value)}
+                                style={{ fontSize: '0.82rem', height: '34px' }}
+                              >
+                                <option value="">-- Warehouse --</option>
+                                {inventoryMasters.warehouses?.map((wh) => (
+                                  <option key={wh._id} value={wh._id}>
+                                    {wh.name} {wh.isDefault ? '(Default)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="0.01"
+                                step="any"
+                                className="voucher-input-styled"
+                                value={item.quantity}
+                                onChange={(e) => handleInventoryRowChange(item.id, 'quantity', e.target.value)}
+                                style={{ textAlign: 'right', fontSize: '0.84rem', height: '34px', fontWeight: 600 }}
+                                placeholder="1"
+                              />
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <span
+                                style={{
+                                  fontSize: '0.75rem',
+                                  fontWeight: 700,
+                                  background: '#f1f5f9',
+                                  padding: '0.2rem 0.45rem',
+                                  borderRadius: '4px',
+                                  color: '#475569',
+                                }}
+                              >
+                                {item.uom || 'PCS'}
+                              </span>
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                className="voucher-input-styled"
+                                value={item.rate}
+                                onChange={(e) => handleInventoryRowChange(item.id, 'rate', e.target.value)}
+                                style={{ textAlign: 'right', fontSize: '0.84rem', height: '34px' }}
+                                placeholder="0.00"
+                              />
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', gap: '2px', alignItems: 'center' }}>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  className="voucher-input-styled"
+                                  value={item.discount}
+                                  onChange={(e) => handleInventoryRowChange(item.id, 'discount', e.target.value)}
+                                  style={{ textAlign: 'right', fontSize: '0.82rem', height: '34px', width: '65%' }}
+                                  placeholder="0"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleInventoryRowChange(
+                                      item.id,
+                                      'discountType',
+                                      item.discountType === 'amount' ? 'percent' : 'amount'
+                                    )
+                                  }
+                                  style={{
+                                    border: '1px solid #cbd5e1',
+                                    background: '#f8fafc',
+                                    borderRadius: '4px',
+                                    height: '34px',
+                                    padding: '0 5px',
+                                    fontSize: '0.72rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    color: '#475569',
+                                  }}
+                                  title={item.discountType === 'amount' ? 'Fixed Currency (₹)' : 'Percentage (%)'}
+                                >
+                                  {item.discountType === 'amount' ? '₹' : '%'}
+                                </button>
+                              </div>
+                            </td>
+                            <td
+                              style={{
+                                textAlign: 'right',
+                                fontWeight: 700,
+                                color: '#1e293b',
+                                fontSize: '0.86rem',
+                              }}
+                            >
+                              ₹
+                              {Number(item.taxableAmount || 0).toLocaleString('en-IN', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <select
+                                className="voucher-input-styled"
+                                value={item.gstRate}
+                                onChange={(e) => handleInventoryRowChange(item.id, 'gstRate', e.target.value)}
+                                style={{
+                                  fontSize: '0.8rem',
+                                  height: '34px',
+                                  padding: '0 4px',
+                                  textAlign: 'center',
+                                }}
+                              >
+                                <option value={0}>0%</option>
+                                <option value={5}>5%</option>
+                                <option value={12}>12%</option>
+                                <option value={18}>18%</option>
+                                <option value={28}>28%</option>
+                              </select>
+                            </td>
+                            <td style={{ textAlign: 'right', color: '#64748b', fontSize: '0.84rem' }}>
+                              ₹
+                              {Number(item.gstAmount || 0).toLocaleString('en-IN', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
+                            </td>
+                            <td
+                              style={{
+                                textAlign: 'right',
+                                fontWeight: 800,
+                                color: '#0f766e',
+                                fontSize: '0.9rem',
+                              }}
+                            >
+                              ₹
+                              {Number(item.totalAmount || 0).toLocaleString('en-IN', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveInventoryRow(item.id)}
+                                style={{
+                                  background: 'transparent',
+                                  border: 'none',
+                                  color: '#94a3b8',
+                                  cursor: 'pointer',
+                                  padding: '4px',
+                                  borderRadius: '4px',
+                                }}
+                                title="Remove item"
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            </td>
+                          </tr>
+                          {isStockShortage && (
+                            <tr>
+                              <td
+                                colSpan={12}
+                                style={{
+                                  background: '#fef2f2',
+                                  padding: '0.4rem 1rem',
+                                  borderBottom: '1px solid #fecaca',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '0.5rem',
+                                    fontSize: '0.78rem',
+                                    color: '#991b1b',
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  <AlertCircle size={14} color="#dc2626" />
+                                  <span>
+                                    Stock Alert: Quantity requested ({item.quantity} {item.uom}) exceeds currently
+                                    available stock ({item.availableStock} {item.uom}) in this godown.
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {inventoryItems.length > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '1rem',
+                  marginTop: '0.85rem',
+                  padding: '0.75rem 1rem',
+                  background: '#f8fafc',
+                  borderRadius: '6px',
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: '0.82rem', color: '#64748b' }}>
+                    Items: <b style={{ color: '#0f172a' }}>{inventoryItems.filter((i) => i.stockItem).length}</b> •
+                    Total Qty: <b style={{ color: '#0f172a' }}>{inventoryTotals.totalQty}</b>
+                  </div>
+                  <div style={{ fontSize: '0.82rem', color: '#64748b' }}>
+                    Taxable Subtotal:{' '}
+                    <b style={{ color: '#0f172a' }}>
+                      ₹
+                      {inventoryTotals.subtotal.toLocaleString('en-IN', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </b>
+                  </div>
+                  <div style={{ fontSize: '0.82rem', color: '#64748b' }}>
+                    GST Total ({gstSupplyType === 'inter' ? 'IGST' : 'CGST+SGST'}):{' '}
+                    <b style={{ color: '#0f172a' }}>
+                      ₹
+                      {inventoryTotals.taxTotal.toLocaleString('en-IN', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </b>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <div style={{ textAlign: 'right' }}>
+                    <div
+                      style={{
+                        fontSize: '0.72rem',
+                        color: '#64748b',
+                        textTransform: 'uppercase',
+                        fontWeight: 700,
+                      }}
+                    >
+                      Inventory Grand Total
+                    </div>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f766e' }}>
+                      ₹
+                      {inventoryTotals.grandTotal.toLocaleString('en-IN', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Section 2: Section B - Accounting Details (Double Entry Table) */}
         <div className="voucher-card-section">
           <div className="voucher-card-title-bar">
-            <div className="voucher-card-title">
-              <Scale size={18} color="#2563eb" />
-              <span>Accounting Entries</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+              <div
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '6px',
+                  background: '#eff6ff',
+                  color: '#2563eb',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Scale size={18} />
+              </div>
+              <div>
+                <div className="voucher-card-title" style={{ color: '#1e293b', fontSize: '1rem' }}>
+                  Section B: Accounting Details
+                </div>
+                <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                  Double-entry Dr / Cr ledger accounts, amounts, cost centres and narrations
+                </div>
+              </div>
             </div>
             <button
               type="button"
@@ -2821,6 +4000,107 @@ export default function VoucherFormModal({
         </div>
       </div>
 
+      {/* Inline Budget Pre-check Summary Banner */}
+      {budgetCheckResult && budgetCheckResult.summary && (
+        <div
+          style={{
+            margin: '0 1.5rem 1rem 1.5rem',
+            padding: '0.75rem 1.15rem',
+            background:
+              budgetCheckResult.overallStatus === 'exceeded'
+                ? '#fef2f2'
+                : budgetCheckResult.overallStatus === 'fully_utilized'
+                ? '#eff6ff'
+                : budgetCheckResult.overallStatus === 'no_budget'
+                ? '#fffbeb'
+                : '#f0fdf4',
+            border: `1px solid ${
+              budgetCheckResult.overallStatus === 'exceeded'
+                ? '#fecaca'
+                : budgetCheckResult.overallStatus === 'fully_utilized'
+                ? '#bfdbfe'
+                : budgetCheckResult.overallStatus === 'no_budget'
+                ? '#fef3c7'
+                : '#bbf7d0'
+            }`,
+            borderRadius: '8px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '1rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                background:
+                  budgetCheckResult.overallStatus === 'exceeded'
+                    ? '#ef4444'
+                    : budgetCheckResult.overallStatus === 'fully_utilized'
+                    ? '#2563eb'
+                    : budgetCheckResult.overallStatus === 'no_budget'
+                    ? '#f59e0b'
+                    : '#10b981',
+                color: '#fff',
+                fontWeight: 700,
+                fontSize: '0.75rem',
+                padding: '0.2rem 0.55rem',
+                borderRadius: '4px',
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+              }}
+            >
+              {budgetCheckResult.overallStatusLabel || budgetCheckResult.summary.statusLabel}
+            </span>
+            <span style={{ fontSize: '0.84rem', color: '#1e293b' }}>
+              Allocated: <strong>₹{Number(budgetCheckResult.summary.allocatedBudget || 0).toLocaleString('en-IN')}</strong> | 
+              Previous: <strong>₹{Number(budgetCheckResult.summary.previousExpenses || 0).toLocaleString('en-IN')}</strong> | 
+              Current: <strong>₹{Number(budgetCheckResult.summary.currentVoucherAmount || 0).toLocaleString('en-IN')}</strong> | 
+              Remaining: <strong style={{ color: budgetCheckResult.summary.remainingBudget < 0 ? '#dc2626' : '#15803d' }}>
+                {budgetCheckResult.summary.remainingBudget < 0 ? '-' : ''}₹{Math.abs(Number(budgetCheckResult.summary.remainingBudget || 0)).toLocaleString('en-IN')}
+              </strong>
+              <span style={{ color: '#64748b', marginLeft: '0.4rem' }}>
+                ({budgetCheckResult.summary.utilizationPercentage}% Utilized)
+              </span>
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <button
+              type="button"
+              onClick={() => setBudgetModalOpen(true)}
+              className="btn btn-secondary"
+              style={{
+                padding: '0.35rem 0.75rem',
+                fontSize: '0.78rem',
+                fontWeight: 600,
+                color: '#2563eb',
+                borderColor: '#bfdbfe',
+                background: '#ffffff',
+              }}
+            >
+              View Full Details
+            </button>
+            <button
+              type="button"
+              onClick={() => setBudgetCheckResult(null)}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#94a3b8',
+                cursor: 'pointer',
+                padding: '0.2rem 0.4rem',
+                fontSize: '0.9rem',
+              }}
+              title="Dismiss"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Fixed Modal Action Footer */}
       <div className="voucher-modal-footer-bar">
         <button
@@ -2939,6 +4219,424 @@ export default function VoucherFormModal({
           )}
         </div>
       </div>
+      {/* Dedicated Budget Validation Result Modal */}
+      {budgetModalOpen && budgetCheckResult && (
+        <Modal
+          isOpen={budgetModalOpen}
+          onClose={() => setBudgetModalOpen(false)}
+          title="Budget Validation Result"
+          maxWidth="750px"
+        >
+          <div style={{ padding: '0.5rem 0' }}>
+            {/* Status Header Banner */}
+            {(() => {
+              const status = budgetCheckResult.overallStatus || budgetCheckResult.summary?.status;
+              let bg = '#ecfdf5';
+              let border = '#a7f3d0';
+              let textColor = '#065f46';
+              let badgeBg = '#10b981';
+              let badgeText = '#ffffff';
+              let title = 'Within Budget';
+              let sub = 'Projected voucher expense is comfortably within the active budget allocation.';
+              let IconComponent = CheckCircle2;
+
+              if (status === 'exceeded') {
+                bg = '#fef2f2';
+                border = '#fecaca';
+                textColor = '#991b1b';
+                badgeBg = '#ef4444';
+                badgeText = '#ffffff';
+                title = 'Budget Exceeded';
+                sub = `Projected expense exceeds the allocated budget limit by ₹${(budgetCheckResult.summary?.exceededAmount || 0).toLocaleString('en-IN')}.`;
+                IconComponent = AlertCircle;
+              } else if (status === 'fully_utilized') {
+                bg = '#eff6ff';
+                border = '#bfdbfe';
+                textColor = '#1e40af';
+                badgeBg = '#2563eb';
+                badgeText = '#ffffff';
+                title = 'Budget Fully Utilized';
+                sub = 'Projected expense reaches exactly 100% of the allocated budget. Remaining available budget is ₹0.';
+                IconComponent = CheckCircle2;
+              } else if (status === 'no_budget') {
+                bg = '#fffbeb';
+                border = '#fef3c7';
+                textColor = '#92400e';
+                badgeBg = '#f59e0b';
+                badgeText = '#ffffff';
+                title = 'No Active Budget Mapping';
+                sub = 'No active budget allocation or branch mapping was found for the selected account(s).';
+                IconComponent = AlertCircle;
+              }
+
+              return (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '1rem',
+                    padding: '1rem 1.25rem',
+                    background: bg,
+                    border: `1px solid ${border}`,
+                    borderRadius: '10px',
+                    marginBottom: '1.25rem',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: '42px',
+                      height: '42px',
+                      borderRadius: '50%',
+                      background: badgeBg,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#fff',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <IconComponent size={24} />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.2rem' }}>
+                      <span
+                        style={{
+                          background: badgeBg,
+                          color: badgeText,
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          padding: '0.2rem 0.6rem',
+                          borderRadius: '4px',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.04em',
+                        }}
+                      >
+                        {title}
+                      </span>
+                      <span style={{ fontSize: '0.82rem', color: '#64748b' }}>
+                        {budgetCheckResult.summary?.periodLabel || 'Current FY'} • {budgetCheckResult.summary?.branchName || 'All Branches'}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '0.88rem', color: textColor, fontWeight: 500 }}>
+                      {sub}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Key Metrics 5-Card KPI Grid */}
+            {budgetCheckResult.summary && (
+              <>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))',
+                    gap: '0.75rem',
+                    marginBottom: '1.25rem',
+                  }}
+                >
+                  {/* Card 1: Allocated Budget */}
+                  <div
+                    style={{
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '8px',
+                      padding: '0.85rem 1rem',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                      Allocated Budget
+                    </div>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 700, color: '#0f172a', marginTop: '0.35rem' }}>
+                      ₹{Number(budgetCheckResult.summary.allocatedBudget || 0).toLocaleString('en-IN')}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginTop: '0.2rem' }}>
+                      Active allocation
+                    </div>
+                  </div>
+
+                  {/* Card 2: Previous Expenses */}
+                  <div
+                    style={{
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '8px',
+                      padding: '0.85rem 1rem',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                      Previous Expenses
+                    </div>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 700, color: '#475569', marginTop: '0.35rem' }}>
+                      ₹{Number(budgetCheckResult.summary.previousExpenses || 0).toLocaleString('en-IN')}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginTop: '0.2rem' }}>
+                      Posted in period
+                    </div>
+                  </div>
+
+                  {/* Card 3: Current Voucher */}
+                  <div
+                    style={{
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '8px',
+                      padding: '0.85rem 1rem',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                      Current Voucher
+                    </div>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 700, color: '#2563eb', marginTop: '0.35rem' }}>
+                      ₹{Number(budgetCheckResult.summary.currentVoucherAmount || 0).toLocaleString('en-IN')}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginTop: '0.2rem' }}>
+                      Current voucher expense
+                    </div>
+                  </div>
+
+                  {/* Card 4: Remaining Budget */}
+                  <div
+                    style={{
+                      background: budgetCheckResult.summary.remainingBudget < 0 ? '#fef2f2' : '#f0fdf4',
+                      border: `1px solid ${budgetCheckResult.summary.remainingBudget < 0 ? '#fecaca' : '#bbf7d0'}`,
+                      borderRadius: '8px',
+                      padding: '0.85rem 1rem',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        color: budgetCheckResult.summary.remainingBudget < 0 ? '#991b1b' : '#166534',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.03em',
+                      }}
+                    >
+                      Remaining Budget
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '1.2rem',
+                        fontWeight: 700,
+                        color: budgetCheckResult.summary.remainingBudget < 0 ? '#dc2626' : '#15803d',
+                        marginTop: '0.35rem',
+                      }}
+                    >
+                      {budgetCheckResult.summary.remainingBudget < 0 ? '-' : ''}₹{Math.abs(Number(budgetCheckResult.summary.remainingBudget || 0)).toLocaleString('en-IN')}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '0.7rem',
+                        color: budgetCheckResult.summary.remainingBudget < 0 ? '#b91c1c' : '#16a34a',
+                        marginTop: '0.2rem',
+                      }}
+                    >
+                      {budgetCheckResult.summary.remainingBudget < 0 ? 'Exceeded by excess' : 'Available balance'}
+                    </div>
+                  </div>
+
+                  {/* Card 5: Utilization */}
+                  <div
+                    style={{
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '8px',
+                      padding: '0.85rem 1rem',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                      Utilization
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '1.2rem',
+                        fontWeight: 700,
+                        color:
+                          budgetCheckResult.summary.utilizationPercentage > 100
+                            ? '#dc2626'
+                            : budgetCheckResult.summary.utilizationPercentage === 100
+                            ? '#2563eb'
+                            : '#15803d',
+                        marginTop: '0.35rem',
+                      }}
+                    >
+                      {budgetCheckResult.summary.utilizationPercentage}%
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginTop: '0.2rem' }}>
+                      Projected rate
+                    </div>
+                  </div>
+                </div>
+
+                {/* Progress Bar */}
+                {budgetCheckResult.summary.allocatedBudget > 0 && (
+                  <div
+                    style={{
+                      marginBottom: '1.25rem',
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '8px',
+                      padding: '0.85rem 1rem',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: '0.82rem',
+                        fontWeight: 600,
+                        marginBottom: '0.45rem',
+                      }}
+                    >
+                      <span style={{ color: '#475569' }}>Budget Utilization Progress</span>
+                      <span style={{ color: budgetCheckResult.summary.utilizationPercentage > 100 ? '#dc2626' : '#15803d' }}>
+                        {budgetCheckResult.summary.utilizationPercentage}% (₹{Number(budgetCheckResult.summary.projectedUtilization || 0).toLocaleString('en-IN')} of ₹{Number(budgetCheckResult.summary.allocatedBudget || 0).toLocaleString('en-IN')})
+                      </span>
+                    </div>
+                    <div style={{ width: '100%', height: '10px', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${Math.min(100, budgetCheckResult.summary.utilizationPercentage)}%`,
+                          background:
+                            budgetCheckResult.summary.utilizationPercentage > 100
+                              ? '#ef4444'
+                              : budgetCheckResult.summary.utilizationPercentage >= 85
+                              ? '#f59e0b'
+                              : '#10b981',
+                          borderRadius: '999px',
+                          transition: 'width 0.3s ease',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Account Level Breakdown Table */}
+            {budgetCheckResult.details && budgetCheckResult.details.length > 0 && (
+              <div style={{ marginBottom: '1.25rem' }}>
+                <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#1e293b', marginBottom: '0.5rem' }}>
+                  Account Level Budget Breakdown
+                </div>
+                <div style={{ overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                    <thead>
+                      <tr style={{ background: '#f1f5f9', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569' }}>
+                        <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Ledger Account</th>
+                        <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600 }}>Branch / Group</th>
+                        <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Allocated</th>
+                        <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Previous</th>
+                        <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Current</th>
+                        <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'right' }}>Remaining</th>
+                        <th style={{ padding: '0.6rem 0.75rem', fontWeight: 600, textAlign: 'center' }}>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {budgetCheckResult.details.map((item, idx) => {
+                        let statusColor = '#15803d';
+                        let statusBg = '#dcfce7';
+                        if (item.status === 'exceeded') {
+                          statusColor = '#b91c1c';
+                          statusBg = '#fee2e2';
+                        } else if (item.status === 'fully_utilized') {
+                          statusColor = '#1d4ed8';
+                          statusBg = '#dbeafe';
+                        } else if (item.status === 'no_budget') {
+                          statusColor = '#b45309';
+                          statusBg = '#fef3c7';
+                        }
+
+                        return (
+                          <tr key={idx} style={{ borderBottom: idx < budgetCheckResult.details.length - 1 ? '1px solid #f1f5f9' : 'none' }}>
+                            <td style={{ padding: '0.6rem 0.75rem', fontWeight: 600, color: '#0f172a' }}>
+                              {item.ledgerName}
+                              {item.ledgerCode && <span style={{ color: '#64748b', fontWeight: 400, marginLeft: '0.35rem' }}>({item.ledgerCode})</span>}
+                            </td>
+                            <td style={{ padding: '0.6rem 0.75rem', color: '#475569' }}>
+                              <div>{item.branchName || 'All Branches'}</div>
+                              {item.groupName && <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>{item.groupName}</div>}
+                            </td>
+                            <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 600 }}>
+                              ₹{Number(item.allocatedBudget || 0).toLocaleString('en-IN')}
+                            </td>
+                            <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', color: '#64748b' }}>
+                              ₹{Number(item.previousExpenses || 0).toLocaleString('en-IN')}
+                            </td>
+                            <td style={{ padding: '0.6rem 0.75rem', textAlign: 'right', fontWeight: 600, color: '#2563eb' }}>
+                              ₹{Number(item.currentVoucherAmount || 0).toLocaleString('en-IN')}
+                            </td>
+                            <td
+                              style={{
+                                padding: '0.6rem 0.75rem',
+                                textAlign: 'right',
+                                fontWeight: 700,
+                                color: item.remainingBudget < 0 ? '#dc2626' : '#15803d',
+                              }}
+                            >
+                              {item.remainingBudget < 0 ? '-' : ''}₹{Math.abs(Number(item.remainingBudget || 0)).toLocaleString('en-IN')}
+                            </td>
+                            <td style={{ padding: '0.6rem 0.75rem', textAlign: 'center' }}>
+                              <span
+                                style={{
+                                  background: statusBg,
+                                  color: statusColor,
+                                  fontSize: '0.74rem',
+                                  fontWeight: 700,
+                                  padding: '0.15rem 0.5rem',
+                                  borderRadius: '4px',
+                                  display: 'inline-block',
+                                }}
+                              >
+                                {item.statusLabel || item.status}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Explanatory Policy Footnote */}
+            <div
+              style={{
+                fontSize: '0.76rem',
+                color: '#64748b',
+                background: '#f8fafc',
+                border: '1px solid #f1f5f9',
+                borderRadius: '6px',
+                padding: '0.6rem 0.85rem',
+                lineHeight: 1.5,
+                marginBottom: '1rem',
+              }}
+            >
+              <strong>Budget Formula:</strong> Available Budget = Allocated Budget - Previously Posted Expenses • Projected Utilization = Previous Expenses + Current Voucher Amount • Remaining Budget = Allocated Budget - Projected Utilization.
+            </div>
+
+            {/* Modal Actions */}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', paddingTop: '0.5rem' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setBudgetModalOpen(false)}
+                style={{
+                  padding: '0.55rem 1.35rem',
+                  fontWeight: 600,
+                  fontSize: '0.88rem',
+                }}
+              >
+                Close & Return to Voucher
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </Modal>
   );
 }

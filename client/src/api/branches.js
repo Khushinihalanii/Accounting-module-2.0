@@ -14,3 +14,6 @@ export const branchesApi = {
     return apiRequest(`/branches/${id}${qs ? `?${qs}` : ''}`, { method: 'DELETE' });
   },
 };
+
+export const listBranches = (companyId, params) => branchesApi.listByCompany(companyId, params);
+

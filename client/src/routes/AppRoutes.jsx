@@ -22,6 +22,8 @@ import CostCentresPage from '../pages/accounting/CostCentresPage.jsx';
 import ChartOfAccountsPage from '../pages/accounting/ChartOfAccountsPage.jsx';
 import BudgetsPage from '../pages/accounting/BudgetsPage.jsx';
 import VouchersPage from '../pages/accounting/VouchersPage.jsx';
+import InventoryVouchersPage from '../pages/inventory/InventoryVouchersPage.jsx';
+import VoucherLinkRegisterPage from '../pages/vouchers/VoucherLinkRegisterPage.jsx';
 import DayBookPage from '../pages/reports/DayBookPage.jsx';
 import LedgerReportPage from '../pages/reports/LedgerReportPage.jsx';
 import TrialBalancePage from '../pages/reports/TrialBalancePage.jsx';
@@ -212,9 +214,29 @@ export default function AppRoutes() {
         />
         <Route
           path="vouchers"
+          element={<Navigate to="/vouchers/accounting" replace />}
+        />
+        <Route
+          path="vouchers/accounting"
           element={
             <ProtectedRoute permission="vouchers.read">
               <VouchersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="vouchers/inventory"
+          element={
+            <ProtectedRoute permission="vouchers.read">
+              <InventoryVouchersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="vouchers/link-register"
+          element={
+            <ProtectedRoute permission="vouchers.read">
+              <VoucherLinkRegisterPage />
             </ProtectedRoute>
           }
         />

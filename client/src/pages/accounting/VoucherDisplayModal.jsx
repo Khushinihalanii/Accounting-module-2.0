@@ -15,6 +15,10 @@ import {
   Edit2,
   Layers,
   Target,
+  Package,
+  Boxes,
+  Scale,
+  Link2,
 } from 'lucide-react';
 import { postVoucher, cancelVoucher } from '../../api/vouchers.js';
 
@@ -169,9 +173,114 @@ export default function VoucherDisplayModal({
                 {voucher.referenceNumber || 'N/A'}
               </div>
             </div>
+
+            {voucher.party && (
+              <div>
+                <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>Party / Account</div>
+                <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f766e', marginTop: '2px' }}>
+                  {typeof voucher.party === 'object' ? voucher.party.name : 'Linked Party'}
+                </div>
+              </div>
+            )}
+
+            {voucher.linkedInventoryVoucher && (
+              <div>
+                <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>Linked Inventory Voucher</div>
+                <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0ea5e9', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Link2 size={14} />
+                  <span>{typeof voucher.linkedInventoryVoucher === 'object' ? voucher.linkedInventoryVoucher.voucherNumber : voucher.linkedInventoryVoucher}</span>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Particulars Ledger Rows Table */}
+          {/* Section A: Inventory Details (If integrated voucher) */}
+          {Array.isArray(voucher.inventoryItems) && voucher.inventoryItems.length > 0 && (
+            <div
+              style={{
+                border: '1px solid #99f6e4',
+                borderRadius: '8px',
+                overflow: 'hidden',
+                background: '#ffffff',
+                marginBottom: '1rem',
+              }}
+            >
+              <div
+                style={{
+                  background: '#f0fdfa',
+                  padding: '0.65rem 1rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  borderBottom: '1px solid #99f6e4',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <Package size={16} color="#0f766e" />
+                  <span style={{ fontWeight: 700, fontSize: '0.88rem', color: '#0f766e' }}>
+                    Section A: Inventory Details ({voucher.inventoryItems.length} items)
+                  </span>
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#0f766e', fontWeight: 600 }}>
+                  Subtotal: ₹{Number(voucher.inventorySubtotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })} • Tax: ₹{Number(voucher.inventoryTaxTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })} • Grand Total: ₹{Number(voucher.inventoryGrandTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                </div>
+              </div>
+
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.82rem' }}>
+                <thead>
+                  <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                    <th style={{ padding: '0.5rem 0.75rem', width: '35px' }}>#</th>
+                    <th style={{ padding: '0.5rem 0.75rem' }}>Stock Item</th>
+                    <th style={{ padding: '0.5rem 0.75rem' }}>Warehouse / Godown</th>
+                    <th style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }}>Qty</th>
+                    <th style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>UOM</th>
+                    <th style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }}>Rate (₹)</th>
+                    <th style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }}>Taxable Amt (₹)</th>
+                    <th style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>GST Rate</th>
+                    <th style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }}>GST Amt (₹)</th>
+                    <th style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }}>Total (₹)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {voucher.inventoryItems.map((item, idx) => {
+                    const itemName = typeof item.stockItem === 'object' ? item.stockItem?.name : (item.itemName || 'Stock Item');
+                    const itemCode = typeof item.stockItem === 'object' ? item.stockItem?.code : (item.itemCode || '');
+                    const whName = typeof item.warehouse === 'object' ? item.warehouse?.name : 'Main Godown';
+
+                    return (
+                      <tr key={item._id || idx} style={{ borderBottom: '1px solid #f1f5f9', background: idx % 2 === 0 ? '#ffffff' : '#fafafa' }}>
+                        <td style={{ padding: '0.5rem 0.75rem', color: '#94a3b8', fontWeight: 600 }}>{idx + 1}</td>
+                        <td style={{ padding: '0.5rem 0.75rem' }}>
+                          <span style={{ fontWeight: 600, color: '#1e293b' }}>{itemName}</span>
+                          {itemCode && <span style={{ fontSize: '0.72rem', color: '#64748b', marginLeft: '4px' }}>[{itemCode}]</span>}
+                        </td>
+                        <td style={{ padding: '0.5rem 0.75rem', color: '#475569' }}>{whName}</td>
+                        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', fontWeight: 700 }}>{item.quantity}</td>
+                        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>
+                          <span style={{ background: '#f1f5f9', padding: '1px 5px', borderRadius: '3px', fontSize: '0.72rem' }}>
+                            {item.uom || 'PCS'}
+                          </span>
+                        </td>
+                        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }}>₹{Number(item.rate || 0).toFixed(2)}</td>
+                        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', fontWeight: 600 }}>
+                          ₹{Number(item.taxableAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </td>
+                        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>{item.gstRate || 0}%</td>
+                        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', color: '#64748b' }}>
+                          ₹{Number(item.gstAmount || 0).toFixed(2)}
+                        </td>
+                        <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', fontWeight: 700, color: '#0f766e' }}>
+                          ₹{Number(item.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Section B: Accounting Postings Table */}
           <div
             style={{
               border: '1px solid #e2e8f0',
@@ -180,6 +289,21 @@ export default function VoucherDisplayModal({
               background: '#ffffff',
             }}
           >
+            <div
+              style={{
+                background: '#f8fafc',
+                padding: '0.65rem 1rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                borderBottom: '1px solid #e2e8f0',
+              }}
+            >
+              <Scale size={16} color="#2563eb" />
+              <span style={{ fontWeight: 700, fontSize: '0.88rem', color: '#1e293b' }}>
+                Section B: Accounting Ledger Postings
+              </span>
+            </div>
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead>
                 <tr style={{ background: '#f1f5f9', borderBottom: '1px solid #e2e8f0' }}>

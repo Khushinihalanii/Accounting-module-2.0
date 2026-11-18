@@ -6,6 +6,8 @@ import AccountingGroup from '../models/AccountingGroup.js';
 import CostCategory from '../models/CostCategory.js';
 import CostCentre from '../models/CostCentre.js';
 import Voucher from '../models/Voucher.js';
+import AccountBranchMapping from '../models/AccountBranchMapping.js';
+import Branch from '../models/Branch.js';
 
 /**
  * Generate period breakdowns (Monthly, Quarterly, Half-Yearly, Annually)
@@ -1201,44 +1203,158 @@ export async function getBudgetVsActualReport(companyId, query = {}) {
 }
 
 /**
- * Check budget impact for a candidate voucher (warning without blocking)
+ * Calculate financial year bounds (e.g. 01-Apr to 31-Mar) based on company books/settings
+ */
+export function getFinancialYearBounds(companyDoc, date) {
+  const targetDate = date ? new Date(date) : new Date();
+  let startMonth = 3; // April (0-indexed)
+  if (companyDoc?.financialYearFrom) {
+    const d = new Date(companyDoc.financialYearFrom);
+    if (!isNaN(d.getTime())) {
+      startMonth = d.getMonth();
+    }
+  }
+
+  const targetYear = targetDate.getFullYear();
+  const targetMonth = targetDate.getMonth();
+
+  let fyStartYear;
+  if (targetMonth >= startMonth) {
+    fyStartYear = targetYear;
+  } else {
+    fyStartYear = targetYear - 1;
+  }
+
+  const startDate = new Date(fyStartYear, startMonth, 1, 0, 0, 0, 0);
+  const endDate = new Date(fyStartYear + 1, startMonth, 0, 23, 59, 59, 999);
+  const periodLabel = `FY ${fyStartYear}-${String(fyStartYear + 1).slice(-2)}`;
+
+  return { startDate, endDate, periodLabel };
+}
+
+/**
+ * Calculate posted expenses for a ledger and branch within a specific period
+ * Excludes draft and cancelled vouchers. Excludes current voucher if editing.
+ */
+export async function calculatePostedExpenseForLedger({
+  companyId,
+  ledgerId,
+  branchId = null,
+  startDate,
+  endDate,
+  excludeVoucherId = null,
+  isBranchSpecific = true,
+}) {
+  const companyObjectId = new mongoose.Types.ObjectId(companyId);
+  const ledgerObjectId = new mongoose.Types.ObjectId(ledgerId);
+
+  const voucherMatch = {
+    company: companyObjectId,
+    status: 'posted',
+    date: { $gte: new Date(startDate), $lte: new Date(endDate) },
+  };
+
+  if (branchId && isBranchSpecific && mongoose.Types.ObjectId.isValid(branchId)) {
+    voucherMatch.branch = new mongoose.Types.ObjectId(branchId);
+  }
+
+  if (excludeVoucherId && mongoose.Types.ObjectId.isValid(excludeVoucherId)) {
+    voucherMatch._id = { $ne: new mongoose.Types.ObjectId(excludeVoucherId) };
+  }
+
+  const ledgerDoc = await Ledger.findById(ledgerObjectId).populate('group', 'nature').lean();
+  const nature = ledgerDoc?.group?.nature || 'Expenses';
+
+  const agg = await Voucher.aggregate([
+    {
+      $match: {
+        ...voucherMatch,
+        'entries.ledger': ledgerObjectId,
+      },
+    },
+    { $unwind: '$entries' },
+    {
+      $match: {
+        'entries.ledger': ledgerObjectId,
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        totalDebit: {
+          $sum: { $cond: [{ $eq: ['$entries.type', 'Dr'] }, '$entries.amount', 0] },
+        },
+        totalCredit: {
+          $sum: { $cond: [{ $eq: ['$entries.type', 'Cr'] }, '$entries.amount', 0] },
+        },
+      },
+    },
+  ]);
+
+  const res = agg[0] || { totalDebit: 0, totalCredit: 0 };
+  let netExpense = 0;
+  if (nature === 'Income' || nature === 'Liabilities') {
+    netExpense = res.totalCredit - res.totalDebit;
+  } else {
+    netExpense = res.totalDebit - res.totalCredit;
+  }
+
+  return Math.max(0, Math.round(netExpense * 100) / 100);
+}
+
+/**
+ * Check budget impact for candidate voucher entries.
+ * Evaluates both AccountBranchMapping (branch allocations) and Budget Master collections.
+ * Calculates allocated budget, previous posted expenses, available budget,
+ * projected utilization, and remaining budget.
  */
 export async function checkVoucherBudgetImpact(companyId, voucherData) {
-  const { date = new Date(), entries = [] } = voucherData;
-  const vDate = new Date(date);
-  const warnings = [];
+  const {
+    date = new Date(),
+    entries = [],
+    branch = null,
+    branchId = null,
+    voucherId = null,
+    excludeVoucherId = null,
+  } = voucherData;
 
+  const resolvedBranchId = branchId || branch || null;
+  const resolvedExcludeId = excludeVoucherId || voucherId || null;
+  const vDate = date ? new Date(date) : new Date();
+
+  const companyObjectId = new mongoose.Types.ObjectId(companyId);
+
+  // If no entries, return early
   if (!entries || entries.length === 0) {
-    return { hasWarnings: false, warnings };
+    return {
+      hasWarnings: false,
+      overallStatus: 'no_entries',
+      overallStatusLabel: 'No Entries',
+      warnings: [],
+      details: [],
+      summary: null,
+      message: 'No entries provided for budget validation.',
+    };
   }
 
-  // Find active budgets whose date range encompasses the voucher date
-  const activeBudgets = await Budget.find({
-    company: new mongoose.Types.ObjectId(companyId),
-    status: 'active',
-    startDate: { $lte: vDate },
-    endDate: { $gte: vDate },
-  })
-    .populate('allocations.group', 'name code nature parent')
-    .populate('allocations.ledger', 'name code alias group')
-    .populate('allocations.costCategory', 'name code')
-    .populate('allocations.costCentre', 'name code parent category')
+  // Pre-load company details for financial period
+  const companyDoc = await Company.findById(companyObjectId)
+    .select('name financialYearFrom booksBeginningFrom currencySymbol currencyCode')
     .lean();
 
-  if (activeBudgets.length === 0) {
-    return { hasWarnings: false, warnings };
-  }
+  const { startDate: defaultFYStart, endDate: defaultFYEnd, periodLabel: defaultPeriodLabel } =
+    getFinancialYearBounds(companyDoc, vDate);
 
   // Pre-load ledger details for all entries
-  const ledgerIds = entries
+  const rawLedgerIds = entries
     .map((e) => e.ledger?._id || e.ledger)
-    .filter((id) => mongoose.Types.ObjectId.isValid(id));
+    .filter((id) => id && mongoose.Types.ObjectId.isValid(id));
 
   const ledgers = await Ledger.find({
-    _id: { $in: ledgerIds },
-    company: companyId,
+    _id: { $in: rawLedgerIds },
+    company: companyObjectId,
   })
-    .populate('group', 'name nature parent')
+    .populate('group', 'name code nature parent')
     .lean();
 
   const ledgerMap = new Map();
@@ -1246,105 +1362,329 @@ export async function checkVoucherBudgetImpact(companyId, voucherData) {
     ledgerMap.set(l._id.toString(), l);
   }
 
-  for (const budget of activeBudgets) {
-    for (const alloc of budget.allocations || []) {
-      let isRelevant = false;
-      let targetName = '';
-      let additionalAmount = 0;
+  // Pre-load branch details if provided
+  let branchDoc = null;
+  if (resolvedBranchId && mongoose.Types.ObjectId.isValid(resolvedBranchId)) {
+    branchDoc = await Branch.findOne({
+      _id: new mongoose.Types.ObjectId(resolvedBranchId),
+      company: companyObjectId,
+    })
+      .select('name code')
+      .lean();
+  }
 
-      if (alloc.allocationType === 'ledger' && alloc.ledger) {
-        const allocLedgerId = (alloc.ledger._id || alloc.ledger).toString();
-        targetName = alloc.ledger.name || 'Ledger';
+  // Filter and group entries by ledger
+  const ledgerAmounts = new Map();
+  for (const entry of entries) {
+    const lId = (entry.ledger?._id || entry.ledger)?.toString();
+    if (!lId || !ledgerMap.has(lId)) continue;
+    const amt = Number(entry.amount || (entry.type === 'Dr' ? entry.debit : entry.credit) || 0);
+    if (amt <= 0) continue;
+    ledgerAmounts.set(lId, (ledgerAmounts.get(lId) || 0) + amt);
+  }
 
-        for (const entry of entries) {
-          const entryLedgerId = (entry.ledger?._id || entry.ledger)?.toString();
-          if (entryLedgerId === allocLedgerId) {
-            isRelevant = true;
-            const amt = Number(entry.amount || (entry.type === 'Dr' ? entry.debit : entry.credit) || 0);
-            additionalAmount += amt;
-          }
-        }
-      } else if (alloc.allocationType === 'group' && alloc.group) {
-        const allocGroupId = alloc.group._id || alloc.group;
-        targetName = alloc.group.name || 'Group';
+  if (ledgerAmounts.size === 0) {
+    return {
+      hasWarnings: false,
+      overallStatus: 'no_entries',
+      overallStatusLabel: 'No Entries',
+      warnings: [],
+      details: [],
+      summary: null,
+      message: 'No ledger entries with non-zero amounts found.',
+    };
+  }
 
-        const descendantGroupIds = await getAllDescendantGroupIds(companyId, allocGroupId);
-        const groupSet = new Set(descendantGroupIds.map((id) => id.toString()));
+  const details = [];
+  const warnings = [];
 
-        for (const entry of entries) {
-          const entryLedgerId = (entry.ledger?._id || entry.ledger)?.toString();
-          const ledgerDoc = ledgerMap.get(entryLedgerId);
-          if (ledgerDoc && ledgerDoc.group && groupSet.has(ledgerDoc.group._id?.toString() || ledgerDoc.group.toString())) {
-            isRelevant = true;
-            const amt = Number(entry.amount || (entry.type === 'Dr' ? entry.debit : entry.credit) || 0);
-            additionalAmount += amt;
-          }
-        }
-      } else if (alloc.allocationType === 'cost_centre' && alloc.costCentre) {
-        const allocCentreId = (alloc.costCentre._id || alloc.costCentre).toString();
-        targetName = alloc.costCentre.name || 'Cost Centre';
+  for (const [ledgerId, currentVoucherAmount] of ledgerAmounts.entries()) {
+    const ledgerDoc = ledgerMap.get(ledgerId);
+    const ledgerObjectId = new mongoose.Types.ObjectId(ledgerId);
+    const branchObjectId =
+      resolvedBranchId && mongoose.Types.ObjectId.isValid(resolvedBranchId)
+        ? new mongoose.Types.ObjectId(resolvedBranchId)
+        : null;
 
-        for (const entry of entries) {
-          if (Array.isArray(entry.costCentreAllocations)) {
-            for (const cca of entry.costCentreAllocations) {
-              const ccaCentreId = (cca.costCentre?._id || cca.costCentre)?.toString();
-              if (ccaCentreId === allocCentreId) {
-                isRelevant = true;
-                additionalAmount += Number(cca.amount || 0);
-              }
-            }
-          }
-        }
-      } else if (alloc.allocationType === 'cost_category' && alloc.costCategory) {
-        const allocCatId = (alloc.costCategory._id || alloc.costCategory).toString();
-        targetName = alloc.costCategory.name || 'Cost Category';
+    // 1. Check AccountBranchMapping first (Branch-specific Account Allocation)
+    let mappingQuery = {
+      company: companyObjectId,
+      account: ledgerObjectId,
+      status: 'active',
+    };
 
-        for (const entry of entries) {
-          if (Array.isArray(entry.costCentreAllocations)) {
-            for (const cca of entry.costCentreAllocations) {
-              const ccaCatId = (cca.costCategory?._id || cca.costCategory)?.toString();
-              if (ccaCatId === allocCatId) {
-                isRelevant = true;
-                additionalAmount += Number(cca.amount || 0);
-              }
-            }
-          }
-        }
+    if (branchObjectId) {
+      mappingQuery.$or = [{ branch: branchObjectId }, { budgetApplicableToAll: true }];
+    }
+
+    let activeMapping = await AccountBranchMapping.findOne(mappingQuery)
+      .populate('branch', 'name code')
+      .lean();
+
+    if (!activeMapping) {
+      activeMapping = await AccountBranchMapping.findOne({
+        company: companyObjectId,
+        account: ledgerObjectId,
+        status: 'active',
+      })
+        .populate('branch', 'name code')
+        .lean();
+    }
+
+    if (activeMapping && Number(activeMapping.budget) > 0) {
+      const allocatedBudget = Math.round(Number(activeMapping.budget) * 100) / 100;
+      const mappingBranchId = activeMapping.branch?._id || branchObjectId;
+      const mappingBranchName =
+        activeMapping.branch?.name || branchDoc?.name || (activeMapping.budgetApplicableToAll ? 'All Branches' : 'Main Branch');
+
+      const previousExpenses = await calculatePostedExpenseForLedger({
+        companyId,
+        ledgerId,
+        branchId: activeMapping.budgetApplicableToAll ? null : mappingBranchId,
+        startDate: defaultFYStart,
+        endDate: defaultFYEnd,
+        excludeVoucherId: resolvedExcludeId,
+        isBranchSpecific: !activeMapping.budgetApplicableToAll,
+      });
+
+      const availableBudget = Math.max(0, Math.round((allocatedBudget - previousExpenses) * 100) / 100);
+      const projectedUtilization = Math.round((previousExpenses + currentVoucherAmount) * 100) / 100;
+      const remainingBudget = Math.round((allocatedBudget - projectedUtilization) * 100) / 100;
+      const utilizationPercentage =
+        allocatedBudget > 0 ? Math.round((projectedUtilization / allocatedBudget) * 10000) / 100 : 0;
+
+      let status = 'within_budget';
+      let statusLabel = 'Within Budget';
+      let exceededAmount = 0;
+
+      if (projectedUtilization > allocatedBudget) {
+        status = 'exceeded';
+        statusLabel = 'Budget Exceeded';
+        exceededAmount = Math.round((projectedUtilization - allocatedBudget) * 100) / 100;
+      } else if (projectedUtilization === allocatedBudget) {
+        status = 'fully_utilized';
+        statusLabel = 'Budget Fully Utilized';
       }
 
-      if (isRelevant && additionalAmount > 0) {
-        // Calculate current actual
-        const currentActual = await calculateActualAmount(
-          companyId,
-          alloc,
-          budget.startDate,
-          budget.endDate
-        );
+      const itemDetail = {
+        ledgerId,
+        ledgerName: ledgerDoc.name,
+        ledgerCode: ledgerDoc.code || '',
+        groupName: ledgerDoc.group?.name || '',
+        branchId: mappingBranchId?.toString() || '',
+        branchName: mappingBranchName,
+        allocatedBudget,
+        previousExpenses,
+        currentVoucherAmount,
+        availableBudget,
+        projectedUtilization,
+        remainingBudget,
+        utilizationPercentage,
+        status,
+        statusLabel,
+        exceededAmount,
+        source: 'account_branch_mapping',
+        periodLabel: defaultPeriodLabel,
+        mappingId: activeMapping._id,
+      };
 
-        const projectedActual = Math.round((currentActual + additionalAmount) * 100) / 100;
-        const budgetAmount = alloc.amount;
+      details.push(itemDetail);
 
-        if (projectedActual > budgetAmount) {
-          const exceededBy = Math.round((projectedActual - budgetAmount) * 100) / 100;
-          warnings.push({
-            budgetId: budget._id,
-            budgetName: budget.name,
-            allocationType: alloc.allocationType,
-            targetName,
-            budgetAmount,
-            currentActual,
-            voucherAmount: additionalAmount,
-            projectedActual,
-            exceededBy,
-            message: `Entry for "${targetName}" (₹${additionalAmount.toLocaleString('en-IN')}) causes budget "${budget.name}" to be exceeded by ₹${exceededBy.toLocaleString('en-IN')} (Budget: ₹${budgetAmount.toLocaleString('en-IN')}, Projected: ₹${projectedActual.toLocaleString('en-IN')}).`,
-          });
+      if (status === 'exceeded') {
+        warnings.push({
+          mappingId: activeMapping._id,
+          ledgerId,
+          targetName: ledgerDoc.name,
+          budgetAmount: allocatedBudget,
+          currentActual: previousExpenses,
+          voucherAmount: currentVoucherAmount,
+          projectedActual: projectedUtilization,
+          remainingBudget,
+          exceededBy: exceededAmount,
+          source: 'account_branch_mapping',
+          message: `Entry for "${ledgerDoc.name}" (₹${currentVoucherAmount.toLocaleString('en-IN')}) causes branch budget to be exceeded by ₹${exceededAmount.toLocaleString('en-IN')} (Allocated: ₹${allocatedBudget.toLocaleString('en-IN')}, Previous: ₹${previousExpenses.toLocaleString('en-IN')}, Projected: ₹${projectedUtilization.toLocaleString('en-IN')}).`,
+        });
+      }
+      continue;
+    }
+
+    // 2. Check Budget Master collection
+    const activeBudgets = await Budget.find({
+      company: companyObjectId,
+      status: 'active',
+      startDate: { $lte: vDate },
+      endDate: { $gte: vDate },
+    })
+      .populate('allocations.group', 'name code nature parent')
+      .populate('allocations.ledger', 'name code alias group')
+      .lean();
+
+    let foundInBudget = false;
+    for (const b of activeBudgets) {
+      for (const alloc of b.allocations || []) {
+        let isMatch = false;
+        if (alloc.allocationType === 'ledger' && alloc.ledger) {
+          const aLedgerId = (alloc.ledger._id || alloc.ledger).toString();
+          if (aLedgerId === ledgerId) isMatch = true;
+        } else if (alloc.allocationType === 'group' && alloc.group) {
+          const aGroupId = alloc.group._id || alloc.group;
+          const descendantGroupIds = await getAllDescendantGroupIds(companyId, aGroupId);
+          const groupSet = new Set(descendantGroupIds.map((id) => id.toString()));
+          if (ledgerDoc.group && groupSet.has(ledgerDoc.group._id?.toString() || ledgerDoc.group.toString())) {
+            isMatch = true;
+          }
+        }
+
+        if (isMatch) {
+          foundInBudget = true;
+          const allocatedBudget = Math.round(Number(alloc.amount) * 100) / 100;
+          const currentActual = await calculateActualAmount(companyId, alloc, b.startDate, b.endDate);
+          const availableBudget = Math.max(0, Math.round((allocatedBudget - currentActual) * 100) / 100);
+          const projectedUtilization = Math.round((currentActual + currentVoucherAmount) * 100) / 100;
+          const remainingBudget = Math.round((allocatedBudget - projectedUtilization) * 100) / 100;
+          const utilizationPercentage =
+            allocatedBudget > 0 ? Math.round((projectedUtilization / allocatedBudget) * 10000) / 100 : 0;
+
+          let status = 'within_budget';
+          let statusLabel = 'Within Budget';
+          let exceededAmount = 0;
+
+          if (projectedUtilization > allocatedBudget) {
+            status = 'exceeded';
+            statusLabel = 'Budget Exceeded';
+            exceededAmount = Math.round((projectedUtilization - allocatedBudget) * 100) / 100;
+          } else if (projectedUtilization === allocatedBudget) {
+            status = 'fully_utilized';
+            statusLabel = 'Budget Fully Utilized';
+          }
+
+          const itemDetail = {
+            budgetId: b._id,
+            budgetName: b.name,
+            ledgerId,
+            ledgerName: ledgerDoc.name,
+            ledgerCode: ledgerDoc.code || '',
+            groupName: ledgerDoc.group?.name || '',
+            branchId: resolvedBranchId || '',
+            branchName: branchDoc?.name || 'All Branches',
+            allocatedBudget,
+            previousExpenses: currentActual,
+            currentVoucherAmount,
+            availableBudget,
+            projectedUtilization,
+            remainingBudget,
+            utilizationPercentage,
+            status,
+            statusLabel,
+            exceededAmount,
+            source: 'budget_master',
+            periodLabel: `${b.financialYear} (${new Date(b.startDate).toLocaleDateString('en-IN')} to ${new Date(b.endDate).toLocaleDateString('en-IN')})`,
+          };
+
+          details.push(itemDetail);
+
+          if (status === 'exceeded') {
+            warnings.push({
+              budgetId: b._id,
+              budgetName: b.name,
+              allocationType: alloc.allocationType,
+              targetName: ledgerDoc.name,
+              budgetAmount: allocatedBudget,
+              currentActual,
+              voucherAmount: currentVoucherAmount,
+              projectedActual: projectedUtilization,
+              remainingBudget,
+              exceededBy: exceededAmount,
+              source: 'budget_master',
+              message: `Entry for "${ledgerDoc.name}" (₹${currentVoucherAmount.toLocaleString('en-IN')}) causes budget "${b.name}" to be exceeded by ₹${exceededAmount.toLocaleString('en-IN')} (Budget: ₹${allocatedBudget.toLocaleString('en-IN')}, Projected: ₹${projectedUtilization.toLocaleString('en-IN')}).`,
+            });
+          }
+          break;
         }
       }
+      if (foundInBudget) break;
+    }
+
+    // 3. Neither AccountBranchMapping nor Budget Master found
+    if (!foundInBudget) {
+      details.push({
+        ledgerId,
+        ledgerName: ledgerDoc.name,
+        ledgerCode: ledgerDoc.code || '',
+        groupName: ledgerDoc.group?.name || '',
+        branchId: resolvedBranchId || '',
+        branchName: branchDoc?.name || 'All Branches',
+        allocatedBudget: 0,
+        previousExpenses: 0,
+        currentVoucherAmount,
+        availableBudget: 0,
+        projectedUtilization: currentVoucherAmount,
+        remainingBudget: 0,
+        utilizationPercentage: 0,
+        status: 'no_budget',
+        statusLabel: 'No Active Budget',
+        exceededAmount: 0,
+        source: 'none',
+        periodLabel: defaultPeriodLabel,
+        message: `No active budget mapping found for "${ledgerDoc.name}" in branch "${branchDoc?.name || 'selected branch'}".`,
+      });
     }
   }
 
+  // Determine overall status
+  let overallStatus = 'within_budget';
+  let overallStatusLabel = 'Within Budget';
+
+  if (details.some((d) => d.status === 'exceeded')) {
+    overallStatus = 'exceeded';
+    overallStatusLabel = 'Budget Exceeded';
+  } else if (details.some((d) => d.status === 'fully_utilized')) {
+    overallStatus = 'fully_utilized';
+    overallStatusLabel = 'Budget Fully Utilized';
+  } else if (details.length > 0 && details.every((d) => d.status === 'no_budget')) {
+    overallStatus = 'no_budget';
+    overallStatusLabel = 'No Active Budget';
+  } else if (details.some((d) => d.status === 'no_budget')) {
+    overallStatus = 'within_budget';
+    overallStatusLabel = 'Within Budget';
+  }
+
+  // Summary aggregation: only aggregate across items that have an active budget (or all if none)
+  const budgetedDetails = details.filter((d) => d.status !== 'no_budget');
+  const targetDetails = budgetedDetails.length > 0 ? budgetedDetails : details;
+
+  const totalAllocated = targetDetails.reduce((sum, d) => sum + d.allocatedBudget, 0);
+  const totalPrevious = targetDetails.reduce((sum, d) => sum + d.previousExpenses, 0);
+  const totalCurrent = targetDetails.reduce((sum, d) => sum + d.currentVoucherAmount, 0);
+  const totalAvailable = Math.max(0, totalAllocated - totalPrevious);
+  const totalProjected = totalPrevious + totalCurrent;
+  const totalRemaining = totalAllocated - totalProjected;
+  const totalExceeded = targetDetails.reduce((sum, d) => sum + d.exceededAmount, 0);
+  const overallUtilization =
+    totalAllocated > 0 ? Math.round((totalProjected / totalAllocated) * 10000) / 100 : 0;
+
+  const summary = {
+    allocatedBudget: Math.round(totalAllocated * 100) / 100,
+    previousExpenses: Math.round(totalPrevious * 100) / 100,
+    currentVoucherAmount: Math.round(totalCurrent * 100) / 100,
+    availableBudget: Math.round(totalAvailable * 100) / 100,
+    projectedUtilization: Math.round(totalProjected * 100) / 100,
+    remainingBudget: Math.round(totalRemaining * 100) / 100,
+    utilizationPercentage: overallUtilization,
+    exceededAmount: Math.round(totalExceeded * 100) / 100,
+    status: overallStatus,
+    statusLabel: overallStatusLabel,
+    branchName: branchDoc?.name || 'All Branches',
+    periodLabel: defaultPeriodLabel,
+  };
+
   return {
-    hasWarnings: warnings.length > 0,
+    success: true,
+    hasWarnings: warnings.length > 0 || overallStatus === 'no_budget',
+    overallStatus,
+    overallStatusLabel,
+    summary,
+    details,
     warnings,
   };
 }

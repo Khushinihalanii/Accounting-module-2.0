@@ -1,3 +1,9 @@
+import dns from 'node:dns';
+// Prefer IPv4 stack on Windows to prevent dual-stack IPv6 NAT64 handshake drops
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {}
+
 import app from './app.js';
 import { env, validateEnv } from './config/env.js';
 import { connectDB } from './config/db.js';

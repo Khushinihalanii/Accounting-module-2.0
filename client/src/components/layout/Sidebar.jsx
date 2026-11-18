@@ -30,6 +30,8 @@ import {
   CreditCard,
   Landmark,
   Wallet,
+  Boxes,
+  Link2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -39,13 +41,15 @@ export default function Sidebar() {
 
   // Collapsible sections state
   const isMasterRecordsActive = location.pathname.startsWith('/master-records');
-  const isAccountingActive = location.pathname.startsWith('/accounting') || location.pathname === '/vouchers';
+  const isVouchersActive = location.pathname.startsWith('/vouchers');
+  const isAccountingActive = location.pathname.startsWith('/accounting') || isVouchersActive;
   const isReportsActive = location.pathname.startsWith('/reports');
   const isCompanyActive = ['/companies', '/groups', '/branches'].some((p) => location.pathname.startsWith(p));
   const isAdminActive = ['/users', '/roles'].some((p) => location.pathname.startsWith(p));
 
   const [companyOpen, setCompanyOpen] = useState(true);
   const [masterRecordsOpen, setMasterRecordsOpen] = useState(isMasterRecordsActive);
+  const [vouchersOpen, setVouchersOpen] = useState(true);
   const [accountingOpen, setAccountingOpen] = useState(true);
   const [reportsOpen, setReportsOpen] = useState(true);
   const [adminOpen, setAdminOpen] = useState(true);
@@ -54,7 +58,8 @@ export default function Sidebar() {
   useEffect(() => {
     if (isMasterRecordsActive) setMasterRecordsOpen(true);
     if (isCompanyActive) setCompanyOpen(true);
-  }, [isMasterRecordsActive, isCompanyActive]);
+    if (isVouchersActive) setVouchersOpen(true);
+  }, [isMasterRecordsActive, isCompanyActive, isVouchersActive]);
 
   const generalNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -90,9 +95,15 @@ export default function Sidebar() {
     },
   ];
 
+  // Voucher Operations Submodules
+  const voucherNavItems = [
+    { label: 'Accounting Vouchers', path: '/vouchers/accounting', icon: Scale, permission: 'vouchers.read' },
+    { label: 'Inventory Vouchers', path: '/vouchers/inventory', icon: Boxes, permission: 'vouchers.read' },
+    { label: 'Voucher Link Register', path: '/vouchers/link-register', icon: Link2, permission: 'vouchers.read' },
+  ];
+
   // Financial Accounting Core Modules
   const financialAccountingNavItems = [
-    { label: 'Voucher Entry', path: '/vouchers', icon: FileText, permission: 'vouchers.read' },
     { label: 'Ledgers & Reports', path: '/accounting/ledgers', icon: BookOpen, permission: 'ledgers.read' },
     {
       label: 'Banking & Reconciliation',
@@ -197,6 +208,7 @@ export default function Sidebar() {
 
   const visibleGeneralNav = filterNav(generalNavItems);
   const visibleCompanyNav = filterNav(companyNavItems);
+  const visibleVoucherNav = filterNav(voucherNavItems);
   const visibleMasterRecordsNav = filterNav(masterRecordsNavItems);
   const visibleAccountingNav = filterNav(financialAccountingNavItems);
   const visibleReportNav = filterNav(reportNavItems);
@@ -358,6 +370,72 @@ export default function Sidebar() {
                         }}
                       >
                         {visibleMasterRecordsNav.map((subItem) => {
+                          const SubIcon = subItem.icon;
+                          return (
+                            <NavLink
+                              key={subItem.path}
+                              to={subItem.path}
+                              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                              style={{ fontSize: '0.8rem', padding: '0.35rem 0.55rem' }}
+                            >
+                              <SubIcon size={14} />
+                              <span>{subItem.label}</span>
+                            </NavLink>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Voucher Operations - Expandable Sub-group (Shifted below Master Records) */}
+                {visibleVoucherNav.length > 0 && (
+                  <div style={{ marginBottom: '0.15rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setVouchersOpen((prev) => !prev)}
+                      className={`nav-item ${isVouchersActive ? 'active' : ''}`}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        border: 'none',
+                        background: isVouchersActive ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        padding: '0.42rem 0.65rem',
+                        fontSize: '0.83rem',
+                      }}
+                      title="Expand or collapse Voucher Operations"
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                        <FileText
+                          size={16}
+                          style={{ color: isVouchersActive ? '#4f46e5' : '#64748b' }}
+                        />
+                        <span style={{ fontWeight: 600 }}>Voucher Operations</span>
+                      </div>
+                      {vouchersOpen ? (
+                        <ChevronDown size={13} style={{ color: '#64748b' }} />
+                      ) : (
+                        <ChevronRight size={13} style={{ color: '#64748b' }} />
+                      )}
+                    </button>
+
+                    {vouchersOpen && (
+                      <div
+                        style={{
+                          paddingLeft: '1rem',
+                          marginTop: '0.1rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.1rem',
+                          borderLeft: '1px solid rgba(255, 255, 255, 0.08)',
+                          marginLeft: '0.75rem',
+                        }}
+                      >
+                        {visibleVoucherNav.map((subItem) => {
                           const SubIcon = subItem.icon;
                           return (
                             <NavLink

@@ -1,6 +1,11 @@
+import dns from 'node:dns';
 import mongoose from 'mongoose';
 import { execSync } from 'child_process';
 import { env } from './env.js';
+
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {}
 
 let isConnecting = false;
 
@@ -48,8 +53,8 @@ export async function connectDB(uri = env.mongodbUri) {
     console.log(`[Database] Attempting connection to MongoDB (${maskedUri})...`);
 
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000,
-      connectTimeoutMS: 10000,
+      serverSelectionTimeoutMS: 15000,
+      connectTimeoutMS: 15000,
       autoIndex: true,
     });
 
@@ -71,6 +76,20 @@ export async function connectDB(uri = env.mongodbUri) {
         } catch (fallbackError) {
           console.error('[Database] Fallback MongoDB connection failed:', fallbackError.message);
         }
+      }
+    }
+    if (!uri.includes('127.0.0.1') && !uri.includes('localhost')) {
+      console.warn('[Database] Remote MongoDB connection failed. Attempting fallback to local MongoDB (mongodb://127.0.0.1:27017/fids_accounting_erp)...');
+      try {
+        await mongoose.connect('mongodb://127.0.0.1:27017/fids_accounting_erp', {
+          serverSelectionTimeoutMS: 3000,
+          connectTimeoutMS: 5000,
+          autoIndex: true,
+        });
+        console.log('[Database] Connected to local MongoDB fallback successfully.');
+        return mongoose.connection;
+      } catch (localErr) {
+        console.warn('[Database] Local MongoDB fallback was not available:', localErr.message);
       }
     }
     console.error('[Database] MongoDB connection failed:', error.message);

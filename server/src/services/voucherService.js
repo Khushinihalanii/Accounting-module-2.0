@@ -10,6 +10,12 @@ import CostCategory from '../models/CostCategory.js';
 import CostCentre from '../models/CostCentre.js';
 import { isDescendantOrSelf } from './accountingGroupService.js';
 import { checkVoucherBudgetImpact } from './budgetService.js';
+import {
+  validateStockAvailability,
+  postInventoryMovements,
+  revertInventoryMovements,
+  calculateInventoryRow,
+} from './inventoryService.js';
 import { checkCreditLimit, recordCreditLimitOverride } from './outstandingService.js';
 
 /**
@@ -654,6 +660,9 @@ export async function createVoucher(companyId, data, userId = null) {
     status = 'posted',
     entries = [],
     narration = '',
+    party = null,
+    inventoryItems = [],
+    isInterstate = false,
   } = data;
   const voucherTypeId = data.voucherType || data.voucherTypeId;
 
@@ -716,6 +725,52 @@ export async function createVoucher(companyId, data, userId = null) {
   }
 
   const isDraft = status === 'draft';
+
+  // Process & calculate inventory rows if provided
+  let inventorySubtotal = 0;
+  let inventoryTaxTotal = 0;
+  let inventoryGrandTotal = 0;
+  const processedInventoryItems = [];
+
+  if (Array.isArray(inventoryItems) && inventoryItems.length > 0) {
+    for (const itm of inventoryItems) {
+      if (!itm.stockItem) continue;
+      const calc = calculateInventoryRow(itm, Boolean(isInterstate));
+      processedInventoryItems.push({
+        stockItem: itm.stockItem,
+        itemCode: itm.itemCode || '',
+        itemName: itm.itemName || '',
+        itemCategory: itm.itemCategory || null,
+        warehouse: itm.warehouse,
+        quantity: calc.quantity,
+        uom: itm.uom || 'PCS',
+        rate: calc.rate,
+        discount: calc.discount,
+        discountType: calc.discountType,
+        taxableAmount: calc.taxableAmount,
+        gstRate: calc.gstRate,
+        gstAmount: calc.gstAmount,
+        cgstAmount: calc.cgstAmount,
+        sgstAmount: calc.sgstAmount,
+        igstAmount: calc.igstAmount,
+        totalAmount: calc.totalAmount,
+        narration: itm.narration || '',
+      });
+      inventorySubtotal += calc.taxableAmount;
+      inventoryTaxTotal += calc.gstAmount;
+      inventoryGrandTotal += calc.totalAmount;
+    }
+
+    // Validate outward stock availability if posting
+    if (!isDraft) {
+      await validateStockAvailability({
+        companyId,
+        inventoryItems: processedInventoryItems,
+        voucherCategory: voucherType.category,
+      });
+    }
+  }
+
   const { processedEntries, totalDebit, totalCredit, difference } =
     await processAndValidateEntries(
       companyId,
@@ -811,6 +866,12 @@ export async function createVoucher(companyId, data, userId = null) {
     referenceDate: referenceDate ? new Date(referenceDate) : null,
     status: isDraft ? 'draft' : 'posted',
     entries: processedEntries,
+    party: party || null,
+    inventoryItems: processedInventoryItems,
+    inventorySubtotal: Math.round(inventorySubtotal * 100) / 100,
+    inventoryTaxTotal: Math.round(inventoryTaxTotal * 100) / 100,
+    inventoryGrandTotal: Math.round(inventoryGrandTotal * 100) / 100,
+    isIntegrated: processedInventoryItems.length > 0,
     narration: (narration || '').trim(),
     totalDebit,
     totalCredit,
@@ -821,6 +882,22 @@ export async function createVoucher(companyId, data, userId = null) {
   });
 
   await voucher.save();
+
+  // Post inventory movements atomically if posted and has inventory items
+  if (!isDraft && processedInventoryItems.length > 0) {
+    try {
+      await postInventoryMovements({
+        companyId,
+        branch: branch || voucher.branch || null,
+        voucher,
+        voucherCategory: voucherType.category,
+      });
+    } catch (invErr) {
+      // Revert saved voucher to preserve atomicity
+      await Voucher.deleteOne({ _id: voucher._id });
+      throw invErr;
+    }
+  }
 
   // Credit limit overrides recorded for createVoucher
   for (const ov of overridesToRecord) {
@@ -872,7 +949,9 @@ export async function createVoucher(companyId, data, userId = null) {
     try {
       const budgetCheck = await checkVoucherBudgetImpact(companyId, {
         date: voucherDate,
+        branch: branch || voucher.branch || null,
         entries: processedEntries,
+        voucherId: voucher._id,
       });
       budgetWarnings = budgetCheck.warnings || [];
     } catch (e) {}
@@ -880,6 +959,9 @@ export async function createVoucher(companyId, data, userId = null) {
 
   const savedDoc = await Voucher.findById(voucher._id)
     .populate('voucherType')
+    .populate('party', 'name code alias accountType gstin pan')
+    .populate('inventoryItems.stockItem', 'name code hsnCode gstRate uom')
+    .populate('inventoryItems.warehouse', 'name code')
     .populate('entries.ledger', 'name code alias group costCentresApplicable')
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent')
@@ -1038,11 +1120,72 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   voucher.status = targetStatus;
   voucher.updatedBy = userId;
 
+  if (updateData.party !== undefined) voucher.party = updateData.party || null;
+  if (updateData.inventoryItems !== undefined) {
+    let inventorySubtotal = 0;
+    let inventoryTaxTotal = 0;
+    let inventoryGrandTotal = 0;
+    const processedInventoryItems = [];
+
+    if (Array.isArray(updateData.inventoryItems) && updateData.inventoryItems.length > 0) {
+      for (const itm of updateData.inventoryItems) {
+        if (!itm.stockItem) continue;
+        const calc = calculateInventoryRow(itm, Boolean(updateData.isInterstate));
+        processedInventoryItems.push({
+          stockItem: itm.stockItem,
+          itemCode: itm.itemCode || '',
+          itemName: itm.itemName || '',
+          itemCategory: itm.itemCategory || null,
+          warehouse: itm.warehouse,
+          quantity: calc.quantity,
+          uom: itm.uom || 'PCS',
+          rate: calc.rate,
+          discount: calc.discount,
+          discountType: calc.discountType,
+          taxableAmount: calc.taxableAmount,
+          gstRate: calc.gstRate,
+          gstAmount: calc.gstAmount,
+          cgstAmount: calc.cgstAmount,
+          sgstAmount: calc.sgstAmount,
+          igstAmount: calc.igstAmount,
+          totalAmount: calc.totalAmount,
+          narration: itm.narration || '',
+        });
+        inventorySubtotal += calc.taxableAmount;
+        inventoryTaxTotal += calc.gstAmount;
+        inventoryGrandTotal += calc.totalAmount;
+      }
+    }
+
+    voucher.inventoryItems = processedInventoryItems;
+    voucher.inventorySubtotal = Math.round(inventorySubtotal * 100) / 100;
+    voucher.inventoryTaxTotal = Math.round(inventoryTaxTotal * 100) / 100;
+    voucher.inventoryGrandTotal = Math.round(inventoryGrandTotal * 100) / 100;
+    voucher.isIntegrated = processedInventoryItems.length > 0;
+  }
+
   if (targetStatus === 'posted' && !voucher.postedAt) {
     voucher.postedAt = new Date();
   }
 
   await voucher.save();
+
+  // Manage inventory movements on update
+  if (targetStatus === 'posted' && voucher.inventoryItems && voucher.inventoryItems.length > 0) {
+    await validateStockAvailability({
+      companyId,
+      inventoryItems: voucher.inventoryItems,
+      voucherCategory: voucherType.category,
+    });
+    await postInventoryMovements({
+      companyId,
+      branch: voucher.branch,
+      voucher,
+      voucherCategory: voucherType.category,
+    });
+  } else if (targetStatus === 'draft') {
+    await revertInventoryMovements(voucher._id);
+  }
 
   // If status is posted, update or create transaction
   if (targetStatus === 'posted') {
@@ -1091,6 +1234,9 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
 
   return await Voucher.findById(voucher._id)
     .populate('voucherType')
+    .populate('party', 'name code alias accountType gstin pan')
+    .populate('inventoryItems.stockItem', 'name code hsnCode gstRate uom')
+    .populate('inventoryItems.warehouse', 'name code')
     .populate('entries.ledger', 'name code alias group costCentresApplicable')
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent')
@@ -1244,13 +1390,18 @@ export async function postVoucher(companyId, voucherId, userId = null, overrideD
   try {
     const budgetCheck = await checkVoucherBudgetImpact(companyId, {
       date: voucher.date,
+      branch: voucher.branch || null,
       entries: voucher.entries,
+      voucherId: voucher._id,
     });
     budgetWarnings = budgetCheck.warnings || [];
   } catch (e) {}
 
   const savedPostDoc = await Voucher.findById(voucher._id)
     .populate('voucherType')
+    .populate('party', 'name code alias accountType gstin pan')
+    .populate('inventoryItems.stockItem', 'name code hsnCode gstRate uom')
+    .populate('inventoryItems.warehouse', 'name code')
     .populate('entries.ledger', 'name code alias group costCentresApplicable')
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent');
@@ -1299,6 +1450,9 @@ export async function cancelVoucher(companyId, voucherId, reason, userId = null)
 
   await voucher.save();
 
+  // Revert any posted inventory movements
+  await revertInventoryMovements(voucher._id);
+
   // Update underlying Transaction if present
   await Transaction.updateMany(
     { company: companyId, referenceNumber: voucher.voucherNumber },
@@ -1343,6 +1497,7 @@ export async function deleteVoucher(companyId, voucherId, userId = null, isSuper
     });
   }
 
+  await revertInventoryMovements(voucherId);
   await Voucher.deleteOne({ _id: voucherId, company: companyId });
 
   if (userId) {

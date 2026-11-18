@@ -72,6 +72,97 @@ const voucherEntrySchema = new mongoose.Schema(
   { _id: true }
 );
 
+const voucherInventoryItemSchema = new mongoose.Schema(
+  {
+    stockItem: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'StockItem',
+      required: [true, 'Stock Item reference is required'],
+    },
+    itemCode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    itemName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    itemCategory: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ItemCategory',
+      default: null,
+    },
+    warehouse: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Warehouse',
+      required: [true, 'Warehouse reference is required'],
+    },
+    quantity: {
+      type: Number,
+      required: [true, 'Item quantity is required'],
+      min: [0.0001, 'Quantity must be greater than zero'],
+    },
+    uom: {
+      type: String,
+      trim: true,
+      default: 'PCS',
+    },
+    rate: {
+      type: Number,
+      required: [true, 'Rate is required'],
+      min: [0, 'Rate cannot be negative'],
+    },
+    discount: {
+      type: Number,
+      default: 0,
+      min: [0, 'Discount cannot be negative'],
+    },
+    discountType: {
+      type: String,
+      enum: ['percent', 'amount'],
+      default: 'percent',
+    },
+    taxableAmount: {
+      type: Number,
+      default: 0,
+    },
+    gstRate: {
+      type: Number,
+      default: 0,
+      min: [0, 'GST rate cannot be negative'],
+    },
+    gstAmount: {
+      type: Number,
+      default: 0,
+    },
+    cgstAmount: {
+      type: Number,
+      default: 0,
+    },
+    sgstAmount: {
+      type: Number,
+      default: 0,
+    },
+    igstAmount: {
+      type: Number,
+      default: 0,
+    },
+    totalAmount: {
+      type: Number,
+      default: 0,
+    },
+    narration: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [300, 'Row narration cannot exceed 300 characters'],
+    },
+  },
+  { _id: true }
+);
+
 const editHistoryEntrySchema = new mongoose.Schema(
   {
     editedBy: {
@@ -169,6 +260,50 @@ const voucherSchema = new mongoose.Schema(
       enum: ['draft', 'posted', 'cancelled'],
       default: 'posted',
       index: true,
+    },
+    party: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Ledger',
+      default: null,
+      index: true,
+    },
+    inventoryItems: {
+      type: [voucherInventoryItemSchema],
+      default: [],
+    },
+    inventorySubtotal: {
+      type: Number,
+      default: 0,
+    },
+    inventoryTaxTotal: {
+      type: Number,
+      default: 0,
+    },
+    inventoryGrandTotal: {
+      type: Number,
+      default: 0,
+    },
+    isIntegrated: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    linkingStatus: {
+      type: String,
+      enum: ['unlinked', 'linked', 'partially_linked', 'reversed', 'exempt'],
+      default: 'unlinked',
+      index: true,
+    },
+    linkedInventoryVoucher: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'InventoryVoucher',
+      default: null,
+      index: true,
+    },
+    linkType: {
+      type: String,
+      enum: ['NONE', 'AUTO', 'MANUAL'],
+      default: 'NONE',
     },
     entries: {
       type: [voucherEntrySchema],

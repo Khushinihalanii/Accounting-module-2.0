@@ -30,6 +30,9 @@ import interestRoutes from './routes/interest.js';
 import outstandingRoutes from './routes/outstanding.js';
 import bankingRoutes from './routes/banking.js';
 import reportRoutes from './routes/reports.js';
+import inventoryRoutes from './routes/inventory.js';
+import inventoryVoucherRoutes from './routes/inventoryVouchers.js';
+import voucherLinkRoutes from './routes/voucherLinks.js';
 
 const app = express();
 
@@ -105,6 +108,9 @@ app.use('/api/companies/:companyId/banking', bankingRoutes);
 app.use('/api/cost-categories', costCategoryRoutes);
 app.use('/api/cost-centres', costCentreRoutes);
 app.use('/api/companies/:companyId/reports', reportRoutes);
+app.use('/api/companies/:companyId/inventory', inventoryRoutes);
+app.use('/api/companies/:companyId/inventory-vouchers', inventoryVoucherRoutes);
+app.use('/api/companies/:companyId/voucher-links', voucherLinkRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {
