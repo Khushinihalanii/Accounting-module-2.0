@@ -105,29 +105,32 @@ export default function InventoryVoucherModal({
 
         if (!isMounted) return;
 
-        if (mastersRes.success && mastersRes.data) {
-          setStockItems(mastersRes.data.items || []);
-          setWarehouses(mastersRes.data.warehouses || []);
-          setParties(mastersRes.data.parties || []);
+        const mastersData = mastersRes?.data || mastersRes || {};
+        if (mastersData.items || mastersData.warehouses) {
+          setStockItems(mastersData.items || []);
+          setWarehouses(mastersData.warehouses || []);
+          setParties(mastersData.parties || []);
 
-          if (mastersRes.data.warehouses?.length > 0) {
-            const defWh = mastersRes.data.warehouses.find((w) => w.isDefault) || mastersRes.data.warehouses[0];
+          if (mastersData.warehouses?.length > 0) {
+            const defWh = mastersData.warehouses.find((w) => w.isDefault) || mastersData.warehouses[0];
             setCommonWarehouse(defWh._id);
             setSourceWarehouse(defWh._id);
-            if (mastersRes.data.warehouses.length > 1) {
-              setDestinationWarehouse(mastersRes.data.warehouses[1]._id);
+            if (mastersData.warehouses.length > 1) {
+              setDestinationWarehouse(mastersData.warehouses[1]._id);
             }
           }
         }
 
-        if (branchRes?.success && branchRes.data?.length > 0) {
-          setBranches(branchRes.data);
-          const activeBranch = branchRes.data.find((b) => b.isHeadOffice) || branchRes.data[0];
+        const branchList = branchRes?.data || branchRes || [];
+        if (Array.isArray(branchList) && branchList.length > 0) {
+          setBranches(branchList);
+          const activeBranch = branchList.find((b) => b.isHeadOffice) || branchList[0];
           setBranch(activeBranch._id);
         }
 
-        if (nextNumRes?.success && nextNumRes.data?.voucherNumber) {
-          setVoucherNumber(nextNumRes.data.voucherNumber);
+        const numData = nextNumRes?.data || nextNumRes;
+        if (numData?.voucherNumber) {
+          setVoucherNumber(numData.voucherNumber);
         }
       } catch (err) {
         console.error('Error loading inventory masters:', err);
@@ -148,8 +151,9 @@ export default function InventoryVoucherModal({
     setVoucherType(newType);
     try {
       const res = await getNextInventoryVoucherNumber(selectedCompany._id, newType, date);
-      if (res?.success && res.data?.voucherNumber) {
-        setVoucherNumber(res.data.voucherNumber);
+      const resData = res?.data || res;
+      if (resData?.voucherNumber) {
+        setVoucherNumber(resData.voucherNumber);
       }
     } catch (err) {
       console.warn('Could not fetch next number:', err);
@@ -350,16 +354,12 @@ export default function InventoryVoucherModal({
       };
 
       const res = await createInventoryVoucher(selectedCompany._id, payload);
-      if (res.success) {
-        alert(
-          targetStatus === 'posted'
-            ? 'Inventory voucher posted successfully and stock movements updated!'
-            : 'Inventory voucher saved as draft!'
-        );
-        if (onSuccess) onSuccess(res.data);
-      } else {
-        setError(res.message || 'Failed to save inventory voucher');
-      }
+      alert(
+        targetStatus === 'posted'
+          ? 'Inventory voucher posted successfully and stock movements updated!'
+          : 'Inventory voucher saved as draft!'
+      );
+      if (onSuccess) onSuccess(res?.voucher || res?.data?.voucher || res?.data || res);
     } catch (err) {
       console.error('Error saving inventory voucher:', err);
       setError(err.message || 'An error occurred while saving voucher');

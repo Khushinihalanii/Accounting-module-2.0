@@ -51,18 +51,15 @@ export default function VoucherLinkModal({
         const res = await getUnlinkedCandidates(selectedCompany._id, params);
         if (!isMounted) return;
 
-        if (res.success && res.data) {
-          setAccountingCandidates(res.data.accountingCandidates || []);
-          setInventoryCandidates(res.data.inventoryCandidates || []);
+        const candData = res?.data || res || {};
+        setAccountingCandidates(candData.accountingCandidates || []);
+        setInventoryCandidates(candData.inventoryCandidates || []);
 
-          if (!selectedAccountingId && res.data.accountingCandidates?.length > 0) {
-            setSelectedAccountingId(res.data.accountingCandidates[0]._id);
-          }
-          if (!selectedInventoryId && res.data.inventoryCandidates?.length > 0) {
-            setSelectedInventoryId(res.data.inventoryCandidates[0]._id);
-          }
-        } else {
-          setError(res.message || 'Failed to fetch candidate vouchers');
+        if (!selectedAccountingId && candData.accountingCandidates?.length > 0) {
+          setSelectedAccountingId(candData.accountingCandidates[0]._id);
+        }
+        if (!selectedInventoryId && candData.inventoryCandidates?.length > 0) {
+          setSelectedInventoryId(candData.inventoryCandidates[0]._id);
         }
       } catch (err) {
         console.error('Error fetching link candidates:', err);
@@ -100,12 +97,8 @@ export default function VoucherLinkModal({
         inventoryVoucherId: selectedInventoryId,
       });
 
-      if (res.success) {
-        alert('Vouchers manually linked successfully!');
-        if (onSuccess) onSuccess(res.data);
-      } else {
-        setError(res.message || 'Failed to link vouchers');
-      }
+      alert('Vouchers manually linked successfully!');
+      if (onSuccess) onSuccess(res?.link || res?.data?.link || res?.data || res);
     } catch (err) {
       console.error('Error in manual linking:', err);
       setError(err.message || 'Error linking vouchers');

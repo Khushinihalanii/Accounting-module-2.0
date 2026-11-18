@@ -135,20 +135,18 @@ export default function InventoryVouchersPage() {
         branches.length === 0 ? listBranches(selectedCompany._id) : Promise.resolve(null),
       ]);
 
-      if (res.success) {
-        const voucherList = Array.isArray(res.data) ? res.data : (res.data?.vouchers || []);
-        setVouchers(voucherList);
-        if (res.meta?.stats) {
-          setStats(res.meta.stats);
-        } else if (res.data?.stats) {
-          setStats(res.data.stats);
-        }
-      } else {
-        setError(res.message || 'Failed to fetch inventory vouchers');
+      const raw = res?.data !== undefined ? res.data : res;
+      const voucherList = Array.isArray(raw) ? raw : (raw?.vouchers || []);
+      setVouchers(voucherList);
+      if (raw?.stats) {
+        setStats(raw.stats);
+      } else if (res?.meta?.stats) {
+        setStats(res.meta.stats);
       }
 
-      if (branchRes?.success) {
-        setBranches(branchRes.data || []);
+      const branchList = branchRes?.data !== undefined ? branchRes.data : branchRes;
+      if (Array.isArray(branchList)) {
+        setBranches(branchList);
       }
     } catch (err) {
       console.error('Error fetching inventory vouchers:', err);
@@ -171,11 +169,8 @@ export default function InventoryVouchersPage() {
     try {
       setActionLoading(true);
       const res = await getInventoryVoucher(selectedCompany._id, v._id);
-      if (res.success) {
-        setDisplayVoucher(res.data);
-      } else {
-        alert(res.message || 'Failed to load voucher details');
-      }
+      const voucherData = res?.voucher || res?.data?.voucher || res?.data || res;
+      setDisplayVoucher(voucherData);
     } catch (err) {
       alert(err.message || 'Error loading voucher');
     } finally {
@@ -188,14 +183,11 @@ export default function InventoryVouchersPage() {
     try {
       setActionLoading(true);
       const res = await postInventoryVoucher(selectedCompany._id, id);
-      if (res.success) {
-        alert('Inventory voucher posted successfully!');
-        fetchVouchers();
-        if (displayVoucher?._id === id) {
-          setDisplayVoucher(res.data);
-        }
-      } else {
-        alert(res.message || 'Failed to post voucher');
+      alert('Inventory voucher posted successfully!');
+      fetchVouchers();
+      if (displayVoucher?._id === id) {
+        const vData = res?.voucher || res?.data?.voucher || res?.data || res;
+        setDisplayVoucher(vData);
       }
     } catch (err) {
       alert(err.message || 'Error posting voucher');
@@ -208,17 +200,13 @@ export default function InventoryVouchersPage() {
     if (!cancelModalData) return;
     try {
       setActionLoading(true);
-      const res = await cancelInventoryVoucher(selectedCompany._id, cancelModalData._id, cancelReason);
-      if (res.success) {
-        alert('Inventory voucher cancelled and stock movements rolled back.');
-        setCancelModalData(null);
-        setCancelReason('');
-        fetchVouchers();
-        if (displayVoucher?._id === cancelModalData._id) {
-          setDisplayVoucher(null);
-        }
-      } else {
-        alert(res.message || 'Failed to cancel voucher');
+      await cancelInventoryVoucher(selectedCompany._id, cancelModalData._id, cancelReason);
+      alert('Inventory voucher cancelled and stock movements rolled back.');
+      setCancelModalData(null);
+      setCancelReason('');
+      fetchVouchers();
+      if (displayVoucher?._id === cancelModalData._id) {
+        setDisplayVoucher(null);
       }
     } catch (err) {
       alert(err.message || 'Error cancelling voucher');

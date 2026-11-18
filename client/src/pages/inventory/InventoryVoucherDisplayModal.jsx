@@ -37,14 +37,10 @@ export default function InventoryVoucherDisplayModal({
     if (!window.confirm('Post this inventory voucher and update godown stock movements?')) return;
     try {
       setLoading(true);
-      const res = await postInventoryVoucher(selectedCompany._id, voucher._id);
-      if (res.success) {
-        alert('Inventory voucher posted successfully!');
-        if (onPostSuccess) onPostSuccess();
-        onClose();
-      } else {
-        alert(res.message || 'Failed to post voucher');
-      }
+      await postInventoryVoucher(selectedCompany._id, voucher._id);
+      alert('Inventory voucher posted successfully!');
+      if (onPostSuccess) onPostSuccess();
+      onClose();
     } catch (err) {
       alert(err.message || 'Error posting voucher');
     } finally {
@@ -59,14 +55,10 @@ export default function InventoryVoucherDisplayModal({
     }
     try {
       setLoading(true);
-      const res = await cancelInventoryVoucher(selectedCompany._id, voucher._id, cancelReason);
-      if (res.success) {
-        alert('Inventory voucher cancelled successfully!');
-        if (onCancelSuccess) onCancelSuccess();
-        onClose();
-      } else {
-        alert(res.message || 'Failed to cancel voucher');
-      }
+      await cancelInventoryVoucher(selectedCompany._id, voucher._id, cancelReason);
+      alert('Inventory voucher cancelled successfully!');
+      if (onCancelSuccess) onCancelSuccess();
+      onClose();
     } catch (err) {
       alert(err.message || 'Error cancelling voucher');
     } finally {

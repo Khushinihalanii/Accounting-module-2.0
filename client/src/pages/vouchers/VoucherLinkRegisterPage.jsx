@@ -78,20 +78,20 @@ export default function VoucherLinkRegisterPage() {
         branches.length === 0 ? listBranches(selectedCompany._id) : Promise.resolve(null),
       ]);
 
-      if (res.success) {
-        const linkList = Array.isArray(res.data) ? res.data : (res.data?.links || []);
-        setLinks(linkList);
-        if (res.meta?.stats) {
-          setStats(res.meta.stats);
-        } else if (res.data?.summary) {
-          setStats(res.data.summary);
-        }
-      } else {
-        setError(res.message || 'Failed to fetch link register');
+      const raw = res?.data !== undefined ? res.data : res;
+      const linkList = Array.isArray(raw) ? raw : (raw?.links || []);
+      setLinks(linkList);
+      if (raw?.summary) {
+        setStats(raw.summary);
+      } else if (raw?.stats) {
+        setStats(raw.stats);
+      } else if (res?.meta?.stats) {
+        setStats(res.meta.stats);
       }
 
-      if (branchRes?.success) {
-        setBranches(branchRes.data || []);
+      const branchList = branchRes?.data !== undefined ? branchRes.data : branchRes;
+      if (Array.isArray(branchList)) {
+        setBranches(branchList);
       }
     } catch (err) {
       console.error('Error fetching voucher link register:', err);
@@ -109,15 +109,11 @@ export default function VoucherLinkRegisterPage() {
     if (!unlinkModalData) return;
     try {
       setActionLoading(true);
-      const res = await unlinkVouchers(selectedCompany._id, unlinkModalData._id, unlinkReason);
-      if (res.success) {
-        alert('Vouchers unlinked successfully.');
-        setUnlinkModalData(null);
-        setUnlinkReason('');
-        fetchRegister();
-      } else {
-        alert(res.message || 'Failed to unlink vouchers');
-      }
+      await unlinkVouchers(selectedCompany._id, unlinkModalData._id, unlinkReason);
+      alert('Vouchers unlinked successfully.');
+      setUnlinkModalData(null);
+      setUnlinkReason('');
+      fetchRegister();
     } catch (err) {
       alert(err.message || 'Error unlinking vouchers');
     } finally {
