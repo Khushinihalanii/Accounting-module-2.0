@@ -67,9 +67,16 @@ export async function login(req, res, next) {
       return errorResponse(res, 'Email and password are required.', 'VALIDATION_ERROR', 400);
     }
 
-    const user = await User.findOne({ email: email.trim().toLowerCase() })
+    const trimmedInput = email.trim().toLowerCase();
+    const query = (trimmedInput === 'admin' || trimmedInput === 'superadmin')
+      ? { $or: [{ email: trimmedInput }, { email: 'admin@fids.local' }] }
+      : { email: trimmedInput };
+
+    const user = await User.findOne(query)
       .select('+passwordHash')
-      .populate('roles');
+      .populate('roles')
+      .populate('assignedBranches', 'name code city isPrimary company')
+      .populate('defaultBranch', 'name code city');
 
     if (!user) {
       return errorResponse(res, 'Invalid email or password.', 'INVALID_CREDENTIALS', 401);
@@ -118,6 +125,11 @@ export async function login(req, res, next) {
     });
 
     const permissions = expandEffectivePermissions(rawPermissions).filter((p) => !revokedPermissions.has(p));
+    const canAccessAllBranches = isSuperAdmin || (user.allBranchesAccess === true) || (
+      user.allBranchesAccess !== false && (
+        permissions.includes('companies.manage') || permissions.includes('branches.manage')
+      )
+    );
 
     return successResponse(res, {
       token,
@@ -129,7 +141,11 @@ export async function login(req, res, next) {
         isSuperAdmin,
         roles: user.roles,
         permissions,
-        assignedCompanies: user.assignedCompanies,
+        assignedCompanies: user.assignedCompanies || [],
+        assignedBranches: user.assignedBranches || [],
+        defaultBranch: user.defaultBranch || null,
+        allBranchesAccess: Boolean(user.allBranchesAccess),
+        canAccessAllBranches: Boolean(canAccessAllBranches),
         lastLoginAt: user.lastLoginAt,
       },
     });
@@ -153,7 +169,11 @@ export async function getCurrentUser(req, res) {
       isSuperAdmin: req.isSuperAdmin,
       roles: req.user.roles,
       permissions: req.userPermissions,
-      assignedCompanies: req.user.assignedCompanies,
+      assignedCompanies: req.user.assignedCompanies || [],
+      assignedBranches: req.user.assignedBranches || [],
+      defaultBranch: req.user.defaultBranch || null,
+      allBranchesAccess: Boolean(req.user.allBranchesAccess),
+      canAccessAllBranches: Boolean(req.canAccessAllBranches),
       lastLoginAt: req.user.lastLoginAt,
     },
   });

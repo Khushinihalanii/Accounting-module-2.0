@@ -1,6 +1,7 @@
 import User from '../models/User.js';
 import Role, { SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
 import Company from '../models/Company.js';
+import Branch from '../models/Branch.js';
 import { expandEffectivePermissions } from '../config/modulesRegistry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
@@ -25,6 +26,8 @@ export async function listUsers(req, res, next) {
       User.find(query)
         .populate('roles')
         .populate('assignedCompanies', 'name mailingName')
+        .populate('assignedBranches', 'name code city company')
+        .populate('defaultBranch', 'name code city')
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(parseInt(limit, 10)),
@@ -47,7 +50,17 @@ export async function listUsers(req, res, next) {
 
 export async function createUser(req, res, next) {
   try {
-    const { name, email, password, roles, assignedCompanies, permissionOverrides } = req.body;
+    const {
+      name,
+      email,
+      password,
+      roles,
+      assignedCompanies,
+      assignedBranches,
+      defaultBranch,
+      allBranchesAccess,
+      permissionOverrides,
+    } = req.body;
 
     if (!name || !email || !password) {
       return errorResponse(res, 'Name, email, and password are required.', 'VALIDATION_ERROR', 400);
@@ -102,18 +115,51 @@ export async function createUser(req, res, next) {
       }
     }
 
+    // Validate assigned branches if provided
+    if (Array.isArray(assignedBranches) && assignedBranches.length > 0) {
+      const validBranches = await Branch.find({ _id: { $in: assignedBranches } });
+      if (validBranches.length !== assignedBranches.length) {
+        return errorResponse(res, 'One or more assigned branches do not exist.', 'VALIDATION_ERROR', 400);
+      }
+    }
+
+    // Validate default branch if provided
+    if (defaultBranch) {
+      const validDefault = await Branch.findById(defaultBranch);
+      if (!validDefault) {
+        return errorResponse(res, 'Specified default branch does not exist.', 'VALIDATION_ERROR', 400);
+      }
+    }
+
+    // Privilege escalation check on allBranchesAccess: only Super Admin or allBranches user can grant it
+    if (allBranchesAccess === true && !req.isSuperAdmin && !req.canAccessAllBranches) {
+      return errorResponse(
+        res,
+        'Privilege escalation detected: Only a Super Admin or administrator with all-branches access can grant all-branches access.',
+        'FORBIDDEN',
+        403
+      );
+    }
+
     const user = new User({
       name: name.trim(),
       email: normalizedEmail,
       passwordHash: password,
       roles: roles || [],
       assignedCompanies: assignedCompanies || [],
+      assignedBranches: assignedBranches || [],
+      defaultBranch: defaultBranch || null,
+      allBranchesAccess: Boolean(allBranchesAccess),
       permissionOverrides: permissionOverrides || [],
       status: 'active',
     });
 
     await user.save();
-    const populated = await User.findById(user._id).populate('roles').populate('assignedCompanies', 'name');
+    const populated = await User.findById(user._id)
+      .populate('roles')
+      .populate('assignedCompanies', 'name')
+      .populate('assignedBranches', 'name code city')
+      .populate('defaultBranch', 'name code');
 
     return successResponse(res, { user: populated }, 201);
   } catch (err) {
@@ -125,7 +171,9 @@ export async function getUser(req, res, next) {
   try {
     const user = await User.findById(req.params.id)
       .populate('roles')
-      .populate('assignedCompanies', 'name mailingName');
+      .populate('assignedCompanies', 'name mailingName')
+      .populate('assignedBranches', 'name code city company')
+      .populate('defaultBranch', 'name code city');
 
     if (!user) {
       return errorResponse(res, 'User not found.', 'NOT_FOUND', 404);
@@ -167,7 +215,16 @@ export async function getUser(req, res, next) {
 export async function updateUser(req, res, next) {
   try {
     const { id } = req.params;
-    const { name, roles, assignedCompanies, permissionOverrides, password } = req.body;
+    const {
+      name,
+      roles,
+      assignedCompanies,
+      assignedBranches,
+      defaultBranch,
+      allBranchesAccess,
+      permissionOverrides,
+      password,
+    } = req.body;
 
     const user = await User.findById(id).populate('roles');
     if (!user) {
@@ -221,14 +278,49 @@ export async function updateUser(req, res, next) {
       user.permissionOverrides = permissionOverrides;
     }
 
+    // Validate assigned branches if provided
+    if (assignedBranches !== undefined && Array.isArray(assignedBranches) && assignedBranches.length > 0) {
+      const validBranches = await Branch.find({ _id: { $in: assignedBranches } });
+      if (validBranches.length !== assignedBranches.length) {
+        return errorResponse(res, 'One or more assigned branches do not exist.', 'VALIDATION_ERROR', 400);
+      }
+    }
+
+    // Validate default branch if provided
+    if (defaultBranch !== undefined && defaultBranch !== null && defaultBranch !== '') {
+      const validDefault = await Branch.findById(defaultBranch);
+      if (!validDefault) {
+        return errorResponse(res, 'Specified default branch does not exist.', 'VALIDATION_ERROR', 400);
+      }
+    }
+
+    // Privilege escalation check on allBranchesAccess
+    if (allBranchesAccess !== undefined && allBranchesAccess !== user.allBranchesAccess) {
+      if (!req.isSuperAdmin && !req.canAccessAllBranches) {
+        return errorResponse(
+          res,
+          'Privilege escalation detected: Only a Super Admin or administrator with all-branches access can modify all-branches access.',
+          'FORBIDDEN',
+          403
+        );
+      }
+      user.allBranchesAccess = Boolean(allBranchesAccess);
+    }
+
     if (name) user.name = name.trim();
     if (assignedCompanies !== undefined) user.assignedCompanies = assignedCompanies;
+    if (assignedBranches !== undefined) user.assignedBranches = assignedBranches;
+    if (defaultBranch !== undefined) user.defaultBranch = defaultBranch || null;
     if (password && password.length >= 8) {
       user.passwordHash = password;
     }
 
     await user.save();
-    const updated = await User.findById(user._id).populate('roles').populate('assignedCompanies', 'name');
+    const updated = await User.findById(user._id)
+      .populate('roles')
+      .populate('assignedCompanies', 'name')
+      .populate('assignedBranches', 'name code city')
+      .populate('defaultBranch', 'name code');
 
     return successResponse(res, { user: updated });
   } catch (err) {

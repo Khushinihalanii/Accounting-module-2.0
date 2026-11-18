@@ -11,7 +11,8 @@ import {
   listBranches,
   createBranch,
 } from '../controllers/branchController.js';
-import { authenticate, requirePermission } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireBranchAccess } from '../middleware/auth.js';
+import { successResponse } from '../utils/response.js';
 
 const router = Router();
 
@@ -26,7 +27,38 @@ router.patch('/:id/status', requirePermission('companies.archive'), updateCompan
 router.get('/:id/last-entry', requirePermission('companies.read'), getLastEntryDate);
 
 // Sub-resource: Branches under a company
-router.get('/:companyId/branches', requirePermission('branches.manage', 'companies.read'), listBranches);
+router.get(
+  '/:companyId/branches',
+  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
+  listBranches
+);
 router.post('/:companyId/branches', requirePermission('branches.manage'), createBranch);
+
+// Branch access verification endpoints:
+router.get(
+  '/:companyId/branches/validate-access',
+  requireBranchAccess({ required: false }),
+  (req, res) => {
+    return successResponse(res, {
+      authorized: true,
+      branchId: req.branchId,
+      branch: req.branch,
+      isConsolidated: req.isConsolidated,
+    });
+  }
+);
+
+router.get(
+  '/:companyId/branches/:branchId/validate-access',
+  requireBranchAccess({ required: false }),
+  (req, res) => {
+    return successResponse(res, {
+      authorized: true,
+      branchId: req.branchId,
+      branch: req.branch,
+      isConsolidated: req.isConsolidated,
+    });
+  }
+);
 
 export default router;

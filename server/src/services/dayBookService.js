@@ -132,6 +132,8 @@ export async function getDayBook(companyId, query = {}) {
   }
 
   const {
+    branch,
+    branchId,
     date,
     fromDate,
     toDate,
@@ -159,6 +161,15 @@ export async function getDayBook(companyId, query = {}) {
   const filter = {
     company: new mongoose.Types.ObjectId(companyId),
   };
+
+  const effectiveBranch = branchId || branch;
+  if (effectiveBranch) {
+    if (effectiveBranch === 'legacy' || effectiveBranch === 'unassigned') {
+      filter.branch = null;
+    } else if (effectiveBranch !== 'all' && effectiveBranch !== 'consolidated' && mongoose.Types.ObjectId.isValid(effectiveBranch)) {
+      filter.branch = new mongoose.Types.ObjectId(effectiveBranch);
+    }
+  }
 
   if (from || to) {
     filter.date = {};
@@ -211,6 +222,7 @@ export async function getDayBook(companyId, query = {}) {
       .sort(sortObj)
       .skip(skip)
       .limit(limitNum)
+      .populate('branch', 'name code city state')
       .populate('voucherType', 'name category nature numberingMethod prefix suffix')
       .populate({
         path: 'entries.ledger',

@@ -59,6 +59,12 @@ export async function connectDB(uri = env.mongodbUri) {
     });
 
     console.log('[Database] MongoDB connection established successfully.');
+    try {
+      const { migrateVoucherUniquenessIndex } = await import('../services/voucherIndexMigrationService.js');
+      await migrateVoucherUniquenessIndex();
+    } catch (migErr) {
+      console.warn('[Database] Voucher index check warning:', migErr.message);
+    }
     return mongoose.connection;
   } catch (error) {
     if (uri.startsWith('mongodb+srv://') && error.message.includes('querySrv')) {
@@ -78,18 +84,26 @@ export async function connectDB(uri = env.mongodbUri) {
         }
       }
     }
+    // Fallback to local MongoDB if remote connection fails
+    const localUri = 'mongodb://127.0.0.1:27017/fids_accounting_erp';
     if (!uri.includes('127.0.0.1') && !uri.includes('localhost')) {
-      console.warn('[Database] Remote MongoDB connection failed. Attempting fallback to local MongoDB (mongodb://127.0.0.1:27017/fids_accounting_erp)...');
       try {
-        await mongoose.connect('mongodb://127.0.0.1:27017/fids_accounting_erp', {
+        console.warn(`[Database] Remote MongoDB connection failed. Attempting local MongoDB fallback (${localUri})...`);
+        await mongoose.connect(localUri, {
           serverSelectionTimeoutMS: 3000,
           connectTimeoutMS: 5000,
           autoIndex: true,
         });
-        console.log('[Database] Connected to local MongoDB fallback successfully.');
+        console.log('[Database] MongoDB connection established successfully via local fallback.');
+        try {
+          const { migrateVoucherUniquenessIndex } = await import('../services/voucherIndexMigrationService.js');
+          await migrateVoucherUniquenessIndex();
+        } catch (migErr) {
+          console.warn('[Database] Voucher index check warning:', migErr.message);
+        }
         return mongoose.connection;
       } catch (localErr) {
-        console.warn('[Database] Local MongoDB fallback was not available:', localErr.message);
+        console.warn('[Database] Local fallback also failed:', localErr.message);
       }
     }
     console.error('[Database] MongoDB connection failed:', error.message);

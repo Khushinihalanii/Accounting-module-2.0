@@ -38,7 +38,6 @@ fids-accounting-erp/
 │   ├── .env.example             # Server configuration template
 │   └── package.json
 ├── scripts/                     # Root dev launcher
-├── .env.example                 # Root environment template
 ├── .gitignore
 ├── README.md
 └── package.json                 # Root convenience scripts
@@ -82,10 +81,10 @@ fids-accounting-erp/
 
 ## Environment Variable Setup
 
-Copy `.env.example` to `server/.env`:
+Copy `server/.env.example` to `server/.env`:
 
 ```bash
-cp .env.example server/.env
+cp server/.env.example server/.env
 ```
 
 Edit `server/.env` with your cluster details and secrets:
@@ -94,19 +93,19 @@ Edit `server/.env` with your cluster details and secrets:
 PORT=5000
 NODE_ENV=development
 
-# MongoDB Atlas or Local Connection URI
-MONGODB_URI=mongodb://127.0.0.1:27017/fids_accounting_erp
+# MongoDB Atlas Connection URI
+MONGODB_URI=mongodb+srv://<username>:<password>@cluster0.hsdrijh.mongodb.net/accouting_erp
 
 # Frontend URL for CORS
 CLIENT_ORIGIN=http://localhost:5173
 
 # Security Secrets (Must be unique and strong)
-JWT_SECRET=fids_accounting_jwt_secret_key_2026_super_secure_random_string_987654321
-SESSION_SECRET=fids_accounting_session_secret_2026_production_grade_random_seed_123456
+JWT_SECRET=your_jwt_secret_min_32_chars_long_placeholder
+SESSION_SECRET=your_session_secret_min_32_chars_long_placeholder
 JWT_EXPIRES_IN=24h
 
 # One-time Super Admin Bootstrap Secret
-SUPER_ADMIN_SETUP_KEY=fids_super_admin_init_key_2026_secure
+SUPER_ADMIN_SETUP_KEY=your_super_admin_setup_key_secret_placeholder
 ```
 
 > **Note**: `server/.env` is ignored by Git in `.gitignore` to prevent secret leakage. Never commit passwords or connection strings to source control.

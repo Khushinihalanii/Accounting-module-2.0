@@ -56,6 +56,32 @@ const branchSchema = new mongoose.Schema(
       lowercase: true,
       default: '',
     },
+    gstRegistrationType: {
+      type: String,
+      enum: ['Regular', 'Composition', 'Consumer', 'Unregistered', 'SEZ'],
+      default: 'Unregistered',
+    },
+    gstin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    stateCode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    pan: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    gstRegistrationDate: {
+      type: Date,
+      default: null,
+    },
     status: {
       type: String,
       enum: ['active', 'inactive'],
@@ -98,6 +124,7 @@ const branchSchema = new mongoose.Schema(
 // Compound index: Unique branch code per company
 branchSchema.index({ company: 1, code: 1 }, { unique: true });
 branchSchema.index({ company: 1, status: 1 });
+branchSchema.index({ company: 1, gstin: 1 });
 
 const Branch = mongoose.model('Branch', branchSchema);
 export default Branch;

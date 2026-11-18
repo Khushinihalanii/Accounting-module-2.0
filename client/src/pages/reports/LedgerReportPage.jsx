@@ -4,6 +4,7 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getLedgerReport } from '../../api/reports.js';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
+import ReportHeader from '../../components/common/ReportHeader.jsx';
 import { listLedgers } from '../../api/ledgers.js';
 import { getVoucher } from '../../api/vouchers.js';
 import VoucherDisplayModal from '../accounting/VoucherDisplayModal.jsx';
@@ -307,50 +308,57 @@ export default function LedgerReportPage() {
   return (
     <div className="report-page-container">
       {/* Page Header */}
-      <div className="page-header" style={{ marginBottom: '1.25rem' }}>
-        <div>
-          <h1 className="page-title">Ledger Report</h1>
-          <p className="page-subtitle">
-            Account statement, running balances, and posted voucher entries for {selectedCompany.name}
-          </p>
-        </div>
+      <ReportHeader
+        icon={BookOpen}
+        title="Ledger Report"
+        subtitle={
+          <span>
+            Account statement, running balances, and posted voucher entries for{' '}
+            <strong>{selectedCompany?.name}</strong>
+          </span>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handlePrint}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.825rem' }}
+              title="Print Ledger Statement"
+            >
+              <Printer size={14} />
+              <span>Print Statement</span>
+            </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handlePrint}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
-            title="Print Ledger Statement"
-          >
-            <Printer size={16} />
-            <span>Print Statement</span>
-          </button>
-
-          <Link
-            to="/reports/daybook"
-            className="btn btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
-          >
-            <CalendarDays size={16} />
-            <span>Day Book</span>
-          </Link>
-        </div>
-      </div>
+            <Link
+              to="/reports/daybook"
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.825rem', textDecoration: 'none' }}
+            >
+              <CalendarDays size={14} style={{ color: '#2563eb' }} />
+              <span>Day Book</span>
+            </Link>
+          </>
+        }
+      />
 
       {/* Ledger Selector & Period Filter Bar */}
       <div
-        className="card"
+        className="card report-filter-card no-print"
         style={{
-          padding: '1.25rem',
+          backgroundColor: '#ffffff',
+          borderRadius: 10,
+          border: '1px solid #e2e8f0',
+          padding: '1rem 1.25rem',
           marginBottom: '1.25rem',
+          boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
           display: 'flex',
           flexDirection: 'column',
           gap: '1rem',
         }}
       >
-        {/* Row 1: Ledger Selector */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '1rem' }}>
+        {/* Row 1: Ledger Selector & Period Quick Filter */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '1.25rem' }}>
           <div style={{ flex: '1 1 520px', minWidth: '320px' }}>
             <GroupLedgerCascadingSelect
               companyId={selectedCompany?._id}
@@ -368,19 +376,17 @@ export default function LedgerReportPage() {
           </div>
 
           {/* Quick Period Buttons */}
-          <div style={{ flex: '2 1 380px' }}>
-            <label
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+            <span
               style={{
-                display: 'block',
                 fontSize: '0.78rem',
-                fontWeight: 700,
+                fontWeight: 600,
                 color: '#475569',
                 textTransform: 'uppercase',
-                marginBottom: '0.35rem',
               }}
             >
               Accounting Period
-            </label>
+            </span>
             <PeriodQuickFilter
               activePreset={activePreset}
               selectedFY={selectedFY}
@@ -404,34 +410,30 @@ export default function LedgerReportPage() {
           }}
         >
           {/* Custom Date Pickers */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>From:</span>
+          <div className="report-date-range-group" style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem', minWidth: '290px' }}>
+            <div className="report-date-input-wrapper" style={{ flex: 1, minWidth: '135px' }}>
+              <span style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.35rem', textTransform: 'uppercase' }}>
+                From Date
+              </span>
               <input
                 type="date"
+                className="form-input"
                 value={fromDate}
                 onChange={(e) => handleCustomDateChange(e.target.value, undefined)}
-                style={{
-                  padding: '0.42rem 0.6rem',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '0.82rem',
-                }}
+                style={{ width: '100%', height: '34px', fontSize: '0.85rem' }}
               />
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>To:</span>
+            <div className="report-date-input-wrapper" style={{ flex: 1, minWidth: '135px' }}>
+              <span style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.35rem', textTransform: 'uppercase' }}>
+                To Date
+              </span>
               <input
                 type="date"
+                className="form-input"
                 value={toDate}
                 onChange={(e) => handleCustomDateChange(undefined, e.target.value)}
-                style={{
-                  padding: '0.42rem 0.6rem',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '0.82rem',
-                }}
+                style={{ width: '100%', height: '34px', fontSize: '0.85rem' }}
               />
             </div>
 
@@ -440,10 +442,17 @@ export default function LedgerReportPage() {
                 type="button"
                 className="btn btn-secondary"
                 onClick={handleResetFilters}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem' }}
+                style={{
+                  height: '34px',
+                  padding: '0 0.65rem',
+                  fontSize: '0.78rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+                title="Reset date filter"
               >
-                <RotateCcw size={14} />
-                <span>Reset</span>
+                <RotateCcw size={12} /> Clear
               </button>
             )}
           </div>
@@ -475,6 +484,7 @@ export default function LedgerReportPage() {
       {/* KPI Stats Strip */}
       {isReportMatching && (
         <div
+          className="report-summary-grid no-print"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',

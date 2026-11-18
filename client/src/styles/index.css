@@ -254,7 +254,8 @@ body {
   gap: 0.75rem;
 }
 
-.company-selector-box {
+.company-selector-box,
+.branch-selector-box {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -263,9 +264,16 @@ body {
   border-radius: var(--radius-md);
   padding: 0.4rem 0.75rem;
   font-size: 0.875rem;
+  transition: all 0.2s ease;
 }
 
-.company-select {
+.branch-selector-empty {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.company-select,
+.branch-select {
   border: none;
   background: transparent;
   font-size: 0.875rem;
@@ -891,6 +899,138 @@ body {
 .report-page-container {
   width: 100%;
   margin-top: -0.5rem;
+}
+
+/* ==========================================================================
+   Standard Reports & Statements UI System
+   ========================================================================== */
+.report-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.report-header-icon-box {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  background-color: var(--color-primary-light, #eff6ff);
+  color: var(--color-primary, #2563eb);
+  border: 1px solid #dbeafe;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.report-header-title {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: var(--text-main, #0f172a);
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  margin: 0;
+}
+
+.report-header-subtitle {
+  font-size: 0.85rem;
+  color: var(--text-muted, #64748b);
+  margin-top: 0.2rem;
+}
+
+.report-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* Standard Filter Card */
+.report-filter-card {
+  background-color: #ffffff;
+  border: 1px solid var(--border-light, #e2e8f0);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.25rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+}
+
+.report-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem;
+}
+
+.report-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.report-filter-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted, #475569);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin: 0;
+}
+
+.report-date-range-group {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  min-width: 290px;
+}
+
+.report-date-input-wrapper {
+  flex: 1;
+  min-width: 135px;
+}
+
+/* Standard Summary / KPI Cards */
+.report-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.report-summary-card {
+  background-color: #ffffff;
+  border: 1px solid var(--border-light, #e2e8f0);
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.report-summary-card-title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.report-summary-card-value {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--text-main, #0f172a);
+  margin: 0.25rem 0;
+  line-height: 1.2;
+}
+
+.report-summary-card-subtext {
+  font-size: 0.75rem;
+  color: var(--text-dim, #94a3b8);
+  margin-top: 0.15rem;
 }
 
 /* ==========================================================================

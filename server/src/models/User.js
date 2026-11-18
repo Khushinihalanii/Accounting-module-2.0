@@ -40,6 +40,24 @@ const userSchema = new mongoose.Schema(
         ref: 'Company',
       },
     ],
+    // Explicit branches this user has access to.
+    assignedBranches: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Branch',
+      },
+    ],
+    // Default branch when logging into a company
+    defaultBranch: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Branch',
+      default: null,
+    },
+    // When true, allows accessing all branches of assigned companies (Consolidated view)
+    allBranchesAccess: {
+      type: Boolean,
+      default: false,
+    },
     permissionOverrides: [
       {
         type: String,
@@ -58,6 +76,7 @@ const userSchema = new mongoose.Schema(
 // Indexes
 userSchema.index({ status: 1 });
 userSchema.index({ assignedCompanies: 1 });
+userSchema.index({ assignedBranches: 1 });
 
 // Hash password before saving
 userSchema.pre('save', async function (next) {

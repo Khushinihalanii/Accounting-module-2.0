@@ -381,16 +381,19 @@ const voucherSchema = new mongoose.Schema(
 voucherSchema.index({ company: 1, date: -1 });
 voucherSchema.index({ company: 1, status: 1, date: -1 });
 voucherSchema.index({ company: 1, voucherType: 1, date: -1 });
+voucherSchema.index({ company: 1, branch: 1, date: -1 });
+voucherSchema.index({ company: 1, branch: 1, status: 1, date: -1 });
+voucherSchema.index({ company: 1, branch: 1, voucherType: 1, date: -1 });
 voucherSchema.index({ company: 1, 'entries.ledger': 1 });
 voucherSchema.index({ company: 1, 'entries.costCentreAllocations.costCentre': 1 });
 voucherSchema.index({ company: 1, 'entries.costCentreAllocations.costCategory': 1 });
 
-// Ensure unique voucher number within company and voucher type for active (non-cancelled) vouchers
+// Ensure unique voucher number within company, branch, and voucher type.
+// Enables independent voucher numbering per branch while preserving legacy (branch: null) uniqueness.
 voucherSchema.index(
-  { company: 1, voucherType: 1, voucherNumber: 1 },
+  { company: 1, branch: 1, voucherType: 1, voucherNumber: 1 },
   {
     unique: true,
-    partialFilterExpression: { status: { $ne: 'cancelled' } },
     collation: { locale: 'en', strength: 2 },
   }
 );

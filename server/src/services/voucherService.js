@@ -2,6 +2,7 @@ import AuditLog from '../models/AuditLog.js';
 import mongoose from 'mongoose';
 import Voucher from '../models/Voucher.js';
 import VoucherType from '../models/VoucherType.js';
+import BranchVoucherNumbering from '../models/BranchVoucherNumbering.js';
 import Ledger from '../models/Ledger.js';
 import Company from '../models/Company.js';
 import Transaction from '../models/Transaction.js';
@@ -79,9 +80,10 @@ export function getPeriodicityBoundary(date, periodicity = 'Yearly', financialYe
 }
 
 /**
- * Generate the next sequential voucher number for a company and voucher type.
+ * Generate the next sequential voucher number for a company, branch, and voucher type.
+ * Scoped to the branch numbering series if configured, otherwise falls back to company voucher type defaults.
  */
-export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate = new Date()) {
+export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate = new Date(), branchId = null) {
   const voucherType = await VoucherType.findOne({
     _id: voucherTypeId,
     company: companyId,
@@ -94,7 +96,18 @@ export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate 
     throw err;
   }
 
-  const method = voucherType.numberingMethod || 'Automatic';
+  // Check if branch-specific numbering configuration exists
+  let branchConfig = null;
+  if (branchId) {
+    branchConfig = await BranchVoucherNumbering.findOne({
+      company: companyId,
+      branch: branchId,
+      voucherType: voucherTypeId,
+      isActive: true,
+    }).lean();
+  }
+
+  const method = branchConfig?.numberingMethod || voucherType.numberingMethod || 'Automatic';
   if (method === 'None') {
     return {
       nextNumber: '',
@@ -103,13 +116,22 @@ export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate 
       preventDuplicates: false,
       prefix: '',
       suffix: '',
+      branchId: branchId || null,
     };
   }
+
+  const prefix = branchConfig ? branchConfig.prefix : (voucherType.prefix || '');
+  const suffix = branchConfig ? branchConfig.suffix : (voucherType.suffix || '');
+  const startingNumber = branchConfig ? branchConfig.startingNumber : (voucherType.startingNumber || 1);
+  const widthOfNumericalPart = branchConfig ? branchConfig.widthOfNumericalPart : (voucherType.widthOfNumericalPart || 0);
+  const prefillWithZero = branchConfig ? branchConfig.prefillWithZero : (voucherType.prefillWithZero || false);
+  const preventDuplicates = branchConfig ? branchConfig.preventDuplicates : (voucherType.preventDuplicates !== false);
+  const restartPeriodicity = branchConfig?.restartPeriodicity || voucherType.restartPeriodicity || 'Yearly';
 
   const company = await Company.findById(companyId);
   const { start, end } = getPeriodicityBoundary(
     targetDate,
-    voucherType.restartPeriodicity || 'Yearly',
+    restartPeriodicity,
     company?.financialYearFrom
   );
 
@@ -118,16 +140,23 @@ export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate 
     voucherType: voucherTypeId,
   };
 
+  if (branchId) {
+    filter.branch = branchId;
+  } else {
+    // Non-branch/legacy scope
+    filter.branch = null;
+  }
+
   if (start && end) {
     filter.date = { $gte: start, $lte: end };
   }
 
-  // Find the highest numericalNumber used in this period
+  // Find the highest numericalNumber used in this period within this branch
   const highestVoucher = await Voucher.findOne(filter)
     .sort({ numericalNumber: -1 })
     .select('numericalNumber voucherNumber');
 
-  let nextNumerical = voucherType.startingNumber || 1;
+  let nextNumerical = startingNumber;
   if (highestVoucher && typeof highestVoucher.numericalNumber === 'number' && highestVoucher.numericalNumber >= nextNumerical) {
     nextNumerical = highestVoucher.numericalNumber + 1;
   }
@@ -135,18 +164,19 @@ export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate 
   // Build the formatted string
   const formatNumber = (num) => {
     let numStr = String(num);
-    if (voucherType.prefillWithZero && voucherType.widthOfNumericalPart > 0) {
-      numStr = numStr.padStart(voucherType.widthOfNumericalPart, '0');
+    if (prefillWithZero && widthOfNumericalPart > 0) {
+      numStr = numStr.padStart(widthOfNumericalPart, '0');
     }
-    return `${voucherType.prefix || ''}${numStr}${voucherType.suffix || ''}`;
+    return `${prefix || ''}${numStr}${suffix || ''}`;
   };
 
   let candidateNumber = formatNumber(nextNumerical);
 
-  // If preventDuplicates is true, check whether candidateNumber exists, increment until unique
-  if (voucherType.preventDuplicates) {
+  // If preventDuplicates is true, check whether candidateNumber exists within this branch, increment until unique
+  if (preventDuplicates) {
     let exists = await Voucher.findOne({
       company: companyId,
+      branch: branchId ? branchId : null,
       voucherType: voucherTypeId,
       voucherNumber: candidateNumber,
       status: { $ne: 'cancelled' },
@@ -154,9 +184,14 @@ export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate 
 
     while (exists) {
       nextNumerical += 1;
-      candidateNumber = formatNumber(nextNumerical);
+      let nextStr = String(nextNumerical);
+      if (prefillWithZero && widthOfNumericalPart > 0) {
+        nextStr = nextStr.padStart(widthOfNumericalPart, '0');
+      }
+      candidateNumber = `${prefix || ''}${nextStr}${suffix || ''}`;
       exists = await Voucher.findOne({
         company: companyId,
+        branch: branchId ? branchId : null,
         voucherType: voucherTypeId,
         voucherNumber: candidateNumber,
         status: { $ne: 'cancelled' },
@@ -168,9 +203,12 @@ export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate 
     nextNumber: candidateNumber,
     numericalNumber: nextNumerical,
     numberingMethod: method,
-    preventDuplicates: voucherType.preventDuplicates,
-    prefix: voucherType.prefix || '',
-    suffix: voucherType.suffix || '',
+    preventDuplicates,
+    prefix,
+    suffix,
+    widthOfNumericalPart,
+    prefillWithZero,
+    branchId: branchId || null,
   };
 }
 
@@ -783,12 +821,13 @@ export async function createVoucher(companyId, data, userId = null) {
   // Resolve voucher number
   let finalVoucherNumber = (voucherNumber || '').trim();
   let numericalNumber = 0;
+  const effectiveBranchId = branch || null;
 
   if (isDraft && !finalVoucherNumber) {
     // For drafts without number, assign temporary draft identifier
     finalVoucherNumber = `DRAFT-${Date.now().toString().slice(-6)}`;
   } else if (!finalVoucherNumber) {
-    const autoGen = await getNextVoucherNumber(companyId, voucherTypeId, voucherDate);
+    const autoGen = await getNextVoucherNumber(companyId, voucherTypeId, voucherDate, effectiveBranchId);
     finalVoucherNumber = autoGen.nextNumber;
     numericalNumber = autoGen.numericalNumber;
   } else {
@@ -799,10 +838,11 @@ export async function createVoucher(companyId, data, userId = null) {
     }
   }
 
-  // Check duplicate voucher number
-  if (!isDraft && voucherType.preventDuplicates) {
+  // Check duplicate voucher number within branch (or legacy null)
+  if (voucherType.preventDuplicates && finalVoucherNumber && !finalVoucherNumber.startsWith('DRAFT-')) {
     const duplicate = await Voucher.findOne({
       company: companyId,
+      branch: effectiveBranchId,
       voucherType: voucherTypeId,
       voucherNumber: finalVoucherNumber,
       status: { $ne: 'cancelled' },
@@ -857,7 +897,7 @@ export async function createVoucher(companyId, data, userId = null) {
 
   const voucher = new Voucher({
     company: companyId,
-    branch: branch || null,
+    branch: effectiveBranchId,
     voucherType: voucherTypeId,
     voucherNumber: finalVoucherNumber,
     numericalNumber,
@@ -881,7 +921,35 @@ export async function createVoucher(companyId, data, userId = null) {
     updatedBy: userId,
   });
 
-  await voucher.save();
+  let savedVoucher = null;
+  let attempts = 0;
+  const maxAttempts = 10;
+
+  while (!savedVoucher && attempts < maxAttempts) {
+    attempts++;
+    try {
+      savedVoucher = await voucher.save();
+    } catch (saveErr) {
+      if (saveErr.code === 11000 && !voucherNumber && attempts < maxAttempts) {
+        // Concurrency race: add small jitter delay, re-generate next sequential number for branch, and retry
+        await new Promise((resolve) => setTimeout(resolve, Math.floor(Math.random() * 25) + 10));
+        const autoGen = await getNextVoucherNumber(companyId, voucherTypeId, voucherDate, effectiveBranchId);
+        voucher.isNew = true;
+        voucher._id = new mongoose.Types.ObjectId();
+        voucher.voucherNumber = autoGen.nextNumber;
+        voucher.numericalNumber = autoGen.numericalNumber;
+      } else if (saveErr.code === 11000) {
+        const err = new Error(
+          `Voucher number "${voucher.voucherNumber}" already exists for this branch and voucher type. Duplicate voucher numbers are prevented.`
+        );
+        err.code = 'DUPLICATE_VOUCHER_NUMBER';
+        err.statusCode = 409;
+        throw err;
+      } else {
+        throw saveErr;
+      }
+    }
+  }
 
   // Post inventory movements atomically if posted and has inventory items
   if (!isDraft && processedInventoryItems.length > 0) {
@@ -1291,9 +1359,29 @@ export async function postVoucher(companyId, voucherId, userId = null, overrideD
   let voucherNumber = voucher.voucherNumber;
   let numericalNumber = voucher.numericalNumber;
   if (!voucherNumber || voucherNumber.startsWith('DRAFT-')) {
-    const autoGen = await getNextVoucherNumber(companyId, voucher.voucherType, voucher.date);
+    const autoGen = await getNextVoucherNumber(companyId, voucher.voucherType, voucher.date, voucher.branch);
     voucherNumber = autoGen.nextNumber;
     numericalNumber = autoGen.numericalNumber;
+  }
+
+  // Check duplicate voucher number within branch before posting
+  if (voucherType?.preventDuplicates) {
+    const duplicate = await Voucher.findOne({
+      _id: { $ne: voucher._id },
+      company: companyId,
+      branch: voucher.branch || null,
+      voucherType: voucher.voucherType,
+      voucherNumber,
+      status: { $ne: 'cancelled' },
+    });
+    if (duplicate) {
+      const err = new Error(
+        `Voucher number "${voucherNumber}" already exists for this branch. Cannot post draft.`
+      );
+      err.code = 'DUPLICATE_VOUCHER_NUMBER';
+      err.statusCode = 409;
+      throw err;
+    }
   }
 
   voucher.voucherNumber = voucherNumber;

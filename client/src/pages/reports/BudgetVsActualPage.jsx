@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { budgetsApi } from '../../api/budgets.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
+import ReportHeader from '../../components/common/ReportHeader.jsx';
 import {
   TrendingUp,
   Calendar,
@@ -451,177 +452,126 @@ export default function BudgetVsActualPage({ embedded = false }) {
       </div>
 
       {/* Screen Page Header & Action Bar */}
-      <div
-        className="no-print"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          marginBottom: '1.25rem',
-          flexWrap: 'wrap',
-          gap: '1rem',
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <h1
+      <ReportHeader
+        icon={TrendingUp}
+        title="Budget vs Actual Report"
+        badge={
+          <span
+            style={{
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              padding: '2px 8px',
+              borderRadius: 12,
+              backgroundColor: '#eff6ff',
+              color: '#1d4ed8',
+              border: '1px solid #bfdbfe',
+              textTransform: 'uppercase',
+              letterSpacing: '0.04em',
+            }}
+          >
+            Variance Analysis
+          </span>
+        }
+        subtitle={
+          <span>
+            Company: <strong>{selectedCompany?.name || 'Company'}</strong>
+            {' • '}
+            Financial Year:{' '}
+            <strong style={{ color: '#1e40af' }}>
+              {selectedFY === 'all'
+                ? 'All Fiscal Years'
+                : selectedFY === currentFYInfo.code
+                ? currentFYInfo.fullDisplay
+                : `FY ${selectedFY}`}
+            </strong>
+            {' • '}
+            Period:{' '}
+            <strong>
+              {fromDate && toDate
+                ? `${formatDate(fromDate)} to ${formatDate(toDate)}`
+                : fromDate
+                ? `From ${formatDate(fromDate)}`
+                : toDate
+                ? `Up to ${formatDate(toDate)}`
+                : 'Full Term'}
+            </strong>
+          </span>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleExportCSV}
+              disabled={reportItems.length === 0}
               style={{
-                fontSize: '1.5rem',
-                fontWeight: 700,
-                margin: 0,
-                color: '#0f172a',
-                letterSpacing: '-0.02em',
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: reportItems.length === 0 ? 'not-allowed' : 'pointer',
+                opacity: reportItems.length === 0 ? 0.6 : 1,
+              }}
+              title="Export CSV"
+            >
+              <Download size={14} style={{ color: '#059669' }} /> Export CSV
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handlePrint}
+              style={{
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+              }}
+              title="Print formal statement"
+            >
+              <Printer size={14} /> Print Statement
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={fetchReport}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                fontSize: '0.825rem',
+              }}
+              title="Refresh calculations"
+            >
+              <RotateCcw size={14} />
+              <span>Refresh</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => navigate('/accounting/budgets')}
+              style={{
+                fontSize: '0.825rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
               }}
             >
-              Budget vs Actual Report
-            </h1>
-            <span
-              style={{
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 12,
-                backgroundColor: '#eff6ff',
-                color: '#1d4ed8',
-                border: '1px solid #bfdbfe',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-              }}
-            >
-              Variance Analysis
-            </span>
-          </div>
-
-          <div
-            style={{
-              marginTop: 6,
-              fontSize: '0.85rem',
-              color: '#64748b',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              flexWrap: 'wrap',
-            }}
-          >
-            <span>
-              Company: <strong>{selectedCompany?.name || 'Innobimb Infotech'}</strong>
-            </span>
-            <span>•</span>
-            <span>
-              Financial Year:{' '}
-              <strong style={{ color: '#1e40af' }}>
-                {selectedFY === 'all'
-                  ? 'All Fiscal Years'
-                  : selectedFY === currentFYInfo.code
-                  ? currentFYInfo.fullDisplay
-                  : `FY ${selectedFY}`}
-              </strong>
-            </span>
-            <span>•</span>
-            <span>
-              Period:{' '}
-              <strong>
-                {fromDate && toDate
-                  ? `${formatDate(fromDate)} to ${formatDate(toDate)}`
-                  : fromDate
-                  ? `From ${formatDate(fromDate)}`
-                  : toDate
-                  ? `Up to ${formatDate(toDate)}`
-                  : 'Full Term'}
-              </strong>
-            </span>
-          </div>
-        </div>
-
-        {/* Action and Navigation Buttons */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleExportCSV}
-            disabled={reportItems.length === 0}
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              fontWeight: 600,
-              borderRadius: 6,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              cursor: reportItems.length === 0 ? 'not-allowed' : 'pointer',
-              opacity: reportItems.length === 0 ? 0.6 : 1,
-            }}
-            title="Export CSV"
-          >
-            <Download size={14} style={{ color: '#059669' }} /> Export CSV
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handlePrint}
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              fontWeight: 600,
-              borderRadius: 6,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              cursor: 'pointer',
-            }}
-            title="Print formal statement"
-          >
-            <Printer size={14} /> Print Statement
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={fetchReport}
-            style={{
-              padding: '0.45rem 0.75rem',
-              backgroundColor: '#ffffff',
-              border: '1px solid #cbd5e1',
-              color: '#334155',
-              borderRadius: 6,
-              cursor: 'pointer',
-            }}
-            title="Refresh calculations"
-          >
-            <RotateCcw size={14} />
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => navigate('/accounting/budgets')}
-            style={{
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.825rem',
-              fontWeight: 600,
-              borderRadius: 6,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              cursor: 'pointer',
-            }}
-          >
-            <Plus size={14} /> Manage Budgets
-          </button>
-        </div>
-      </div>
+              <Plus size={14} /> Manage Budgets
+            </button>
+          </>
+        }
+      />
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
 
       {/* 4 Executive KPI Summary Cards */}
       <div
+        className="report-summary-grid no-print"
         className="no-print"
         style={{
           display: 'grid',
@@ -870,7 +820,7 @@ export default function BudgetVsActualPage({ embedded = false }) {
 
       {/* Filter and Period Selection Toolbar Card */}
       <div
-        className="card no-print"
+        className="card report-filter-card no-print"
         style={{
           padding: '1rem 1.25rem',
           marginBottom: '1.25rem',

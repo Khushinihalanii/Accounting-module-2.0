@@ -35,6 +35,8 @@ import InterestCalculationPage from '../pages/reports/InterestCalculationPage.js
 import OutstandingReportPage from '../pages/reports/OutstandingReportPage.jsx';
 import BankingPage from '../pages/accounting/BankingPage.jsx';
 import BankReconciliationReportPage from '../pages/reports/BankReconciliationReportPage.jsx';
+import BankBookPage from '../pages/reports/BankBookPage.jsx';
+import CashBookPage from '../pages/reports/CashBookPage.jsx';
 import CashFlowPage from '../pages/reports/CashFlowPage.jsx';
 import GstReportsPage from '../pages/reports/GstReportsPage.jsx';
 import { LoadingState } from '../components/common/Feedback.jsx';
@@ -430,11 +432,27 @@ export default function AppRoutes() {
         />
         <Route
           path="reports/bank-book"
-          element={<Navigate to="/accounting/banking?tab=bank-cash-book&bookType=bank" replace />}
+          element={
+            <ProtectedRoute permission={['banking.read', 'reports.read', 'ledgers.read']}>
+              <BankBookPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/bank-book"
+          element={<Navigate to="/reports/bank-book" replace />}
         />
         <Route
           path="reports/cash-book"
-          element={<Navigate to="/accounting/banking?tab=bank-cash-book&bookType=cash" replace />}
+          element={
+            <ProtectedRoute permission={['banking.read', 'reports.read', 'ledgers.read']}>
+              <CashBookPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/cash-book"
+          element={<Navigate to="/reports/cash-book" replace />}
         />
         <Route
           path="reports/cash-flow"
