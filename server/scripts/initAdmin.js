@@ -13,7 +13,7 @@ async function main() {
 
     const name = process.env.ADMIN_NAME || 'Super Administrator';
     const email = process.env.ADMIN_EMAIL || 'admin@fids.local';
-    const password = process.env.ADMIN_PASSWORD || 'AdminPassword123!';
+    const password = process.env.ADMIN_PASSWORD || 'Admin@1234';
     const setupKey = process.env.SUPER_ADMIN_SETUP_KEY || env.superAdminSetupKey;
 
     console.log(`Bootstrapping Super Admin (${email})...`);

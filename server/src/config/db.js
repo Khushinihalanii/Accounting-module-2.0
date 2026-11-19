@@ -58,7 +58,7 @@ export async function connectDB(uri = env.mongodbUri) {
       autoIndex: true,
     });
 
-    console.log('[Database] MongoDB connection established successfully.');
+    console.log(`[Database] MongoDB connection established successfully [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`);
     try {
       const { migrateVoucherUniquenessIndex } = await import('../services/voucherIndexMigrationService.js');
       await migrateVoucherUniquenessIndex();
@@ -67,46 +67,31 @@ export async function connectDB(uri = env.mongodbUri) {
     }
     return mongoose.connection;
   } catch (error) {
-    if (uri.startsWith('mongodb+srv://') && error.message.includes('querySrv')) {
-      console.warn('[Database] SRV DNS resolution failed in Node.js. Attempting system DNS fallback resolution...');
+    if (uri.startsWith('mongodb+srv://')) {
+      console.warn('[Database] Primary SRV connection failed. Attempting system DNS fallback resolution...');
       const fallbackUri = resolveSrvFallback(uri);
       if (fallbackUri) {
         try {
           await mongoose.connect(fallbackUri, {
-            serverSelectionTimeoutMS: 5000,
-            connectTimeoutMS: 10000,
+            serverSelectionTimeoutMS: 8000,
+            connectTimeoutMS: 12000,
             autoIndex: true,
           });
-          console.log('[Database] MongoDB connection established successfully via fallback replica set URI.');
+          console.log(`[Database] MongoDB connection established successfully via fallback replica set URI [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`);
+          try {
+            const { migrateVoucherUniquenessIndex } = await import('../services/voucherIndexMigrationService.js');
+            await migrateVoucherUniquenessIndex();
+          } catch (migErr) {
+            console.warn('[Database] Voucher index check warning:', migErr.message);
+          }
           return mongoose.connection;
         } catch (fallbackError) {
-          console.error('[Database] Fallback MongoDB connection failed:', fallbackError.message);
+          console.error('[Database] Fallback MongoDB connection also failed:', fallbackError.message);
         }
       }
     }
-    // Fallback to local MongoDB if remote connection fails
-    const localUri = 'mongodb://127.0.0.1:27017/fids_accounting_erp';
-    if (!uri.includes('127.0.0.1') && !uri.includes('localhost')) {
-      try {
-        console.warn(`[Database] Remote MongoDB connection failed. Attempting local MongoDB fallback (${localUri})...`);
-        await mongoose.connect(localUri, {
-          serverSelectionTimeoutMS: 3000,
-          connectTimeoutMS: 5000,
-          autoIndex: true,
-        });
-        console.log('[Database] MongoDB connection established successfully via local fallback.');
-        try {
-          const { migrateVoucherUniquenessIndex } = await import('../services/voucherIndexMigrationService.js');
-          await migrateVoucherUniquenessIndex();
-        } catch (migErr) {
-          console.warn('[Database] Voucher index check warning:', migErr.message);
-        }
-        return mongoose.connection;
-      } catch (localErr) {
-        console.warn('[Database] Local fallback also failed:', localErr.message);
-      }
-    }
-    console.error('[Database] MongoDB connection failed:', error.message);
+    console.error(`[Database] MongoDB connection failed: ${error.message}`);
+    console.error(`[Database] Diagnostic: If using MongoDB Atlas, verify that network access / IP whitelist is set (e.g. 0.0.0.0/0) and credentials are valid.`);
     throw error;
   } finally {
     isConnecting = false;
