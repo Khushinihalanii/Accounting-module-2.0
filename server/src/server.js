@@ -8,6 +8,48 @@ import app from './app.js';
 import { env, validateEnv } from './config/env.js';
 import { connectDB } from './config/db.js';
 
+function listenWithRetry(appInstance, port, maxRetries = 5, retryDelay = 1000) {
+  return new Promise((resolve, reject) => {
+    let attempts = 0;
+
+    function tryListen() {
+      attempts++;
+      const server = appInstance.listen(port, '0.0.0.0');
+
+      server.once('listening', () => {
+        resolve(server);
+      });
+
+      server.once('error', async (err) => {
+        if (err.code === 'EADDRINUSE') {
+          if (attempts <= maxRetries) {
+            console.warn(`[Server] Port ${port} is busy. Retrying in ${retryDelay}ms (attempt ${attempts}/${maxRetries})...`);
+            if (process.platform === 'win32' && attempts >= 2) {
+              try {
+                const { execSync } = await import('child_process');
+                execSync(
+                  `powershell -NoProfile -Command "Get-Process -Id (Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue).OwningProcess -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID } | Stop-Process -Force"`,
+                  { stdio: 'ignore' }
+                );
+              } catch {}
+            }
+            setTimeout(tryListen, retryDelay);
+          } else {
+            console.error(`\n[Server Error] Port ${port} is already in use by another running process.`);
+            console.error(`[Server Error] To free port ${port} in PowerShell, run:`);
+            console.error(`  Get-Process -Id (Get-NetTCPConnection -LocalPort ${port}).OwningProcess | Stop-Process -Force\n`);
+            reject(err);
+          }
+        } else {
+          reject(err);
+        }
+      });
+    }
+
+    tryListen();
+  });
+}
+
 async function startServer() {
   try {
     // 1. Validate environment configuration
@@ -16,26 +58,15 @@ async function startServer() {
     // 2. Establish connection to MongoDB / Atlas
     await connectDB();
 
-    // 3. Start HTTP server
-    const server = app.listen(env.port, '0.0.0.0', () => {
-      console.log(`====================================================`);
-      console.log(` FIDS Accounting ERP Server running on port ${env.port}`);
-      console.log(` Environment: ${env.nodeEnv}`);
-      console.log(` Health Check: http://localhost:${env.port}/api/health`);
-      console.log(` Database Check: http://localhost:${env.port}/api/health/db`);
-      console.log(`====================================================`);
-    });
+    // 3. Start HTTP server with resilient retry
+    const server = await listenWithRetry(app, env.port);
 
-    server.on('error', (err) => {
-      if (err.code === 'EADDRINUSE') {
-        console.error(`\n[Server Error] Port ${env.port} is already in use by another running process.`);
-        console.error(`[Server Error] To free port ${env.port} in PowerShell, run:`);
-        console.error(`  Get-Process -Id (Get-NetTCPConnection -LocalPort ${env.port}).OwningProcess | Stop-Process -Force\n`);
-      } else {
-        console.error('[Server Error]:', err.message);
-      }
-      process.exit(1);
-    });
+    console.log(`====================================================`);
+    console.log(` FIDS Accounting ERP Server running on port ${env.port}`);
+    console.log(` Environment: ${env.nodeEnv}`);
+    console.log(` Health Check: http://localhost:${env.port}/api/health`);
+    console.log(` Database Check: http://localhost:${env.port}/api/health/db`);
+    console.log(`====================================================`);
 
     // Handle graceful shutdown
     const handleShutdown = async (signal) => {
