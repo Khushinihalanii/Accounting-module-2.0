@@ -26,6 +26,17 @@ async function startServer() {
       console.log(`====================================================`);
     });
 
+    server.on('error', (err) => {
+      if (err.code === 'EADDRINUSE') {
+        console.error(`\n[Server Error] Port ${env.port} is already in use by another running process.`);
+        console.error(`[Server Error] To free port ${env.port} in PowerShell, run:`);
+        console.error(`  Get-Process -Id (Get-NetTCPConnection -LocalPort ${env.port}).OwningProcess | Stop-Process -Force\n`);
+      } else {
+        console.error('[Server Error]:', err.message);
+      }
+      process.exit(1);
+    });
+
     // Handle graceful shutdown
     const handleShutdown = async (signal) => {
       console.log(`\nReceived ${signal}. Gracefully shutting down...`);
