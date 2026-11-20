@@ -53,8 +53,8 @@ export async function connectDB(uri = env.mongodbUri) {
     console.log(`[Database] Attempting connection to MongoDB (${maskedUri})...`);
 
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 15000,
-      connectTimeoutMS: 15000,
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 5000,
       autoIndex: true,
     });
 
@@ -90,8 +90,31 @@ export async function connectDB(uri = env.mongodbUri) {
         }
       }
     }
-    console.error(`[Database] MongoDB connection failed: ${error.message}`);
-    console.error(`[Database] Diagnostic: If using MongoDB Atlas, verify that network access / IP whitelist is set (e.g. 0.0.0.0/0) and credentials are valid.`);
+    console.error(`[Database] MongoDB Atlas connection failed: ${error.message}`);
+    console.error(`[Database] Diagnostic: If using MongoDB Atlas, ensure your IP is whitelisted (0.0.0.0/0) in Atlas Network Access.`);
+
+    // Fallback to local MongoDB so backend server does not crash and cause "502 Bad Gateway"
+    const localUri = 'mongodb://127.0.0.1:27017/fids_accounting_erp';
+    if (!uri.includes('127.0.0.1') && !uri.includes('localhost')) {
+      try {
+        console.warn(`[Database WARNING] Engaging local fallback (${localUri}) to keep FIDS ERP server online without 'Bad Gateway'...`);
+        await mongoose.connect(localUri, {
+          serverSelectionTimeoutMS: 3000,
+          connectTimeoutMS: 5000,
+          autoIndex: true,
+        });
+        console.log(`[Database] MongoDB connected successfully via local fallback [Host: ${mongoose.connection.host}, DB: ${mongoose.connection.name}].`);
+        try {
+          const { migrateVoucherUniquenessIndex } = await import('../services/voucherIndexMigrationService.js');
+          await migrateVoucherUniquenessIndex();
+        } catch (migErr) {
+          console.warn('[Database] Voucher index check warning:', migErr.message);
+        }
+        return mongoose.connection;
+      } catch (localErr) {
+        console.error('[Database] Local fallback also failed:', localErr.message);
+      }
+    }
     throw error;
   } finally {
     isConnecting = false;
