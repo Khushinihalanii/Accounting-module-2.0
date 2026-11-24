@@ -45,6 +45,12 @@ export async function apiRequest(endpoint, options = {}) {
     );
   }
 
+  // If Vite proxy returns 502/503/504 because backend is momentarily restarting, retry once
+  if ((response.status === 502 || response.status === 503 || response.status === 504) && !options._isRetry) {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    return apiRequest(endpoint, { ...options, _isRetry: true });
+  }
+
   const contentType = response.headers.get('content-type');
   let data = null;
   if (contentType && contentType.includes('application/json')) {
@@ -54,7 +60,14 @@ export async function apiRequest(endpoint, options = {}) {
   if (!response.ok) {
     const errorPayload = data && data.error ? data.error : {};
     const code = errorPayload.code || 'HTTP_' + response.status;
-    const message = errorPayload.message || response.statusText || 'Request failed';
+    let message = errorPayload.message;
+    if (!message) {
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        message = 'Backend server is temporarily busy or reconnecting. Please retry in a moment.';
+      } else {
+        message = response.statusText || 'Request failed';
+      }
+    }
     const details = errorPayload.details || null;
 
     if (response.status === 401 || code === 'ACCOUNT_DISABLED') {

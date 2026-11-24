@@ -35,6 +35,7 @@ import {
   FileMinus2,
   ArrowLeftRight,
   ArrowDownLeft,
+  ArrowUpRight,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -47,6 +48,7 @@ export default function Sidebar() {
   const isVouchersActive = location.pathname.startsWith('/vouchers');
   const isTransactionActive = location.pathname.startsWith('/transaction');
   const isArActive = location.pathname.startsWith('/transaction/accounts-receivable');
+  const isApActive = location.pathname.startsWith('/transaction/accounts-payable');
   const isAccountingActive = location.pathname.startsWith('/accounting') || isVouchersActive || isTransactionActive;
   const isReportsActive = location.pathname.startsWith('/reports');
   const isCompanyActive = ['/companies', '/groups', '/branches'].some((p) => location.pathname.startsWith(p));
@@ -57,6 +59,7 @@ export default function Sidebar() {
   const [vouchersOpen, setVouchersOpen] = useState(true);
   const [transactionOpen, setTransactionOpen] = useState(true);
   const [arOpen, setArOpen] = useState(true);
+  const [apOpen, setApOpen] = useState(true);
   const [accountingOpen, setAccountingOpen] = useState(true);
   const [reportsOpen, setReportsOpen] = useState(true);
   const [adminOpen, setAdminOpen] = useState(true);
@@ -68,7 +71,8 @@ export default function Sidebar() {
     if (isVouchersActive) setVouchersOpen(true);
     if (isTransactionActive) setTransactionOpen(true);
     if (isArActive) setArOpen(true);
-  }, [isMasterRecordsActive, isCompanyActive, isVouchersActive, isTransactionActive, isArActive]);
+    if (isApActive) setApOpen(true);
+  }, [isMasterRecordsActive, isCompanyActive, isVouchersActive, isTransactionActive, isArActive, isApActive]);
 
   const generalNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -135,6 +139,21 @@ export default function Sidebar() {
       label: 'Receivables Overview',
       path: '/transaction/accounts-receivable',
       icon: ArrowDownLeft,
+      permission: ['transactions.read', 'ledgers.read', 'vouchers.read'],
+    },
+  ];
+
+  const apNavItems = [
+    {
+      label: 'Cash Payment',
+      path: '/transaction/accounts-payable/cash-payment',
+      icon: Wallet,
+      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+    },
+    {
+      label: 'Payables Overview',
+      path: '/transaction/accounts-payable',
+      icon: ArrowUpRight,
       permission: ['transactions.read', 'ledgers.read', 'vouchers.read'],
     },
   ];
@@ -248,7 +267,8 @@ export default function Sidebar() {
   const visibleMasterRecordsNav = filterNav(masterRecordsNavItems);
   const visibleVoucherNav = filterNav(voucherNavItems);
   const visibleArNav = filterNav(arNavItems);
-  const visibleTransactionNav = visibleArNav;
+  const visibleApNav = filterNav(apNavItems);
+  const visibleTransactionNav = [...visibleArNav, ...visibleApNav];
   const visibleAccountingNav = filterNav(financialAccountingNavItems);
   const visibleReportNav = filterNav(reportNavItems);
   const visibleAdminNav = filterNav(adminNavItems);
@@ -604,6 +624,73 @@ export default function Sidebar() {
                             </div>
                           )}
                         </div>
+
+                        {/* Accounts Payable nested expandable */}
+                        {visibleApNav.length > 0 && (
+                          <div style={{ marginBottom: '0.1rem', marginTop: '0.15rem' }}>
+                            <button
+                              type="button"
+                              onClick={() => setApOpen((prev) => !prev)}
+                              className={`nav-item ${isApActive ? 'active' : ''}`}
+                              style={{
+                                width: '100%',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                border: 'none',
+                                background: isApActive ? 'rgba(79, 70, 229, 0.08)' : 'transparent',
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                                padding: '0.35rem 0.55rem',
+                                fontSize: '0.8rem',
+                              }}
+                              title="Expand or collapse Accounts Payable"
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                                <ArrowUpRight
+                                  size={14}
+                                  style={{ color: isApActive ? '#4f46e5' : '#64748b' }}
+                                />
+                                <span style={{ fontWeight: 500 }}>Accounts Payable</span>
+                              </div>
+                              {apOpen ? (
+                                <ChevronDown size={12} style={{ color: '#64748b' }} />
+                              ) : (
+                                <ChevronRight size={12} style={{ color: '#64748b' }} />
+                              )}
+                            </button>
+
+                            {apOpen && (
+                              <div
+                                style={{
+                                  paddingLeft: '0.85rem',
+                                  marginTop: '0.1rem',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '0.1rem',
+                                  borderLeft: '1px solid rgba(255, 255, 255, 0.06)',
+                                  marginLeft: '0.65rem',
+                                }}
+                              >
+                                {visibleApNav.map((subItem) => {
+                                  const SubIcon = subItem.icon;
+                                  return (
+                                    <NavLink
+                                      key={subItem.path}
+                                      to={subItem.path}
+                                      end={subItem.path === '/transaction/accounts-payable'}
+                                      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                                      style={{ fontSize: '0.78rem', padding: '0.32rem 0.5rem' }}
+                                    >
+                                      <SubIcon size={13} />
+                                      <span>{subItem.label}</span>
+                                    </NavLink>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

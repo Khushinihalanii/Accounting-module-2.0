@@ -17,8 +17,9 @@ function killProcessOnPort(port) {
     const out = execSync('netstat -ano -p tcp', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     const lines = out.split(/\r?\n/);
     const myPid = process.pid;
+    const portRegex = new RegExp(`:${port}\\s`);
     for (const line of lines) {
-      if (line.includes(`:${port}`) && line.includes('LISTENING')) {
+      if (portRegex.test(line) && line.includes('LISTENING')) {
         const parts = line.trim().split(/\s+/);
         const pid = parseInt(parts[parts.length - 1], 10);
         if (pid && pid !== myPid && pid > 4) {
@@ -43,8 +44,17 @@ function listenWithRetry(appInstance, port, maxRetries = 5, retryDelay = 800) {
       attempts++;
       const server = http.createServer(appInstance);
 
+      // Track active sockets to quickly destroy keep-alive sockets on reload
+      const sockets = new Set();
+      server.on('connection', (socket) => {
+        sockets.add(socket);
+        socket.once('close', () => sockets.delete(socket));
+      });
+      server._activeSockets = sockets;
+
       server.on('error', async (err) => {
         try {
+          for (const s of sockets) s.destroy();
           server.close();
         } catch {}
 
@@ -70,6 +80,14 @@ function listenWithRetry(appInstance, port, maxRetries = 5, retryDelay = 800) {
     tryListen();
   });
 }
+
+// Global safety guards so unexpected runtime errors never crash the Node process
+process.on('uncaughtException', (err) => {
+  console.error('[Server UncaughtException]', err?.message || err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[Server UnhandledRejection]', reason?.message || reason);
+});
 
 async function startServer() {
   try {
@@ -97,6 +115,11 @@ async function startServer() {
     // Handle graceful shutdown
     const handleShutdown = async (signal) => {
       console.log(`\nReceived ${signal}. Gracefully shutting down...`);
+      if (server._activeSockets) {
+        for (const s of server._activeSockets) {
+          try { s.destroy(); } catch {}
+        }
+      }
       server.close(async () => {
         console.log('HTTP server closed.');
         try {
@@ -105,12 +128,17 @@ async function startServer() {
         } catch (err) {
           console.error('Error during database disconnect:', err.message);
         }
-        process.exit(0);
+        if (signal === 'SIGUSR2') {
+          process.kill(process.pid, 'SIGUSR2');
+        } else {
+          process.exit(0);
+        }
       });
     };
 
     process.on('SIGTERM', () => handleShutdown('SIGTERM'));
     process.on('SIGINT', () => handleShutdown('SIGINT'));
+    process.once('SIGUSR2', () => handleShutdown('SIGUSR2'));
   } catch (error) {
     console.error('Failed to start server:', error.message);
     process.exit(1);

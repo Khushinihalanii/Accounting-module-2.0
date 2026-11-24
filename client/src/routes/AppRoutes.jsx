@@ -28,6 +28,8 @@ import AccountsReceivablePage from '../pages/transactions/AccountsReceivablePage
 import CashReceiptPage from '../pages/transactions/CashReceiptPage.jsx';
 import BankReceiptPage from '../pages/transactions/BankReceiptPage.jsx';
 import CreditNotePage from '../pages/transactions/CreditNotePage.jsx';
+import AccountsPayablePage from '../pages/transactions/AccountsPayablePage.jsx';
+import CashPaymentPage from '../pages/transactions/CashPaymentPage.jsx';
 import DayBookPage from '../pages/reports/DayBookPage.jsx';
 import LedgerReportPage from '../pages/reports/LedgerReportPage.jsx';
 import TrialBalancePage from '../pages/reports/TrialBalancePage.jsx';
@@ -294,6 +296,32 @@ export default function AppRoutes() {
         <Route
           path="transactions/accounts-receivable"
           element={<Navigate to="/transaction/accounts-receivable" replace />}
+        />
+
+        {/* Transaction Submodules - Accounts Payable (Cash Payment) */}
+        <Route
+          path="transaction/accounts-payable/cash-payment"
+          element={
+            <ProtectedRoute permission={['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read']}>
+              <CashPaymentPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="transactions/accounts-payable/cash-payment"
+          element={<Navigate to="/transaction/accounts-payable/cash-payment" replace />}
+        />
+        <Route
+          path="transaction/accounts-payable"
+          element={
+            <ProtectedRoute permission={['transactions.read', 'ledgers.read', 'vouchers.read']}>
+              <AccountsPayablePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="transactions/accounts-payable"
+          element={<Navigate to="/transaction/accounts-payable" replace />}
         />
         <Route
           path="transaction"
