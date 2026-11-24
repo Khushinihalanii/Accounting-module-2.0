@@ -695,6 +695,8 @@ export async function createVoucher(companyId, data, userId = null) {
     date,
     referenceNumber,
     referenceDate,
+    referenceType,
+    docValue,
     status = 'posted',
     entries = [],
     narration = '',
@@ -904,6 +906,8 @@ export async function createVoucher(companyId, data, userId = null) {
     date: voucherDate,
     referenceNumber: (referenceNumber || '').trim(),
     referenceDate: referenceDate ? new Date(referenceDate) : null,
+    referenceType: (referenceType || '').trim(),
+    docValue: typeof docValue === 'number' ? docValue : (parseFloat(docValue) || 0),
     status: isDraft ? 'draft' : 'posted',
     entries: processedEntries,
     party: party || null,
@@ -1180,6 +1184,8 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   if (updateData.branch !== undefined) voucher.branch = updateData.branch || null;
   if (updateData.referenceNumber !== undefined) voucher.referenceNumber = updateData.referenceNumber.trim();
   if (updateData.referenceDate !== undefined) voucher.referenceDate = updateData.referenceDate ? new Date(updateData.referenceDate) : null;
+  if (updateData.referenceType !== undefined) voucher.referenceType = (updateData.referenceType || '').trim();
+  if (updateData.docValue !== undefined) voucher.docValue = parseFloat(updateData.docValue) || 0;
   if (updateData.narration !== undefined) voucher.narration = updateData.narration.trim();
   voucher.entries = processedEntries;
   voucher.totalDebit = totalDebit;

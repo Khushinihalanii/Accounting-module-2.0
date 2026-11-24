@@ -45,6 +45,7 @@ export default function Sidebar() {
   const isMasterRecordsActive = location.pathname.startsWith('/master-records');
   const isVouchersActive = location.pathname.startsWith('/vouchers');
   const isTransactionActive = location.pathname.startsWith('/transaction');
+  const isArActive = location.pathname.startsWith('/transaction/accounts-receivable');
   const isAccountingActive = location.pathname.startsWith('/accounting') || isVouchersActive || isTransactionActive;
   const isReportsActive = location.pathname.startsWith('/reports');
   const isCompanyActive = ['/companies', '/groups', '/branches'].some((p) => location.pathname.startsWith(p));
@@ -54,6 +55,7 @@ export default function Sidebar() {
   const [masterRecordsOpen, setMasterRecordsOpen] = useState(isMasterRecordsActive);
   const [vouchersOpen, setVouchersOpen] = useState(true);
   const [transactionOpen, setTransactionOpen] = useState(true);
+  const [arOpen, setArOpen] = useState(true);
   const [accountingOpen, setAccountingOpen] = useState(true);
   const [reportsOpen, setReportsOpen] = useState(true);
   const [adminOpen, setAdminOpen] = useState(true);
@@ -64,7 +66,8 @@ export default function Sidebar() {
     if (isCompanyActive) setCompanyOpen(true);
     if (isVouchersActive) setVouchersOpen(true);
     if (isTransactionActive) setTransactionOpen(true);
-  }, [isMasterRecordsActive, isCompanyActive, isVouchersActive, isTransactionActive]);
+    if (isArActive) setArOpen(true);
+  }, [isMasterRecordsActive, isCompanyActive, isVouchersActive, isTransactionActive, isArActive]);
 
   const generalNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -108,9 +111,15 @@ export default function Sidebar() {
   ];
 
   // Transaction Submodules (FeatzSoft-aligned)
-  const transactionNavItems = [
+  const arNavItems = [
     {
-      label: 'Accounts Receivable',
+      label: 'Cash Receipt',
+      path: '/transaction/accounts-receivable/cash-receipt',
+      icon: Receipt,
+      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+    },
+    {
+      label: 'Receivables Overview',
       path: '/transaction/accounts-receivable',
       icon: ArrowDownLeft,
       permission: ['transactions.read', 'ledgers.read', 'vouchers.read'],
@@ -225,7 +234,8 @@ export default function Sidebar() {
   const visibleCompanyNav = filterNav(companyNavItems);
   const visibleMasterRecordsNav = filterNav(masterRecordsNavItems);
   const visibleVoucherNav = filterNav(voucherNavItems);
-  const visibleTransactionNav = filterNav(transactionNavItems);
+  const visibleArNav = filterNav(arNavItems);
+  const visibleTransactionNav = visibleArNav;
   const visibleAccountingNav = filterNav(financialAccountingNavItems);
   const visibleReportNav = filterNav(reportNavItems);
   const visibleAdminNav = filterNav(adminNavItems);
@@ -517,20 +527,70 @@ export default function Sidebar() {
                           marginLeft: '0.75rem',
                         }}
                       >
-                        {visibleTransactionNav.map((subItem) => {
-                          const SubIcon = subItem.icon;
-                          return (
-                            <NavLink
-                              key={subItem.path}
-                              to={subItem.path}
-                              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                              style={{ fontSize: '0.8rem', padding: '0.35rem 0.55rem' }}
+                        {/* Accounts Receivable nested expandable */}
+                        <div style={{ marginBottom: '0.1rem' }}>
+                          <button
+                            type="button"
+                            onClick={() => setArOpen((prev) => !prev)}
+                            className={`nav-item ${isArActive ? 'active' : ''}`}
+                            style={{
+                              width: '100%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              border: 'none',
+                              background: isArActive ? 'rgba(79, 70, 229, 0.08)' : 'transparent',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              padding: '0.35rem 0.55rem',
+                              fontSize: '0.8rem',
+                            }}
+                            title="Expand or collapse Accounts Receivable"
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                              <ArrowDownLeft
+                                size={14}
+                                style={{ color: isArActive ? '#4f46e5' : '#64748b' }}
+                              />
+                              <span style={{ fontWeight: 500 }}>Accounts Receivable</span>
+                            </div>
+                            {arOpen ? (
+                              <ChevronDown size={12} style={{ color: '#64748b' }} />
+                            ) : (
+                              <ChevronRight size={12} style={{ color: '#64748b' }} />
+                            )}
+                          </button>
+
+                          {arOpen && (
+                            <div
+                              style={{
+                                paddingLeft: '0.85rem',
+                                marginTop: '0.1rem',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.1rem',
+                                borderLeft: '1px solid rgba(255, 255, 255, 0.06)',
+                                marginLeft: '0.65rem',
+                              }}
                             >
-                              <SubIcon size={14} />
-                              <span>{subItem.label}</span>
-                            </NavLink>
-                          );
-                        })}
+                              {visibleArNav.map((subItem) => {
+                                const SubIcon = subItem.icon;
+                                return (
+                                  <NavLink
+                                    key={subItem.path}
+                                    to={subItem.path}
+                                    end={subItem.path === '/transaction/accounts-receivable'}
+                                    className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                                    style={{ fontSize: '0.78rem', padding: '0.32rem 0.5rem' }}
+                                  >
+                                    <SubIcon size={13} />
+                                    <span>{subItem.label}</span>
+                                  </NavLink>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>

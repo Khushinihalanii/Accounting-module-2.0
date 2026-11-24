@@ -255,6 +255,17 @@ const voucherSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    referenceType: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [100, 'Reference type cannot exceed 100 characters'],
+    },
+    docValue: {
+      type: Number,
+      default: 0,
+      min: [0, 'Document value cannot be negative'],
+    },
     status: {
       type: String,
       enum: ['draft', 'posted', 'cancelled'],

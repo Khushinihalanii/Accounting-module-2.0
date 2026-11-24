@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 
 export default function AccountsReceivablePage() {
+  const navigate = useNavigate();
   const { selectedCompany } = useCompany();
   const { selectedBranch: activeBranchContext, isConsolidated } = useBranch();
   const { hasPermission, isSuperAdmin } = useAuth();
@@ -163,6 +165,26 @@ export default function AccountsReceivablePage() {
           >
             <Download size={14} />
             <span>Export Statement</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              padding: '0.55rem 1rem',
+              fontSize: '0.85rem',
+              fontWeight: 600,
+              background: '#059669',
+              borderColor: '#059669',
+            }}
+            onClick={() => navigate('/transaction/accounts-receivable/cash-receipt')}
+            title="Create Cash Receipt Voucher"
+          >
+            <Receipt size={15} />
+            <span>Cash Receipt</span>
           </button>
 
           <button

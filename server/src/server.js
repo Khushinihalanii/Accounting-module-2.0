@@ -1,4 +1,5 @@
 import dns from 'node:dns';
+import http from 'node:http';
 // Prefer IPv4 stack on Windows to prevent dual-stack IPv6 NAT64 handshake drops
 try {
   dns.setDefaultResultOrder('ipv4first');
@@ -14,21 +15,21 @@ function listenWithRetry(appInstance, port, maxRetries = 5, retryDelay = 1000) {
 
     function tryListen() {
       attempts++;
-      const server = appInstance.listen(port, '0.0.0.0');
+      const server = http.createServer(appInstance);
 
-      server.once('listening', () => {
-        resolve(server);
-      });
+      server.on('error', async (err) => {
+        try {
+          server.close();
+        } catch {}
 
-      server.once('error', async (err) => {
         if (err.code === 'EADDRINUSE') {
           if (attempts <= maxRetries) {
             console.warn(`[Server] Port ${port} is busy. Retrying in ${retryDelay}ms (attempt ${attempts}/${maxRetries})...`);
             if (process.platform === 'win32' && attempts >= 2) {
               try {
-                const { execSync } = await import('child_process');
+                const { execSync } = await import('node:child_process');
                 execSync(
-                  `powershell -NoProfile -Command "Get-Process -Id (Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue).OwningProcess -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID } | Stop-Process -Force"`,
+                  `powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue | ForEach-Object { if ($_.OwningProcess -ne ${process.pid}) { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue } }"`,
                   { stdio: 'ignore' }
                 );
               } catch {}
@@ -43,6 +44,10 @@ function listenWithRetry(appInstance, port, maxRetries = 5, retryDelay = 1000) {
         } else {
           reject(err);
         }
+      });
+
+      server.listen(port, '0.0.0.0', () => {
+        resolve(server);
       });
     }
 
