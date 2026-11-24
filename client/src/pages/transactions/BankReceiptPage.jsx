@@ -14,6 +14,7 @@ import {
 } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
+import NarrationField from '../../components/common/NarrationField.jsx';
 import {
   Landmark,
   Receipt,
@@ -1245,49 +1246,16 @@ export default function BankReceiptPage() {
           boxShadow: '0 1px 3px 0 rgba(0, 0, 0, 0.05)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.45rem' }}>
-          <label style={{ fontSize: '0.78rem', fontWeight: 600, color: '#334155' }}>
-            Narration / Transaction Remarks
-          </label>
-          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-            {[
-              'Cheque received towards outstanding bill clearance',
-              'Received RTGS/NEFT payment from customer against sales invoice',
-              'Bank receipt against advance payment from party',
-              'Direct deposit into bank account for dues settlement',
-            ].map((tmpl) => (
-              <button
-                key={tmpl}
-                type="button"
-                onClick={() => setNarration(tmpl)}
-                style={{
-                  fontSize: '0.7rem',
-                  padding: '0.2rem 0.45rem',
-                  borderRadius: '4px',
-                  background: '#f1f5f9',
-                  border: '1px solid #e2e8f0',
-                  color: '#475569',
-                  cursor: 'pointer',
-                }}
-              >
-                + {tmpl.slice(0, 32)}...
-              </button>
-            ))}
-          </div>
-        </div>
-        <textarea
-          rows={2}
+        <NarrationField
           value={narration}
-          onChange={(e) => setNarration(e.target.value)}
+          onChange={(val) => setNarration(val)}
           placeholder="Enter narration remarks for bank receipt (e.g. Being payment received via HDFC Bank Cheque #928172 towards customer bill settlement)..."
-          className="form-control"
-          style={{
-            width: '100%',
-            fontSize: '0.82rem',
-            padding: '0.5rem 0.65rem',
-            borderRadius: '6px',
-            border: '1px solid #cbd5e1',
-          }}
+          quickTemplates={[
+            'Cheque received towards outstanding bill clearance.',
+            'Received RTGS/NEFT payment from customer against sales invoice.',
+            'Bank receipt against advance payment from party.',
+            'Direct deposit into bank account for dues settlement.',
+          ]}
         />
       </div>
 

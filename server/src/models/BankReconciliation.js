@@ -28,7 +28,7 @@ const bankReconciliationAuditSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
-      maxlength: 500,
+      maxlength: 1000,
     },
   },
   { _id: true }
@@ -139,7 +139,7 @@ const bankReconciliationSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
-      maxlength: 500,
+      maxlength: 1000,
     },
     auditTrail: {
       type: [bankReconciliationAuditSchema],

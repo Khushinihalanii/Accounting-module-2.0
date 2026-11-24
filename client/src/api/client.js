@@ -10,11 +10,16 @@ export class ApiError extends Error {
   }
 }
 
+const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
+const RETRY_DELAYS = [400, 800, 1500, 2500];
+const MAX_RETRIES = 4;
+
 export async function apiRequest(endpoint, options = {}) {
   const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
   const token = localStorage.getItem('fids_token');
   const activeCompanyId = localStorage.getItem('fids_active_company_id');
   const activeBranchId = localStorage.getItem('fids_active_branch_id');
+  const retryCount = options._retryCount || 0;
 
   const headers = {
     'Content-Type': 'application/json',
@@ -38,6 +43,11 @@ export async function apiRequest(endpoint, options = {}) {
   try {
     response = await fetch(url, config);
   } catch (netErr) {
+    if (retryCount < MAX_RETRIES) {
+      const delay = RETRY_DELAYS[retryCount] || 1500;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      return apiRequest(endpoint, { ...options, _retryCount: retryCount + 1 });
+    }
     throw new ApiError(
       'Network error: Failed to connect to FIDS ERP server. Please ensure the backend is running.',
       'NETWORK_ERROR',
@@ -45,25 +55,30 @@ export async function apiRequest(endpoint, options = {}) {
     );
   }
 
-  // If Vite proxy returns 502/503/504 because backend is momentarily restarting, retry once
-  if ((response.status === 502 || response.status === 503 || response.status === 504) && !options._isRetry) {
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    return apiRequest(endpoint, { ...options, _isRetry: true });
+  // If Vite proxy returns 502/503/504 because backend is momentarily restarting or busy, automatically retry
+  if (RETRYABLE_STATUS_CODES.has(response.status) && retryCount < MAX_RETRIES) {
+    const delay = RETRY_DELAYS[retryCount] || 1500;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    return apiRequest(endpoint, { ...options, _retryCount: retryCount + 1 });
   }
 
   const contentType = response.headers.get('content-type');
   let data = null;
   if (contentType && contentType.includes('application/json')) {
-    data = await response.json();
+    try {
+      data = await response.json();
+    } catch {}
   }
 
   if (!response.ok) {
-    const errorPayload = data && data.error ? data.error : {};
+    const errorPayload = data && data.error ? (typeof data.error === 'object' ? data.error : { message: data.error }) : {};
     const code = errorPayload.code || 'HTTP_' + response.status;
     let message = errorPayload.message;
-    if (!message) {
+
+    // Normalize any raw proxy or Bad Gateway errors into a clean, understandable message
+    if (!message || message === 'Bad Gateway' || message.includes('Bad Gateway') || message.includes('ECONNREFUSED')) {
       if (response.status === 502 || response.status === 503 || response.status === 504) {
-        message = 'Backend server is temporarily busy or reconnecting. Please retry in a moment.';
+        message = 'Backend server is momentarily busy or reconnecting. Please retry in a moment.';
       } else {
         message = response.statusText || 'Request failed';
       }

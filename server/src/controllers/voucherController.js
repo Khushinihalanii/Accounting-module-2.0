@@ -147,10 +147,11 @@ export async function listVouchers(req, res, next) {
 
     if (search && search.trim()) {
       const term = search.trim();
+      const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$or = [
-        { voucherNumber: { $regex: term, $options: 'i' } },
-        { referenceNumber: { $regex: term, $options: 'i' } },
-        { narration: { $regex: term, $options: 'i' } },
+        { voucherNumber: { $regex: escapedTerm, $options: 'i' } },
+        { referenceNumber: { $regex: escapedTerm, $options: 'i' } },
+        { narration: { $regex: escapedTerm, $options: 'i' } },
       ];
     }
 

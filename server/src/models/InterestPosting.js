@@ -107,6 +107,7 @@ const interestPostingSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
+      maxlength: 1000,
     },
   },
   {

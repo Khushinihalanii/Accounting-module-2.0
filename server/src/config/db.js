@@ -8,6 +8,7 @@ try {
 } catch {}
 
 let isConnecting = false;
+let atlasUnavailableCached = false;
 
 function resolveSrvFallback(uri) {
   if (!uri || !uri.startsWith('mongodb+srv://')) return null;
@@ -33,6 +34,13 @@ function resolveSrvFallback(uri) {
 }
 
 export async function connectDB(uri = env.mongodbUri) {
+  const localUri = env.mongodbUriLocal || 'mongodb://127.0.0.1:27017/fids_accounting_erp';
+
+  // If Atlas was previously detected as IP-whitelisted/blocked, immediately use local MongoDB
+  if (atlasUnavailableCached && uri && uri.startsWith('mongodb+srv://')) {
+    uri = localUri;
+  }
+
   if (!uri) {
     throw new Error('MongoDB connection URI is not configured.');
   }
@@ -53,8 +61,8 @@ export async function connectDB(uri = env.mongodbUri) {
     console.log(`[Database] Attempting connection to MongoDB (${maskedUri})...`);
 
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 3500,
-      connectTimeoutMS: 4000,
+      serverSelectionTimeoutMS: 2000,
+      connectTimeoutMS: 3000,
       autoIndex: true,
     });
 
@@ -68,13 +76,14 @@ export async function connectDB(uri = env.mongodbUri) {
     return mongoose.connection;
   } catch (error) {
     if (uri.startsWith('mongodb+srv://')) {
+      atlasUnavailableCached = true;
       console.warn('[Database] Primary SRV connection failed. Attempting system DNS fallback resolution...');
       const fallbackUri = resolveSrvFallback(uri);
       if (fallbackUri) {
         try {
           await mongoose.connect(fallbackUri, {
-            serverSelectionTimeoutMS: 3000,
-            connectTimeoutMS: 4000,
+            serverSelectionTimeoutMS: 2000,
+            connectTimeoutMS: 3000,
             autoIndex: true,
           });
           console.log(`[Database] MongoDB connection established successfully via fallback replica set URI [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`);
@@ -94,15 +103,15 @@ export async function connectDB(uri = env.mongodbUri) {
     console.error(`[Database] Diagnostic: If using MongoDB Atlas, ensure your IP is whitelisted (0.0.0.0/0) in Atlas Network Access.`);
 
     // Fallback to local MongoDB so backend server does not crash and cause "502 Bad Gateway"
-    const localUri = 'mongodb://127.0.0.1:27017/fids_accounting_erp';
     if (!uri.includes('127.0.0.1') && !uri.includes('localhost')) {
       try {
         console.warn(`[Database WARNING] Engaging local fallback (${localUri}) to keep FIDS ERP server online without 'Bad Gateway'...`);
         await mongoose.connect(localUri, {
-          serverSelectionTimeoutMS: 3000,
-          connectTimeoutMS: 5000,
+          serverSelectionTimeoutMS: 2000,
+          connectTimeoutMS: 3000,
           autoIndex: true,
         });
+        atlasUnavailableCached = true;
         console.log(`[Database] MongoDB connected successfully via local fallback [Host: ${mongoose.connection.host}, DB: ${mongoose.connection.name}].`);
         try {
           const { migrateVoucherUniquenessIndex } = await import('../services/voucherIndexMigrationService.js');

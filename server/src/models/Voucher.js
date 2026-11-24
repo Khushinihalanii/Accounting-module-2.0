@@ -27,7 +27,7 @@ const costCentreAllocationSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
-      maxlength: [200, 'Allocation narration cannot exceed 200 characters'],
+      maxlength: [1000, 'Allocation narration cannot exceed 1000 characters'],
     },
   },
   { _id: true }
@@ -62,7 +62,7 @@ const voucherEntrySchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
-      maxlength: [500, 'Row narration cannot exceed 500 characters'],
+      maxlength: [1000, 'Row narration cannot exceed 1000 characters'],
     },
     costCentreAllocations: {
       type: [costCentreAllocationSchema],
@@ -182,7 +182,7 @@ const voucherInventoryItemSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
-      maxlength: [300, 'Row narration cannot exceed 300 characters'],
+      maxlength: [1000, 'Row narration cannot exceed 1000 characters'],
     },
   },
   { _id: true }

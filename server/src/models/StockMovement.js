@@ -86,6 +86,7 @@ const stockMovementSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
+      maxlength: 1000,
     },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

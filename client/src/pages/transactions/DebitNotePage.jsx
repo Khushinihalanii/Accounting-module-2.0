@@ -14,6 +14,7 @@ import {
 } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
+import NarrationField from '../../components/common/NarrationField.jsx';
 import {
   FileText,
   FileMinus,
@@ -1557,47 +1558,19 @@ export default function DebitNotePage() {
             )}
           </div>
 
-          {/* Narration Textarea */}
+          {/* Narration Field */}
           <div>
-            <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#475569' }}>
-              Narration / Remarks
-            </label>
-            <textarea
-              className="form-input"
-              rows={2}
-              style={{ fontSize: '0.83rem', width: '100%', resize: 'vertical' }}
-              placeholder="Enter Debit Note narration (e.g. Being debit note issued to supplier towards purchase return of defective goods)..."
+            <NarrationField
               value={narration}
-              onChange={(e) => setNarration(e.target.value)}
-            />
-
-            {/* Quick Templates */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#64748b' }}>Quick Remarks:</span>
-              {[
+              onChange={(val) => setNarration(val)}
+              placeholder="Enter Debit Note narration (e.g. Being debit note issued to supplier towards purchase return of defective goods)..."
+              quickTemplates={[
                 'Debit note issued to supplier against purchase return of defective items.',
                 'Rate difference / overcharge debit claim issued to vendor.',
                 'Post-purchase discount and rebate settlement adjusted in ledger.',
                 'Rejection of short supplied goods recorded via debit note.',
-              ].map((text, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => setNarration(text)}
-                  style={{
-                    fontSize: '0.72rem',
-                    padding: '0.2rem 0.5rem',
-                    borderRadius: '999px',
-                    backgroundColor: '#f1f5f9',
-                    border: '1px solid #cbd5e1',
-                    color: '#475569',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {text}
-                </button>
-              ))}
-            </div>
+              ]}
+            />
           </div>
         </div>
 

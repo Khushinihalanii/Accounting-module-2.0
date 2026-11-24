@@ -14,6 +14,7 @@ import {
 } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
+import NarrationField from '../../components/common/NarrationField.jsx';
 import {
   Wallet,
   Receipt,
@@ -1150,44 +1151,16 @@ export default function CashReceiptPage() {
 
         {/* C. Narration Section */}
         <div style={{ borderTop: '1px solid #e2e8f0', padding: '1.25rem', backgroundColor: '#fafafa' }}>
-          <label className="form-label" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>
-            Narration / Remarks
-          </label>
-          <textarea
-            className="form-input"
-            rows={2}
+          <NarrationField
             value={narration}
-            onChange={(e) => setNarration(e.target.value)}
+            onChange={(val) => setNarration(val)}
             placeholder={`Being cash received from customer towards ${reference}...`}
-            style={{ width: '100%', fontSize: '0.85rem', resize: 'vertical' }}
+            quickTemplates={[
+              'Being cash received on account against pending invoices.',
+              'Being full and final cash settlement received from customer.',
+              'Being advance cash collection received against sales order.',
+            ]}
           />
-
-          {/* Quick template tags */}
-          <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.75rem', color: '#64748b', alignSelf: 'center' }}>Quick Templates:</span>
-            {[
-              'Being cash received on account against pending invoices',
-              'Being full and final cash settlement received from customer',
-              'Being advance cash collection received against sales order',
-            ].map((tmpl, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => setNarration(tmpl)}
-                style={{
-                  fontSize: '0.73rem',
-                  padding: '0.15rem 0.5rem',
-                  borderRadius: '4px',
-                  backgroundColor: '#ffffff',
-                  border: '1px solid #cbd5e1',
-                  color: '#475569',
-                  cursor: 'pointer',
-                }}
-              >
-                + {tmpl.slice(0, 32)}...
-              </button>
-            ))}
-          </div>
         </div>
 
         {/* D. Footer Actions Bar */}

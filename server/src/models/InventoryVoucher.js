@@ -48,7 +48,7 @@ const inventoryVoucherItemSchema = new mongoose.Schema(
     gstRate: { type: Number, default: 0, min: 0 },
     gstAmount: { type: Number, default: 0, min: 0 },
     totalAmount: { type: Number, default: 0 },
-    narration: { type: String, trim: true, default: '' },
+    narration: { type: String, trim: true, default: '', maxlength: [1000, 'Item narration cannot exceed 1000 characters'] },
   },
   { _id: true }
 );
@@ -172,6 +172,7 @@ const inventoryVoucherSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
+      maxlength: [1000, 'Narration cannot exceed 1000 characters'],
     },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

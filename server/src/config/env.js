@@ -23,6 +23,7 @@ export const env = {
   port: parseInt(process.env.PORT, 10) || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
   mongodbUri: process.env.MONGODB_URI,
+  mongodbUriLocal: process.env.MONGODB_URI_LOCAL || 'mongodb://127.0.0.1:27017/fids_accounting_erp',
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
   jwtSecret: process.env.JWT_SECRET,
   sessionSecret: process.env.SESSION_SECRET || 'fids_session_secret_default_fallback_2026',

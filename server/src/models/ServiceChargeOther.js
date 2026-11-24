@@ -66,7 +66,7 @@ const serviceChargeOtherSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
-      maxlength: [500, 'Remarks cannot exceed 500 characters'],
+      maxlength: [1000, 'Remarks cannot exceed 1000 characters'],
     },
 
     // TDS Configuration Linkage

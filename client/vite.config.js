@@ -12,6 +12,25 @@ export default defineConfig({
         target: 'http://127.0.0.1:5000',
         changeOrigin: true,
         secure: false,
+        configure: (proxy, _options) => {
+          proxy.on('error', (err, req, res) => {
+            if (!res.headersSent) {
+              res.writeHead(503, {
+                'Content-Type': 'application/json',
+                'Retry-After': '1',
+              });
+              res.end(
+                JSON.stringify({
+                  success: false,
+                  error: {
+                    code: 'BACKEND_RESTARTING',
+                    message: 'Backend server is momentarily restarting or busy. Retrying...',
+                  },
+                })
+              );
+            }
+          });
+        },
       },
     },
   },

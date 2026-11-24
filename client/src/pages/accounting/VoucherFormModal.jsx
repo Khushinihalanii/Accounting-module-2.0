@@ -13,6 +13,7 @@ import { costCategoriesApi } from '../../api/costCategories.js';
 import { costCentresApi } from '../../api/costCentres.js';
 import { budgetsApi } from '../../api/budgets.js';
 import { getVoucherDisplayLabel } from '../../utils/voucherUtils.js';
+import NarrationField from '../../components/common/NarrationField.jsx';
 import {
   Plus,
   Trash2,
@@ -4032,31 +4033,17 @@ export default function VoucherFormModal({
 
         {/* Section 4: Narration */}
         <div className="voucher-card-section">
-          <div className="voucher-card-title-bar">
-            <div className="voucher-card-title">
-              <AlignLeft size={18} color="#2563eb" />
-              <span>Narration & Remarks</span>
-            </div>
-          </div>
-
-          <textarea
-            rows={3}
+          <NarrationField
             value={narration}
-            onChange={(e) => setNarration(e.target.value)}
+            onChange={(val) => setNarration(val)}
             placeholder="Enter common voucher narration (e.g. Being payment made towards rent for the month of May 2026 via HDFC Bank cheque #98124)..."
             disabled={submitting}
-            style={{
-              width: '100%',
-              padding: '0.65rem 0.85rem',
-              borderRadius: '6px',
-              border: '1px solid #cbd5e1',
-              fontSize: '0.88rem',
-              color: '#0f172a',
-              fontFamily: 'inherit',
-              lineHeight: 1.5,
-              resize: 'vertical',
-              outline: 'none',
-            }}
+            quickTemplates={[
+              'Being payment made towards expenses against vendor invoice.',
+              'Being amount received against customer billing settlement.',
+              'Being inter-branch fund transfer recorded.',
+              'Being adjustment entry passed for financial closing.',
+            ]}
           />
         </div>
       </div>

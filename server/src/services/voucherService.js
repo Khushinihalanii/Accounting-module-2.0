@@ -18,6 +18,7 @@ import {
   calculateInventoryRow,
 } from './inventoryService.js';
 import { checkCreditLimit, recordCreditLimitOverride } from './outstandingService.js';
+import { validateNarration } from '../utils/narrationValidator.js';
 
 /**
  * Determine the date boundary based on the restart periodicity and company's financial year.
@@ -719,6 +720,14 @@ export async function createVoucher(companyId, data, userId = null) {
   } = data;
   const voucherTypeId = data.voucherType || data.voucherTypeId;
 
+  const narrationValidation = validateNarration(narration);
+  if (!narrationValidation.isValid) {
+    const err = new Error(narrationValidation.error);
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+
   const company = await Company.findById(companyId);
   if (!company) {
     const err = new Error('Company not found.');
@@ -937,7 +946,7 @@ export async function createVoucher(companyId, data, userId = null) {
     inventoryTaxTotal: Math.round(inventoryTaxTotal * 100) / 100,
     inventoryGrandTotal: Math.round(inventoryGrandTotal * 100) / 100,
     isIntegrated: processedInventoryItems.length > 0,
-    narration: (narration || '').trim(),
+    narration: narrationValidation.value,
     totalDebit,
     totalCredit,
     difference,
@@ -1215,7 +1224,16 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   if (updateData.debitNoteNumber !== undefined) voucher.debitNoteNumber = (updateData.debitNoteNumber || '').trim();
   if (updateData.taxAmount !== undefined) voucher.taxAmount = parseFloat(updateData.taxAmount) || 0;
   if (updateData.rcmAmount !== undefined) voucher.rcmAmount = parseFloat(updateData.rcmAmount) || 0;
-  if (updateData.narration !== undefined) voucher.narration = updateData.narration.trim();
+  if (updateData.narration !== undefined) {
+    const narrationValidation = validateNarration(updateData.narration);
+    if (!narrationValidation.isValid) {
+      const err = new Error(narrationValidation.error);
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+    voucher.narration = narrationValidation.value;
+  }
   voucher.entries = processedEntries;
   voucher.totalDebit = totalDebit;
   voucher.totalCredit = totalCredit;

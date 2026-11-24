@@ -17,12 +17,14 @@ function killProcessOnPort(port) {
     const out = execSync('netstat -ano -p tcp', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     const lines = out.split(/\r?\n/);
     const myPid = process.pid;
+    const myPpid = process.ppid;
     const portRegex = new RegExp(`:${port}\\s`);
     for (const line of lines) {
       if (portRegex.test(line) && line.includes('LISTENING')) {
         const parts = line.trim().split(/\s+/);
         const pid = parseInt(parts[parts.length - 1], 10);
-        if (pid && pid !== myPid && pid > 4) {
+        // Protect self, parent watcher process, and system processes from termination
+        if (pid && pid !== myPid && pid !== myPpid && pid > 4) {
           try {
             process.kill(pid, 'SIGKILL');
           } catch {

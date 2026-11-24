@@ -13,6 +13,7 @@ import {
 } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
+import NarrationField from '../../components/common/NarrationField.jsx';
 import {
   FileText,
   Receipt,
@@ -1312,49 +1313,16 @@ export default function CreditNotePage() {
           boxShadow: '0 1px 3px 0 rgba(0, 0, 0, 0.05)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.45rem' }}>
-          <label style={{ fontSize: '0.78rem', fontWeight: 600, color: '#334155' }}>
-            Narration / Transaction Remarks
-          </label>
-          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-            {[
-              'Credit Note issued towards customer sales return',
-              'Price difference / rebate allowed against invoice',
-              'Credit Note passed for deficient goods rejected by buyer',
-              'Volume discount adjustment on customer account',
-            ].map((tmpl) => (
-              <button
-                key={tmpl}
-                type="button"
-                onClick={() => setNarration(tmpl)}
-                style={{
-                  fontSize: '0.7rem',
-                  padding: '0.2rem 0.45rem',
-                  borderRadius: '4px',
-                  background: '#f1f5f9',
-                  border: '1px solid #e2e8f0',
-                  color: '#475569',
-                  cursor: 'pointer',
-                }}
-              >
-                + {tmpl.slice(0, 30)}...
-              </button>
-            ))}
-          </div>
-        </div>
-        <textarea
-          rows={2}
+        <NarrationField
           value={narration}
-          onChange={(e) => setNarration(e.target.value)}
+          onChange={(val) => setNarration(val)}
           placeholder="Enter remarks for Credit Note (e.g. Being credit note passed towards defective goods returned by customer against Tax Invoice #)..."
-          className="form-control"
-          style={{
-            width: '100%',
-            fontSize: '0.82rem',
-            padding: '0.5rem 0.65rem',
-            borderRadius: '6px',
-            border: '1px solid #cbd5e1',
-          }}
+          quickTemplates={[
+            'Credit Note issued towards customer sales return',
+            'Price difference / rebate allowed against invoice',
+            'Credit Note passed for deficient goods rejected by buyer',
+            'Volume discount adjustment on customer account',
+          ]}
         />
       </div>
 
