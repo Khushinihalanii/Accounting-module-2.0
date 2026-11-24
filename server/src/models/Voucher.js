@@ -266,6 +266,22 @@ const voucherSchema = new mongoose.Schema(
       default: 0,
       min: [0, 'Document value cannot be negative'],
     },
+    instrumentNumber: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [50, 'Instrument number cannot exceed 50 characters'],
+    },
+    instrumentDate: {
+      type: Date,
+      default: null,
+    },
+    bankAccount: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Ledger',
+      default: null,
+      index: true,
+    },
     status: {
       type: String,
       enum: ['draft', 'posted', 'cancelled'],

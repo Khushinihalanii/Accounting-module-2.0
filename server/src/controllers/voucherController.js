@@ -183,6 +183,7 @@ export async function listVouchers(req, res, next) {
         .limit(limitNum)
         .populate('branch', 'name code city state')
         .populate('voucherType', 'name category nature numberingMethod prefix suffix')
+        .populate('bankAccount', 'name code alias')
         .populate('entries.ledger', 'name code alias group costCentresApplicable')
         .populate('entries.costCentreAllocations.costCategory', 'name code')
         .populate('entries.costCentreAllocations.costCentre', 'name code parent')
@@ -242,6 +243,7 @@ export async function getVoucher(req, res, next) {
     const voucher = await Voucher.findOne({ _id: id, company: companyId })
       .populate('branch', 'name code city state')
       .populate('voucherType')
+      .populate('bankAccount', 'name code alias')
       .populate({
         path: 'entries.ledger',
         select: 'name code alias group openingBalance openingBalanceType costCentresApplicable',

@@ -20,6 +20,7 @@ import {
   AlertCircle,
   Download,
   Receipt,
+  Landmark,
   Users,
   Layers,
   ArrowRight,
@@ -185,6 +186,26 @@ export default function AccountsReceivablePage() {
           >
             <Receipt size={15} />
             <span>Cash Receipt</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              padding: '0.55rem 1rem',
+              fontSize: '0.85rem',
+              fontWeight: 600,
+              background: '#1d4ed8',
+              borderColor: '#1d4ed8',
+            }}
+            onClick={() => navigate('/transaction/accounts-receivable/bank-receipt')}
+            title="Create Bank Receipt Voucher (Cheque/NEFT/RTGS)"
+          >
+            <Landmark size={15} />
+            <span>Bank Receipt</span>
           </button>
 
           <button

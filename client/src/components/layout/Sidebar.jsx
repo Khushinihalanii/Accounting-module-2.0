@@ -119,6 +119,12 @@ export default function Sidebar() {
       permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
     },
     {
+      label: 'Bank Receipt',
+      path: '/transaction/accounts-receivable/bank-receipt',
+      icon: Landmark,
+      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+    },
+    {
       label: 'Receivables Overview',
       path: '/transaction/accounts-receivable',
       icon: ArrowDownLeft,
