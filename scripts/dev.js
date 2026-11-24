@@ -1,4 +1,4 @@
-import { spawn } from 'child_process';
+import { spawn, execSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -26,8 +26,17 @@ const clientProc = spawn(npmCmd, ['run', 'dev'], {
 });
 
 const cleanup = () => {
-  serverProc.kill();
-  clientProc.kill();
+  if (isWin) {
+    try {
+      if (serverProc.pid) execSync(`taskkill /F /T /PID ${serverProc.pid}`, { stdio: 'ignore' });
+    } catch {}
+    try {
+      if (clientProc.pid) execSync(`taskkill /F /T /PID ${clientProc.pid}`, { stdio: 'ignore' });
+    } catch {}
+  } else {
+    try { serverProc.kill(); } catch {}
+    try { clientProc.kill(); } catch {}
+  }
   process.exit();
 };
 

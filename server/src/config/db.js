@@ -53,8 +53,8 @@ export async function connectDB(uri = env.mongodbUri) {
     console.log(`[Database] Attempting connection to MongoDB (${maskedUri})...`);
 
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000,
-      connectTimeoutMS: 5000,
+      serverSelectionTimeoutMS: 3500,
+      connectTimeoutMS: 4000,
       autoIndex: true,
     });
 
@@ -73,8 +73,8 @@ export async function connectDB(uri = env.mongodbUri) {
       if (fallbackUri) {
         try {
           await mongoose.connect(fallbackUri, {
-            serverSelectionTimeoutMS: 8000,
-            connectTimeoutMS: 12000,
+            serverSelectionTimeoutMS: 3000,
+            connectTimeoutMS: 4000,
             autoIndex: true,
           });
           console.log(`[Database] MongoDB connection established successfully via fallback replica set URI [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`);

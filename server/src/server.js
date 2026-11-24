@@ -1,5 +1,7 @@
 import dns from 'node:dns';
 import http from 'node:http';
+import { execSync } from 'node:child_process';
+
 // Prefer IPv4 stack on Windows to prevent dual-stack IPv6 NAT64 handshake drops
 try {
   dns.setDefaultResultOrder('ipv4first');
@@ -9,7 +11,31 @@ import app from './app.js';
 import { env, validateEnv } from './config/env.js';
 import { connectDB } from './config/db.js';
 
-function listenWithRetry(appInstance, port, maxRetries = 5, retryDelay = 1000) {
+function killProcessOnPort(port) {
+  if (process.platform !== 'win32') return;
+  try {
+    const out = execSync('netstat -ano -p tcp', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const lines = out.split(/\r?\n/);
+    const myPid = process.pid;
+    for (const line of lines) {
+      if (line.includes(`:${port}`) && line.includes('LISTENING')) {
+        const parts = line.trim().split(/\s+/);
+        const pid = parseInt(parts[parts.length - 1], 10);
+        if (pid && pid !== myPid && pid > 4) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            try {
+              execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
+            } catch {}
+          }
+        }
+      }
+    }
+  } catch {}
+}
+
+function listenWithRetry(appInstance, port, maxRetries = 5, retryDelay = 800) {
   return new Promise((resolve, reject) => {
     let attempts = 0;
 
@@ -24,21 +50,11 @@ function listenWithRetry(appInstance, port, maxRetries = 5, retryDelay = 1000) {
 
         if (err.code === 'EADDRINUSE') {
           if (attempts <= maxRetries) {
-            console.warn(`[Server] Port ${port} is busy. Retrying in ${retryDelay}ms (attempt ${attempts}/${maxRetries})...`);
-            if (process.platform === 'win32' && attempts >= 2) {
-              try {
-                const { execSync } = await import('node:child_process');
-                execSync(
-                  `powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue | ForEach-Object { if ($_.OwningProcess -ne ${process.pid}) { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue } }"`,
-                  { stdio: 'ignore' }
-                );
-              } catch {}
-            }
+            console.warn(`[Server] Port ${port} is busy. Clearing port and retrying in ${retryDelay}ms (attempt ${attempts}/${maxRetries})...`);
+            killProcessOnPort(port);
             setTimeout(tryListen, retryDelay);
           } else {
             console.error(`\n[Server Error] Port ${port} is already in use by another running process.`);
-            console.error(`[Server Error] To free port ${port} in PowerShell, run:`);
-            console.error(`  Get-Process -Id (Get-NetTCPConnection -LocalPort ${port}).OwningProcess | Stop-Process -Force\n`);
             reject(err);
           }
         } else {
@@ -60,10 +76,10 @@ async function startServer() {
     // 1. Validate environment configuration
     validateEnv();
 
-    // 2. Establish connection to MongoDB / Atlas
-    await connectDB();
+    // 2. Clear any stale zombie process holding port 5000 before binding
+    killProcessOnPort(env.port);
 
-    // 3. Start HTTP server with resilient retry
+    // 3. Start HTTP server IMMEDIATELY so Vite proxy never gets 502 Bad Gateway
     const server = await listenWithRetry(app, env.port);
 
     console.log(`====================================================`);
@@ -72,6 +88,11 @@ async function startServer() {
     console.log(` Health Check: http://localhost:${env.port}/api/health`);
     console.log(` Database Check: http://localhost:${env.port}/api/health/db`);
     console.log(`====================================================`);
+
+    // 4. Connect to MongoDB Atlas (with seamless local fallback)
+    connectDB().catch((dbErr) => {
+      console.warn('[Database] Initial connection note:', dbErr.message);
+    });
 
     // Handle graceful shutdown
     const handleShutdown = async (signal) => {
