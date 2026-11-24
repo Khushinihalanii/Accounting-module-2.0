@@ -24,6 +24,7 @@ import BudgetsPage from '../pages/accounting/BudgetsPage.jsx';
 import VouchersPage from '../pages/accounting/VouchersPage.jsx';
 import InventoryVouchersPage from '../pages/inventory/InventoryVouchersPage.jsx';
 import VoucherLinkRegisterPage from '../pages/vouchers/VoucherLinkRegisterPage.jsx';
+import AccountsReceivablePage from '../pages/transactions/AccountsReceivablePage.jsx';
 import DayBookPage from '../pages/reports/DayBookPage.jsx';
 import LedgerReportPage from '../pages/reports/LedgerReportPage.jsx';
 import TrialBalancePage from '../pages/reports/TrialBalancePage.jsx';
@@ -241,6 +242,27 @@ export default function AppRoutes() {
               <VoucherLinkRegisterPage />
             </ProtectedRoute>
           }
+        />
+        {/* Transaction Submodules - Accounts Receivable */}
+        <Route
+          path="transaction/accounts-receivable"
+          element={
+            <ProtectedRoute permission={['transactions.read', 'ledgers.read', 'vouchers.read']}>
+              <AccountsReceivablePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="transactions/accounts-receivable"
+          element={<Navigate to="/transaction/accounts-receivable" replace />}
+        />
+        <Route
+          path="transaction"
+          element={<Navigate to="/transaction/accounts-receivable" replace />}
+        />
+        <Route
+          path="transactions"
+          element={<Navigate to="/transaction/accounts-receivable" replace />}
         />
         <Route
           path="reports/daybook"
