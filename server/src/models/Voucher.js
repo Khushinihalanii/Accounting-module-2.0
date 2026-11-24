@@ -68,6 +68,31 @@ const voucherEntrySchema = new mongoose.Schema(
       type: [costCentreAllocationSchema],
       default: [],
     },
+    hsnCode: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [20, 'HSN/SAC code cannot exceed 20 characters'],
+    },
+    gstRate: {
+      type: Number,
+      default: 0,
+      min: [0, 'GST rate cannot be negative'],
+    },
+    taxAmount: {
+      type: Number,
+      default: 0,
+      min: [0, 'Tax amount cannot be negative'],
+    },
+    isRcm: {
+      type: Boolean,
+      default: false,
+    },
+    rcmAmount: {
+      type: Number,
+      default: 0,
+      min: [0, 'RCM amount cannot be negative'],
+    },
   },
   { _id: true }
 );
@@ -281,6 +306,22 @@ const voucherSchema = new mongoose.Schema(
       ref: 'Ledger',
       default: null,
       index: true,
+    },
+    creditNoteNumber: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [50, 'Credit Note number cannot exceed 50 characters'],
+    },
+    taxAmount: {
+      type: Number,
+      default: 0,
+      min: [0, 'Tax amount cannot be negative'],
+    },
+    rcmAmount: {
+      type: Number,
+      default: 0,
+      min: [0, 'RCM amount cannot be negative'],
     },
     status: {
       type: String,

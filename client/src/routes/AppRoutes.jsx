@@ -27,6 +27,7 @@ import VoucherLinkRegisterPage from '../pages/vouchers/VoucherLinkRegisterPage.j
 import AccountsReceivablePage from '../pages/transactions/AccountsReceivablePage.jsx';
 import CashReceiptPage from '../pages/transactions/CashReceiptPage.jsx';
 import BankReceiptPage from '../pages/transactions/BankReceiptPage.jsx';
+import CreditNotePage from '../pages/transactions/CreditNotePage.jsx';
 import DayBookPage from '../pages/reports/DayBookPage.jsx';
 import LedgerReportPage from '../pages/reports/LedgerReportPage.jsx';
 import TrialBalancePage from '../pages/reports/TrialBalancePage.jsx';
@@ -269,6 +270,18 @@ export default function AppRoutes() {
         <Route
           path="transactions/accounts-receivable/bank-receipt"
           element={<Navigate to="/transaction/accounts-receivable/bank-receipt" replace />}
+        />
+        <Route
+          path="transaction/accounts-receivable/credit-note"
+          element={
+            <ProtectedRoute permission={['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read']}>
+              <CreditNotePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="transactions/accounts-receivable/credit-note"
+          element={<Navigate to="/transaction/accounts-receivable/credit-note" replace />}
         />
         <Route
           path="transaction/accounts-receivable"

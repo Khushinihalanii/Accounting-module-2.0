@@ -647,6 +647,11 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
       amount: Math.round(amount * 100) / 100,
       narration: (item.narration || '').trim(),
       costCentreAllocations: validatedAllocations,
+      hsnCode: (item.hsnCode || '').trim(),
+      gstRate: parseFloat(item.gstRate) || 0,
+      taxAmount: parseFloat(item.taxAmount) || 0,
+      isRcm: Boolean(item.isRcm),
+      rcmAmount: parseFloat(item.rcmAmount) || 0,
     });
   }
 
@@ -700,6 +705,9 @@ export async function createVoucher(companyId, data, userId = null) {
     instrumentNumber,
     instrumentDate,
     bankAccount,
+    creditNoteNumber,
+    taxAmount,
+    rcmAmount,
     status = 'posted',
     entries = [],
     narration = '',
@@ -914,6 +922,9 @@ export async function createVoucher(companyId, data, userId = null) {
     instrumentNumber: (instrumentNumber || '').trim(),
     instrumentDate: instrumentDate ? new Date(instrumentDate) : null,
     bankAccount: bankAccount || null,
+    creditNoteNumber: (creditNoteNumber || '').trim(),
+    taxAmount: typeof taxAmount === 'number' ? taxAmount : (parseFloat(taxAmount) || 0),
+    rcmAmount: typeof rcmAmount === 'number' ? rcmAmount : (parseFloat(rcmAmount) || 0),
     status: isDraft ? 'draft' : 'posted',
     entries: processedEntries,
     party: party || null,
@@ -1195,6 +1206,9 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   if (updateData.instrumentNumber !== undefined) voucher.instrumentNumber = (updateData.instrumentNumber || '').trim();
   if (updateData.instrumentDate !== undefined) voucher.instrumentDate = updateData.instrumentDate ? new Date(updateData.instrumentDate) : null;
   if (updateData.bankAccount !== undefined) voucher.bankAccount = updateData.bankAccount || null;
+  if (updateData.creditNoteNumber !== undefined) voucher.creditNoteNumber = (updateData.creditNoteNumber || '').trim();
+  if (updateData.taxAmount !== undefined) voucher.taxAmount = parseFloat(updateData.taxAmount) || 0;
+  if (updateData.rcmAmount !== undefined) voucher.rcmAmount = parseFloat(updateData.rcmAmount) || 0;
   if (updateData.narration !== undefined) voucher.narration = updateData.narration.trim();
   voucher.entries = processedEntries;
   voucher.totalDebit = totalDebit;

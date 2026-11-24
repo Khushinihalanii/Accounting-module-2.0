@@ -32,6 +32,7 @@ import {
   Wallet,
   Boxes,
   Link2,
+  FileMinus2,
   ArrowLeftRight,
   ArrowDownLeft,
 } from 'lucide-react';
@@ -122,6 +123,12 @@ export default function Sidebar() {
       label: 'Bank Receipt',
       path: '/transaction/accounts-receivable/bank-receipt',
       icon: Landmark,
+      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+    },
+    {
+      label: 'Credit Note',
+      path: '/transaction/accounts-receivable/credit-note',
+      icon: FileMinus2,
       permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
     },
     {
