@@ -151,6 +151,12 @@ export default function Sidebar() {
       permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
     },
     {
+      label: 'Bank Payment',
+      path: '/transaction/accounts-payable/bank-payment',
+      icon: Landmark,
+      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+    },
+    {
       label: 'Payables Overview',
       path: '/transaction/accounts-payable',
       icon: ArrowUpRight,

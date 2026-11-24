@@ -301,6 +301,12 @@ const voucherSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    payFavour: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [150, 'Pay Favour cannot exceed 150 characters'],
+    },
     bankAccount: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Ledger',

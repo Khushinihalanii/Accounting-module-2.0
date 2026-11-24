@@ -24,6 +24,7 @@ import {
   Layers,
   ShieldCheck,
   CreditCard,
+  Landmark,
 } from 'lucide-react';
 
 export default function AccountsPayablePage() {
@@ -185,6 +186,26 @@ export default function AccountsPayablePage() {
           >
             <Wallet size={15} />
             <span>Cash Payment</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              padding: '0.55rem 1rem',
+              fontSize: '0.85rem',
+              fontWeight: 600,
+              background: '#0284c7',
+              borderColor: '#0284c7',
+            }}
+            onClick={() => navigate('/transaction/accounts-payable/bank-payment')}
+            title="Create Bank Payment Voucher"
+          >
+            <Landmark size={15} />
+            <span>Bank Payment</span>
           </button>
 
           <button

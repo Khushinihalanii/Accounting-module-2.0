@@ -704,6 +704,7 @@ export async function createVoucher(companyId, data, userId = null) {
     docValue,
     instrumentNumber,
     instrumentDate,
+    payFavour,
     bankAccount,
     creditNoteNumber,
     taxAmount,
@@ -921,6 +922,7 @@ export async function createVoucher(companyId, data, userId = null) {
     docValue: typeof docValue === 'number' ? docValue : (parseFloat(docValue) || 0),
     instrumentNumber: (instrumentNumber || '').trim(),
     instrumentDate: instrumentDate ? new Date(instrumentDate) : null,
+    payFavour: (payFavour || '').trim(),
     bankAccount: bankAccount || null,
     creditNoteNumber: (creditNoteNumber || '').trim(),
     taxAmount: typeof taxAmount === 'number' ? taxAmount : (parseFloat(taxAmount) || 0),
@@ -1205,6 +1207,7 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   if (updateData.docValue !== undefined) voucher.docValue = parseFloat(updateData.docValue) || 0;
   if (updateData.instrumentNumber !== undefined) voucher.instrumentNumber = (updateData.instrumentNumber || '').trim();
   if (updateData.instrumentDate !== undefined) voucher.instrumentDate = updateData.instrumentDate ? new Date(updateData.instrumentDate) : null;
+  if (updateData.payFavour !== undefined) voucher.payFavour = (updateData.payFavour || '').trim();
   if (updateData.bankAccount !== undefined) voucher.bankAccount = updateData.bankAccount || null;
   if (updateData.creditNoteNumber !== undefined) voucher.creditNoteNumber = (updateData.creditNoteNumber || '').trim();
   if (updateData.taxAmount !== undefined) voucher.taxAmount = parseFloat(updateData.taxAmount) || 0;
