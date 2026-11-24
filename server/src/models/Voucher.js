@@ -319,6 +319,12 @@ const voucherSchema = new mongoose.Schema(
       default: '',
       maxlength: [50, 'Credit Note number cannot exceed 50 characters'],
     },
+    debitNoteNumber: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [50, 'Debit Note number cannot exceed 50 characters'],
+    },
     taxAmount: {
       type: Number,
       default: 0,

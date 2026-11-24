@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   CreditCard,
   Landmark,
+  FileMinus,
 } from 'lucide-react';
 
 export default function AccountsPayablePage() {
@@ -206,6 +207,26 @@ export default function AccountsPayablePage() {
           >
             <Landmark size={15} />
             <span>Bank Payment</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              padding: '0.55rem 1rem',
+              fontSize: '0.85rem',
+              fontWeight: 600,
+              background: '#b91c1c',
+              borderColor: '#b91c1c',
+            }}
+            onClick={() => navigate('/transaction/accounts-payable/debit-note')}
+            title="Create Debit Note Voucher"
+          >
+            <FileMinus size={15} />
+            <span>Debit Note</span>
           </button>
 
           <button

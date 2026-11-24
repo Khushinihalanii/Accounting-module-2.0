@@ -31,6 +31,7 @@ import CreditNotePage from '../pages/transactions/CreditNotePage.jsx';
 import AccountsPayablePage from '../pages/transactions/AccountsPayablePage.jsx';
 import CashPaymentPage from '../pages/transactions/CashPaymentPage.jsx';
 import BankPaymentPage from '../pages/transactions/BankPaymentPage.jsx';
+import DebitNotePage from '../pages/transactions/DebitNotePage.jsx';
 import DayBookPage from '../pages/reports/DayBookPage.jsx';
 import LedgerReportPage from '../pages/reports/LedgerReportPage.jsx';
 import TrialBalancePage from '../pages/reports/TrialBalancePage.jsx';
@@ -323,6 +324,18 @@ export default function AppRoutes() {
         <Route
           path="transactions/accounts-payable/bank-payment"
           element={<Navigate to="/transaction/accounts-payable/bank-payment" replace />}
+        />
+        <Route
+          path="transaction/accounts-payable/debit-note"
+          element={
+            <ProtectedRoute permission={['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read']}>
+              <DebitNotePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="transactions/accounts-payable/debit-note"
+          element={<Navigate to="/transaction/accounts-payable/debit-note" replace />}
         />
         <Route
           path="transaction/accounts-payable"

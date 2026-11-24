@@ -707,6 +707,7 @@ export async function createVoucher(companyId, data, userId = null) {
     payFavour,
     bankAccount,
     creditNoteNumber,
+    debitNoteNumber,
     taxAmount,
     rcmAmount,
     status = 'posted',
@@ -925,6 +926,7 @@ export async function createVoucher(companyId, data, userId = null) {
     payFavour: (payFavour || '').trim(),
     bankAccount: bankAccount || null,
     creditNoteNumber: (creditNoteNumber || '').trim(),
+    debitNoteNumber: (debitNoteNumber || '').trim(),
     taxAmount: typeof taxAmount === 'number' ? taxAmount : (parseFloat(taxAmount) || 0),
     rcmAmount: typeof rcmAmount === 'number' ? rcmAmount : (parseFloat(rcmAmount) || 0),
     status: isDraft ? 'draft' : 'posted',
@@ -1210,6 +1212,7 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   if (updateData.payFavour !== undefined) voucher.payFavour = (updateData.payFavour || '').trim();
   if (updateData.bankAccount !== undefined) voucher.bankAccount = updateData.bankAccount || null;
   if (updateData.creditNoteNumber !== undefined) voucher.creditNoteNumber = (updateData.creditNoteNumber || '').trim();
+  if (updateData.debitNoteNumber !== undefined) voucher.debitNoteNumber = (updateData.debitNoteNumber || '').trim();
   if (updateData.taxAmount !== undefined) voucher.taxAmount = parseFloat(updateData.taxAmount) || 0;
   if (updateData.rcmAmount !== undefined) voucher.rcmAmount = parseFloat(updateData.rcmAmount) || 0;
   if (updateData.narration !== undefined) voucher.narration = updateData.narration.trim();
