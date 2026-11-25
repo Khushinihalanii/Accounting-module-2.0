@@ -144,10 +144,32 @@ export default function BankPaymentPage() {
   }, [partyRow, ledgers]);
 
   const partyAllocationAmount = useMemo(() => {
-    if (!partyRow) return 0;
-    const amt = parseFloat(partyRow.debit);
-    return isNaN(amt) || amt <= 0 ? (docValue ? parseFloat(docValue) || 0 : totals.totalDebit) : amt;
+    if (partyRow && parseFloat(partyRow.debit) > 0) {
+      return parseFloat(partyRow.debit);
+    }
+    if (docValue && parseFloat(docValue) > 0) {
+      return parseFloat(docValue);
+    }
+    return totals.totalDebit || 0;
   }, [partyRow, docValue, totals.totalDebit]);
+
+  // Synchronize party selection from allocation section back to ledger grid
+  const handlePartySelectFromAllocation = (selectedLedger) => {
+    if (!selectedLedger) return;
+    setRows((prev) => {
+      const copy = [...prev];
+      const drIdx = copy.findIndex((r) => r.type === 'Dr');
+      const targetIdx = drIdx >= 0 ? drIdx : 0;
+      copy[targetIdx] = {
+        ...copy[targetIdx],
+        type: 'Dr',
+        ledgerId: selectedLedger._id || selectedLedger.id,
+        accountCode: selectedLedger.code || '',
+        accountHead: selectedLedger.name || '',
+      };
+      return copy;
+    });
+  };
 
   // Modal States
   const [viewModalOpen, setViewModalOpen] = useState(false);
@@ -1491,6 +1513,8 @@ export default function BankPaymentPage() {
         <div style={{ padding: '0 1.25rem 1.25rem', backgroundColor: '#ffffff' }}>
           <BillAllocationSection
             party={selectedParty}
+            onPartySelect={handlePartySelectFromAllocation}
+            ledgers={ledgers}
             partyType="Vendor"
             voucherAmount={partyAllocationAmount}
             voucherDate={voucherDate}

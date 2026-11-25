@@ -13,6 +13,10 @@ import {
   Coins,
   ChevronDown,
   ChevronUp,
+  Plus,
+  Trash2,
+  User,
+  Info,
 } from 'lucide-react';
 import { getPartyBills } from '../../api/vouchers.js';
 import { formatINR } from '../../utils/currency.js';
@@ -20,12 +24,17 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 
 /**
  * BillAllocationSection Component
- * Integrates Bill-to-Bill, On Account (FIFO), and Auto (FIFO) bill allocations
- * and advance payment/receipt tracking directly into voucher screens.
+ * Integrates exactly three bill allocation methods:
+ * 1. Bill-to-Bill
+ * 2. On Account (FIFO)
+ * 3. Auto (FIFO)
+ * Directly embedded into existing voucher entry forms.
  */
 export default function BillAllocationSection({
   party,
-  partyType = 'Customer', // 'Customer' | 'Vendor'
+  onPartySelect,
+  ledgers = [],
+  partyType = 'Vendor', // 'Vendor' (Payable) or 'Customer' (Receivable)
   voucherAmount = 0,
   voucherDate = '',
   onChange,
@@ -35,21 +44,66 @@ export default function BillAllocationSection({
   const { selectedCompany } = useCompany();
   const activeCompId = selectedCompany?._id || localStorage.getItem('fids_active_company_id');
 
-  const partyId = useMemo(() => {
-    if (!party) return null;
-    if (typeof party === 'object') return party._id || party.id || null;
+  // Filter candidate ledgers for the party dropdown
+  const partyCandidates = useMemo(() => {
+    if (!Array.isArray(ledgers) || ledgers.length === 0) return [];
+    const isVendor = partyType === 'Vendor';
+
+    return ledgers.filter((l) => {
+      const accType = (l.accountType || '').toLowerCase();
+      const gName = (l.group?.name || l.groupName || '').toLowerCase();
+      const lName = (l.name || '').toLowerCase();
+
+      if (isVendor) {
+        return (
+          accType === 'vendor' ||
+          gName.includes('creditor') ||
+          gName.includes('vendor') ||
+          gName.includes('payable') ||
+          gName.includes('supplier') ||
+          lName.includes('supplier') ||
+          lName.includes('vendor')
+        );
+      } else {
+        return (
+          accType === 'customer' ||
+          gName.includes('debtor') ||
+          gName.includes('customer') ||
+          gName.includes('receivable') ||
+          lName.includes('customer') ||
+          lName.includes('debtor')
+        );
+      }
+    });
+  }, [ledgers, partyType]);
+
+  // Resolve current active party ID and object
+  const activePartyId = useMemo(() => {
+    if (!party) return '';
+    if (typeof party === 'object') return party._id || party.id || '';
     return party;
   }, [party]);
 
-  const partyName = useMemo(() => {
-    if (!party) return '';
-    if (typeof party === 'object') return party.name || party.label || '';
-    return 'Selected Party';
-  }, [party]);
+  const activePartyObj = useMemo(() => {
+    if (!activePartyId) return null;
+    return (
+      ledgers.find((l) => (l._id || l.id) === activePartyId) ||
+      (typeof party === 'object' ? party : null)
+    );
+  }, [activePartyId, ledgers, party]);
 
-  // Method state: 'Bill-to-Bill' | 'On Account (FIFO)' | 'Auto (FIFO)' | 'None'
+  const activePartyName = activePartyObj?.name || (activePartyId ? 'Selected Party' : '');
+
+  // EXACT THREE METHODS REQUIRED BY CLIENT:
+  // 1. 'Auto (FIFO)'
+  // 2. 'Bill-to-Bill'
+  // 3. 'On Account (FIFO)'
   const [allocationMethod, setAllocationMethod] = useState(() => {
-    return initialData?.allocationMethod || 'Auto (FIFO)';
+    const init = initialData?.allocationMethod;
+    if (init === 'Bill-to-Bill' || init === 'On Account (FIFO)' || init === 'Auto (FIFO)') {
+      return init;
+    }
+    return 'Auto (FIFO)';
   });
 
   const [loadingBills, setLoadingBills] = useState(false);
@@ -58,7 +112,7 @@ export default function BillAllocationSection({
   const [partySummary, setPartySummary] = useState(null);
   const [loadError, setLoadError] = useState(null);
 
-  // Manual Bill-to-Bill allocations: map of { [billId]: allocatedAmount }
+  // Manual Bill-to-Bill allocations: map of { [billKey]: allocatedAmount }
   const [manualAllocations, setManualAllocations] = useState(() => {
     if (initialData?.billAllocations && Array.isArray(initialData.billAllocations)) {
       const map = {};
@@ -71,21 +125,23 @@ export default function BillAllocationSection({
     return {};
   });
 
-  // Selected bills for Bill-to-Bill
+  // Selected bill keys in Bill-to-Bill
   const [selectedBillKeys, setSelectedBillKeys] = useState(() => new Set());
 
-  // Prior Advance Adjustments: map of { [advanceVoucherId]: adjustedAmount }
-  const [showAdvanceAdjustments, setShowAdvanceAdjustments] = useState(false);
-  const [advanceAdjustments, setAdvanceAdjustments] = useState({});
+  // Custom ad-hoc bills for Bill-to-Bill if party has no open bills
+  const [customBills, setCustomBills] = useState([]);
+
+  // Prior Advance Accordion state
+  const [showAdvanceAccordion, setShowAdvanceAccordion] = useState(false);
 
   const numericVoucherAmount = useMemo(() => {
     const val = parseFloat(voucherAmount);
     return isNaN(val) || val < 0 ? 0 : Math.round(val * 100) / 100;
   }, [voucherAmount]);
 
-  // Fetch open bills whenever active company or party changes
+  // Fetch open bills from backend whenever active company or party changes
   const fetchPartyBills = useCallback(async () => {
-    if (!activeCompId || !partyId) {
+    if (!activeCompId || !activePartyId) {
       setOpenBills([]);
       setUnadjustedAdvances([]);
       setPartySummary(null);
@@ -96,7 +152,7 @@ export default function BillAllocationSection({
     try {
       setLoadingBills(true);
       setLoadError(null);
-      const res = await getPartyBills(activeCompId, partyId, voucherDate || undefined);
+      const res = await getPartyBills(activeCompId, activePartyId, voucherDate || undefined);
       const data = res?.data || res || {};
 
       const bills = Array.isArray(data.openBills) ? data.openBills : [];
@@ -110,7 +166,7 @@ export default function BillAllocationSection({
         netOutstanding: data.netOutstanding || 0,
       });
 
-      // If initial allocations existed, ensure selected keys are checked
+      // Pre-select any initial allocation keys
       if (initialData?.billAllocations && initialData.billAllocations.length > 0) {
         const preSelected = new Set();
         initialData.billAllocations.forEach((alloc) => {
@@ -127,13 +183,18 @@ export default function BillAllocationSection({
     } finally {
       setLoadingBills(false);
     }
-  }, [activeCompId, partyId, voucherDate, initialData]);
+  }, [activeCompId, activePartyId, voucherDate, initialData]);
 
   useEffect(() => {
     fetchPartyBills();
   }, [fetchPartyBills]);
 
-  // Handle Auto FIFO Calculation
+  // Combined list of bills for Bill-to-Bill (openBills + any user-added customBills)
+  const allEligibleBills = useMemo(() => {
+    return [...openBills, ...customBills];
+  }, [openBills, customBills]);
+
+  // 1. AUTO (FIFO) Calculation
   const fifoAllocations = useMemo(() => {
     if (allocationMethod !== 'Auto (FIFO)' || openBills.length === 0 || numericVoucherAmount <= 0) {
       return [];
@@ -169,21 +230,9 @@ export default function BillAllocationSection({
     return result;
   }, [allocationMethod, openBills, numericVoucherAmount]);
 
-  // Compute Current Allocations based on active method
+  // 2. Compute Master Allocation State across all 3 methods
   const currentAllocationState = useMemo(() => {
-    if (allocationMethod === 'None' || !partyId) {
-      return {
-        allocationMethod: 'None',
-        billAllocations: [],
-        totalAllocated: 0,
-        unallocatedAmount: numericVoucherAmount,
-        isAdvance: false,
-        advanceRemaining: 0,
-        advanceAdjustments: [],
-        isValid: true,
-      };
-    }
-
+    // If On Account (FIFO)
     if (allocationMethod === 'On Account (FIFO)') {
       return {
         allocationMethod: 'On Account (FIFO)',
@@ -197,6 +246,7 @@ export default function BillAllocationSection({
       };
     }
 
+    // If Auto (FIFO)
     if (allocationMethod === 'Auto (FIFO)') {
       const totalAlloc = fifoAllocations.reduce((sum, item) => sum + item.allocatedAmount, 0);
       const roundedTotalAlloc = Math.round(totalAlloc * 100) / 100;
@@ -214,12 +264,12 @@ export default function BillAllocationSection({
       };
     }
 
-    // Bill-to-Bill Method
+    // If Bill-to-Bill
     if (allocationMethod === 'Bill-to-Bill') {
       const allocations = [];
       let totalAlloc = 0;
 
-      for (const bill of openBills) {
+      for (const bill of allEligibleBills) {
         const allocAmt = manualAllocations[bill.id];
         if (allocAmt !== undefined && allocAmt > 0) {
           const rem = Math.round(bill.remainingAmount * 100) / 100;
@@ -228,13 +278,13 @@ export default function BillAllocationSection({
           allocations.push({
             billId: bill.id,
             billVoucher: bill.voucherId || null,
-            billReference: bill.billReference || bill.voucherNumber,
+            billReference: bill.billReference || bill.voucherNumber || 'Direct Bill',
             billDate: bill.billDate,
             dueDate: bill.dueDate,
             originalAmount: bill.originalAmount,
             previousOutstanding: rem,
             allocatedAmount: cleanAlloc,
-            remainingOutstanding: Math.round((rem - cleanAlloc) * 100) / 100,
+            remainingOutstanding: Math.max(0, Math.round((rem - cleanAlloc) * 100) / 100),
             isOpening: Boolean(bill.isOpening),
           });
 
@@ -259,7 +309,7 @@ export default function BillAllocationSection({
     }
 
     return {
-      allocationMethod: 'None',
+      allocationMethod: 'Auto (FIFO)',
       billAllocations: [],
       totalAllocated: 0,
       unallocatedAmount: numericVoucherAmount,
@@ -268,16 +318,16 @@ export default function BillAllocationSection({
       advanceAdjustments: [],
       isValid: true,
     };
-  }, [allocationMethod, partyId, numericVoucherAmount, fifoAllocations, openBills, manualAllocations]);
+  }, [allocationMethod, numericVoucherAmount, fifoAllocations, allEligibleBills, manualAllocations]);
 
-  // Propagate allocation state to parent form
+  // Propagate allocation state changes to parent form
   useEffect(() => {
     if (onChange && typeof onChange === 'function') {
       onChange(currentAllocationState);
     }
   }, [currentAllocationState, onChange]);
 
-  // Toggle selection for Bill-to-Bill row
+  // Handler for Bill-to-Bill checkbox toggle
   const handleToggleBillSelect = (bill) => {
     if (readOnly) return;
     const newSelected = new Set(selectedBillKeys);
@@ -288,7 +338,6 @@ export default function BillAllocationSection({
       delete newManual[bill.id];
     } else {
       newSelected.add(bill.id);
-      // Auto-fill full or available remaining amount
       const currentAllocated = Object.values(newManual).reduce((s, v) => s + (parseFloat(v) || 0), 0);
       const availableFromVoucher = Math.max(0, numericVoucherAmount - currentAllocated);
       const autoAmt = Math.min(bill.remainingAmount, availableFromVoucher > 0 ? availableFromVoucher : bill.remainingAmount);
@@ -299,7 +348,7 @@ export default function BillAllocationSection({
     setManualAllocations(newManual);
   };
 
-  // Change individual allocation input in Bill-to-Bill
+  // Handler for Bill-to-Bill manual amount input
   const handleManualAmountChange = (bill, value) => {
     if (readOnly) return;
     const parsed = parseFloat(value);
@@ -336,7 +385,7 @@ export default function BillAllocationSection({
     const newManual = {};
     const newSelected = new Set();
 
-    const sorted = [...openBills].sort((a, b) => new Date(a.billDate) - new Date(b.billDate));
+    const sorted = [...allEligibleBills].sort((a, b) => new Date(a.billDate) - new Date(b.billDate));
     for (const b of sorted) {
       if (remaining <= 0) break;
       const alloc = Math.min(remaining, b.remainingAmount);
@@ -358,419 +407,348 @@ export default function BillAllocationSection({
     setSelectedBillKeys(new Set());
   };
 
-  if (!partyId) {
-    return (
-      <div
-        style={{
-          marginTop: '1.25rem',
-          padding: '1rem 1.25rem',
-          backgroundColor: '#f8fafc',
-          border: '1px dashed #cbd5e1',
-          borderRadius: '8px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.75rem',
-          color: '#64748b',
-          fontSize: '0.85rem',
-        }}
-      >
-        <Coins size={18} color="#94a3b8" />
-        <span>
-          Select a <strong>{partyType === 'Customer' ? 'Customer (Debtor)' : 'Vendor (Creditor)'}</strong> in the ledger
-          grid above to enable <strong>Bill-to-Bill, On Account, or Auto FIFO</strong> allocation and advance tracking.
-        </span>
-      </div>
-    );
-  }
+  // Allow adding an ad-hoc bill reference in Bill-to-Bill mode
+  const handleAddCustomBill = () => {
+    if (readOnly) return;
+    const refNum = window.prompt('Enter Bill / Invoice Reference Number (e.g. INV-2026-001):');
+    if (!refNum || !refNum.trim()) return;
+
+    const amtStr = window.prompt(`Enter Bill Amount (₹) for "${refNum.trim()}":`, String(numericVoucherAmount || '1000'));
+    const billAmt = Math.round((parseFloat(amtStr) || numericVoucherAmount || 1000) * 100) / 100;
+
+    const newBill = {
+      id: `custom_${Date.now()}`,
+      billReference: refNum.trim(),
+      voucherId: null,
+      voucherNumber: refNum.trim(),
+      voucherType: 'Custom Bill',
+      billDate: voucherDate || new Date().toISOString().split('T')[0],
+      dueDate: voucherDate || new Date().toISOString().split('T')[0],
+      originalAmount: billAmt,
+      settledAmount: 0,
+      remainingAmount: billAmt,
+      isOpening: false,
+    };
+
+    setCustomBills((prev) => [...prev, newBill]);
+    handleToggleBillSelect(newBill);
+  };
+
+  // Handle party selection directly from the section dropdown
+  const handleDropdownPartyChange = (e) => {
+    const selectedId = e.target.value;
+    if (!selectedId) return;
+    const matchedLedger = ledgers.find((l) => (l._id || l.id) === selectedId);
+    if (matchedLedger && onPartySelect) {
+      onPartySelect(matchedLedger);
+    }
+  };
 
   return (
     <div
       style={{
-        marginTop: '1.5rem',
+        marginTop: '1.25rem',
         backgroundColor: '#ffffff',
-        border: '1px solid #e2e8f0',
+        border: '1px solid #cbd5e1',
         borderRadius: '10px',
-        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.05)',
+        boxShadow: '0 2px 6px -1px rgba(0, 0, 0, 0.08)',
         overflow: 'hidden',
       }}
     >
-      {/* 1. Header & Method Selector */}
+      {/* 1. Header Bar with Party Context & Title */}
       <div
         style={{
-          padding: '0.85rem 1.25rem',
+          padding: '0.9rem 1.25rem',
           backgroundColor: '#f8fafc',
           borderBottom: '1px solid #e2e8f0',
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '0.75rem',
+          gap: '1rem',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
           <div
             style={{
-              padding: '0.35rem',
-              backgroundColor: '#e0f2fe',
-              color: '#0284c7',
-              borderRadius: '6px',
+              padding: '0.45rem',
+              backgroundColor: '#0284c7',
+              color: '#ffffff',
+              borderRadius: '8px',
               display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
             }}
           >
             <Layers size={18} />
           </div>
           <div>
-            <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <span>Bill Allocation & Advance Settlement</span>
               <span
                 style={{
                   fontSize: '0.72rem',
-                  fontWeight: 600,
-                  backgroundColor: partyType === 'Customer' ? '#ecfdf5' : '#eff6ff',
-                  color: partyType === 'Customer' ? '#065f46' : '#1e40af',
-                  padding: '0.15rem 0.5rem',
+                  fontWeight: 700,
+                  backgroundColor: partyType === 'Vendor' ? '#eff6ff' : '#ecfdf5',
+                  color: partyType === 'Vendor' ? '#1e40af' : '#065f46',
+                  padding: '0.15rem 0.55rem',
                   borderRadius: '9999px',
+                  border: partyType === 'Vendor' ? '1px solid #bfdbfe' : '1px solid #a7f3d0',
                 }}
               >
-                {partyType}: {partyName}
+                {partyType === 'Vendor' ? 'Vendor (Accounts Payable)' : 'Customer (Accounts Receivable)'}
               </span>
             </div>
-            <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-              Configure how this voucher settles pending bills or registers as an Advance
+            <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '0.1rem' }}>
+              Select an allocation method to settle existing pending bills or hold funds as an On-Account Advance
             </div>
           </div>
         </div>
 
-        {/* Method Switcher Tabs */}
-        <div
-          style={{
-            display: 'flex',
-            backgroundColor: '#e2e8f0',
-            borderRadius: '6px',
-            padding: '2px',
-            gap: '2px',
-          }}
-        >
-          {[
-            { id: 'Auto (FIFO)', label: 'Auto (FIFO)', icon: Zap, tip: 'Oldest bills cleared first; remaining held as advance' },
-            { id: 'Bill-to-Bill', label: 'Bill-to-Bill', icon: CheckSquare, tip: 'Manually pick bills and specify exact settlement amounts' },
-            { id: 'On Account (FIFO)', label: 'On Account', icon: Clock, tip: 'Held as advance on party ledger; auto-settled against future bills' },
-            { id: 'None', label: 'None', icon: FileText, tip: 'Direct ledger entry without bill-level tracking' },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const isActive = allocationMethod === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => !readOnly && setAllocationMethod(tab.id)}
-                disabled={readOnly}
-                title={tab.tip}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.35rem',
-                  padding: '0.35rem 0.65rem',
-                  fontSize: '0.78rem',
-                  fontWeight: isActive ? 700 : 500,
-                  backgroundColor: isActive ? '#ffffff' : 'transparent',
-                  color: isActive ? '#0284c7' : '#475569',
-                  borderRadius: '5px',
-                  border: 'none',
-                  cursor: readOnly ? 'default' : 'pointer',
-                  boxShadow: isActive ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <Icon size={13} color={isActive ? '#0284c7' : '#64748b'} />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+        {/* Party Selector / Display */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <label style={{ fontSize: '0.78rem', fontWeight: 600, color: '#475569', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+            <User size={13} color="#0284c7" />
+            <span>{partyType}:</span>
+          </label>
+          <select
+            value={activePartyId}
+            onChange={handleDropdownPartyChange}
+            disabled={readOnly}
+            style={{
+              fontSize: '0.82rem',
+              fontWeight: 600,
+              padding: '0.35rem 0.65rem',
+              borderRadius: '6px',
+              border: activePartyId ? '1px solid #0284c7' : '1px solid #f59e0b',
+              backgroundColor: activePartyId ? '#f0f9ff' : '#fffbeb',
+              color: activePartyId ? '#0369a1' : '#92400e',
+              maxWidth: '240px',
+              outline: 'none',
+              cursor: readOnly ? 'default' : 'pointer',
+            }}
+          >
+            <option value="">-- Select {partyType} Ledger --</option>
+            {partyCandidates.map((cand) => (
+              <option key={cand._id || cand.id} value={cand._id || cand.id}>
+                {cand.name} {cand.code ? `(${cand.code})` : ''}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
-      {/* 2. Method Explanation & Status Banner */}
-      <div style={{ padding: '0.75rem 1.25rem', backgroundColor: '#f0f9ff', borderBottom: '1px solid #e0f2fe', fontSize: '0.8rem' }}>
-        {allocationMethod === 'Auto (FIFO)' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#0369a1' }}>
-            <Zap size={15} />
-            <span>
-              <strong>Auto (FIFO) Mode:</strong> Voucher amount of <strong>{formatINR(numericVoucherAmount)}</strong> is
-              automatically allocated to pending bills in chronological order (oldest first). Any leftover balance is
-              held as an <strong>Unallocated Advance</strong>.
-            </span>
-          </div>
-        )}
-        {allocationMethod === 'Bill-to-Bill' && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', color: '#0369a1' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <CheckSquare size={15} />
-              <span>
-                <strong>Bill-to-Bill Mode:</strong> Select specific pending bills from the table below and enter partial
-                or full settlement amounts.
-              </span>
+      {/* 2. Bill Allocation Method Dropdown & Configuration Bar */}
+      <div
+        style={{
+          padding: '0.85rem 1.25rem',
+          backgroundColor: '#ffffff',
+          borderBottom: '1px solid #e2e8f0',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '1rem',
+        }}
+      >
+        {/* Method Dropdown */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flex: 1, minWidth: '300px' }}>
+          <label style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', whiteSpace: 'nowrap' }}>
+            Bill Allocation Method:
+          </label>
+          <select
+            value={allocationMethod}
+            onChange={(e) => setAllocationMethod(e.target.value)}
+            disabled={readOnly}
+            style={{
+              padding: '0.45rem 0.85rem',
+              fontSize: '0.84rem',
+              fontWeight: 700,
+              color: '#0f172a',
+              borderRadius: '6px',
+              border: '2px solid #0284c7',
+              backgroundColor: '#f0f9ff',
+              cursor: readOnly ? 'default' : 'pointer',
+              outline: 'none',
+              minWidth: '220px',
+            }}
+          >
+            <option value="Auto (FIFO)">Auto (FIFO)</option>
+            <option value="Bill-to-Bill">Bill-to-Bill</option>
+            <option value="On Account (FIFO)">On Account (FIFO)</option>
+          </select>
+        </div>
+
+        {/* Quick Help Tip */}
+        <div style={{ fontSize: '0.78rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+          <Info size={14} color="#0284c7" />
+          {allocationMethod === 'Auto (FIFO)' && (
+            <span>Automatically settles oldest open bills chronologically first; excess held as Advance.</span>
+          )}
+          {allocationMethod === 'Bill-to-Bill' && (
+            <span>Manually select pending invoices/bills and allocate partial or full settlement amounts.</span>
+          )}
+          {allocationMethod === 'On Account (FIFO)' && (
+            <span>Records full voucher value as unallocated advance credit/debit on party ledger.</span>
+          )}
+        </div>
+      </div>
+
+      {/* 3. Method-Specific View */}
+
+      {/* VIEW A: ON ACCOUNT (FIFO) */}
+      {allocationMethod === 'On Account (FIFO)' && (
+        <div style={{ padding: '1.25rem', backgroundColor: '#fcfcfd' }}>
+          <div
+            style={{
+              padding: '1.1rem 1.25rem',
+              backgroundColor: '#ecfdf5',
+              border: '1px solid #a7f3d0',
+              borderRadius: '8px',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '0.85rem',
+            }}
+          >
+            <div
+              style={{
+                padding: '0.45rem',
+                backgroundColor: '#10b981',
+                color: '#ffffff',
+                borderRadius: '6px',
+                marginTop: '0.1rem',
+              }}
+            >
+              <Clock size={20} />
             </div>
-            {!readOnly && (
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <button
-                  type="button"
-                  onClick={handleAutoFillFifo}
-                  style={{
-                    fontSize: '0.73rem',
-                    padding: '0.2rem 0.5rem',
-                    borderRadius: '4px',
-                    border: '1px solid #bae6fd',
-                    backgroundColor: '#ffffff',
-                    color: '#0284c7',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  Auto Fill FIFO
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearAllManual}
-                  style={{
-                    fontSize: '0.73rem',
-                    padding: '0.2rem 0.5rem',
-                    borderRadius: '4px',
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#ffffff',
-                    color: '#64748b',
-                    cursor: 'pointer',
-                  }}
-                >
-                  Clear All
-                </button>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#065f46' }}>
+                On Account / Advance Payment Mode Active
               </div>
-            )}
+              <div style={{ fontSize: '0.82rem', color: '#047857', marginTop: '0.35rem', lineHeight: '1.45' }}>
+                The full voucher amount of <strong>{formatINR(numericVoucherAmount)}</strong> will be credited/debited
+                directly to <strong>{activePartyName || 'the party'}</strong> as an unallocated{' '}
+                <strong>{partyType === 'Vendor' ? 'Advance Payment' : 'Advance Receipt'}</strong>.
+              </div>
+              <div
+                style={{
+                  marginTop: '0.75rem',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: '0.65rem',
+                }}
+              >
+                <div style={{ backgroundColor: '#ffffff', padding: '0.65rem', borderRadius: '6px', border: '1px solid #d1fae5' }}>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>ADVANCE RECORDING</div>
+                  <div style={{ fontSize: '1rem', fontWeight: 700, color: '#047857' }}>{formatINR(numericVoucherAmount)}</div>
+                </div>
+                <div style={{ backgroundColor: '#ffffff', padding: '0.65rem', borderRadius: '6px', border: '1px solid #d1fae5' }}>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>SETTLEMENT RULE</div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#065f46' }}>FIFO Against Future Invoices</div>
+                </div>
+                <div style={{ backgroundColor: '#ffffff', padding: '0.65rem', borderRadius: '6px', border: '1px solid #d1fae5' }}>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>CURRENT OUTSTANDING</div>
+                  <div style={{ fontSize: '1rem', fontWeight: 700, color: '#1e293b' }}>
+                    {formatINR(partySummary?.totalOutstanding || 0)}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-        )}
-        {allocationMethod === 'On Account (FIFO)' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#065f46' }}>
-            <Clock size={15} />
-            <span>
-              <strong>On Account (Advance) Mode:</strong> The entire amount of{' '}
-              <strong>{formatINR(numericVoucherAmount)}</strong> will be recorded as an unearmarked{' '}
-              <strong>{partyType === 'Customer' ? 'Advance Receipt' : 'Advance Payment'}</strong> on{' '}
-              {partyName}'s ledger, available to be adjusted against future invoices on a FIFO basis.
-            </span>
-          </div>
-        )}
-        {allocationMethod === 'None' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#64748b' }}>
-            <FileText size={15} />
-            <span>Standard double-entry booking without tracking individual bill settlements or advances.</span>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* 3. Bills Table (For Auto FIFO and Bill-to-Bill) */}
-      {(allocationMethod === 'Auto (FIFO)' || allocationMethod === 'Bill-to-Bill') && (
-        <div style={{ padding: '0.75rem 1.25rem' }}>
+      {/* VIEW B: AUTO (FIFO) PREVIEW */}
+      {allocationMethod === 'Auto (FIFO)' && (
+        <div style={{ padding: '1rem 1.25rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem' }}>
+            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155' }}>
+              FIFO Chronological Allocation Breakdown ({fifoAllocations.length} bill(s) allocated):
+            </div>
+            <div style={{ fontSize: '0.76rem', color: '#64748b' }}>
+              Oldest bill settled first → Excess becomes Advance
+            </div>
+          </div>
+
           {loadingBills ? (
             <div style={{ textAlign: 'center', padding: '1.5rem', color: '#64748b', fontSize: '0.85rem' }}>
               <RefreshCw size={16} className="animate-spin" style={{ display: 'inline', marginRight: '0.5rem' }} />
-              Loading pending bills for {partyName}...
-            </div>
-          ) : loadError ? (
-            <div style={{ padding: '0.75rem', backgroundColor: '#fef2f2', color: '#b91c1c', borderRadius: '6px', fontSize: '0.82rem' }}>
-              <AlertCircle size={14} style={{ display: 'inline', marginRight: '0.35rem' }} />
-              {loadError}
+              Calculating FIFO distribution for {activePartyName}...
             </div>
           ) : openBills.length === 0 ? (
             <div
               style={{
                 textAlign: 'center',
-                padding: '1.5rem',
+                padding: '1.25rem',
                 backgroundColor: '#f8fafc',
-                borderRadius: '6px',
+                borderRadius: '8px',
                 border: '1px dashed #cbd5e1',
                 color: '#64748b',
-                fontSize: '0.85rem',
+                fontSize: '0.82rem',
               }}
             >
-              <Coins size={20} color="#94a3b8" style={{ margin: '0 auto 0.4rem', display: 'block' }} />
-              <div>No open or pending unpaid bills found for <strong>{partyName}</strong>.</div>
-              <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.25rem' }}>
-                The full voucher amount of {formatINR(numericVoucherAmount)} will be designated as an Advance on Account.
+              <Coins size={20} color="#94a3b8" style={{ margin: '0 auto 0.35rem', display: 'block' }} />
+              <div>No open or overdue pending bills currently on file for <strong>{activePartyName}</strong>.</div>
+              <div style={{ fontSize: '0.75rem', color: '#0284c7', fontWeight: 600, marginTop: '0.25rem' }}>
+                The full amount of {formatINR(numericVoucherAmount)} will be cleanly recorded as an Advance on Account.
               </div>
             </div>
           ) : (
             <div style={{ overflowX: 'auto' }}>
-              <table
-                style={{
-                  width: '100%',
-                  borderCollapse: 'collapse',
-                  fontSize: '0.8rem',
-                  color: '#334155',
-                }}
-              >
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', color: '#334155' }}>
                 <thead>
                   <tr style={{ backgroundColor: '#f8fafc', borderBottom: '2px solid #e2e8f0', textAlign: 'left' }}>
-                    {allocationMethod === 'Bill-to-Bill' && (
-                      <th style={{ padding: '0.55rem 0.65rem', width: '38px', textAlign: 'center' }}>#</th>
-                    )}
-                    <th style={{ padding: '0.55rem 0.65rem' }}>Bill Reference / Voucher #</th>
-                    <th style={{ padding: '0.55rem 0.65rem' }}>Bill Date</th>
-                    <th style={{ padding: '0.55rem 0.65rem' }}>Due Date</th>
-                    <th style={{ padding: '0.55rem 0.65rem', textAlign: 'right' }}>Original (₹)</th>
-                    <th style={{ padding: '0.55rem 0.65rem', textAlign: 'right' }}>Outstanding (₹)</th>
-                    <th style={{ padding: '0.55rem 0.65rem', textAlign: 'right', color: '#0284c7' }}>
-                      Allocated (₹)
-                    </th>
-                    {allocationMethod === 'Bill-to-Bill' && !readOnly && (
-                      <th style={{ padding: '0.55rem 0.65rem', textAlign: 'center' }}>Action</th>
-                    )}
-                    <th style={{ padding: '0.55rem 0.65rem', textAlign: 'right' }}>Remaining Due (₹)</th>
+                    <th style={{ padding: '0.5rem 0.65rem' }}>Bill Reference / Voucher #</th>
+                    <th style={{ padding: '0.5rem 0.65rem' }}>Bill Date</th>
+                    <th style={{ padding: '0.5rem 0.65rem' }}>Due Date</th>
+                    <th style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>Original (₹)</th>
+                    <th style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>Outstanding (₹)</th>
+                    <th style={{ padding: '0.5rem 0.65rem', textAlign: 'right', color: '#0284c7' }}>Allocated (₹)</th>
+                    <th style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>Remaining Balance (₹)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {openBills.map((bill) => {
-                    const isSelected = selectedBillKeys.has(bill.id);
-                    let allocAmount = 0;
-
-                    if (allocationMethod === 'Auto (FIFO)') {
-                      const match = fifoAllocations.find((f) => f.billId === bill.id);
-                      allocAmount = match ? match.allocatedAmount : 0;
-                    } else if (allocationMethod === 'Bill-to-Bill') {
-                      allocAmount = manualAllocations[bill.id] || 0;
-                    }
-
-                    const remainingAfter = Math.max(0, Math.round((bill.remainingAmount - allocAmount) * 100) / 100);
-                    const isFullySettled = allocAmount > 0 && remainingAfter === 0;
+                    const match = fifoAllocations.find((f) => f.billId === bill.id);
+                    const alloc = match ? match.allocatedAmount : 0;
+                    const remAfter = Math.max(0, Math.round((bill.remainingAmount - alloc) * 100) / 100);
 
                     return (
                       <tr
                         key={bill.id}
                         style={{
                           borderBottom: '1px solid #f1f5f9',
-                          backgroundColor: allocAmount > 0 ? (isFullySettled ? '#f0fdf4' : '#f0f9ff') : '#ffffff',
-                          transition: 'background-color 0.1s ease',
+                          backgroundColor: alloc > 0 ? (remAfter === 0 ? '#f0fdf4' : '#f0f9ff') : '#ffffff',
                         }}
                       >
-                        {allocationMethod === 'Bill-to-Bill' && (
-                          <td style={{ padding: '0.5rem 0.65rem', textAlign: 'center' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleBillSelect(bill)}
-                              disabled={readOnly}
-                              style={{
-                                background: 'none',
-                                border: 'none',
-                                cursor: readOnly ? 'default' : 'pointer',
-                                padding: 0,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                color: isSelected ? '#0284c7' : '#94a3b8',
-                              }}
-                            >
-                              {isSelected ? <CheckSquare size={16} /> : <Square size={16} />}
-                            </button>
-                          </td>
-                        )}
-
                         <td style={{ padding: '0.5rem 0.65rem', fontWeight: 600, color: '#0f172a' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                            <span>{bill.billReference || bill.voucherNumber}</span>
-                            {bill.isOpening && (
-                              <span
-                                style={{
-                                  fontSize: '0.65rem',
-                                  padding: '0.1rem 0.35rem',
-                                  borderRadius: '3px',
-                                  backgroundColor: '#fef3c7',
-                                  color: '#92400e',
-                                  fontWeight: 600,
-                                }}
-                              >
-                                Opening
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        <td style={{ padding: '0.5rem 0.65rem', color: '#64748b' }}>
-                          {bill.billDate ? new Date(bill.billDate).toLocaleDateString('en-IN') : '-'}
-                        </td>
-
-                        <td style={{ padding: '0.5rem 0.65rem', color: '#64748b' }}>
-                          {bill.dueDate ? new Date(bill.dueDate).toLocaleDateString('en-IN') : '-'}
-                        </td>
-
-                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>
-                          {formatINR(bill.originalAmount)}
-                        </td>
-
-                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right', fontWeight: 600, color: '#b91c1c' }}>
-                          {formatINR(bill.remainingAmount)}
-                        </td>
-
-                        {/* Allocated Column */}
-                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>
-                          {allocationMethod === 'Bill-to-Bill' && !readOnly ? (
-                            <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', position: 'relative' }}>
-                              <span style={{ position: 'absolute', left: '0.45rem', fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}>₹</span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                max={bill.remainingAmount}
-                                value={manualAllocations[bill.id] !== undefined ? manualAllocations[bill.id] : ''}
-                                onChange={(e) => handleManualAmountChange(bill, e.target.value)}
-                                placeholder="0.00"
-                                style={{
-                                  width: '100px',
-                                  textAlign: 'right',
-                                  padding: '0.25rem 0.4rem 0.25rem 1.1rem',
-                                  fontSize: '0.8rem',
-                                  fontWeight: 600,
-                                  borderRadius: '4px',
-                                  border: isSelected ? '1px solid #0284c7' : '1px solid #cbd5e1',
-                                  backgroundColor: isSelected ? '#ffffff' : '#f8fafc',
-                                  outline: 'none',
-                                }}
-                              />
-                            </div>
-                          ) : (
-                            <span style={{ fontWeight: 700, color: allocAmount > 0 ? '#0284c7' : '#94a3b8' }}>
-                              {allocAmount > 0 ? formatINR(allocAmount) : '₹0.00'}
+                          {bill.billReference || bill.voucherNumber}
+                          {bill.isOpening && (
+                            <span style={{ fontSize: '0.65rem', marginLeft: '0.35rem', backgroundColor: '#fef3c7', color: '#92400e', padding: '0.1rem 0.35rem', borderRadius: '3px', fontWeight: 700 }}>
+                              Opening
                             </span>
                           )}
                         </td>
-
-                        {/* Action Column for Bill-to-Bill */}
-                        {allocationMethod === 'Bill-to-Bill' && !readOnly && (
-                          <td style={{ padding: '0.5rem 0.65rem', textAlign: 'center' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleSettleFull(bill)}
-                              style={{
-                                fontSize: '0.7rem',
-                                padding: '0.15rem 0.45rem',
-                                borderRadius: '3px',
-                                border: '1px solid #cbd5e1',
-                                backgroundColor: '#f1f5f9',
-                                color: '#0f172a',
-                                fontWeight: 600,
-                                cursor: 'pointer',
-                              }}
-                              title="Allocate full outstanding amount for this bill"
-                            >
-                              Pay Full
-                            </button>
-                          </td>
-                        )}
-
-                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right', fontWeight: 600, color: remainingAfter > 0 ? '#b91c1c' : '#059669' }}>
-                          {remainingAfter === 0 && allocAmount > 0 ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: '#059669' }}>
-                              <ShieldCheck size={13} /> Fully Paid
+                        <td style={{ padding: '0.5rem 0.65rem', color: '#64748b' }}>
+                          {bill.billDate ? new Date(bill.billDate).toLocaleDateString('en-IN') : '-'}
+                        </td>
+                        <td style={{ padding: '0.5rem 0.65rem', color: '#64748b' }}>
+                          {bill.dueDate ? new Date(bill.dueDate).toLocaleDateString('en-IN') : '-'}
+                        </td>
+                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>{formatINR(bill.originalAmount)}</td>
+                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right', fontWeight: 600, color: '#b91c1c' }}>
+                          {formatINR(bill.remainingAmount)}
+                        </td>
+                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right', fontWeight: 700, color: alloc > 0 ? '#0284c7' : '#94a3b8' }}>
+                          {alloc > 0 ? formatINR(alloc) : '₹0.00'}
+                        </td>
+                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right', fontWeight: 600, color: remAfter === 0 && alloc > 0 ? '#059669' : '#b91c1c' }}>
+                          {remAfter === 0 && alloc > 0 ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', color: '#059669' }}>
+                              <ShieldCheck size={13} /> Settle Full
                             </span>
                           ) : (
-                            formatINR(remainingAfter)
+                            formatINR(remAfter)
                           )}
                         </td>
                       </tr>
@@ -783,7 +761,271 @@ export default function BillAllocationSection({
         </div>
       )}
 
-      {/* 4. Allocation Summary Metric Cards */}
+      {/* VIEW C: BILL-TO-BILL INTERACTIVE TABLE */}
+      {allocationMethod === 'Bill-to-Bill' && (
+        <div style={{ padding: '1rem 1.25rem' }}>
+          {/* Action Bar for Bill-to-Bill */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.65rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155' }}>
+              Select Bills to Settle ({currentAllocationState.billAllocations.length} selected):
+            </div>
+            {!readOnly && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <button
+                  type="button"
+                  onClick={handleAutoFillFifo}
+                  style={{
+                    fontSize: '0.74rem',
+                    padding: '0.25rem 0.55rem',
+                    borderRadius: '5px',
+                    border: '1px solid #bae6fd',
+                    backgroundColor: '#f0f9ff',
+                    color: '#0284c7',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.25rem',
+                  }}
+                  title="Auto fill allocations up to voucher amount"
+                >
+                  <Zap size={12} /> Auto Allocate (FIFO)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearAllManual}
+                  style={{
+                    fontSize: '0.74rem',
+                    padding: '0.25rem 0.55rem',
+                    borderRadius: '5px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    color: '#64748b',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Clear Allocations
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddCustomBill}
+                  style={{
+                    fontSize: '0.74rem',
+                    padding: '0.25rem 0.55rem',
+                    borderRadius: '5px',
+                    border: '1px solid #86efac',
+                    backgroundColor: '#f0fdf4',
+                    color: '#15803d',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.25rem',
+                  }}
+                  title="Add custom bill or invoice reference"
+                >
+                  <Plus size={12} /> Add Bill Ref
+                </button>
+              </div>
+            )}
+          </div>
+
+          {allEligibleBills.length === 0 ? (
+            <div
+              style={{
+                textAlign: 'center',
+                padding: '1.25rem',
+                backgroundColor: '#f8fafc',
+                borderRadius: '8px',
+                border: '1px dashed #cbd5e1',
+                color: '#64748b',
+                fontSize: '0.82rem',
+              }}
+            >
+              <div>No open bills on file for <strong>{activePartyName}</strong>.</div>
+              <div style={{ marginTop: '0.5rem' }}>
+                <button
+                  type="button"
+                  onClick={handleAddCustomBill}
+                  style={{
+                    fontSize: '0.76rem',
+                    padding: '0.35rem 0.75rem',
+                    borderRadius: '5px',
+                    border: '1px solid #0284c7',
+                    backgroundColor: '#0284c7',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  + Add Bill Reference to Settle
+                </button>
+                <span style={{ margin: '0 0.5rem', color: '#94a3b8' }}>or</span>
+                <button
+                  type="button"
+                  onClick={() => setAllocationMethod('On Account (FIFO)')}
+                  style={{
+                    fontSize: '0.76rem',
+                    padding: '0.35rem 0.75rem',
+                    borderRadius: '5px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#ffffff',
+                    color: '#334155',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Switch to On Account (FIFO)
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', color: '#334155' }}>
+                <thead>
+                  <tr style={{ backgroundColor: '#f8fafc', borderBottom: '2px solid #e2e8f0', textAlign: 'left' }}>
+                    <th style={{ padding: '0.5rem 0.65rem', width: '38px', textAlign: 'center' }}>#</th>
+                    <th style={{ padding: '0.5rem 0.65rem' }}>Bill Reference / Invoice #</th>
+                    <th style={{ padding: '0.5rem 0.65rem' }}>Bill Date</th>
+                    <th style={{ padding: '0.5rem 0.65rem' }}>Due Date</th>
+                    <th style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>Original (₹)</th>
+                    <th style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>Outstanding (₹)</th>
+                    <th style={{ padding: '0.5rem 0.65rem', textAlign: 'right', color: '#0284c7' }}>Allocated (₹)</th>
+                    {!readOnly && <th style={{ padding: '0.5rem 0.65rem', textAlign: 'center' }}>Action</th>}
+                    <th style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>Remaining (₹)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {allEligibleBills.map((bill) => {
+                    const isSelected = selectedBillKeys.has(bill.id);
+                    const allocAmount = manualAllocations[bill.id] || 0;
+                    const remAfter = Math.max(0, Math.round((bill.remainingAmount - allocAmount) * 100) / 100);
+
+                    return (
+                      <tr
+                        key={bill.id}
+                        style={{
+                          borderBottom: '1px solid #f1f5f9',
+                          backgroundColor: allocAmount > 0 ? (remAfter === 0 ? '#f0fdf4' : '#f0f9ff') : '#ffffff',
+                        }}
+                      >
+                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleBillSelect(bill)}
+                            disabled={readOnly}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              cursor: readOnly ? 'default' : 'pointer',
+                              padding: 0,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              color: isSelected ? '#0284c7' : '#94a3b8',
+                            }}
+                          >
+                            {isSelected ? <CheckSquare size={16} /> : <Square size={16} />}
+                          </button>
+                        </td>
+
+                        <td style={{ padding: '0.5rem 0.65rem', fontWeight: 600, color: '#0f172a' }}>
+                          {bill.billReference || bill.voucherNumber}
+                          {bill.isOpening && (
+                            <span style={{ fontSize: '0.65rem', marginLeft: '0.35rem', backgroundColor: '#fef3c7', color: '#92400e', padding: '0.1rem 0.35rem', borderRadius: '3px', fontWeight: 700 }}>
+                              Opening
+                            </span>
+                          )}
+                        </td>
+
+                        <td style={{ padding: '0.5rem 0.65rem', color: '#64748b' }}>
+                          {bill.billDate ? new Date(bill.billDate).toLocaleDateString('en-IN') : '-'}
+                        </td>
+
+                        <td style={{ padding: '0.5rem 0.65rem', color: '#64748b' }}>
+                          {bill.dueDate ? new Date(bill.dueDate).toLocaleDateString('en-IN') : '-'}
+                        </td>
+
+                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>{formatINR(bill.originalAmount)}</td>
+
+                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right', fontWeight: 600, color: '#b91c1c' }}>
+                          {formatINR(bill.remainingAmount)}
+                        </td>
+
+                        {/* Editable Allocated Amount */}
+                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right' }}>
+                          {!readOnly ? (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', position: 'relative' }}>
+                              <span style={{ position: 'absolute', left: '0.45rem', fontSize: '0.74rem', color: '#64748b', fontWeight: 600 }}>₹</span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                max={bill.remainingAmount}
+                                value={manualAllocations[bill.id] !== undefined ? manualAllocations[bill.id] : ''}
+                                onChange={(e) => handleManualAmountChange(bill, e.target.value)}
+                                placeholder="0.00"
+                                style={{
+                                  width: '105px',
+                                  textAlign: 'right',
+                                  padding: '0.25rem 0.4rem 0.25rem 1.15rem',
+                                  fontSize: '0.8rem',
+                                  fontWeight: 700,
+                                  borderRadius: '5px',
+                                  border: isSelected ? '2px solid #0284c7' : '1px solid #cbd5e1',
+                                  backgroundColor: isSelected ? '#ffffff' : '#f8fafc',
+                                  outline: 'none',
+                                }}
+                              />
+                            </div>
+                          ) : (
+                            <span style={{ fontWeight: 700, color: allocAmount > 0 ? '#0284c7' : '#94a3b8' }}>
+                              {allocAmount > 0 ? formatINR(allocAmount) : '₹0.00'}
+                            </span>
+                          )}
+                        </td>
+
+                        {!readOnly && (
+                          <td style={{ padding: '0.5rem 0.65rem', textAlign: 'center' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleSettleFull(bill)}
+                              style={{
+                                fontSize: '0.72rem',
+                                padding: '0.2rem 0.5rem',
+                                borderRadius: '4px',
+                                border: '1px solid #cbd5e1',
+                                backgroundColor: '#f1f5f9',
+                                color: '#0f172a',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                              title="Allocate full balance for this bill"
+                            >
+                              Pay Full
+                            </button>
+                          </td>
+                        )}
+
+                        <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right', fontWeight: 600, color: remAfter === 0 && allocAmount > 0 ? '#059669' : '#b91c1c' }}>
+                          {remAfter === 0 && allocAmount > 0 ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', color: '#059669' }}>
+                              <ShieldCheck size={13} /> Settle Full
+                            </span>
+                          ) : (
+                            formatINR(remAfter)
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4. Allocation Summary Metric Bar */}
       <div
         style={{
           padding: '0.85rem 1.25rem',
@@ -853,7 +1095,7 @@ export default function BillAllocationSection({
 
       {/* Validation warning if allocated > voucher amount in Bill-to-Bill */}
       {currentAllocationState.isExceeded && (
-        <div style={{ padding: '0.5rem 1.25rem', backgroundColor: '#fef2f2', color: '#b91c1c', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '0.4rem', borderTop: '1px solid #fecaca' }}>
+        <div style={{ padding: '0.55rem 1.25rem', backgroundColor: '#fef2f2', color: '#b91c1c', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '0.4rem', borderTop: '1px solid #fecaca' }}>
           <AlertCircle size={14} />
           <span>
             Total allocated amount ({formatINR(currentAllocationState.totalAllocated)}) exceeds the voucher amount (
@@ -867,7 +1109,7 @@ export default function BillAllocationSection({
         <div style={{ borderTop: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
           <button
             type="button"
-            onClick={() => setShowAdvanceAdjustments(!showAdvanceAdjustments)}
+            onClick={() => setShowAdvanceAccordion(!showAdvanceAccordion)}
             style={{
               width: '100%',
               padding: '0.65rem 1.25rem',
@@ -886,17 +1128,17 @@ export default function BillAllocationSection({
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Coins size={15} color="#b45309" />
               <span>
-                Prior Advances Available: <strong>{unadjustedAdvances.length}</strong> record(s) totaling{' '}
+                Prior Advances Available for {activePartyName}: <strong>{unadjustedAdvances.length}</strong> record(s) totaling{' '}
                 <strong>{formatINR(partySummary?.totalAdvances || 0)}</strong>
               </span>
             </div>
-            {showAdvanceAdjustments ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            {showAdvanceAccordion ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
 
-          {showAdvanceAdjustments && (
+          {showAdvanceAccordion && (
             <div style={{ padding: '0.75rem 1.25rem', backgroundColor: '#fffdf5' }}>
               <div style={{ fontSize: '0.75rem', color: '#78350f', marginBottom: '0.5rem' }}>
-                The party currently holds unadjusted advance funds. You can verify prior advances below:
+                Unadjusted advance balance on file for this party:
               </div>
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem', color: '#451a03' }}>

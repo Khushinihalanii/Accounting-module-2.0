@@ -140,10 +140,32 @@ export default function BankReceiptPage() {
   }, [partyRow, ledgers]);
 
   const partyAllocationAmount = useMemo(() => {
-    if (!partyRow) return 0;
-    const amt = parseFloat(partyRow.credit);
-    return isNaN(amt) || amt <= 0 ? (docValue ? parseFloat(docValue) || 0 : 0) : amt;
-  }, [partyRow, docValue]);
+    if (partyRow && parseFloat(partyRow.credit) > 0) {
+      return parseFloat(partyRow.credit);
+    }
+    if (docValue && parseFloat(docValue) > 0) {
+      return parseFloat(docValue);
+    }
+    return totalCredit || totalDebit || 0;
+  }, [partyRow, docValue, totalCredit, totalDebit]);
+
+  // Synchronize party selection from allocation section back to ledger grid
+  const handlePartySelectFromAllocation = (selectedLedger) => {
+    if (!selectedLedger) return;
+    setRows((prev) => {
+      const copy = [...prev];
+      const crIdx = copy.findIndex((r) => r.type === 'Cr');
+      const targetIdx = crIdx >= 0 ? crIdx : (copy.length > 1 ? 1 : 0);
+      copy[targetIdx] = {
+        ...copy[targetIdx],
+        type: 'Cr',
+        ledgerId: selectedLedger._id || selectedLedger.id,
+        accountCode: selectedLedger.code || '',
+        accountHead: selectedLedger.name || '',
+      };
+      return copy;
+    });
+  };
 
   // Modal States
   const [viewModalOpen, setViewModalOpen] = useState(false);
@@ -1259,6 +1281,8 @@ export default function BankReceiptPage() {
       {/* Bill Allocation & Advance Settlement Section */}
       <BillAllocationSection
         party={selectedParty}
+        onPartySelect={handlePartySelectFromAllocation}
+        ledgers={ledgers}
         partyType="Customer"
         voucherAmount={partyAllocationAmount}
         voucherDate={voucherDate}
