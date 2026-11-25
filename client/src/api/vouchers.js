@@ -1,8 +1,24 @@
 import { apiRequest } from './client.js';
 
-export async function listVouchers(companyId, params = {}) {
+function getActiveCompanyId() {
+  return localStorage.getItem('fids_active_company_id') || '';
+}
+
+export async function listVouchers(companyIdOrParams, params = {}) {
+  let companyId = companyIdOrParams;
+  let queryParams = params;
+
+  if (typeof companyIdOrParams === 'object' && companyIdOrParams !== null) {
+    companyId = companyIdOrParams.companyId || companyIdOrParams.company?._id || companyIdOrParams.company || getActiveCompanyId();
+    queryParams = { ...companyIdOrParams };
+    delete queryParams.companyId;
+    delete queryParams.company;
+  } else if (!companyId) {
+    companyId = getActiveCompanyId();
+  }
+
   const query = new URLSearchParams();
-  Object.entries(params).forEach(([k, v]) => {
+  Object.entries(queryParams).forEach(([k, v]) => {
     if (v !== undefined && v !== null && v !== '') {
       query.append(k, v);
     }
@@ -11,9 +27,21 @@ export async function listVouchers(companyId, params = {}) {
   return apiRequest(`/companies/${companyId}/vouchers${qs}`);
 }
 
-export async function getDayBook(companyId, params = {}) {
+export async function getDayBook(companyIdOrParams, params = {}) {
+  let companyId = companyIdOrParams;
+  let queryParams = params;
+
+  if (typeof companyIdOrParams === 'object' && companyIdOrParams !== null) {
+    companyId = companyIdOrParams.companyId || companyIdOrParams.company?._id || companyIdOrParams.company || getActiveCompanyId();
+    queryParams = { ...companyIdOrParams };
+    delete queryParams.companyId;
+    delete queryParams.company;
+  } else if (!companyId) {
+    companyId = getActiveCompanyId();
+  }
+
   const query = new URLSearchParams();
-  Object.entries(params).forEach(([k, v]) => {
+  Object.entries(queryParams).forEach(([k, v]) => {
     if (v !== undefined && v !== null && v !== '') {
       query.append(k, v);
     }
@@ -22,63 +50,150 @@ export async function getDayBook(companyId, params = {}) {
   return apiRequest(`/companies/${companyId}/reports/day-book${qs}`);
 }
 
-export async function getVoucher(companyId, id) {
+export async function getVoucher(companyIdOrId, maybeId) {
+  let companyId = companyIdOrId;
+  let id = maybeId;
+
+  if (!maybeId) {
+    id = companyIdOrId;
+    companyId = getActiveCompanyId();
+  }
+
   return apiRequest(`/companies/${companyId}/vouchers/${id}`);
 }
 
-export async function getNextVoucherNumber(companyId, voucherTypeId, date, branchId = null) {
+export async function getNextVoucherNumber(companyIdOrParams, voucherTypeId, date, branchId = null) {
+  let companyId = companyIdOrParams;
+  let vTypeId = voucherTypeId;
+  let vDate = date;
+  let bId = branchId;
+
+  if (typeof companyIdOrParams === 'object' && companyIdOrParams !== null) {
+    companyId = companyIdOrParams.companyId || companyIdOrParams.company?._id || companyIdOrParams.company || getActiveCompanyId();
+    vTypeId = companyIdOrParams.voucherTypeId || companyIdOrParams.voucherType;
+    vDate = companyIdOrParams.date || companyIdOrParams.voucherDate;
+    bId = companyIdOrParams.branchId || companyIdOrParams.branch;
+  } else {
+    if (!companyId) {
+      companyId = getActiveCompanyId();
+    }
+    // If date looks like a 24-character hex ObjectId and branchId wasn't set, handle (companyId, vTypeId, branchId, date)
+    if (typeof date === 'string' && date.length === 24 && (!branchId || branchId === 'all')) {
+      bId = date;
+      vDate = branchId;
+    }
+  }
+
   const query = new URLSearchParams();
-  if (voucherTypeId) query.append('voucherTypeId', voucherTypeId);
-  if (date) query.append('date', date);
-  if (branchId && branchId !== 'all') query.append('branchId', branchId);
+  if (vTypeId) query.append('voucherTypeId', vTypeId);
+  if (vDate && vDate !== 'all') query.append('date', vDate);
+  if (bId && bId !== 'all') query.append('branchId', bId);
   return apiRequest(`/companies/${companyId}/vouchers/next-number?${query.toString()}`);
 }
 
 export async function listBranchVoucherNumbering(companyId, branchId) {
-  return apiRequest(`/companies/${companyId}/branch-voucher-numbering/${branchId}`);
+  const cId = companyId || getActiveCompanyId();
+  return apiRequest(`/companies/${cId}/branch-voucher-numbering/${branchId}`);
 }
 
 export async function updateBranchVoucherNumbering(companyId, branchId, voucherTypeId, data) {
-  return apiRequest(`/companies/${companyId}/branch-voucher-numbering/${branchId}/${voucherTypeId}`, {
+  const cId = companyId || getActiveCompanyId();
+  return apiRequest(`/companies/${cId}/branch-voucher-numbering/${branchId}/${voucherTypeId}`, {
     method: 'PUT',
     body: data,
   });
 }
 
-export async function createVoucher(companyId, data) {
+export async function createVoucher(companyIdOrData, maybeData) {
+  let companyId = companyIdOrData;
+  let data = maybeData;
+
+  if (typeof companyIdOrData === 'object' && companyIdOrData !== null && !maybeData) {
+    data = companyIdOrData;
+    companyId = data.companyId || data.company?._id || data.company || getActiveCompanyId();
+  } else if (!companyId) {
+    companyId = data?.companyId || data?.company?._id || data?.company || getActiveCompanyId();
+  }
+
   return apiRequest(`/companies/${companyId}/vouchers`, {
     method: 'POST',
     body: data,
   });
 }
 
-export async function updateVoucher(companyId, id, data) {
+export async function updateVoucher(companyIdOrId, idOrData, maybeData) {
+  let companyId = companyIdOrId;
+  let id = idOrData;
+  let data = maybeData;
+
+  if (!maybeData) {
+    id = companyIdOrId;
+    data = idOrData;
+    companyId = data?.companyId || data?.company?._id || data?.company || getActiveCompanyId();
+  } else if (!companyId) {
+    companyId = data?.companyId || data?.company?._id || data?.company || getActiveCompanyId();
+  }
+
   return apiRequest(`/companies/${companyId}/vouchers/${id}`, {
     method: 'PATCH',
     body: data,
   });
 }
 
-export async function postVoucher(companyId, id) {
+export async function postVoucher(companyIdOrId, maybeId) {
+  let companyId = companyIdOrId;
+  let id = maybeId;
+
+  if (!maybeId) {
+    id = companyIdOrId;
+    companyId = getActiveCompanyId();
+  }
+
   return apiRequest(`/companies/${companyId}/vouchers/${id}/post`, {
     method: 'POST',
   });
 }
 
-export async function cancelVoucher(companyId, id, reason) {
+export async function cancelVoucher(companyIdOrId, idOrReason, maybeReason) {
+  let companyId = companyIdOrId;
+  let id = idOrReason;
+  let reason = maybeReason;
+
+  if (maybeReason === undefined) {
+    id = companyIdOrId;
+    reason = idOrReason;
+    companyId = getActiveCompanyId();
+  }
+
   return apiRequest(`/companies/${companyId}/vouchers/${id}/cancel`, {
     method: 'POST',
     body: { reason },
   });
 }
 
-export async function deleteVoucher(companyId, id) {
+export async function deleteVoucher(companyIdOrId, maybeId) {
+  let companyId = companyIdOrId;
+  let id = maybeId;
+
+  if (!maybeId) {
+    id = companyIdOrId;
+    companyId = getActiveCompanyId();
+  }
+
   return apiRequest(`/companies/${companyId}/vouchers/${id}`, {
     method: 'DELETE',
   });
 }
 
-export async function deleteDraftVoucher(companyId, id) {
+export async function deleteDraftVoucher(companyIdOrId, maybeId) {
+  let companyId = companyIdOrId;
+  let id = maybeId;
+
+  if (!maybeId) {
+    id = companyIdOrId;
+    companyId = getActiveCompanyId();
+  }
+
   return apiRequest(`/companies/${companyId}/vouchers/${id}`, {
     method: 'DELETE',
   });

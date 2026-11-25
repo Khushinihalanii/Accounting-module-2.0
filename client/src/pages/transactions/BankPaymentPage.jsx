@@ -290,12 +290,12 @@ export default function BankPaymentPage() {
   const fetchVoucherNumber = useCallback(async () => {
     if (!selectedCompany?._id || !voucherTypeId || loadedVoucherId) return;
     try {
-      const res = await getNextVoucherNumber({
-        companyId: selectedCompany._id,
+      const res = await getNextVoucherNumber(
+        selectedCompany._id,
         voucherTypeId,
-        branchId: effectiveBranchId || undefined,
-        date: voucherDate,
-      });
+        voucherDate,
+        effectiveBranchId || undefined
+      );
       const num = res?.data?.voucherNumber || res?.voucherNumber || '';
       if (num) {
         setVoucherNumber(num);
@@ -466,8 +466,7 @@ export default function BankPaymentPage() {
     try {
       setLoadingExisting(true);
       setViewModalOpen(true);
-      const res = await listVouchers({
-        companyId: selectedCompany._id,
+      const res = await listVouchers(selectedCompany._id, {
         branchId: effectiveBranchId || undefined,
         limit: 100,
       });
@@ -486,7 +485,7 @@ export default function BankPaymentPage() {
   const handleLoadVoucher = async (vId) => {
     try {
       setLoadingInit(true);
-      const res = await getVoucher(vId);
+      const res = await getVoucher(selectedCompany._id, vId);
       const v = res?.data || res;
       if (!v) throw new Error('Voucher data not found');
 
@@ -623,9 +622,9 @@ export default function BankPaymentPage() {
 
       let result;
       if (loadedVoucherId) {
-        result = await updateVoucher(loadedVoucherId, payload);
+        result = await updateVoucher(selectedCompany._id, loadedVoucherId, payload);
       } else {
-        result = await createVoucher(payload);
+        result = await createVoucher(selectedCompany._id, payload);
       }
 
       const savedVoucher = result?.data || result;
@@ -683,10 +682,10 @@ export default function BankPaymentPage() {
     try {
       setSubmitting(true);
       if (loadedVoucherStatus === 'draft') {
-        await deleteDraftVoucher(loadedVoucherId);
+        await deleteDraftVoucher(selectedCompany._id, loadedVoucherId);
         setMessage({ type: 'success', text: `Draft voucher #${voucherNumber} deleted permanently.` });
       } else {
-        await cancelVoucher(loadedVoucherId, 'Cancelled via Bank Payment screen by user');
+        await cancelVoucher(selectedCompany._id, loadedVoucherId, 'Cancelled via Bank Payment screen by user');
         setMessage({ type: 'success', text: `Voucher #${voucherNumber} cancelled successfully.` });
       }
       handleResetForm();
