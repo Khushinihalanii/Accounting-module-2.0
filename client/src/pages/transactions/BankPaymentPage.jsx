@@ -150,8 +150,12 @@ export default function BankPaymentPage() {
     if (docValue && parseFloat(docValue) > 0) {
       return parseFloat(docValue);
     }
-    return totals.totalDebit || 0;
-  }, [partyRow, docValue, totals.totalDebit]);
+    let dTotal = 0;
+    rows.forEach((r) => {
+      dTotal += parseFloat(r.debit) || 0;
+    });
+    return dTotal;
+  }, [partyRow, docValue, rows]);
 
   // Synchronize party selection from allocation section back to ledger grid
   const handlePartySelectFromAllocation = (selectedLedger) => {

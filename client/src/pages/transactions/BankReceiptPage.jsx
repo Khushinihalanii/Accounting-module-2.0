@@ -146,8 +146,12 @@ export default function BankReceiptPage() {
     if (docValue && parseFloat(docValue) > 0) {
       return parseFloat(docValue);
     }
-    return totalCredit || totalDebit || 0;
-  }, [partyRow, docValue, totalCredit, totalDebit]);
+    let cTotal = 0;
+    rows.forEach((r) => {
+      cTotal += parseFloat(r.credit) || 0;
+    });
+    return cTotal;
+  }, [partyRow, docValue, rows]);
 
   // Synchronize party selection from allocation section back to ledger grid
   const handlePartySelectFromAllocation = (selectedLedger) => {
