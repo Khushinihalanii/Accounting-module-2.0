@@ -14,6 +14,7 @@ import {
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
+import BillAllocationSection from '../../components/common/BillAllocationSection.jsx';
 import {
   Wallet,
   Receipt,
@@ -120,12 +121,28 @@ export default function CashPaymentPage() {
   // Loaded existing voucher state (when viewing/editing)
   const [loadedVoucherId, setLoadedVoucherId] = useState(null);
   const [loadedVoucherStatus, setLoadedVoucherStatus] = useState(null);
+  const [billAllocationData, setBillAllocationData] = useState(null);
 
   // Accounting Rows: In Cash Payment, Row 1 is typically Dr (Vendor/Expense) and Row 2 is Cr (Cash in Hand)
   const [rows, setRows] = useState([
     { id: 1, type: 'Dr', ledgerId: '', accountCode: '', accountHead: '', debit: '', credit: '' },
     { id: 2, type: 'Cr', ledgerId: '', accountCode: '', accountHead: '', debit: '', credit: '' },
   ]);
+
+  // Primary vendor / payee party identification (Debit row in Cash Payment)
+  const partyRow = rows.find((r) => r.type === 'Dr');
+  const selectedParty = useMemo(() => {
+    if (!partyRow?.ledgerId) return null;
+    const lId = typeof partyRow.ledgerId === 'object' ? partyRow.ledgerId._id : partyRow.ledgerId;
+    const found = ledgers.find((l) => (l._id || l.id) === lId);
+    return found || { _id: lId, name: partyRow.accountHead || 'Vendor' };
+  }, [partyRow, ledgers]);
+
+  const partyAllocationAmount = useMemo(() => {
+    if (!partyRow) return 0;
+    const amt = parseFloat(partyRow.debit);
+    return isNaN(amt) || amt <= 0 ? (docValue ? parseFloat(docValue) || 0 : 0) : amt;
+  }, [partyRow, docValue]);
 
   // Modal States
   const [viewModalOpen, setViewModalOpen] = useState(false);
@@ -571,6 +588,9 @@ export default function CashPaymentPage() {
         referenceType: reference,
         docValue: docValue ? parseFloat(docValue) || 0 : totalDebit,
         party: debitEntry ? debitEntry.ledgerId : null,
+        allocationMethod: billAllocationData?.allocationMethod || 'None',
+        billAllocations: billAllocationData?.billAllocations || [],
+        advanceAdjustments: billAllocationData?.advanceAdjustments || [],
         status: isDraft ? 'draft' : 'posted',
         entries: entriesPayload,
         narration: narration.trim(),
@@ -1180,6 +1200,16 @@ export default function CashPaymentPage() {
           </table>
         </div>
       </div>
+
+      {/* Bill Allocation & Advance Settlement Section */}
+      <BillAllocationSection
+        party={selectedParty}
+        partyType="Vendor"
+        voucherAmount={partyAllocationAmount}
+        voucherDate={voucherDate}
+        onChange={setBillAllocationData}
+        readOnly={Boolean(loadedVoucherId && loadedVoucherStatus === 'posted')}
+      />
 
       {/* 4. Section C: Narration */}
       <div

@@ -50,6 +50,28 @@ export async function getDayBook(companyIdOrParams, params = {}) {
   return apiRequest(`/companies/${companyId}/reports/day-book${qs}`);
 }
 
+export async function getPartyBills(companyIdOrPartyId, maybePartyId, asOfDate) {
+  let companyId = companyIdOrPartyId;
+  let partyId = maybePartyId;
+
+  if (!maybePartyId) {
+    partyId = companyIdOrPartyId;
+    companyId = getActiveCompanyId();
+  } else if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    companyId = getActiveCompanyId();
+  }
+
+  if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    throw new Error('Active Company ID is required to fetch party bills.');
+  }
+  if (!partyId || partyId === 'undefined' || partyId === 'null') {
+    throw new Error('Party ID is required to fetch party bills.');
+  }
+
+  const qs = asOfDate ? `?asOfDate=${encodeURIComponent(asOfDate)}` : '';
+  return apiRequest(`/companies/${companyId}/vouchers/party-bills/${partyId}${qs}`);
+}
+
 export async function getVoucher(companyIdOrId, maybeId) {
   let companyId = companyIdOrId;
   let id = maybeId;

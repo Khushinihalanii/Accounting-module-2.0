@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   getNextVoucherNumber,
+  getPartyBills,
   listVouchers,
   getVoucher,
   createVoucher,
@@ -28,6 +29,12 @@ router.get(
   '/day-book',
   requirePermission('reports.read', 'vouchers.read'),
   getDayBookReport
+);
+
+router.get(
+  '/party-bills/:partyId',
+  requirePermission('vouchers.read', 'vouchers.create'),
+  getPartyBills
 );
 
 router.get(

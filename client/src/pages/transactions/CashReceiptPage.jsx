@@ -15,6 +15,7 @@ import {
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
+import BillAllocationSection from '../../components/common/BillAllocationSection.jsx';
 import {
   Wallet,
   Receipt,
@@ -117,12 +118,28 @@ export default function CashReceiptPage() {
   // Loaded existing voucher state (when viewing/editing)
   const [loadedVoucherId, setLoadedVoucherId] = useState(null);
   const [loadedVoucherStatus, setLoadedVoucherStatus] = useState(null);
+  const [billAllocationData, setBillAllocationData] = useState(null);
 
   // Accounting Rows: Array of { id, type: 'Dr'|'Cr', ledgerId, accountCode, accountHead, debit, credit }
   const [rows, setRows] = useState([
     { id: 1, type: 'Dr', ledgerId: '', accountCode: '', accountHead: '', debit: '', credit: '' },
     { id: 2, type: 'Cr', ledgerId: '', accountCode: '', accountHead: '', debit: '', credit: '' },
   ]);
+
+  // Primary customer / party identification (Credit row in Cash Receipt)
+  const partyRow = rows.find((r) => r.type === 'Cr');
+  const selectedParty = useMemo(() => {
+    if (!partyRow?.ledgerId) return null;
+    const lId = typeof partyRow.ledgerId === 'object' ? partyRow.ledgerId._id : partyRow.ledgerId;
+    const found = ledgers.find((l) => (l._id || l.id) === lId);
+    return found || { _id: lId, name: partyRow.accountHead || 'Customer' };
+  }, [partyRow, ledgers]);
+
+  const partyAllocationAmount = useMemo(() => {
+    if (!partyRow) return 0;
+    const amt = parseFloat(partyRow.credit);
+    return isNaN(amt) || amt <= 0 ? (docValue ? parseFloat(docValue) || 0 : 0) : amt;
+  }, [partyRow, docValue]);
 
   // Modal States
   const [viewModalOpen, setViewModalOpen] = useState(false);
@@ -440,6 +457,9 @@ export default function CashReceiptPage() {
         status,
         entries: processedEntries,
         party: partyRow?.ledgerId || null,
+        allocationMethod: billAllocationData?.allocationMethod || 'None',
+        billAllocations: billAllocationData?.billAllocations || [],
+        advanceAdjustments: billAllocationData?.advanceAdjustments || [],
         narration: narration.trim() || `Cash Receipt Voucher #${voucherNumber.trim()} for ${reference}`,
       };
 
@@ -1147,6 +1167,18 @@ export default function CashReceiptPage() {
               </tfoot>
             </table>
           </div>
+        </div>
+
+        {/* Bill Allocation & Advance Settlement Section */}
+        <div style={{ padding: '0 1.25rem 1.25rem', backgroundColor: '#ffffff' }}>
+          <BillAllocationSection
+            party={selectedParty}
+            partyType="Customer"
+            voucherAmount={partyAllocationAmount}
+            voucherDate={voucherDate}
+            onChange={setBillAllocationData}
+            readOnly={Boolean(loadedVoucherId && loadedVoucherStatus === 'posted')}
+          />
         </div>
 
         {/* C. Narration Section */}

@@ -19,6 +19,11 @@ import {
 } from './inventoryService.js';
 import { checkCreditLimit, recordCreditLimitOverride } from './outstandingService.js';
 import { validateNarration } from '../utils/narrationValidator.js';
+import {
+  validateAndProcessAllocation,
+  applyAdvanceAdjustmentsOnPost,
+  revertAdvanceAdjustments,
+} from './billAllocationService.js';
 
 /**
  * Determine the date boundary based on the restart periodicity and company's financial year.
@@ -919,6 +924,20 @@ export async function createVoucher(companyId, data, userId = null) {
     }
   }
 
+  // Process Bill Allocation (Bill-to-Bill, On Account FIFO, Auto FIFO)
+  const primaryPartyId = party || null;
+  const effectiveVoucherAmt = typeof docValue === 'number' && docValue > 0 ? docValue : (totalDebit || totalCredit || 0);
+  const allocationProcessing = await validateAndProcessAllocation(
+    companyId,
+    primaryPartyId,
+    {
+      allocationMethod: data.allocationMethod,
+      billAllocations: data.billAllocations,
+      advanceAdjustments: data.advanceAdjustments,
+    },
+    effectiveVoucherAmt
+  );
+
   const voucher = new Voucher({
     company: companyId,
     branch: effectiveBranchId,
@@ -941,6 +960,13 @@ export async function createVoucher(companyId, data, userId = null) {
     status: isDraft ? 'draft' : 'posted',
     entries: processedEntries,
     party: party || null,
+    allocationMethod: allocationProcessing.allocationMethod,
+    billAllocations: allocationProcessing.billAllocations,
+    totalAllocated: allocationProcessing.totalAllocated,
+    unallocatedAmount: allocationProcessing.unallocatedAmount,
+    isAdvance: allocationProcessing.isAdvance,
+    advanceRemaining: allocationProcessing.advanceRemaining,
+    advanceAdjustments: allocationProcessing.advanceAdjustments,
     inventoryItems: processedInventoryItems,
     inventorySubtotal: Math.round(inventorySubtotal * 100) / 100,
     inventoryTaxTotal: Math.round(inventoryTaxTotal * 100) / 100,
@@ -1044,6 +1070,15 @@ export async function createVoucher(companyId, data, userId = null) {
       description: voucher.narration || `${voucherType.name} #${finalVoucherNumber}`,
       createdBy: userId,
     });
+  }
+
+  // If posted, apply any advance deductions atomically
+  if (!isDraft && allocationProcessing.advanceAdjustments?.length > 0) {
+    try {
+      await applyAdvanceAdjustmentsOnPost(companyId, voucher);
+    } catch (adjErr) {
+      console.error('Failed to apply advance adjustments on post:', adjErr);
+    }
   }
 
   let budgetWarnings = [];
@@ -1593,6 +1628,13 @@ export async function cancelVoucher(companyId, voucherId, reason, userId = null)
 
   // Revert any posted inventory movements
   await revertInventoryMovements(voucher._id);
+
+  // Revert any advance adjustments if applied
+  try {
+    await revertAdvanceAdjustments(companyId, voucher);
+  } catch (adjErr) {
+    console.error('Failed to revert advance adjustments on voucher cancel:', adjErr);
+  }
 
   // Update underlying Transaction if present
   await Transaction.updateMany(

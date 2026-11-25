@@ -9,6 +9,7 @@ import {
   deleteDraftVoucher as serviceDeleteDraftVoucher,
   deleteVoucher as serviceDeleteVoucher,
 } from '../services/voucherService.js';
+import { getPartyBillsAndAdvances } from '../services/billAllocationService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 /**
@@ -276,6 +277,25 @@ export async function getVoucher(req, res, next) {
     }
 
     return successResponse(res, { voucher });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Retrieve eligible open bills and available unadjusted advances for a party.
+ */
+export async function getPartyBills(req, res, next) {
+  try {
+    const { companyId, partyId } = req.params;
+    const { asOfDate } = req.query;
+
+    if (!partyId || !mongoose.Types.ObjectId.isValid(partyId)) {
+      return errorResponse(res, 'Valid Party ID is required.', 'INVALID_ID', 400);
+    }
+
+    const data = await getPartyBillsAndAdvances(companyId, partyId, asOfDate || new Date());
+    return successResponse(res, data);
   } catch (err) {
     next(err);
   }

@@ -234,6 +234,87 @@ const editHistoryEntrySchema = new mongoose.Schema(
   { _id: true }
 );
 
+const billAllocationItemSchema = new mongoose.Schema(
+  {
+    billVoucher: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Voucher',
+      default: null,
+    },
+    billReference: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [100, 'Bill reference cannot exceed 100 characters'],
+    },
+    billDate: {
+      type: Date,
+      default: null,
+    },
+    dueDate: {
+      type: Date,
+      default: null,
+    },
+    originalAmount: {
+      type: Number,
+      default: 0,
+      min: [0, 'Original amount cannot be negative'],
+    },
+    previousOutstanding: {
+      type: Number,
+      default: 0,
+      min: [0, 'Previous outstanding cannot be negative'],
+    },
+    allocatedAmount: {
+      type: Number,
+      default: 0,
+      min: [0, 'Allocated amount cannot be negative'],
+    },
+    remainingOutstanding: {
+      type: Number,
+      default: 0,
+      min: [0, 'Remaining outstanding cannot be negative'],
+    },
+    isOpening: {
+      type: Boolean,
+      default: false,
+    },
+  },
+  { _id: true }
+);
+
+const advanceAdjustmentItemSchema = new mongoose.Schema(
+  {
+    advanceVoucher: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Voucher',
+      default: null,
+    },
+    advanceVoucherNumber: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [50, 'Advance voucher number cannot exceed 50 characters'],
+    },
+    adjustedAmount: {
+      type: Number,
+      default: 0,
+      min: [0, 'Adjusted amount cannot be negative'],
+    },
+    adjustedDate: {
+      type: Date,
+      default: Date.now,
+    },
+    notes: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Notes cannot exceed 500 characters'],
+    },
+  },
+  { _id: true }
+);
+
 const voucherSchema = new mongoose.Schema(
   {
     company: {
@@ -346,6 +427,40 @@ const voucherSchema = new mongoose.Schema(
       ref: 'Ledger',
       default: null,
       index: true,
+    },
+    allocationMethod: {
+      type: String,
+      enum: ['Bill-to-Bill', 'On Account (FIFO)', 'Auto (FIFO)', 'None'],
+      default: 'None',
+      index: true,
+    },
+    billAllocations: {
+      type: [billAllocationItemSchema],
+      default: [],
+    },
+    totalAllocated: {
+      type: Number,
+      default: 0,
+      min: [0, 'Total allocated cannot be negative'],
+    },
+    unallocatedAmount: {
+      type: Number,
+      default: 0,
+      min: [0, 'Unallocated amount cannot be negative'],
+    },
+    isAdvance: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    advanceRemaining: {
+      type: Number,
+      default: 0,
+      min: [0, 'Advance remaining cannot be negative'],
+    },
+    advanceAdjustments: {
+      type: [advanceAdjustmentItemSchema],
+      default: [],
     },
     inventoryItems: {
       type: [voucherInventoryItemSchema],
