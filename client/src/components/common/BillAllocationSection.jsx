@@ -320,10 +320,15 @@ export default function BillAllocationSection({
     };
   }, [allocationMethod, numericVoucherAmount, fifoAllocations, allEligibleBills, manualAllocations]);
 
-  // Propagate allocation state changes to parent form
+  const lastEmittedRef = React.useRef(null);
+  // Propagate allocation state changes to parent form only when values actually change
   useEffect(() => {
     if (onChange && typeof onChange === 'function') {
-      onChange(currentAllocationState);
+      const serialized = JSON.stringify(currentAllocationState);
+      if (lastEmittedRef.current !== serialized) {
+        lastEmittedRef.current = serialized;
+        onChange(currentAllocationState);
+      }
     }
   }, [currentAllocationState, onChange]);
 

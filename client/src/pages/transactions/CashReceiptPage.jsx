@@ -278,27 +278,38 @@ export default function CashReceiptPage() {
     fetchNextNumber();
   }, [fetchNextNumber]);
 
+  // Safely parse monetary strings/numbers removing commas/spaces
+  const parseAmount = (val) => {
+    if (typeof val === 'number') return isNaN(val) ? 0 : val;
+    if (!val) return 0;
+    const cleaned = String(val).replace(/,/g, '').trim();
+    const parsed = parseFloat(cleaned);
+    return isNaN(parsed) ? 0 : parsed;
+  };
+
   // Totals calculations
   const totalDebit = useMemo(() => {
-    return rows.reduce((acc, r) => {
-      const val = parseFloat(r.debit) || 0;
+    const raw = rows.reduce((acc, r) => {
+      const val = parseAmount(r.debit);
       return acc + (r.type === 'Dr' ? val : 0);
     }, 0);
+    return Math.round(raw * 100) / 100;
   }, [rows]);
 
   const totalCredit = useMemo(() => {
-    return rows.reduce((acc, r) => {
-      const val = parseFloat(r.credit) || 0;
+    const raw = rows.reduce((acc, r) => {
+      const val = parseAmount(r.credit);
       return acc + (r.type === 'Cr' ? val : 0);
     }, 0);
+    return Math.round(raw * 100) / 100;
   }, [rows]);
 
   const difference = useMemo(() => {
-    return Math.abs(Math.round((totalDebit - totalCredit) * 100) / 100);
+    return Math.round(Math.abs(totalDebit - totalCredit) * 100) / 100;
   }, [totalDebit, totalCredit]);
 
   const isBalanced = useMemo(() => {
-    return totalDebit > 0 && totalCredit > 0 && difference === 0;
+    return totalDebit > 0 && totalCredit > 0 && difference < 0.005;
   }, [totalDebit, totalCredit, difference]);
 
   // Handle row type change
@@ -450,7 +461,7 @@ export default function CashReceiptPage() {
       return;
     }
 
-    if (difference !== 0) {
+    if (difference >= 0.005) {
       setMessage({
         type: 'error',
         text: `Double-entry rule violation: Total Debit (₹${totalDebit.toFixed(2)}) must equal Total Credit (₹${totalCredit.toFixed(2)}). Difference is ₹${difference.toFixed(2)}.`,
@@ -464,7 +475,7 @@ export default function CashReceiptPage() {
       const processedEntries = rows.map((r) => ({
         ledger: r.ledgerId,
         type: r.type,
-        amount: r.type === 'Dr' ? parseFloat(r.debit) || 0 : parseFloat(r.credit) || 0,
+        amount: r.type === 'Dr' ? parseAmount(r.debit) : parseAmount(r.credit),
         narration: r.accountHead ? `Receipt: ${r.accountHead}` : '',
       }));
 
@@ -1164,6 +1175,20 @@ export default function CashReceiptPage() {
                           }}
                         >
                           ✓ Double-Entry Balanced
+                        </span>
+                      ) : totalDebit === 0 && totalCredit === 0 ? (
+                        <span
+                          style={{
+                            fontSize: '0.78rem',
+                            padding: '0.2rem 0.55rem',
+                            borderRadius: '999px',
+                            backgroundColor: '#f8fafc',
+                            color: '#64748b',
+                            border: '1px solid #cbd5e1',
+                            fontStyle: 'italic',
+                          }}
+                        >
+                          Awaiting ledger entries
                         </span>
                       ) : (
                         <span

@@ -461,24 +461,33 @@ export default function BankReceiptPage() {
     setRows(copy);
   };
 
+  // Safely parse monetary strings/numbers removing commas/spaces
+  const parseAmount = (val) => {
+    if (typeof val === 'number') return isNaN(val) ? 0 : val;
+    if (!val) return 0;
+    const cleaned = String(val).replace(/,/g, '').trim();
+    const parsed = parseFloat(cleaned);
+    return isNaN(parsed) ? 0 : parsed;
+  };
+
   // Totals & Double Entry Validation Calculation
   const { totalDebit, totalCredit, difference, isBalanced } = useMemo(() => {
     let d = 0;
     let c = 0;
     rows.forEach((r) => {
-      const dv = parseFloat(r.debit) || 0;
-      const cv = parseFloat(r.credit) || 0;
+      const dv = parseAmount(r.debit);
+      const cv = parseAmount(r.credit);
       if (r.type === 'Dr') d += dv;
       if (r.type === 'Cr') c += cv;
     });
-    d = Math.round(d * 100) / 100;
-    c = Math.round(c * 100) / 100;
-    const diff = Math.round(Math.abs(d - c) * 100) / 100;
+    const dRounded = Math.round(d * 100) / 100;
+    const cRounded = Math.round(c * 100) / 100;
+    const diff = Math.round(Math.abs(dRounded - cRounded) * 100) / 100;
     return {
-      totalDebit: d,
-      totalCredit: c,
+      totalDebit: dRounded,
+      totalCredit: cRounded,
       difference: diff,
-      isBalanced: d > 0 && c > 0 && diff === 0,
+      isBalanced: dRounded > 0 && cRounded > 0 && diff < 0.005,
     };
   }, [rows]);
 
@@ -1260,6 +1269,10 @@ export default function BankReceiptPage() {
                         <Check size={13} />
                         <span>Double-Entry Balanced</span>
                       </span>
+                    ) : totalDebit === 0 && totalCredit === 0 ? (
+                      <span style={{ color: '#64748b', fontSize: '0.78rem', fontStyle: 'italic' }}>
+                        Enter amounts
+                      </span>
                     ) : (
                       <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', color: '#b91c1c', fontSize: '0.78rem', background: '#fee2e2', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
                         <AlertCircle size={13} />
@@ -1340,6 +1353,10 @@ export default function BankReceiptPage() {
           {isBalanced ? (
             <span style={{ fontSize: '0.78rem', color: '#166534', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
               <CheckCircle2 size={14} /> Ready to Post (Balanced)
+            </span>
+          ) : totalDebit === 0 && totalCredit === 0 ? (
+            <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
+              Awaiting ledger entries
             </span>
           ) : (
             <span style={{ fontSize: '0.78rem', color: '#dc2626', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>

@@ -416,18 +416,27 @@ export default function BankPaymentPage() {
     setMessage(null);
   };
 
+  // Safely parse monetary strings/numbers removing commas/spaces
+  const parseAmount = (val) => {
+    if (typeof val === 'number') return isNaN(val) ? 0 : val;
+    if (!val) return 0;
+    const cleaned = String(val).replace(/,/g, '').trim();
+    const parsed = parseFloat(cleaned);
+    return isNaN(parsed) ? 0 : parsed;
+  };
+
   const handleRowTypeChange = (index, newType) => {
     setRows((prev) => {
       const updated = [...prev];
       const r = updated[index];
-      let newDebit = r.debit;
-      let newCredit = r.credit;
+      let newDebit = '';
+      let newCredit = '';
 
-      if (newType === 'Dr' && r.credit) {
-        newDebit = r.credit;
+      if (newType === 'Dr') {
+        newDebit = r.credit || r.debit || '';
         newCredit = '';
-      } else if (newType === 'Cr' && r.debit) {
-        newCredit = r.debit;
+      } else {
+        newCredit = r.debit || r.credit || '';
         newDebit = '';
       }
 
@@ -442,8 +451,8 @@ export default function BankPaymentPage() {
       const r = { ...updated[index], [field]: val };
 
       // Ensure Dr has no credit, Cr has no debit
-      if (field === 'debit' && val) r.credit = '';
-      if (field === 'credit' && val) r.debit = '';
+      if (field === 'debit') r.credit = '';
+      if (field === 'credit') r.debit = '';
 
       updated[index] = r;
       return updated;
@@ -483,22 +492,24 @@ export default function BankPaymentPage() {
 
   // Compute Totals & Differences
   const totals = useMemo(() => {
-    let totalDebit = 0;
-    let totalCredit = 0;
+    let d = 0;
+    let c = 0;
 
     for (const r of rows) {
-      const d = parseFloat(r.debit) || 0;
-      const c = parseFloat(r.credit) || 0;
-      totalDebit += d;
-      totalCredit += c;
+      const dv = parseAmount(r.debit);
+      const cv = parseAmount(r.credit);
+      if (r.type === 'Dr') d += dv;
+      if (r.type === 'Cr') c += cv;
     }
 
-    const difference = Math.round((totalDebit - totalCredit) * 100) / 100;
-    const isBalanced = Math.abs(difference) === 0 && totalDebit > 0;
+    const totalDebit = Math.round(d * 100) / 100;
+    const totalCredit = Math.round(c * 100) / 100;
+    const difference = Math.round(Math.abs(totalDebit - totalCredit) * 100) / 100;
+    const isBalanced = totalDebit > 0 && totalCredit > 0 && difference < 0.005;
 
     return {
-      totalDebit: Math.round(totalDebit * 100) / 100,
-      totalCredit: Math.round(totalCredit * 100) / 100,
+      totalDebit,
+      totalCredit,
       difference,
       isBalanced,
     };
@@ -622,7 +633,7 @@ export default function BankPaymentPage() {
         setMessage({ type: 'error', text: `Row ${i + 1}: Please select a valid Account Head / Ledger.` });
         return;
       }
-      const amountVal = r.type === 'Dr' ? parseFloat(r.debit) : parseFloat(r.credit);
+      const amountVal = r.type === 'Dr' ? parseAmount(r.debit) : parseAmount(r.credit);
       if (isNaN(amountVal) || amountVal <= 0) {
         setMessage({ type: 'error', text: `Row ${i + 1}: Please enter a valid positive ${r.type === 'Dr' ? 'Debit' : 'Credit'} amount.` });
         return;
@@ -1479,7 +1490,7 @@ export default function BankPaymentPage() {
                 </tr>
 
                 {/* Balance validation indicator */}
-                <tr style={{ backgroundColor: totals.isBalanced ? '#f0fdf4' : '#fef2f2' }}>
+                <tr style={{ backgroundColor: totals.isBalanced ? '#f0fdf4' : totals.totalDebit === 0 && totals.totalCredit === 0 ? '#f8fafc' : '#fef2f2' }}>
                   <td colSpan={7} style={{ padding: '0.5rem 1rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.8rem' }}>
@@ -1487,14 +1498,18 @@ export default function BankPaymentPage() {
                           <>
                             <CheckCircle2 size={16} color="#16a34a" />
                             <span style={{ color: '#15803d', fontWeight: 600 }}>
-                              Balanced: Total Debit equals Total Credit (₹{totals.totalDebit.toFixed(2)})
+                              Balanced: Total Debit equals Total Credit (₹{totals.totalDebit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
                             </span>
                           </>
+                        ) : totals.totalDebit === 0 && totals.totalCredit === 0 ? (
+                          <span style={{ color: '#64748b', fontStyle: 'italic' }}>
+                            Enter Debit and Credit amounts in the ledger rows above
+                          </span>
                         ) : (
                           <>
                             <AlertCircle size={16} color="#dc2626" />
                             <span style={{ color: '#b91c1c', fontWeight: 600 }}>
-                              Unbalanced: Difference of ₹{Math.abs(totals.difference).toFixed(2)} between Debit and Credit.
+                              Unbalanced: Difference of ₹{totals.difference.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} between Debit and Credit.
                             </span>
                           </>
                         )}
