@@ -26,7 +26,7 @@ import {
   Send,
   History,
   FileText,
-  DollarSign,
+  IndianRupee,
   Clock,
   X,
 } from 'lucide-react';
@@ -588,7 +588,7 @@ export default function InterestCalculationPage() {
               flexShrink: 0,
             }}
           >
-            <DollarSign size={22} />
+            <IndianRupee size={22} />
           </div>
           <div>
             <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>

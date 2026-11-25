@@ -19,7 +19,7 @@ import {
   ChevronDown,
   ChevronRight,
   Filter,
-  DollarSign,
+  IndianRupee,
   Clock,
   ShieldAlert,
   ArrowDownLeft,
@@ -517,7 +517,7 @@ export default function OutstandingReportPage() {
 
             <div style={{ backgroundColor: '#ffffff', borderRadius: 8, padding: '1rem 1.25rem', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '1rem' }}>
               <div style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: '#f0fdf4', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#16a34a' }}>
-                <DollarSign size={22} />
+                <IndianRupee size={22} />
               </div>
               <div>
                 <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Credit Utilized</div>
@@ -552,7 +552,7 @@ export default function OutstandingReportPage() {
           <>
             <div style={{ backgroundColor: '#ffffff', borderRadius: 8, padding: '1rem 1.25rem', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '1rem' }}>
               <div style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#2563eb' }}>
-                <DollarSign size={22} />
+                <IndianRupee size={22} />
               </div>
               <div>
                 <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>

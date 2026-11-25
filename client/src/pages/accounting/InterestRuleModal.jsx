@@ -11,7 +11,7 @@ import {
   Percent,
   Clock,
   BookOpen,
-  DollarSign,
+  IndianRupee,
 } from 'lucide-react';
 
 export default function InterestRuleModal({

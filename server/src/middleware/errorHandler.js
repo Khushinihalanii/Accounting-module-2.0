@@ -20,7 +20,9 @@ export function errorHandler(err, req, res, next) {
 
   // Handle Mongoose CastError (invalid ObjectId or format)
   if (err.name === 'CastError') {
-    return errorResponse(res, `Invalid format for field '${err.path}'.`, 'INVALID_ID', 400);
+    const fieldName = err.path === '_id' ? (err.model?.modelName ? `${err.model.modelName} ID` : 'ID') : err.path;
+    const valueStr = err.value !== undefined && typeof err.value !== 'object' ? ` (received: "${err.value}")` : '';
+    return errorResponse(res, `Invalid format for field '${fieldName}'${valueStr}. Expected a valid 24-character hexadecimal ID.`, 'INVALID_ID', 400);
   }
 
   // Handle MongoDB Duplicate Key Error (E11000)

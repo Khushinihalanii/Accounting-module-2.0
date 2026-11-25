@@ -11,7 +11,7 @@ import {
   Power,
   TrendingUp,
   Filter,
-  DollarSign,
+  IndianRupee,
   AlertTriangle,
   CheckCircle,
   X,

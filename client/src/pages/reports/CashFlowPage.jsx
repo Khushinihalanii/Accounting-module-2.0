@@ -21,7 +21,7 @@ import {
   Search,
   ArrowUpRight,
   ArrowDownLeft,
-  DollarSign,
+  IndianRupee,
   Layers,
   Landmark,
   Wallet,

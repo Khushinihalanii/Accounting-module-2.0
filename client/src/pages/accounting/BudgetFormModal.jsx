@@ -16,7 +16,7 @@ import {
   Tag,
   Target,
   FileText,
-  DollarSign,
+  IndianRupee,
   Calculator,
 } from 'lucide-react';
 

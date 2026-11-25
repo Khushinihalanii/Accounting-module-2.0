@@ -59,6 +59,13 @@ export async function getVoucher(companyIdOrId, maybeId) {
     companyId = getActiveCompanyId();
   }
 
+  if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    throw new Error('Active Company ID is required to retrieve a voucher.');
+  }
+  if (!id || id === 'undefined' || id === 'null') {
+    throw new Error('A valid Voucher ID is required to retrieve voucher details.');
+  }
+
   return apiRequest(`/companies/${companyId}/vouchers/${id}`);
 }
 
@@ -74,7 +81,7 @@ export async function getNextVoucherNumber(companyIdOrParams, voucherTypeId, dat
     vDate = companyIdOrParams.date || companyIdOrParams.voucherDate;
     bId = companyIdOrParams.branchId || companyIdOrParams.branch;
   } else {
-    if (!companyId) {
+    if (!companyId || companyId === 'undefined' || companyId === 'null') {
       companyId = getActiveCompanyId();
     }
     // If date looks like a 24-character hex ObjectId and branchId wasn't set, handle (companyId, vTypeId, branchId, date)
@@ -82,6 +89,13 @@ export async function getNextVoucherNumber(companyIdOrParams, voucherTypeId, dat
       bId = date;
       vDate = branchId;
     }
+  }
+
+  if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    throw new Error('Active Company ID is required to generate voucher number.');
+  }
+  if (!vTypeId || vTypeId === 'undefined' || vTypeId === 'null') {
+    throw new Error('Voucher Type ID is required to generate voucher number.');
   }
 
   const query = new URLSearchParams();
@@ -111,8 +125,12 @@ export async function createVoucher(companyIdOrData, maybeData) {
   if (typeof companyIdOrData === 'object' && companyIdOrData !== null && !maybeData) {
     data = companyIdOrData;
     companyId = data.companyId || data.company?._id || data.company || getActiveCompanyId();
-  } else if (!companyId) {
+  } else if (!companyId || companyId === 'undefined' || companyId === 'null') {
     companyId = data?.companyId || data?.company?._id || data?.company || getActiveCompanyId();
+  }
+
+  if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    throw new Error('Active Company ID is required to create a voucher.');
   }
 
   return apiRequest(`/companies/${companyId}/vouchers`, {
@@ -130,8 +148,15 @@ export async function updateVoucher(companyIdOrId, idOrData, maybeData) {
     id = companyIdOrId;
     data = idOrData;
     companyId = data?.companyId || data?.company?._id || data?.company || getActiveCompanyId();
-  } else if (!companyId) {
+  } else if (!companyId || companyId === 'undefined' || companyId === 'null') {
     companyId = data?.companyId || data?.company?._id || data?.company || getActiveCompanyId();
+  }
+
+  if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    throw new Error('Active Company ID is required to update a voucher.');
+  }
+  if (!id || id === 'undefined' || id === 'null') {
+    throw new Error('A valid Voucher ID is required to update a voucher.');
   }
 
   return apiRequest(`/companies/${companyId}/vouchers/${id}`, {
@@ -147,6 +172,15 @@ export async function postVoucher(companyIdOrId, maybeId) {
   if (!maybeId) {
     id = companyIdOrId;
     companyId = getActiveCompanyId();
+  } else if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    companyId = getActiveCompanyId();
+  }
+
+  if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    throw new Error('Active Company ID is required to post a voucher.');
+  }
+  if (!id || id === 'undefined' || id === 'null') {
+    throw new Error('A valid Voucher ID is required to post a voucher.');
   }
 
   return apiRequest(`/companies/${companyId}/vouchers/${id}/post`, {
@@ -158,6 +192,19 @@ export async function cancelVoucher(companyIdOrId, idOrReason, maybeReason) {
   let companyId = companyIdOrId;
   let id = idOrReason;
   let reason = maybeReason;
+
+  if (typeof idOrReason === 'string' && !maybeReason) {
+    reason = idOrReason;
+    id = companyIdOrId;
+    companyId = getActiveCompanyId();
+  }
+
+  if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    throw new Error('Active Company ID is required to cancel a voucher.');
+  }
+  if (!id || id === 'undefined' || id === 'null') {
+    throw new Error('A valid Voucher ID is required to cancel a voucher.');
+  }
 
   if (maybeReason === undefined) {
     id = companyIdOrId;
@@ -178,6 +225,15 @@ export async function deleteVoucher(companyIdOrId, maybeId) {
   if (!maybeId) {
     id = companyIdOrId;
     companyId = getActiveCompanyId();
+  } else if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    companyId = getActiveCompanyId();
+  }
+
+  if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    throw new Error('Active Company ID is required to delete a voucher.');
+  }
+  if (!id || id === 'undefined' || id === 'null') {
+    throw new Error('A valid Voucher ID is required to delete a voucher.');
   }
 
   return apiRequest(`/companies/${companyId}/vouchers/${id}`, {
@@ -186,15 +242,5 @@ export async function deleteVoucher(companyIdOrId, maybeId) {
 }
 
 export async function deleteDraftVoucher(companyIdOrId, maybeId) {
-  let companyId = companyIdOrId;
-  let id = maybeId;
-
-  if (!maybeId) {
-    id = companyIdOrId;
-    companyId = getActiveCompanyId();
-  }
-
-  return apiRequest(`/companies/${companyId}/vouchers/${id}`, {
-    method: 'DELETE',
-  });
+  return deleteVoucher(companyIdOrId, maybeId);
 }

@@ -15,6 +15,7 @@ import {
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
+import { formatCurrency, formatINR, DEFAULT_CURRENCY_SYMBOL } from '../../utils/currency.js';
 import {
   Landmark,
   CreditCard,
@@ -28,7 +29,7 @@ import {
   Calendar,
   Hash,
   FileText,
-  DollarSign,
+  IndianRupee,
   CheckCircle2,
   AlertCircle,
   Search,
@@ -483,24 +484,28 @@ export default function BankPaymentPage() {
 
   // Load specific voucher into form
   const handleLoadVoucher = async (vId) => {
+    if (!vId) return;
     try {
       setLoadingInit(true);
-      const res = await getVoucher(selectedCompany._id, vId);
-      const v = res?.data || res;
-      if (!v) throw new Error('Voucher data not found');
+      const activeCompId = selectedCompany?._id || localStorage.getItem('fids_active_company_id');
+      const res = await getVoucher(activeCompId, vId);
+      const v = res?.voucher || res?.data?.voucher || res?.data || res;
+      if (!v || !v._id) throw new Error('Voucher data not found');
 
       setLoadedVoucherId(v._id);
       setLoadedVoucherStatus(v.status);
-      setVoucherNumber(v.voucherNumber);
-      setVoucherTypeId(v.voucherType?._id || v.voucherType || '');
+      setVoucherNumber(v.voucherNumber || '');
+      setVoucherTypeId(v.voucherType?._id || v.voucherType || voucherTypeId);
       setVoucherDate(v.date ? new Date(v.date).toISOString().split('T')[0] : '');
       setRefDate(v.referenceDate ? new Date(v.referenceDate).toISOString().split('T')[0] : '');
       setReference(v.referenceType || 'DIRECT BANK PAYMENT');
       setInstrumentNo(v.instrumentNumber || '');
       setPayFavour(v.payFavour || '');
-      setDocValue(v.docValue ? String(v.docValue) : '');
+      setDocValue(v.docValue ? String(v.docValue) : (v.totalDebit ? String(v.totalDebit) : ''));
       setNarration(v.narration || '');
-      setBranchId(v.branch?._id || v.branch || '');
+      if (v.branch) {
+        setBranchId(v.branch?._id || v.branch || '');
+      }
 
       if (v.bankAccount) {
         setSelectedBankLedgerId(v.bankAccount?._id || v.bankAccount);
@@ -510,12 +515,12 @@ export default function BankPaymentPage() {
         setRows(
           v.entries.map((entry, idx) => ({
             id: entry._id || idx + 1,
-            type: entry.type,
+            type: entry.type || (entry.debit > 0 ? 'Dr' : 'Cr'),
             ledgerId: entry.ledger?._id || entry.ledger || '',
             accountCode: entry.ledger?.code || '',
             accountHead: entry.ledger?.name || '',
-            debit: entry.type === 'Dr' ? String(entry.amount) : '',
-            credit: entry.type === 'Cr' ? String(entry.amount) : '',
+            debit: entry.type === 'Dr' ? String(entry.amount || entry.debit || '') : '',
+            credit: entry.type === 'Cr' ? String(entry.amount || entry.credit || '') : '',
           }))
         );
       }
@@ -548,7 +553,8 @@ export default function BankPaymentPage() {
 
   // Validate & Save Voucher (Draft or Posted)
   const handleSave = async (isDraft = false) => {
-    if (!selectedCompany?._id) {
+    const activeCompId = selectedCompany?._id || localStorage.getItem('fids_active_company_id');
+    if (!activeCompId) {
       setMessage({ type: 'error', text: 'No active company selected. Please select a company.' });
       return;
     }
@@ -579,7 +585,7 @@ export default function BankPaymentPage() {
         return;
       }
       processedEntries.push({
-        ledger: r.ledgerId,
+        ledger: typeof r.ledgerId === 'object' && r.ledgerId?._id ? r.ledgerId._id : r.ledgerId,
         type: r.type,
         amount: Math.round(amountVal * 100) / 100,
       });
@@ -603,31 +609,51 @@ export default function BankPaymentPage() {
       setSubmitting(true);
       setMessage(null);
 
+      // Party: in payment, typically the party/vendor is the Dr entry
+      const debitEntry = rows.find((r) => r.type === 'Dr');
+      const partyLedgerId = debitEntry?.ledgerId
+        ? (typeof debitEntry.ledgerId === 'object' ? debitEntry.ledgerId._id : debitEntry.ledgerId)
+        : null;
+
+      const bankAccId = typeof selectedBankLedgerId === 'object'
+        ? selectedBankLedgerId._id
+        : selectedBankLedgerId;
+
       const payload = {
-        companyId: selectedCompany._id,
-        branchId: effectiveBranchId || undefined,
+        company: activeCompId,
+        companyId: activeCompId,
+        voucherType: voucherTypeId,
         voucherTypeId,
         voucherNumber: voucherNumber.trim(),
         date: voucherDate,
+        branch: effectiveBranchId || null,
+        branchId: effectiveBranchId || null,
         referenceDate: refDate || undefined,
         referenceType: reference,
         docValue: docValue ? parseFloat(docValue) : totals.totalDebit,
         instrumentNumber: instrumentNo.trim(),
         payFavour: payFavour.trim(),
-        bankAccount: selectedBankLedgerId,
+        bankAccount: bankAccId || null,
+        party: partyLedgerId || null,
         status: isDraft ? 'draft' : 'posted',
         entries: processedEntries,
         narration: narration.trim(),
       };
 
       let result;
-      if (loadedVoucherId) {
-        result = await updateVoucher(selectedCompany._id, loadedVoucherId, payload);
+      const isValidLoadedId = loadedVoucherId &&
+        loadedVoucherId !== 'undefined' &&
+        loadedVoucherId !== 'null' &&
+        typeof loadedVoucherId === 'string' &&
+        loadedVoucherId.length === 24;
+
+      if (isValidLoadedId) {
+        result = await updateVoucher(activeCompId, loadedVoucherId, payload);
       } else {
-        result = await createVoucher(selectedCompany._id, payload);
+        result = await createVoucher(activeCompId, payload);
       }
 
-      const savedVoucher = result?.data || result;
+      const savedVoucher = result?.voucher || result?.data?.voucher || result?.data || result;
       const savedNum = savedVoucher?.voucherNumber || voucherNumber;
 
       setMessage({
@@ -1129,11 +1155,19 @@ export default function BankPaymentPage() {
                   onChange={handleDocValueChange}
                   placeholder="0.00"
                 />
-                <DollarSign
-                  size={14}
-                  color="#94a3b8"
-                  style={{ position: 'absolute', left: '0.65rem', top: '50%', transform: 'translateY(-50%)' }}
-                />
+                <span
+                  style={{
+                    position: 'absolute',
+                    left: '0.65rem',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    fontSize: '0.85rem',
+                    fontWeight: 600,
+                    color: '#64748b',
+                  }}
+                >
+                  ₹
+                </span>
               </div>
             </div>
           </div>

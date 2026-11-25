@@ -30,7 +30,7 @@ import {
   ChevronRight,
   BookOpen,
   Filter,
-  DollarSign,
+  IndianRupee,
   TrendingUp,
   Percent,
   X,

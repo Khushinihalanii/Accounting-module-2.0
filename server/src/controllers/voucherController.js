@@ -241,6 +241,10 @@ export async function getVoucher(req, res, next) {
   try {
     const { companyId, id } = req.params;
 
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Invalid voucher ID format.', 'INVALID_ID', 400);
+    }
+
     const voucher = await Voucher.findOne({ _id: id, company: companyId })
       .populate('branch', 'name code city state')
       .populate('voucherType')
@@ -348,9 +352,55 @@ export async function createVoucher(req, res, next) {
       );
     }
 
+    // Sanitize and validate critical ObjectId fields to prevent CastErrors
+    const rawVoucherType = req.body?.voucherType || req.body?.voucherTypeId;
+    if (!rawVoucherType || !mongoose.Types.ObjectId.isValid(rawVoucherType.toString())) {
+      return errorResponse(res, 'Valid Voucher Type ID is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    let sanitizedBankAccount = req.body?.bankAccount || null;
+    if (sanitizedBankAccount && typeof sanitizedBankAccount === 'object' && sanitizedBankAccount._id) {
+      sanitizedBankAccount = sanitizedBankAccount._id;
+    }
+    if (sanitizedBankAccount === '' || sanitizedBankAccount === 'undefined' || sanitizedBankAccount === 'null') {
+      sanitizedBankAccount = null;
+    } else if (sanitizedBankAccount && !mongoose.Types.ObjectId.isValid(sanitizedBankAccount.toString())) {
+      return errorResponse(res, `Invalid bank account ID format: "${sanitizedBankAccount}".`, 'INVALID_ID', 400);
+    }
+
+    let sanitizedParty = req.body?.party || null;
+    if (sanitizedParty && typeof sanitizedParty === 'object' && sanitizedParty._id) {
+      sanitizedParty = sanitizedParty._id;
+    }
+    if (sanitizedParty === '' || sanitizedParty === 'undefined' || sanitizedParty === 'null') {
+      sanitizedParty = null;
+    } else if (sanitizedParty && !mongoose.Types.ObjectId.isValid(sanitizedParty.toString())) {
+      return errorResponse(res, `Invalid party ID format: "${sanitizedParty}".`, 'INVALID_ID', 400);
+    }
+
+    if (effectiveBranchId && !mongoose.Types.ObjectId.isValid(effectiveBranchId.toString())) {
+      effectiveBranchId = null;
+    }
+
+    // Sanitize and validate entries ledger IDs
+    const rawEntries = Array.isArray(req.body?.entries) ? [...req.body.entries] : [];
+    for (let i = 0; i < rawEntries.length; i++) {
+      const ent = rawEntries[i];
+      let ledId = ent.ledger && typeof ent.ledger === 'object' ? ent.ledger._id : ent.ledger;
+      if (!ledId || !mongoose.Types.ObjectId.isValid(ledId.toString())) {
+        return errorResponse(res, `Row #${i + 1}: Selected ledger is invalid or missing.`, 'VALIDATION_ERROR', 400);
+      }
+      ent.ledger = ledId.toString();
+    }
+
     const payload = {
       ...req.body,
+      voucherType: rawVoucherType.toString(),
+      voucherTypeId: rawVoucherType.toString(),
+      bankAccount: sanitizedBankAccount ? sanitizedBankAccount.toString() : null,
+      party: sanitizedParty ? sanitizedParty.toString() : null,
       branch: effectiveBranchId,
+      entries: rawEntries,
     };
 
     const voucher = await serviceCreateVoucher(companyId, payload, req.user._id);
@@ -373,6 +423,9 @@ export async function updateVoucher(req, res, next) {
       );
     }
     const { companyId, id } = req.params;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Invalid voucher ID format.', 'INVALID_ID', 400);
+    }
     const existing = await Voucher.findOne({ _id: id, company: companyId });
     if (!existing) {
       return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);
@@ -397,6 +450,9 @@ export async function updateVoucher(req, res, next) {
 export async function postVoucher(req, res, next) {
   try {
     const { companyId, id } = req.params;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Invalid voucher ID format.', 'INVALID_ID', 400);
+    }
     const existing = await Voucher.findOne({ _id: id, company: companyId });
     if (!existing) {
       return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);
@@ -423,6 +479,9 @@ export async function postVoucher(req, res, next) {
 export async function cancelVoucher(req, res, next) {
   try {
     const { companyId, id } = req.params;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Invalid voucher ID format.', 'INVALID_ID', 400);
+    }
     const existing = await Voucher.findOne({ _id: id, company: companyId });
     if (!existing) {
       return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);
@@ -448,6 +507,9 @@ export async function cancelVoucher(req, res, next) {
 export async function deleteVoucher(req, res, next) {
   try {
     const { companyId, id } = req.params;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Invalid voucher ID format.', 'INVALID_ID', 400);
+    }
     const existing = await Voucher.findOne({ _id: id, company: companyId });
     if (!existing) {
       return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);

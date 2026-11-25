@@ -8,7 +8,7 @@ import {
   Tag,
   Target,
   FileText,
-  DollarSign,
+  IndianRupee,
   TrendingUp,
   Edit,
 } from 'lucide-react';

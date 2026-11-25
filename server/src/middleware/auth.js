@@ -159,23 +159,31 @@ function _checkCompanyAccess(req, res, next, paramKey) {
     return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
   }
 
+  const rawCompanyId =
+    req.params[paramKey] ||
+    req.params.companyId ||
+    req.params.id ||
+    req.body?.companyId ||
+    req.body?.company ||
+    req.headers['x-company-id'];
+
+  if (!rawCompanyId || rawCompanyId === 'undefined' || rawCompanyId === 'null') {
+    return errorResponse(res, 'Company ID is required for this operation.', 'BAD_REQUEST', 400);
+  }
+
+  const companyId = rawCompanyId.toString();
+
+  // Validate ObjectId format to prevent unhandled CastErrors on _id
+  if (!mongoose.Types.ObjectId.isValid(companyId)) {
+    return errorResponse(res, `Invalid company ID format: "${companyId}". Expected a 24-character hexadecimal string.`, 'INVALID_ID', 400);
+  }
+
   if (req.isSuperAdmin) {
     return next();
   }
 
-  const companyId =
-    req.params[paramKey] ||
-    req.params.companyId ||
-    req.params.id ||
-    req.body?.company ||
-    req.headers['x-company-id'];
-
-  if (!companyId) {
-    return errorResponse(res, 'Company ID is required for this operation.', 'BAD_REQUEST', 400);
-  }
-
   const assigned = (req.user.assignedCompanies || []).map((id) => id.toString());
-  if (!assigned.includes(companyId.toString())) {
+  if (!assigned.includes(companyId)) {
     return errorResponse(
       res,
       'Access denied. You do not have permission to access records for this company.',

@@ -28,7 +28,7 @@ import {
   Calendar,
   Hash,
   FileText,
-  DollarSign,
+  IndianRupee,
   CheckCircle2,
   AlertCircle,
   Search,

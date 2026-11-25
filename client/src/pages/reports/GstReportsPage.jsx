@@ -18,7 +18,7 @@ import {
   Search,
   ArrowUpRight,
   ArrowDownLeft,
-  DollarSign,
+  IndianRupee,
   Layers,
   Scale,
   Building2,
