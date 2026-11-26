@@ -8,40 +8,88 @@ import Zone from '../models/Zone.js';
 import Company from '../models/Company.js';
 
 /**
- * Determine if a ledger is a Receivable (Customer/Debtor) or Payable (Vendor/Creditor)
+ * Determine a ledger's sub-ledger category:
+ * - 'customer': Buyers / Customers (Debtors)
+ * - 'vendor': Suppliers / Vendors (Creditors)
+ * - 'employee': Staff / Employees (Salary advances, staff loans, travel imprest)
+ * - 'member': Members / Shareholders (Cooperative/Club deposits, member shares)
+ * - 'other': General accounts
+ */
+export async function getLedgerSubLedgerCategory(companyId, ledgerDoc) {
+  if (!ledgerDoc) return 'other';
+
+  const accountType = (ledgerDoc.accountType || '').toLowerCase();
+  if (accountType === 'customer') return 'customer';
+  if (accountType === 'vendor') return 'vendor';
+  if (accountType === 'employee') return 'employee';
+
+  const lName = (ledgerDoc.name || '').toLowerCase();
+  if (lName.includes('staff') || lName.includes('employee') || lName.includes('salary advance')) {
+    return 'employee';
+  }
+  if (lName.includes('member') || lName.includes('shareholder') || lName.includes('society')) {
+    return 'member';
+  }
+
+  const groupId = ledgerDoc.group?._id || ledgerDoc.group;
+  if (!groupId) return 'other';
+
+  const group = await AccountingGroup.findById(groupId).select('name parent nature').lean();
+  if (!group) return 'other';
+
+  const gName = (group.name || '').toLowerCase();
+  if (gName.includes('debtor') || gName.includes('customer') || gName.includes('buyer') || gName.includes('receivable')) {
+    return 'customer';
+  }
+  if (gName.includes('creditor') || gName.includes('vendor') || gName.includes('supplier') || gName.includes('payable')) {
+    return 'vendor';
+  }
+  if (gName.includes('staff') || gName.includes('employee') || gName.includes('salary') || gName.includes('imprest')) {
+    return 'employee';
+  }
+  if (gName.includes('member') || gName.includes('society') || gName.includes('shareholder')) {
+    return 'member';
+  }
+
+  if (group.nature === 'Assets') return 'customer';
+  if (group.nature === 'Liabilities') return 'vendor';
+
+  return 'other';
+}
+
+/**
+ * Determine if a ledger's normal operating balance nature is Receivable (Dr) or Payable (Cr)
  */
 export async function getLedgerPartyNature(companyId, ledgerDoc) {
   if (!ledgerDoc) return 'unknown';
 
-  const accountType = (ledgerDoc.accountType || '').toLowerCase();
-  if (accountType === 'customer') return 'receivable';
-  if (accountType === 'vendor') return 'payable';
+  const subCat = await getLedgerSubLedgerCategory(companyId, ledgerDoc);
+  if (subCat === 'customer') return 'receivable';
+  if (subCat === 'vendor') return 'payable';
+
+  // For Employee / Member accounts, infer from openingBalanceType or group nature
+  if (ledgerDoc.openingBalanceType === 'Dr') return 'receivable';
+  if (ledgerDoc.openingBalanceType === 'Cr') return 'payable';
 
   const groupId = ledgerDoc.group?._id || ledgerDoc.group;
-  if (!groupId) return 'unknown';
-
-  const group = await AccountingGroup.findById(groupId).select('name parent nature').lean();
-  if (!group) return 'unknown';
-
-  const gName = (group.name || '').toLowerCase();
-  if (gName.includes('debtor') || gName.includes('customer') || gName.includes('receivable')) {
-    return 'receivable';
-  }
-  if (gName.includes('creditor') || gName.includes('vendor') || gName.includes('payable')) {
-    return 'payable';
+  if (groupId) {
+    const group = await AccountingGroup.findById(groupId).select('nature').lean();
+    if (group?.nature === 'Assets') return 'receivable';
+    if (group?.nature === 'Liabilities') return 'payable';
   }
 
-  if (group.nature === 'Assets') return 'receivable';
-  if (group.nature === 'Liabilities') return 'payable';
-
-  return 'unknown';
+  return 'receivable';
 }
 
 /**
  * Build dynamic ageing bucket definitions from user-configured intervals.
- * Default intervals: [7, 15, 22, 30, 45, 60, 90]
+ * Default intervals (Client MOM standard 8–10 slabs):
+ * [7, 15, 30, 90, 180, 365, 700, 1095] days
  */
-export function buildAgeingBuckets(periods = [7, 15, 22, 30, 45, 60, 90], ageingBasis = 'due_date') {
+export function buildAgeingBuckets(
+  periods = [7, 15, 30, 90, 180, 365, 700, 1095],
+  ageingBasis = 'due_date'
+) {
   let cleanPeriods = Array.isArray(periods)
     ? periods.map(Number).filter((n) => !isNaN(n) && n > 0)
     : String(periods)
@@ -50,7 +98,7 @@ export function buildAgeingBuckets(periods = [7, 15, 22, 30, 45, 60, 90], ageing
         .filter((n) => !isNaN(n) && n > 0);
 
   if (cleanPeriods.length === 0) {
-    cleanPeriods = [7, 15, 22, 30, 45, 60, 90];
+    cleanPeriods = [7, 15, 30, 90, 180, 365, 700, 1095];
   }
 
   // Deduplicate and sort in ascending order
@@ -69,7 +117,7 @@ export function buildAgeingBuckets(periods = [7, 15, 22, 30, 45, 60, 90], ageing
     });
   }
 
-  // First bucket: 0 to periods[0]
+  // First bucket: 0 to cleanPeriods[0]
   buckets.push({
     key: `b_0_${cleanPeriods[0]}`,
     label: `0 - ${cleanPeriods[0]} Days`,
@@ -91,7 +139,7 @@ export function buildAgeingBuckets(periods = [7, 15, 22, 30, 45, 60, 90], ageing
     });
   }
 
-  // Final bucket: > periods[last]
+  // Final bucket: > cleanPeriods[last]
   const lastPeriod = cleanPeriods[cleanPeriods.length - 1];
   buckets.push({
     key: `b_above_${lastPeriod}`,
@@ -105,25 +153,26 @@ export function buildAgeingBuckets(periods = [7, 15, 22, 30, 45, 60, 90], ageing
 }
 
 /**
- * Core Featzsoft-Reference Ageing Calculation Service
- * Fully reconstructs historical outstanding balances strictly as of asOfDate.
+ * Core Featzsoft & MOM-Reference Ageing Calculation Service
+ * Fully reconstructs historical outstanding balances strictly as of asOfDate across financial years.
  */
 export async function getAgeingReport(companyId, query = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
 
   const {
+    viewMode = 'consolidated',   // 'consolidated' | 'detailed'
+    subLedgerScope = 'all',      // 'all' | 'customer' | 'vendor' | 'employee' | 'member'
+    ageingType = 'receivable',   // 'receivable' | 'payable'
+    ageingBasis = 'due_date',     // 'due_date' | 'min_date'
+    billType = 'all',            // 'all' | 'debit' | 'credit'
+    ageingFilter = 'all',        // 'all' | 'due_overdue' | 'overdue' | 'due' | 'undue'
+    asOfDate: asOfDateParam,
     branchId = 'all',
     divisionId = 'all',
     zoneId = 'all',
-    ageingType = 'receivable', // 'receivable' | 'payable'
-    ageingBasis = 'due_date',   // 'due_date' | 'min_date'
-    billType = 'all',          // 'all' | 'debit' | 'credit'
-    ageingFilter = 'all',      // 'all' | 'due_overdue' | 'overdue' | 'due' | 'undue'
-    asOfDate: asOfDateParam,
     partyId,
-    partyType = 'all',         // 'all' | 'customer' | 'vendor'
-    groupBy = 'party',         // 'party' | 'control_account' | 'branch' | 'all'
-    periods = [7, 15, 22, 30, 45, 60, 90],
+    groupBy = 'party',           // 'party' | 'control_account' | 'branch' | 'sub_ledger' | 'all'
+    periods = [7, 15, 30, 90, 180, 365, 700, 1095],
     branchwise = false,
   } = query;
 
@@ -140,7 +189,7 @@ export async function getAgeingReport(companyId, query = {}) {
   asOfDate.setHours(23, 59, 59, 999);
 
   // 1. Fetch Company details
-  const company = await Company.findById(compId).select('name code financialYearFrom').lean();
+  const company = await Company.findById(compId).select('name code financialYearFrom booksBeginningFrom').lean();
   if (!company) {
     const err = new Error('Company not found.');
     err.statusCode = 404;
@@ -172,7 +221,7 @@ export async function getAgeingReport(companyId, query = {}) {
     branchMap.set(b._id.toString(), b);
   }
 
-  // 3. Build bucket configuration
+  // 3. Build bucket configuration (Default 8–10 slabs)
   const { cleanPeriods, buckets } = buildAgeingBuckets(periods, ageingBasis);
 
   // 4. Query candidate party ledgers
@@ -190,15 +239,19 @@ export async function getAgeingReport(companyId, query = {}) {
     .populate('branch', 'name code')
     .lean();
 
-  // Filter ledgers by nature (receivable/customer vs payable/vendor)
+  // Filter ledgers by sub-ledger scope and receivable/payable nature
   const matchedParties = [];
   for (const ledger of candidateLedgers) {
+    const subCat = await getLedgerSubLedgerCategory(compId, ledger);
+    ledger.subLedgerCategory = subCat;
+
+    // Filter by subLedgerScope if specific
+    if (subLedgerScope !== 'all') {
+      if (subCat !== subLedgerScope.toLowerCase()) continue;
+    }
+
     const nature = await getLedgerPartyNature(compId, ledger);
     if (nature === targetNature) {
-      if (partyType !== 'all') {
-        const accType = (ledger.accountType || '').toLowerCase();
-        if (accType && accType !== partyType.toLowerCase()) continue;
-      }
       matchedParties.push(ledger);
     }
   }
@@ -210,7 +263,7 @@ export async function getAgeingReport(companyId, query = {}) {
   }
 
   // 5. Query all posted vouchers affecting these parties up to asOfDate
-  // Strict historical gate: status === 'posted' AND date <= asOfDate
+  // CROSS-FINANCIAL-YEAR: No lower-bound date constraint (date <= asOfDate)
   const voucherQuery = {
     company: compId,
     status: 'posted',
@@ -218,7 +271,6 @@ export async function getAgeingReport(companyId, query = {}) {
     'entries.ledger': { $in: partyIds },
   };
 
-  // If specific branch filter is applied, filter vouchers by branch
   if (branchId !== 'all' && eligibleBranchIds.length > 0) {
     voucherQuery.branch = { $in: eligibleBranchIds.map((id) => new mongoose.Types.ObjectId(id)) };
   } else if (divisionId !== 'all' || zoneId !== 'all') {
@@ -244,6 +296,21 @@ export async function getAgeingReport(companyId, query = {}) {
           voucher: v,
           entry: ent,
         });
+      }
+    }
+  }
+
+  // Check for explicit posted Opening Vouchers to prevent double counting with ledger.openingBalance
+  const explicitOpeningVoucherPartyIds = new Set();
+  for (const v of vouchers) {
+    const vCat = (v.voucherType?.category || '').toLowerCase();
+    const vRef = (v.referenceNumber || '').toLowerCase();
+    const vNum = (v.voucherNumber || '').toLowerCase();
+    const hasOpeningAlloc = (v.billAllocations || []).some((b) => b.isOpening === true);
+    if (vCat === 'journal' && (vRef.includes('opening') || vNum.includes('opening') || hasOpeningAlloc)) {
+      for (const ent of v.entries || []) {
+        const entLedgerId = (ent.ledger?._id || ent.ledger)?.toString();
+        if (entLedgerId) explicitOpeningVoucherPartyIds.add(entLedgerId);
       }
     }
   }
@@ -282,11 +349,22 @@ export async function getAgeingReport(companyId, query = {}) {
     let historicalDrSum = 0;
     let historicalCrSum = 0;
 
-    // A. Opening balance handling
-    if (party.openingBalance > 0) {
+    // A. Opening balance handling (Tier 1 vs Tier 2 Fallback)
+    // If explicit opening vouchers exist for this party, skip static ledger.openingBalance to prevent double counting
+    const hasExplicitOpeningVoucher = explicitOpeningVoucherPartyIds.has(pIdStr);
+
+    if (party.openingBalance > 0 && !hasExplicitOpeningVoucher) {
       const creditDays = party.defaultCreditPeriod || 0;
-      const createdAtDate = party.createdAt ? new Date(party.createdAt) : new Date(compId.getTimestamp());
-      const dueDate = new Date(createdAtDate.getTime() + creditDays * 86400000);
+      // Attribution date anchor: booksBeginningFrom or financialYearFrom
+      const baselineDate = company.booksBeginningFrom
+        ? new Date(company.booksBeginningFrom)
+        : company.financialYearFrom
+        ? new Date(company.financialYearFrom)
+        : party.createdAt
+        ? new Date(party.createdAt)
+        : new Date(compId.getTimestamp());
+
+      const dueDate = new Date(baselineDate.getTime() + creditDays * 86400000);
 
       if (party.openingBalanceType === 'Dr') historicalDrSum += party.openingBalance;
       if (party.openingBalanceType === 'Cr') historicalCrSum += party.openingBalance;
@@ -297,15 +375,16 @@ export async function getAgeingReport(companyId, query = {}) {
           partyId: party._id,
           partyCode: party.code || '',
           partyName: party.name,
+          subLedgerCategory: party.subLedgerCategory,
           controlAccount: party.group?.name || (isReceivable ? 'Sundry Debtors' : 'Sundry Creditors'),
           controlAccountId: party.group?._id || null,
           branchName: party.branch?.name || 'Main Branch',
           branchCode: party.branch?.code || 'MAIN',
           branchId: party.branch?._id || null,
           docNumber: 'OPENING-BAL',
-          docDate: createdAtDate,
+          docDate: baselineDate,
           refNumber: 'OPENING',
-          refDate: createdAtDate,
+          refDate: baselineDate,
           dueDate,
           creditPeriod: creditDays,
           billAmount: party.openingBalance,
@@ -318,7 +397,7 @@ export async function getAgeingReport(companyId, query = {}) {
         });
       } else {
         payments.push({
-          date: createdAtDate,
+          date: baselineDate,
           amount: party.openingBalance,
           reference: 'OPENING-ADV',
           voucherNumber: 'Opening Advance',
@@ -356,6 +435,7 @@ export async function getAgeingReport(companyId, query = {}) {
           partyId: party._id,
           partyCode: party.code || '',
           partyName: party.name,
+          subLedgerCategory: party.subLedgerCategory,
           controlAccount: party.group?.name || (isReceivable ? 'Sundry Debtors' : 'Sundry Creditors'),
           controlAccountId: party.group?._id || null,
           branchName,
@@ -371,7 +451,7 @@ export async function getAgeingReport(companyId, query = {}) {
           allocatedAmount: 0,
           pendingAmount: amt,
           entryType: entry.type,
-          isOpening: false,
+          isOpening: (v.referenceNumber || '').toUpperCase().includes('OPENING'),
           voucherId: v._id,
           voucherType: v.voucherType?.name || 'Voucher',
           billAllocations: v.billAllocations || [],
@@ -392,13 +472,13 @@ export async function getAgeingReport(companyId, query = {}) {
       }
     }
 
-    // C. Reconcile Payments against Bills (Explicit allocations first, then FIFO)
+    // C. Reconcile Payments against Bills (Explicit Bill-to-Bill first, then FIFO)
     const partyAdvances = [];
 
     for (const p of payments) {
       let unapplied = p.amount;
 
-      // 1. Explicit bill allocations attached to the voucher
+      // 1. Explicit bill allocations attached to the voucher (posted on/before asOfDate)
       if (Array.isArray(p.billAllocations) && p.billAllocations.length > 0) {
         for (const alloc of p.billAllocations) {
           const match = openBills.find(
@@ -429,7 +509,7 @@ export async function getAgeingReport(companyId, query = {}) {
         }
       }
 
-      // 3. Chronological FIFO settlement for remaining unallocated amount
+      // 3. Chronological FIFO settlement for remaining unallocated amount (oldest bills/opening first)
       if (unapplied > 0) {
         for (const bill of openBills) {
           if (bill.pendingAmount > 0 && unapplied > 0) {
@@ -447,6 +527,7 @@ export async function getAgeingReport(companyId, query = {}) {
           partyId: party._id,
           partyName: party.name,
           partyCode: party.code || '',
+          subLedgerCategory: party.subLedgerCategory,
           date: p.date,
           amount: Math.round(unapplied * 100) / 100,
           voucherNumber: p.voucherNumber,
@@ -481,7 +562,7 @@ export async function getAgeingReport(companyId, query = {}) {
 
       // Calculate Age based on user selection:
       // - Due Date: Age = As On Date - Due Date
-      // - Min Date: Age = As On Date - min(Doc Date, Ref Date) with field availability checks
+      // - Min Date: Age = As On Date - min(Doc Date, Ref Date) with field validation
       let effectiveBaseDate = bill.dueDate;
       if (ageingBasis === 'min_date') {
         const validTimestamps = [];
@@ -567,6 +648,7 @@ export async function getAgeingReport(companyId, query = {}) {
         partyId: party._id,
         partyCode: party.code || '',
         partyName: party.name,
+        subLedgerCategory: party.subLedgerCategory,
         controlAccount: party.group?.name || (isReceivable ? 'Sundry Debtors' : 'Sundry Creditors'),
         branchName: party.branch?.name || 'Main Branch',
         creditLimit: party.creditLimit || 0,
@@ -581,6 +663,7 @@ export async function getAgeingReport(companyId, query = {}) {
         overdueAmount: Math.round(partyOverdueAmount * 100) / 100,
         undueAmount: Math.round(partyUndueAmount * 100) / 100,
         bucketTotals: partyBucketTotals,
+        bills: partyEligibleBills, // Embedded bills for inline consolidated drill-down expansion
       });
 
       grandTotals.totalBilled += partyTotalBilled;
@@ -661,6 +744,31 @@ export async function getAgeingReport(companyId, query = {}) {
       }
     }
     groupedData = Array.from(ctrlMap.values());
+  } else if (groupBy === 'sub_ledger') {
+    // Group by Sub-Ledger Category (Buyers, Suppliers, Staff, Members)
+    const subLedgerMap = new Map();
+    for (const bill of allDetailedBills) {
+      const catKey = (bill.subLedgerCategory || 'other').toUpperCase();
+      if (!subLedgerMap.has(catKey)) {
+        subLedgerMap.set(catKey, {
+          groupName: catKey,
+          groupType: 'Sub-Ledger',
+          bills: [],
+          totalPending: 0,
+          bucketTotals: {},
+        });
+        for (const b of buckets) {
+          subLedgerMap.get(catKey).bucketTotals[b.key] = 0;
+        }
+      }
+      const grp = subLedgerMap.get(catKey);
+      grp.bills.push(bill);
+      grp.totalPending += bill.pendingAmount;
+      for (const b of buckets) {
+        grp.bucketTotals[b.key] += bill.bucketValues[b.key] || 0;
+      }
+    }
+    groupedData = Array.from(subLedgerMap.values());
   } else if (groupBy === 'party') {
     // Group by Party
     const partyGroupMap = new Map();
@@ -713,6 +821,8 @@ export async function getAgeingReport(companyId, query = {}) {
       companyName: company.name,
       companyCode: company.code,
       reportTitle: isReceivable ? 'Receivable Ageing Report' : 'Payable Ageing Report',
+      viewMode,
+      subLedgerScope,
       ageingType,
       ageingBasis,
       billType,
