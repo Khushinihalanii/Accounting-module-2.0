@@ -36,6 +36,7 @@ import {
   ArrowLeftRight,
   ArrowDownLeft,
   ArrowUpRight,
+  Clock,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -264,6 +265,18 @@ export default function Sidebar() {
       label: 'GST Reports',
       path: '/reports/gst',
       icon: BadgePercent,
+      permission: ['reports.read', 'ledgers.read', 'vouchers.read'],
+    },
+    {
+      label: 'Receivable Ageing',
+      path: '/reports/receivable-ageing',
+      icon: Clock,
+      permission: ['reports.read', 'ledgers.read', 'vouchers.read'],
+    },
+    {
+      label: 'Payable Ageing',
+      path: '/reports/payable-ageing',
+      icon: Clock,
       permission: ['reports.read', 'ledgers.read', 'vouchers.read'],
     },
   ];

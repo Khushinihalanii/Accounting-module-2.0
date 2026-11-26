@@ -120,6 +120,24 @@ export async function getGstReport(companyId, params = {}) {
   return apiRequest(`/companies/${companyId}/reports/gst-summary${qs}`);
 }
 
+/**
+ * Fetch Featzsoft-Reference Ageing Report (Payable / Receivable)
+ */
+export async function getAgeingReport(companyId, params = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      if (Array.isArray(v)) {
+        query.append(k, v.join(','));
+      } else {
+        query.append(k, v);
+      }
+    }
+  });
+  const qs = query.toString() ? `?${query.toString()}` : '';
+  return apiRequest(`/companies/${companyId}/reports/ageing${qs}`);
+}
+
 export default {
   getDashboardSummary,
   getBalanceSheetReport,
@@ -129,4 +147,5 @@ export default {
   getLedgerReport,
   getCashFlowReport,
   getGstReport,
+  getAgeingReport,
 };

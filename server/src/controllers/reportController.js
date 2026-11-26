@@ -7,6 +7,7 @@ import { getBudgetVsActualReport as serviceGetBudgetVsActual } from '../services
 import { getDashboardSummary as serviceGetDashboardSummary } from '../services/dashboardSummaryService.js';
 import { getCashFlowStatement as serviceGetCashFlowStatement } from '../services/cashFlowService.js';
 import { getGstSummaryReport as serviceGetGstSummaryReport } from '../services/gstReportService.js';
+import { getAgeingReport as serviceGetAgeingReport } from '../services/ageingReportService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function getDayBookReport(req, res, next) {
@@ -99,6 +100,16 @@ export async function getGstReport(req, res, next) {
   try {
     const { companyId } = req.params;
     const reportData = await serviceGetGstSummaryReport(companyId, req.query);
+    return successResponse(res, reportData);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getAgeingReport(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const reportData = await serviceGetAgeingReport(companyId, req.query);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);

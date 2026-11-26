@@ -41,6 +41,7 @@ import BudgetVsActualPage from '../pages/reports/BudgetVsActualPage.jsx';
 import InterestParametersPage from '../pages/accounting/InterestParametersPage.jsx';
 import InterestCalculationPage from '../pages/reports/InterestCalculationPage.jsx';
 import OutstandingReportPage from '../pages/reports/OutstandingReportPage.jsx';
+import AgeingReportPage from '../pages/reports/AgeingReportPage.jsx';
 import BankingPage from '../pages/accounting/BankingPage.jsx';
 import BankReconciliationReportPage from '../pages/reports/BankReconciliationReportPage.jsx';
 import BankBookPage from '../pages/reports/BankBookPage.jsx';
@@ -500,6 +501,38 @@ export default function AppRoutes() {
         <Route
           path="accounting/reports/credit-limits"
           element={<Navigate to="/accounting/outstanding?tab=credit-limits" replace />}
+        />
+        <Route
+          path="reports/receivable-ageing"
+          element={
+            <ProtectedRoute permission={['reports.read', 'ledgers.read', 'vouchers.read']}>
+              <AgeingReportPage defaultType="receivable" />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="reports/payable-ageing"
+          element={
+            <ProtectedRoute permission={['reports.read', 'ledgers.read', 'vouchers.read']}>
+              <AgeingReportPage defaultType="payable" />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="reports/ageing"
+          element={
+            <ProtectedRoute permission={['reports.read', 'ledgers.read', 'vouchers.read']}>
+              <AgeingReportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/receivable-ageing"
+          element={<Navigate to="/reports/receivable-ageing" replace />}
+        />
+        <Route
+          path="accounting/reports/payable-ageing"
+          element={<Navigate to="/reports/payable-ageing" replace />}
         />
         <Route
           path="accounting/interest-calculation"

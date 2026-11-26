@@ -9,6 +9,7 @@ import {
   getDashboardSummaryReport,
   getCashFlowReport,
   getGstReport,
+  getAgeingReport,
 } from '../controllers/reportController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
@@ -91,6 +92,13 @@ router.get(
   '/ledger',
   requirePermission('reports.read', 'ledgers.read'),
   getLedgerReport
+);
+
+// Featzsoft-Reference Consolidated & Detailed Ageing Report (Payable & Receivable)
+router.get(
+  '/ageing',
+  requirePermission('reports.read', 'ledgers.read', 'vouchers.read'),
+  getAgeingReport
 );
 
 export default router;

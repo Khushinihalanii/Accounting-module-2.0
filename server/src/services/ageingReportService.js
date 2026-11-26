@@ -1,0 +1,700 @@
+import mongoose from 'mongoose';
+import Ledger from '../models/Ledger.js';
+import Voucher from '../models/Voucher.js';
+import AccountingGroup from '../models/AccountingGroup.js';
+import Branch from '../models/Branch.js';
+import Division from '../models/Division.js';
+import Zone from '../models/Zone.js';
+import Company from '../models/Company.js';
+
+/**
+ * Determine if a ledger is a Receivable (Customer/Debtor) or Payable (Vendor/Creditor)
+ */
+export async function getLedgerPartyNature(companyId, ledgerDoc) {
+  if (!ledgerDoc) return 'unknown';
+
+  const accountType = (ledgerDoc.accountType || '').toLowerCase();
+  if (accountType === 'customer') return 'receivable';
+  if (accountType === 'vendor') return 'payable';
+
+  const groupId = ledgerDoc.group?._id || ledgerDoc.group;
+  if (!groupId) return 'unknown';
+
+  const group = await AccountingGroup.findById(groupId).select('name parent nature').lean();
+  if (!group) return 'unknown';
+
+  const gName = (group.name || '').toLowerCase();
+  if (gName.includes('debtor') || gName.includes('customer') || gName.includes('receivable')) {
+    return 'receivable';
+  }
+  if (gName.includes('creditor') || gName.includes('vendor') || gName.includes('payable')) {
+    return 'payable';
+  }
+
+  if (group.nature === 'Assets') return 'receivable';
+  if (group.nature === 'Liabilities') return 'payable';
+
+  return 'unknown';
+}
+
+/**
+ * Build dynamic ageing bucket definitions from user-configured intervals.
+ * Default intervals: [7, 15, 22, 30, 45, 60, 90]
+ */
+export function buildAgeingBuckets(periods = [7, 15, 22, 30, 45, 60, 90], ageingBasis = 'due_date') {
+  let cleanPeriods = Array.isArray(periods)
+    ? periods.map(Number).filter((n) => !isNaN(n) && n > 0)
+    : String(periods)
+        .split(',')
+        .map((s) => Number(s.trim()))
+        .filter((n) => !isNaN(n) && n > 0);
+
+  if (cleanPeriods.length === 0) {
+    cleanPeriods = [7, 15, 22, 30, 45, 60, 90];
+  }
+
+  // Deduplicate and sort in ascending order
+  cleanPeriods = Array.from(new Set(cleanPeriods)).sort((a, b) => a - b);
+
+  const buckets = [];
+
+  // If ageing is based on Due Date, bills can be undue (due date in the future => negative age)
+  if (ageingBasis === 'due_date') {
+    buckets.push({
+      key: 'undue',
+      label: 'Undue / Current',
+      min: -Infinity,
+      max: -1,
+      isUndue: true,
+    });
+  }
+
+  // First bucket: 0 to periods[0]
+  buckets.push({
+    key: `b_0_${cleanPeriods[0]}`,
+    label: `0 - ${cleanPeriods[0]} Days`,
+    min: 0,
+    max: cleanPeriods[0],
+    isUndue: false,
+  });
+
+  // Intermediate buckets
+  for (let i = 1; i < cleanPeriods.length; i++) {
+    const prev = cleanPeriods[i - 1];
+    const curr = cleanPeriods[i];
+    buckets.push({
+      key: `b_${prev + 1}_${curr}`,
+      label: `${prev + 1} - ${curr} Days`,
+      min: prev + 1,
+      max: curr,
+      isUndue: false,
+    });
+  }
+
+  // Final bucket: > periods[last]
+  const lastPeriod = cleanPeriods[cleanPeriods.length - 1];
+  buckets.push({
+    key: `b_above_${lastPeriod}`,
+    label: `> ${lastPeriod} Days`,
+    min: lastPeriod + 1,
+    max: Infinity,
+    isUndue: false,
+  });
+
+  return { cleanPeriods, buckets };
+}
+
+/**
+ * Core Featzsoft-Reference Ageing Calculation Service
+ */
+export async function getAgeingReport(companyId, query = {}) {
+  const compId = new mongoose.Types.ObjectId(companyId);
+
+  const {
+    branchId = 'all',
+    divisionId = 'all',
+    zoneId = 'all',
+    ageingType = 'receivable', // 'receivable' | 'payable'
+    ageingBasis = 'due_date',   // 'due_date' | 'min_date'
+    billType = 'all',          // 'all' | 'debit' | 'credit'
+    ageingFilter = 'all',      // 'all' | 'due_overdue' | 'overdue' | 'due' | 'undue'
+    asOfDate: asOfDateParam,
+    partyId,
+    partyType = 'all',         // 'all' | 'customer' | 'vendor'
+    groupBy = 'party',         // 'party' | 'control_account' | 'branch' | 'all'
+    periods = [7, 15, 22, 30, 45, 60, 90],
+    branchwise = false,
+  } = query;
+
+  const isReceivable = ageingType.toLowerCase() === 'receivable';
+  const targetNature = isReceivable ? 'receivable' : 'payable';
+  const invoiceEntryType = isReceivable ? 'Dr' : 'Cr';
+  const paymentEntryType = isReceivable ? 'Cr' : 'Dr';
+
+  // Normalize asOfDate to end of that calendar day
+  const asOfDate = asOfDateParam ? new Date(asOfDateParam) : new Date();
+  if (isNaN(asOfDate.getTime())) {
+    throw new Error('Invalid As On Date parameter.');
+  }
+  asOfDate.setHours(23, 59, 59, 999);
+
+  // 1. Fetch Company details
+  const company = await Company.findById(compId).select('name code financialYearFrom').lean();
+  if (!company) {
+    const err = new Error('Company not found.');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  // 2. Resolve eligible branches based on divisionId / zoneId / branchId
+  const branchFilter = { company: compId, status: 'active' };
+  if (branchId && branchId !== 'all') {
+    if (mongoose.Types.ObjectId.isValid(branchId)) {
+      branchFilter._id = new mongoose.Types.ObjectId(branchId);
+    }
+  }
+  if (divisionId && divisionId !== 'all' && mongoose.Types.ObjectId.isValid(divisionId)) {
+    branchFilter.division = new mongoose.Types.ObjectId(divisionId);
+  }
+  if (zoneId && zoneId !== 'all' && mongoose.Types.ObjectId.isValid(zoneId)) {
+    branchFilter.zone = new mongoose.Types.ObjectId(zoneId);
+  }
+
+  const eligibleBranches = await Branch.find(branchFilter)
+    .populate('division', 'name code')
+    .populate('zone', 'name code')
+    .lean();
+
+  const eligibleBranchIds = eligibleBranches.map((b) => b._id.toString());
+  const branchMap = new Map();
+  for (const b of eligibleBranches) {
+    branchMap.set(b._id.toString(), b);
+  }
+
+  // 3. Build bucket configuration
+  const { cleanPeriods, buckets } = buildAgeingBuckets(periods, ageingBasis);
+
+  // 4. Query candidate party ledgers
+  const ledgerMatch = {
+    company: compId,
+    isActive: true,
+  };
+
+  if (partyId && partyId !== 'all' && mongoose.Types.ObjectId.isValid(partyId)) {
+    ledgerMatch._id = new mongoose.Types.ObjectId(partyId);
+  }
+
+  const candidateLedgers = await Ledger.find(ledgerMatch)
+    .populate('group', 'name code nature parent')
+    .populate('branch', 'name code')
+    .lean();
+
+  // Filter ledgers by nature (receivable/customer vs payable/vendor)
+  const matchedParties = [];
+  for (const ledger of candidateLedgers) {
+    const nature = await getLedgerPartyNature(compId, ledger);
+    if (nature === targetNature) {
+      if (partyType !== 'all') {
+        const accType = (ledger.accountType || '').toLowerCase();
+        if (accType && accType !== partyType.toLowerCase()) continue;
+      }
+      matchedParties.push(ledger);
+    }
+  }
+
+  const partyIds = matchedParties.map((p) => p._id);
+  const partyMap = new Map();
+  for (const p of matchedParties) {
+    partyMap.set(p._id.toString(), p);
+  }
+
+  // 5. Query all posted vouchers affecting these parties up to asOfDate
+  const voucherQuery = {
+    company: compId,
+    status: 'posted',
+    date: { $lte: asOfDate },
+    'entries.ledger': { $in: partyIds },
+  };
+
+  // If specific branch filter is applied, filter vouchers by branch
+  if (branchId !== 'all' && eligibleBranchIds.length > 0) {
+    voucherQuery.branch = { $in: eligibleBranchIds.map((id) => new mongoose.Types.ObjectId(id)) };
+  } else if (divisionId !== 'all' || zoneId !== 'all') {
+    voucherQuery.branch = { $in: eligibleBranchIds.map((id) => new mongoose.Types.ObjectId(id)) };
+  }
+
+  const vouchers = await Voucher.find(voucherQuery)
+    .populate('voucherType', 'name category')
+    .populate('branch', 'name code')
+    .sort({ date: 1, createdAt: 1 })
+    .lean();
+
+  // Group vouchers by party
+  const partyVouchersMap = new Map();
+  for (const pId of partyIds) {
+    partyVouchersMap.set(pId.toString(), []);
+  }
+  for (const v of vouchers) {
+    for (const ent of v.entries || []) {
+      const entLedgerId = (ent.ledger?._id || ent.ledger)?.toString();
+      if (partyVouchersMap.has(entLedgerId)) {
+        partyVouchersMap.get(entLedgerId).push({
+          voucher: v,
+          entry: ent,
+        });
+      }
+    }
+  }
+
+  // 6. Calculate bill records, settlements, and ageing for each party
+  const allDetailedBills = [];
+  const allPartySummaries = [];
+  const allAdvances = [];
+
+  const grandTotals = {
+    totalBilled: 0,
+    totalAllocated: 0,
+    totalPending: 0,
+    totalAdvances: 0,
+    netOutstanding: 0,
+    overdueAmount: 0,
+    undueAmount: 0,
+    bucketTotals: {},
+  };
+
+  // Initialize grand total bucket counters
+  for (const b of buckets) {
+    grandTotals.bucketTotals[b.key] = 0;
+  }
+
+  for (const party of matchedParties) {
+    const pIdStr = party._id.toString();
+    const partyVoucherPairs = partyVouchersMap.get(pIdStr) || [];
+
+    const openBills = [];
+    const payments = [];
+
+    // A. Opening balance handling
+    if (party.openingBalance > 0) {
+      const creditDays = party.defaultCreditPeriod || 0;
+      const createdAtDate = party.createdAt ? new Date(party.createdAt) : new Date(compId.getTimestamp());
+      const dueDate = new Date(createdAtDate.getTime() + creditDays * 86400000);
+
+      if (party.openingBalanceType === invoiceEntryType) {
+        openBills.push({
+          id: `opening_${party._id}`,
+          partyId: party._id,
+          partyCode: party.code || '',
+          partyName: party.name,
+          controlAccount: party.group?.name || (isReceivable ? 'Sundry Debtors' : 'Sundry Creditors'),
+          controlAccountId: party.group?._id || null,
+          branchName: party.branch?.name || 'Main Branch',
+          branchCode: party.branch?.code || 'MAIN',
+          branchId: party.branch?._id || null,
+          docNumber: 'OPENING-BAL',
+          docDate: createdAtDate,
+          refNumber: 'OPENING',
+          refDate: createdAtDate,
+          dueDate,
+          creditPeriod: creditDays,
+          billAmount: party.openingBalance,
+          allocatedAmount: 0,
+          pendingAmount: party.openingBalance,
+          isOpening: true,
+          voucherId: null,
+          voucherType: 'Opening Balance',
+        });
+      } else {
+        payments.push({
+          date: createdAtDate,
+          amount: party.openingBalance,
+          reference: 'OPENING-ADV',
+          voucherNumber: 'Opening Advance',
+          voucherId: null,
+          isOpening: true,
+        });
+      }
+    }
+
+    // B. Process posted vouchers for this party
+    for (const { voucher: v, entry } of partyVoucherPairs) {
+      const vDate = new Date(v.date);
+      const amt = Number(entry.amount) || 0;
+      if (amt <= 0) continue;
+
+      const vBranch = v.branch ? branchMap.get(v.branch._id?.toString() || v.branch.toString()) : party.branch;
+      const branchName = vBranch?.name || party.branch?.name || 'Main Branch';
+      const branchCode = vBranch?.code || party.branch?.code || 'MAIN';
+      const branchIdVal = vBranch?._id || party.branch?._id || null;
+
+      if (entry.type === invoiceEntryType) {
+        const billRef = (v.referenceNumber && v.referenceNumber.trim())
+          ? v.referenceNumber.trim()
+          : v.voucherNumber;
+
+        const creditDays = party.defaultCreditPeriod || 0;
+        const refDate = v.referenceDate ? new Date(v.referenceDate) : vDate;
+        const dueDate = new Date(refDate.getTime() + creditDays * 86400000);
+
+        openBills.push({
+          id: `bill_${v._id}_${billRef}`,
+          partyId: party._id,
+          partyCode: party.code || '',
+          partyName: party.name,
+          controlAccount: party.group?.name || (isReceivable ? 'Sundry Debtors' : 'Sundry Creditors'),
+          controlAccountId: party.group?._id || null,
+          branchName,
+          branchCode,
+          branchId: branchIdVal,
+          docNumber: v.voucherNumber,
+          docDate: vDate,
+          refNumber: billRef,
+          refDate,
+          dueDate,
+          creditPeriod: creditDays,
+          billAmount: amt,
+          allocatedAmount: 0,
+          pendingAmount: amt,
+          isOpening: false,
+          voucherId: v._id,
+          voucherType: v.voucherType?.name || 'Voucher',
+          billAllocations: v.billAllocations || [],
+        });
+      } else if (entry.type === paymentEntryType) {
+        const pRef = (v.referenceNumber && v.referenceNumber.trim()) ? v.referenceNumber.trim() : null;
+        payments.push({
+          date: vDate,
+          amount: amt,
+          reference: pRef,
+          voucherNumber: v.voucherNumber,
+          voucherId: v._id,
+          isOpening: false,
+          billAllocations: v.billAllocations || [],
+        });
+      }
+    }
+
+    // C. Reconcile Payments against Bills (Exact Bill-to-Bill first, then FIFO)
+    const partyAdvances = [];
+
+    for (const p of payments) {
+      let unapplied = p.amount;
+
+      // 1. Explicit bill allocations attached to the voucher
+      if (Array.isArray(p.billAllocations) && p.billAllocations.length > 0) {
+        for (const alloc of p.billAllocations) {
+          const match = openBills.find(
+            (b) =>
+              b.pendingAmount > 0 &&
+              ((alloc.billVoucher && b.voucherId && alloc.billVoucher.toString() === b.voucherId.toString()) ||
+                (alloc.billReference && b.refNumber.toLowerCase() === alloc.billReference.toLowerCase()))
+          );
+          if (match && unapplied > 0) {
+            const allocAmt = Math.min(unapplied, Math.min(alloc.allocatedAmount || unapplied, match.pendingAmount));
+            match.allocatedAmount += allocAmt;
+            match.pendingAmount -= allocAmt;
+            unapplied -= allocAmt;
+          }
+        }
+      }
+
+      // 2. Specific reference string match
+      if (unapplied > 0 && p.reference) {
+        const match = openBills.find(
+          (b) => b.refNumber.toLowerCase() === p.reference.toLowerCase() && b.pendingAmount > 0
+        );
+        if (match) {
+          const allocAmt = Math.min(unapplied, match.pendingAmount);
+          match.allocatedAmount += allocAmt;
+          match.pendingAmount -= allocAmt;
+          unapplied -= allocAmt;
+        }
+      }
+
+      // 3. Chronological FIFO settlement for remaining amount
+      if (unapplied > 0) {
+        for (const bill of openBills) {
+          if (bill.pendingAmount > 0 && unapplied > 0) {
+            const allocAmt = Math.min(unapplied, bill.pendingAmount);
+            bill.allocatedAmount += allocAmt;
+            bill.pendingAmount -= allocAmt;
+            unapplied -= allocAmt;
+          }
+        }
+      }
+
+      // 4. Any leftover is an Unadjusted Advance / On Account
+      if (unapplied > 0.005) {
+        const advObj = {
+          partyId: party._id,
+          partyName: party.name,
+          partyCode: party.code || '',
+          date: p.date,
+          amount: Math.round(unapplied * 100) / 100,
+          voucherNumber: p.voucherNumber,
+          voucherId: p.voucherId || null,
+          reference: p.reference || 'On Account',
+        };
+        partyAdvances.push(advObj);
+        allAdvances.push(advObj);
+      }
+    }
+
+    // D. Compute Age and Dynamic Buckets for each open bill
+    let partyTotalBilled = 0;
+    let partyTotalAllocated = 0;
+    let partyTotalPending = 0;
+    let partyOverdueAmount = 0;
+    let partyUndueAmount = 0;
+    const partyBucketTotals = {};
+    for (const b of buckets) {
+      partyBucketTotals[b.key] = 0;
+    }
+
+    const partyEligibleBills = [];
+
+    for (const bill of openBills) {
+      bill.billAmount = Math.round(bill.billAmount * 100) / 100;
+      bill.allocatedAmount = Math.round(bill.allocatedAmount * 100) / 100;
+      bill.pendingAmount = Math.round(bill.pendingAmount * 100) / 100;
+
+      // Skip fully settled bills
+      if (bill.pendingAmount <= 0.005) continue;
+
+      // Calculate Age based on user selection:
+      // - Due Date: Age = As On Date - Due Date
+      // - Min Date: Age = As On Date - min(Doc Date, Ref Date)
+      let effectiveBaseDate = bill.dueDate;
+      if (ageingBasis === 'min_date') {
+        const d1 = bill.docDate ? new Date(bill.docDate).getTime() : Infinity;
+        const d2 = bill.refDate ? new Date(bill.refDate).getTime() : Infinity;
+        effectiveBaseDate = new Date(Math.min(d1, d2));
+      }
+
+      const diffMs = asOfDate.getTime() - effectiveBaseDate.getTime();
+      const ageDays = Math.floor(diffMs / 86400000);
+      bill.ageDays = ageDays;
+
+      // Determine Bill Status
+      if (ageDays > 0) {
+        bill.status = 'Overdue';
+        bill.overdueDays = ageDays;
+      } else if (ageDays === 0) {
+        bill.status = 'Due Today';
+        bill.overdueDays = 0;
+      } else {
+        bill.status = 'Not Due';
+        bill.overdueDays = 0;
+      }
+
+      // Filter: Ageing Filter Check
+      if (ageingFilter === 'overdue' && ageDays <= 0) continue;
+      if (ageingFilter === 'due' && ageDays !== 0) continue;
+      if (ageingFilter === 'undue' && ageDays >= 0) continue;
+      if (ageingFilter === 'due_overdue' && ageDays < 0) continue;
+
+      // Filter: Bill Type Check (debit vs credit)
+      if (billType === 'credit') {
+        // Only credit balances/advances requested, normal bills are debit
+        continue;
+      }
+
+      // Assign bill amount to appropriate ageing bucket
+      bill.bucketValues = {};
+      for (const b of buckets) {
+        bill.bucketValues[b.key] = 0;
+      }
+
+      for (const b of buckets) {
+        if (ageDays >= b.min && ageDays <= b.max) {
+          bill.bucketValues[b.key] = bill.pendingAmount;
+          partyBucketTotals[b.key] += bill.pendingAmount;
+          grandTotals.bucketTotals[b.key] += bill.pendingAmount;
+          break;
+        }
+      }
+
+      partyTotalBilled += bill.billAmount;
+      partyTotalAllocated += bill.allocatedAmount;
+      partyTotalPending += bill.pendingAmount;
+
+      if (ageDays > 0) {
+        partyOverdueAmount += bill.pendingAmount;
+      } else {
+        partyUndueAmount += bill.pendingAmount;
+      }
+
+      partyEligibleBills.push(bill);
+      allDetailedBills.push(bill);
+    }
+
+    // Party-level summary
+    const partyAdvancesTotal = partyAdvances.reduce((acc, a) => acc + a.amount, 0);
+    const partyNetOutstanding = Math.max(0, Math.round((partyTotalPending - partyAdvancesTotal) * 100) / 100);
+
+    if (partyEligibleBills.length > 0 || partyAdvancesTotal > 0) {
+      allPartySummaries.push({
+        partyId: party._id,
+        partyCode: party.code || '',
+        partyName: party.name,
+        controlAccount: party.group?.name || (isReceivable ? 'Sundry Debtors' : 'Sundry Creditors'),
+        branchName: party.branch?.name || 'Main Branch',
+        creditLimit: party.creditLimit || 0,
+        billsCount: partyEligibleBills.length,
+        totalBilled: Math.round(partyTotalBilled * 100) / 100,
+        totalAllocated: Math.round(partyTotalAllocated * 100) / 100,
+        totalPending: Math.round(partyTotalPending * 100) / 100,
+        totalAdvances: Math.round(partyAdvancesTotal * 100) / 100,
+        netOutstanding: partyNetOutstanding,
+        overdueAmount: Math.round(partyOverdueAmount * 100) / 100,
+        undueAmount: Math.round(partyUndueAmount * 100) / 100,
+        bucketTotals: partyBucketTotals,
+      });
+
+      grandTotals.totalBilled += partyTotalBilled;
+      grandTotals.totalAllocated += partyTotalAllocated;
+      grandTotals.totalPending += partyTotalPending;
+      grandTotals.overdueAmount += partyOverdueAmount;
+      grandTotals.undueAmount += partyUndueAmount;
+    }
+  }
+
+  // Grand totals reconciliation
+  const grandAdvancesTotal = allAdvances.reduce((acc, a) => acc + a.amount, 0);
+  grandTotals.totalAdvances = Math.round(grandAdvancesTotal * 100) / 100;
+  grandTotals.totalBilled = Math.round(grandTotals.totalBilled * 100) / 100;
+  grandTotals.totalAllocated = Math.round(grandTotals.totalAllocated * 100) / 100;
+  grandTotals.totalPending = Math.round(grandTotals.totalPending * 100) / 100;
+  grandTotals.overdueAmount = Math.round(grandTotals.overdueAmount * 100) / 100;
+  grandTotals.undueAmount = Math.round(grandTotals.undueAmount * 100) / 100;
+  grandTotals.netOutstanding = Math.max(0, Math.round((grandTotals.totalPending - grandAdvancesTotal) * 100) / 100);
+
+  for (const b of buckets) {
+    grandTotals.bucketTotals[b.key] = Math.round(grandTotals.bucketTotals[b.key] * 100) / 100;
+  }
+
+  // 7. Hierarchical grouping according to `groupBy` or `branchwise`
+  let groupedData = [];
+
+  if (groupBy === 'branch' || branchwise === true || branchwise === 'true') {
+    // Group by Branch
+    const branchBucketsMap = new Map();
+    for (const bill of allDetailedBills) {
+      const bKey = bill.branchName || 'Main Branch';
+      if (!branchBucketsMap.has(bKey)) {
+        branchBucketsMap.set(bKey, {
+          groupName: bKey,
+          groupType: 'Branch',
+          bills: [],
+          totalPending: 0,
+          bucketTotals: {},
+        });
+        for (const b of buckets) {
+          branchBucketsMap.get(bKey).bucketTotals[b.key] = 0;
+        }
+      }
+      const grp = branchBucketsMap.get(bKey);
+      grp.bills.push(bill);
+      grp.totalPending += bill.pendingAmount;
+      for (const b of buckets) {
+        grp.bucketTotals[b.key] += bill.bucketValues[b.key] || 0;
+      }
+    }
+    groupedData = Array.from(branchBucketsMap.values());
+  } else if (groupBy === 'control_account') {
+    // Group by Control Account
+    const ctrlMap = new Map();
+    for (const bill of allDetailedBills) {
+      const cKey = bill.controlAccount || 'Control Account';
+      if (!ctrlMap.has(cKey)) {
+        ctrlMap.set(cKey, {
+          groupName: cKey,
+          groupType: 'Control Account',
+          bills: [],
+          totalPending: 0,
+          bucketTotals: {},
+        });
+        for (const b of buckets) {
+          ctrlMap.get(cKey).bucketTotals[b.key] = 0;
+        }
+      }
+      const grp = ctrlMap.get(cKey);
+      grp.bills.push(bill);
+      grp.totalPending += bill.pendingAmount;
+      for (const b of buckets) {
+        grp.bucketTotals[b.key] += bill.bucketValues[b.key] || 0;
+      }
+    }
+    groupedData = Array.from(ctrlMap.values());
+  } else if (groupBy === 'party') {
+    // Group by Party
+    const partyGroupMap = new Map();
+    for (const bill of allDetailedBills) {
+      const pKey = bill.partyName;
+      if (!partyGroupMap.has(pKey)) {
+        partyGroupMap.set(pKey, {
+          groupName: pKey,
+          partyCode: bill.partyCode,
+          groupType: 'Party',
+          bills: [],
+          totalPending: 0,
+          bucketTotals: {},
+        });
+        for (const b of buckets) {
+          partyGroupMap.get(pKey).bucketTotals[b.key] = 0;
+        }
+      }
+      const grp = partyGroupMap.get(pKey);
+      grp.bills.push(bill);
+      grp.totalPending += bill.pendingAmount;
+      for (const b of buckets) {
+        grp.bucketTotals[b.key] += bill.bucketValues[b.key] || 0;
+      }
+    }
+    groupedData = Array.from(partyGroupMap.values());
+  } else {
+    // Flat grouping
+    groupedData = [
+      {
+        groupName: 'All Records',
+        groupType: 'All',
+        bills: allDetailedBills,
+        totalPending: grandTotals.totalPending,
+        bucketTotals: grandTotals.bucketTotals,
+      },
+    ];
+  }
+
+  // Round group subtotals
+  for (const grp of groupedData) {
+    grp.totalPending = Math.round(grp.totalPending * 100) / 100;
+    for (const b of buckets) {
+      grp.bucketTotals[b.key] = Math.round(grp.bucketTotals[b.key] * 100) / 100;
+    }
+  }
+
+  return {
+    meta: {
+      companyName: company.name,
+      companyCode: company.code,
+      reportTitle: isReceivable ? 'Receivable Ageing Report' : 'Payable Ageing Report',
+      ageingType,
+      ageingBasis,
+      billType,
+      ageingFilter,
+      asOfDate: asOfDate.toISOString().split('T')[0],
+      selectedBranch: branchId,
+      selectedDivision: divisionId,
+      selectedZone: zoneId,
+      groupBy,
+      branchwise: Boolean(branchwise === true || branchwise === 'true'),
+      configuredPeriods: cleanPeriods,
+    },
+    buckets,
+    grandTotals,
+    partySummaries: allPartySummaries,
+    groupedData,
+    detailedBills: allDetailedBills,
+    advances: allAdvances,
+  };
+}
