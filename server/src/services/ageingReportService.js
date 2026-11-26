@@ -106,6 +106,7 @@ export function buildAgeingBuckets(periods = [7, 15, 22, 30, 45, 60, 90], ageing
 
 /**
  * Core Featzsoft-Reference Ageing Calculation Service
+ * Fully reconstructs historical outstanding balances strictly as of asOfDate.
  */
 export async function getAgeingReport(companyId, query = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
@@ -131,7 +132,7 @@ export async function getAgeingReport(companyId, query = {}) {
   const invoiceEntryType = isReceivable ? 'Dr' : 'Cr';
   const paymentEntryType = isReceivable ? 'Cr' : 'Dr';
 
-  // Normalize asOfDate to end of that calendar day
+  // Normalize asOfDate to end of that calendar day (23:59:59.999)
   const asOfDate = asOfDateParam ? new Date(asOfDateParam) : new Date();
   if (isNaN(asOfDate.getTime())) {
     throw new Error('Invalid As On Date parameter.');
@@ -209,6 +210,7 @@ export async function getAgeingReport(companyId, query = {}) {
   }
 
   // 5. Query all posted vouchers affecting these parties up to asOfDate
+  // Strict historical gate: status === 'posted' AND date <= asOfDate
   const voucherQuery = {
     company: compId,
     status: 'posted',
@@ -259,6 +261,8 @@ export async function getAgeingReport(companyId, query = {}) {
     netOutstanding: 0,
     overdueAmount: 0,
     undueAmount: 0,
+    totalLedgerBalance: 0,
+    reconciliationVariance: 0,
     bucketTotals: {},
   };
 
@@ -274,11 +278,18 @@ export async function getAgeingReport(companyId, query = {}) {
     const openBills = [];
     const payments = [];
 
+    // Track total Dr and Cr entries for General Ledger balance parity as of asOfDate
+    let historicalDrSum = 0;
+    let historicalCrSum = 0;
+
     // A. Opening balance handling
     if (party.openingBalance > 0) {
       const creditDays = party.defaultCreditPeriod || 0;
       const createdAtDate = party.createdAt ? new Date(party.createdAt) : new Date(compId.getTimestamp());
       const dueDate = new Date(createdAtDate.getTime() + creditDays * 86400000);
+
+      if (party.openingBalanceType === 'Dr') historicalDrSum += party.openingBalance;
+      if (party.openingBalanceType === 'Cr') historicalCrSum += party.openingBalance;
 
       if (party.openingBalanceType === invoiceEntryType) {
         openBills.push({
@@ -300,6 +311,7 @@ export async function getAgeingReport(companyId, query = {}) {
           billAmount: party.openingBalance,
           allocatedAmount: 0,
           pendingAmount: party.openingBalance,
+          entryType: party.openingBalanceType,
           isOpening: true,
           voucherId: null,
           voucherType: 'Opening Balance',
@@ -316,11 +328,14 @@ export async function getAgeingReport(companyId, query = {}) {
       }
     }
 
-    // B. Process posted vouchers for this party
+    // B. Process posted vouchers for this party up to asOfDate
     for (const { voucher: v, entry } of partyVoucherPairs) {
       const vDate = new Date(v.date);
       const amt = Number(entry.amount) || 0;
       if (amt <= 0) continue;
+
+      if (entry.type === 'Dr') historicalDrSum += amt;
+      if (entry.type === 'Cr') historicalCrSum += amt;
 
       const vBranch = v.branch ? branchMap.get(v.branch._id?.toString() || v.branch.toString()) : party.branch;
       const branchName = vBranch?.name || party.branch?.name || 'Main Branch';
@@ -334,7 +349,7 @@ export async function getAgeingReport(companyId, query = {}) {
 
         const creditDays = party.defaultCreditPeriod || 0;
         const refDate = v.referenceDate ? new Date(v.referenceDate) : vDate;
-        const dueDate = new Date(refDate.getTime() + creditDays * 86400000);
+        const dueDate = v.dueDate ? new Date(v.dueDate) : new Date(refDate.getTime() + creditDays * 86400000);
 
         openBills.push({
           id: `bill_${v._id}_${billRef}`,
@@ -355,10 +370,12 @@ export async function getAgeingReport(companyId, query = {}) {
           billAmount: amt,
           allocatedAmount: 0,
           pendingAmount: amt,
+          entryType: entry.type,
           isOpening: false,
           voucherId: v._id,
           voucherType: v.voucherType?.name || 'Voucher',
           billAllocations: v.billAllocations || [],
+          advanceAdjustments: v.advanceAdjustments || [],
         });
       } else if (entry.type === paymentEntryType) {
         const pRef = (v.referenceNumber && v.referenceNumber.trim()) ? v.referenceNumber.trim() : null;
@@ -370,11 +387,12 @@ export async function getAgeingReport(companyId, query = {}) {
           voucherId: v._id,
           isOpening: false,
           billAllocations: v.billAllocations || [],
+          advanceAdjustments: v.advanceAdjustments || [],
         });
       }
     }
 
-    // C. Reconcile Payments against Bills (Exact Bill-to-Bill first, then FIFO)
+    // C. Reconcile Payments against Bills (Explicit allocations first, then FIFO)
     const partyAdvances = [];
 
     for (const p of payments) {
@@ -411,7 +429,7 @@ export async function getAgeingReport(companyId, query = {}) {
         }
       }
 
-      // 3. Chronological FIFO settlement for remaining amount
+      // 3. Chronological FIFO settlement for remaining unallocated amount
       if (unapplied > 0) {
         for (const bill of openBills) {
           if (bill.pendingAmount > 0 && unapplied > 0) {
@@ -458,17 +476,22 @@ export async function getAgeingReport(companyId, query = {}) {
       bill.allocatedAmount = Math.round(bill.allocatedAmount * 100) / 100;
       bill.pendingAmount = Math.round(bill.pendingAmount * 100) / 100;
 
-      // Skip fully settled bills
+      // Skip fully settled bills as of asOfDate
       if (bill.pendingAmount <= 0.005) continue;
 
       // Calculate Age based on user selection:
       // - Due Date: Age = As On Date - Due Date
-      // - Min Date: Age = As On Date - min(Doc Date, Ref Date)
+      // - Min Date: Age = As On Date - min(Doc Date, Ref Date) with field availability checks
       let effectiveBaseDate = bill.dueDate;
       if (ageingBasis === 'min_date') {
-        const d1 = bill.docDate ? new Date(bill.docDate).getTime() : Infinity;
-        const d2 = bill.refDate ? new Date(bill.refDate).getTime() : Infinity;
-        effectiveBaseDate = new Date(Math.min(d1, d2));
+        const validTimestamps = [];
+        if (bill.docDate && !isNaN(new Date(bill.docDate).getTime())) {
+          validTimestamps.push(new Date(bill.docDate).getTime());
+        }
+        if (bill.refDate && !isNaN(new Date(bill.refDate).getTime())) {
+          validTimestamps.push(new Date(bill.refDate).getTime());
+        }
+        effectiveBaseDate = validTimestamps.length > 0 ? new Date(Math.min(...validTimestamps)) : (bill.docDate || asOfDate);
       }
 
       const diffMs = asOfDate.getTime() - effectiveBaseDate.getTime();
@@ -493,13 +516,11 @@ export async function getAgeingReport(companyId, query = {}) {
       if (ageingFilter === 'undue' && ageDays >= 0) continue;
       if (ageingFilter === 'due_overdue' && ageDays < 0) continue;
 
-      // Filter: Bill Type Check (debit vs credit)
-      if (billType === 'credit') {
-        // Only credit balances/advances requested, normal bills are debit
-        continue;
-      }
+      // Filter: Bill Type Check (independent Dr / Cr logic)
+      if (billType === 'debit' && bill.entryType !== 'Dr') continue;
+      if (billType === 'credit' && bill.entryType !== 'Cr') continue;
 
-      // Assign bill amount to appropriate ageing bucket
+      // Assign bill amount to appropriate ageing bucket (Disjoint, non-overlapping)
       bill.bucketValues = {};
       for (const b of buckets) {
         bill.bucketValues[b.key] = 0;
@@ -528,11 +549,20 @@ export async function getAgeingReport(companyId, query = {}) {
       allDetailedBills.push(bill);
     }
 
-    // Party-level summary
+    // Party-level summary and General Ledger reconciliation
     const partyAdvancesTotal = partyAdvances.reduce((acc, a) => acc + a.amount, 0);
     const partyNetOutstanding = Math.max(0, Math.round((partyTotalPending - partyAdvancesTotal) * 100) / 100);
 
-    if (partyEligibleBills.length > 0 || partyAdvancesTotal > 0) {
+    // Ledger balance as of asOfDate from double-entry:
+    // For Receivable (Asset): Dr - Cr
+    // For Payable (Liability): Cr - Dr
+    const partyLedgerBalance = isReceivable
+      ? Math.round((historicalDrSum - historicalCrSum) * 100) / 100
+      : Math.round((historicalCrSum - historicalDrSum) * 100) / 100;
+
+    const partyVariance = Math.round(Math.abs(partyNetOutstanding - Math.max(0, partyLedgerBalance)) * 100) / 100;
+
+    if (partyEligibleBills.length > 0 || partyAdvancesTotal > 0 || partyLedgerBalance > 0) {
       allPartySummaries.push({
         partyId: party._id,
         partyCode: party.code || '',
@@ -546,6 +576,8 @@ export async function getAgeingReport(companyId, query = {}) {
         totalPending: Math.round(partyTotalPending * 100) / 100,
         totalAdvances: Math.round(partyAdvancesTotal * 100) / 100,
         netOutstanding: partyNetOutstanding,
+        ledgerBalance: partyLedgerBalance,
+        variance: partyVariance,
         overdueAmount: Math.round(partyOverdueAmount * 100) / 100,
         undueAmount: Math.round(partyUndueAmount * 100) / 100,
         bucketTotals: partyBucketTotals,
@@ -556,6 +588,7 @@ export async function getAgeingReport(companyId, query = {}) {
       grandTotals.totalPending += partyTotalPending;
       grandTotals.overdueAmount += partyOverdueAmount;
       grandTotals.undueAmount += partyUndueAmount;
+      grandTotals.totalLedgerBalance += Math.max(0, partyLedgerBalance);
     }
   }
 
@@ -568,6 +601,8 @@ export async function getAgeingReport(companyId, query = {}) {
   grandTotals.overdueAmount = Math.round(grandTotals.overdueAmount * 100) / 100;
   grandTotals.undueAmount = Math.round(grandTotals.undueAmount * 100) / 100;
   grandTotals.netOutstanding = Math.max(0, Math.round((grandTotals.totalPending - grandAdvancesTotal) * 100) / 100);
+  grandTotals.totalLedgerBalance = Math.round(grandTotals.totalLedgerBalance * 100) / 100;
+  grandTotals.reconciliationVariance = Math.round(Math.abs(grandTotals.netOutstanding - grandTotals.totalLedgerBalance) * 100) / 100;
 
   for (const b of buckets) {
     grandTotals.bucketTotals[b.key] = Math.round(grandTotals.bucketTotals[b.key] * 100) / 100;

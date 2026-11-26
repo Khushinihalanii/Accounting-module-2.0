@@ -1019,6 +1019,16 @@ export default function AgeingReportPage({ defaultType = null }) {
                 ₹{formatINR(reportResult.grandTotals?.overdueAmount)}
               </div>
             </div>
+
+            <div style={{ background: '#ffffff', padding: '0.85rem 1rem', borderRadius: '8px', border: reportResult.grandTotals?.reconciliationVariance === 0 ? '1px solid #bbf7d0' : '1px solid #fed7aa', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
+              <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                <Scale size={12} style={{ color: reportResult.grandTotals?.reconciliationVariance === 0 ? '#16a34a' : '#d97706' }} />
+                <span>GL Parity</span>
+              </div>
+              <div style={{ fontSize: '1.15rem', fontWeight: 700, color: reportResult.grandTotals?.reconciliationVariance === 0 ? '#15803d' : '#b45309', marginTop: '0.2rem' }}>
+                {reportResult.grandTotals?.reconciliationVariance === 0 ? 'Balanced' : `Diff: ₹${formatINR(reportResult.grandTotals?.reconciliationVariance)}`}
+              </div>
+            </div>
           </div>
 
           {/* Detailed Data Table */}
