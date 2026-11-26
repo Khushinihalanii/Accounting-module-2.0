@@ -109,10 +109,18 @@ export default function Sidebar() {
   ];
 
   // Voucher Operations Submodules
+  // Note: Inventory Vouchers and Voucher Link Register are preserved in the codebase for future
+  // module integration with the Inventory developer, but hidden from the current Accounting workspace navigation.
+  const SHOW_INVENTORY_MODULE = false;
+
   const voucherNavItems = [
     { label: 'Accounting Vouchers', path: '/vouchers/accounting', icon: Scale, permission: 'vouchers.read' },
-    { label: 'Inventory Vouchers', path: '/vouchers/inventory', icon: Boxes, permission: 'vouchers.read' },
-    { label: 'Voucher Link Register', path: '/vouchers/link-register', icon: Link2, permission: 'vouchers.read' },
+    ...(SHOW_INVENTORY_MODULE
+      ? [
+          { label: 'Inventory Vouchers', path: '/vouchers/inventory', icon: Boxes, permission: 'vouchers.read' },
+          { label: 'Voucher Link Register', path: '/vouchers/link-register', icon: Link2, permission: 'vouchers.read' },
+        ]
+      : []),
   ];
 
   // Transaction Submodules (FeatzSoft-aligned)
