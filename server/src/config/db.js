@@ -61,8 +61,8 @@ export async function connectDB(uri = env.mongodbUri) {
     console.log(`[Database] Attempting connection to MongoDB (${maskedUri})...`);
 
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 2000,
-      connectTimeoutMS: 3000,
+      serverSelectionTimeoutMS: 10000,
+      connectTimeoutMS: 10000,
       autoIndex: true,
     });
 
@@ -82,8 +82,8 @@ export async function connectDB(uri = env.mongodbUri) {
       if (fallbackUri) {
         try {
           await mongoose.connect(fallbackUri, {
-            serverSelectionTimeoutMS: 2000,
-            connectTimeoutMS: 3000,
+            serverSelectionTimeoutMS: 10000,
+            connectTimeoutMS: 10000,
             autoIndex: true,
           });
           console.log(`[Database] MongoDB connection established successfully via fallback replica set URI [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`);
@@ -107,8 +107,8 @@ export async function connectDB(uri = env.mongodbUri) {
       try {
         console.warn(`[Database WARNING] Engaging local fallback (${localUri}) to keep FIDS ERP server online without 'Bad Gateway'...`);
         await mongoose.connect(localUri, {
-          serverSelectionTimeoutMS: 2000,
-          connectTimeoutMS: 3000,
+          serverSelectionTimeoutMS: 10000,
+          connectTimeoutMS: 10000,
           autoIndex: true,
         });
         atlasUnavailableCached = true;

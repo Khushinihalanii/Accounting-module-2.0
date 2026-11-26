@@ -38,7 +38,7 @@ function killProcessOnPort(port) {
   } catch {}
 }
 
-function listenWithRetry(appInstance, port, maxRetries = 5, retryDelay = 800) {
+function listenWithRetry(appInstance, port, maxRetries = 10, retryDelay = 1000) {
   return new Promise((resolve, reject) => {
     let attempts = 0;
 

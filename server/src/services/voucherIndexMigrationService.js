@@ -1,12 +1,15 @@
 import mongoose from 'mongoose';
 import Voucher from '../models/Voucher.js';
 
+let hasVerifiedIndexes = false;
+
 /**
  * Safely migrates voucher uniqueness index from company-wide to branch-scoped.
  * Checks for existing indexes, removes the legacy company-wide index if present,
  * and ensures the branch-aware unique index is active.
  */
 export async function migrateVoucherUniquenessIndex() {
+  if (hasVerifiedIndexes) return { success: true, alreadyVerified: true };
   try {
     if (mongoose.connection.readyState !== 1) return { success: false, reason: 'DB not connected' };
     const collection = mongoose.connection.collection('vouchers');
@@ -29,6 +32,7 @@ export async function migrateVoucherUniquenessIndex() {
     // Ensure the new branch-aware index exists
     await Voucher.syncIndexes();
     console.log('[Index Migration] Branch-aware voucher uniqueness index verified and synchronized.');
+    hasVerifiedIndexes = true;
     return { success: true, migrated: !!legacyIndex };
   } catch (err) {
     console.warn('[Index Migration] Note during voucher index migration:', err.message);
