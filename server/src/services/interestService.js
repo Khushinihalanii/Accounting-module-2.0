@@ -37,9 +37,24 @@ export async function createInterestRule(companyId, data, userId = null) {
     description = '',
   } = data;
 
-  if (!name || !name.trim()) {
+  const trimmedName = (name || '').trim();
+  if (!trimmedName) {
     const err = new Error('Interest Rule name is required.');
     err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Prevent accidental duplicate rule names in this company and interest type
+  const escapedName = trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const existingSameName = await InterestRule.findOne({
+    company: companyId,
+    interestType,
+    name: { $regex: new RegExp(`^${escapedName}$`, 'i') },
+  });
+  if (existingSameName) {
+    const err = new Error(`An interest rule with the name "${trimmedName}" already exists for this company and interest type.`);
+    err.code = 'DUPLICATE_RULE_NAME';
     err.statusCode = 400;
     throw err;
   }
@@ -52,14 +67,60 @@ export async function createInterestRule(companyId, data, userId = null) {
     throw err;
   }
 
+  // Validate dates
+  if (!effectiveFrom) {
+    const err = new Error('Effective from date is required.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+  const fromDate = new Date(effectiveFrom);
+  if (isNaN(fromDate.getTime())) {
+    const err = new Error('Effective from date is invalid.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+  let toDate = null;
+  if (effectiveTo) {
+    toDate = new Date(effectiveTo);
+    if (isNaN(toDate.getTime())) {
+      const err = new Error('Effective to date is invalid.');
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+    if (toDate < fromDate) {
+      const err = new Error('Effective To date cannot be earlier than Effective From date.');
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
   // Validate ledger if provided
   if (ledger) {
     const ledgerDoc = await Ledger.findOne({ _id: ledger, company: companyId });
     if (!ledgerDoc) {
-      const err = new Error('Selected ledger not found in this company.');
+      const err = new Error('Selected party ledger not found in this company.');
       err.code = 'LEDGER_NOT_FOUND';
       err.statusCode = 404;
       throw err;
+    }
+
+    if (status === 'active') {
+      const existingTargetRule = await InterestRule.findOne({
+        company: companyId,
+        interestType,
+        ledger,
+        status: 'active',
+      });
+      if (existingTargetRule) {
+        const err = new Error(`An active interest rule ("${existingTargetRule.name}") already applies to this party ledger. Please deactivate that rule or set an effective end date to prevent conflicting interest rates.`);
+        err.code = 'DUPLICATE_TARGET_RULE';
+        err.statusCode = 400;
+        throw err;
+      }
     }
   }
 
@@ -72,22 +133,59 @@ export async function createInterestRule(companyId, data, userId = null) {
       err.statusCode = 404;
       throw err;
     }
+
+    if (status === 'active') {
+      const existingTargetRule = await InterestRule.findOne({
+        company: companyId,
+        interestType,
+        group,
+        status: 'active',
+      });
+      if (existingTargetRule) {
+        const err = new Error(`An active interest rule ("${existingTargetRule.name}") already applies to this accounting group. Please deactivate that rule or set an effective end date.`);
+        err.code = 'DUPLICATE_TARGET_RULE';
+        err.statusCode = 400;
+        throw err;
+      }
+    }
   }
 
   // Validate interest ledger if provided
   if (interestLedger) {
-    const intLedgerDoc = await Ledger.findOne({ _id: interestLedger, company: companyId });
+    const intLedgerDoc = await Ledger.findOne({ _id: interestLedger, company: companyId }).populate('group');
     if (!intLedgerDoc) {
-      const err = new Error('Selected interest income/expense ledger not found.');
+      const err = new Error('Selected default interest booking ledger not found in this company.');
       err.code = 'INTEREST_LEDGER_NOT_FOUND';
       err.statusCode = 404;
+      throw err;
+    }
+
+    const intLedgerName = (intLedgerDoc.name || '').toLowerCase();
+    if (intLedgerName.includes('tds') || intLedgerName.includes('tax deducted') || intLedgerDoc.accountType === 'Bank' || intLedgerDoc.accountType === 'Cash') {
+      const err = new Error('TDS Payable, Bank, or Cash accounts cannot be selected as the default interest booking income/expense ledger.');
+      err.code = 'INVALID_BOOKING_LEDGER';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const groupNature = intLedgerDoc.group?.nature;
+    if (interestType === 'receivable' && groupNature === 'Expenses') {
+      const err = new Error('For customer receivable interest, the booking ledger should typically be an Income ledger (such as Interest Received A/c), not an Expense ledger.');
+      err.code = 'INVALID_BOOKING_LEDGER_NATURE';
+      err.statusCode = 400;
+      throw err;
+    }
+    if (interestType === 'payable' && groupNature === 'Income') {
+      const err = new Error('For vendor payable interest, the booking ledger should typically be an Expense ledger (such as Interest Paid A/c), not an Income ledger.');
+      err.code = 'INVALID_BOOKING_LEDGER_NATURE';
+      err.statusCode = 400;
       throw err;
     }
   }
 
   const rule = new InterestRule({
     company: companyId,
-    name: name.trim(),
+    name: trimmedName,
     interestType,
     ledger: ledger || null,
     group: group || null,
@@ -98,11 +196,11 @@ export async function createInterestRule(companyId, data, userId = null) {
     gracePeriodTreatment,
     calculateOn,
     defaultCreditPeriod: Math.max(0, parseInt(defaultCreditPeriod, 10) || 30),
-    effectiveFrom: new Date(effectiveFrom),
-    effectiveTo: effectiveTo ? new Date(effectiveTo) : null,
+    effectiveFrom: fromDate,
+    effectiveTo: toDate,
     interestLedger: interestLedger || null,
     status,
-    description: description.trim(),
+    description: (description || '').trim(),
     createdBy: userId,
     updatedBy: userId,
   });
@@ -231,35 +329,142 @@ export async function updateInterestRule(companyId, ruleId, data, userId = null)
     throw err;
   }
 
-  const fields = [
-    'name',
-    'interestType',
-    'ledger',
-    'group',
-    'rate',
-    'ratePeriod',
-    'calculationMethod',
-    'gracePeriod',
-    'gracePeriodTreatment',
-    'calculateOn',
-    'defaultCreditPeriod',
-    'effectiveFrom',
-    'effectiveTo',
-    'interestLedger',
-    'status',
-    'description',
-  ];
-
-  fields.forEach((f) => {
-    if (data[f] !== undefined) {
-      if (f === 'rate') rule.rate = Number(data.rate);
-      else if (f === 'gracePeriod') rule.gracePeriod = Math.max(0, parseInt(data.gracePeriod, 10) || 0);
-      else if (f === 'defaultCreditPeriod') rule.defaultCreditPeriod = Math.max(0, parseInt(data.defaultCreditPeriod, 10) || 30);
-      else if (f === 'effectiveFrom') rule.effectiveFrom = new Date(data.effectiveFrom);
-      else if (f === 'effectiveTo') rule.effectiveTo = data.effectiveTo ? new Date(data.effectiveTo) : null;
-      else rule[f] = data[f];
+  // Name check & duplicate prevention
+  if (data.name !== undefined) {
+    const trimmedName = data.name.trim();
+    if (!trimmedName) {
+      const err = new Error('Interest Rule name cannot be empty.');
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
     }
-  });
+    const escapedName = trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const existingSameName = await InterestRule.findOne({
+      _id: { $ne: rule._id },
+      company: companyId,
+      interestType: data.interestType || rule.interestType,
+      name: { $regex: new RegExp(`^${escapedName}$`, 'i') },
+    });
+    if (existingSameName) {
+      const err = new Error(`An interest rule with the name "${trimmedName}" already exists for this company.`);
+      err.code = 'DUPLICATE_RULE_NAME';
+      err.statusCode = 400;
+      throw err;
+    }
+    rule.name = trimmedName;
+  }
+
+  // Interest Type check
+  if (data.interestType !== undefined) {
+    rule.interestType = data.interestType;
+  }
+
+  // Rate check
+  if (data.rate !== undefined) {
+    const numRate = Number(data.rate);
+    if (isNaN(numRate) || numRate < 0) {
+      const err = new Error('Interest rate must be a non-negative number.');
+      err.code = 'VALIDATION_ERROR';
+      err.statusCode = 400;
+      throw err;
+    }
+    rule.rate = numRate;
+  }
+
+  // Ledger validation
+  if (data.ledger !== undefined) {
+    if (data.ledger) {
+      const ledgerDoc = await Ledger.findOne({ _id: data.ledger, company: companyId });
+      if (!ledgerDoc) {
+        const err = new Error('Selected party ledger not found in this company.');
+        err.code = 'LEDGER_NOT_FOUND';
+        err.statusCode = 404;
+        throw err;
+      }
+      rule.ledger = data.ledger;
+      rule.group = null;
+    } else {
+      rule.ledger = null;
+    }
+  }
+
+  // Group validation
+  if (data.group !== undefined) {
+    if (data.group) {
+      const groupDoc = await AccountingGroup.findOne({ _id: data.group, company: companyId });
+      if (!groupDoc) {
+        const err = new Error('Selected accounting group not found in this company.');
+        err.code = 'GROUP_NOT_FOUND';
+        err.statusCode = 404;
+        throw err;
+      }
+      rule.group = data.group;
+      rule.ledger = null;
+    } else {
+      rule.group = null;
+    }
+  }
+
+  // Dates validation
+  const effectiveFromVal = data.effectiveFrom !== undefined ? new Date(data.effectiveFrom) : rule.effectiveFrom;
+  let effectiveToVal = rule.effectiveTo;
+  if (data.effectiveTo !== undefined) {
+    effectiveToVal = data.effectiveTo ? new Date(data.effectiveTo) : null;
+  }
+  if (effectiveToVal && effectiveFromVal && effectiveToVal < effectiveFromVal) {
+    const err = new Error('Effective To date cannot be earlier than Effective From date.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+  if (data.effectiveFrom !== undefined) rule.effectiveFrom = effectiveFromVal;
+  if (data.effectiveTo !== undefined) rule.effectiveTo = effectiveToVal;
+
+  // Interest Ledger validation
+  if (data.interestLedger !== undefined) {
+    if (data.interestLedger) {
+      const intLedgerDoc = await Ledger.findOne({ _id: data.interestLedger, company: companyId }).populate('group');
+      if (!intLedgerDoc) {
+        const err = new Error('Selected default interest booking ledger not found in this company.');
+        err.code = 'INTEREST_LEDGER_NOT_FOUND';
+        err.statusCode = 404;
+        throw err;
+      }
+      const intLedgerName = (intLedgerDoc.name || '').toLowerCase();
+      if (intLedgerName.includes('tds') || intLedgerName.includes('tax deducted') || intLedgerDoc.accountType === 'Bank' || intLedgerDoc.accountType === 'Cash') {
+        const err = new Error('TDS Payable, Bank, or Cash accounts cannot be selected as the interest booking income/expense ledger.');
+        err.code = 'INVALID_BOOKING_LEDGER';
+        err.statusCode = 400;
+        throw err;
+      }
+      const targetType = data.interestType || rule.interestType;
+      const groupNature = intLedgerDoc.group?.nature;
+      if (targetType === 'receivable' && groupNature === 'Expenses') {
+        const err = new Error('For customer receivable interest, the booking ledger should typically be an Income ledger (such as Interest Received A/c), not an Expense ledger.');
+        err.code = 'INVALID_BOOKING_LEDGER_NATURE';
+        err.statusCode = 400;
+        throw err;
+      }
+      if (targetType === 'payable' && groupNature === 'Income') {
+        const err = new Error('For vendor payable interest, the booking ledger should typically be an Expense ledger (such as Interest Paid A/c), not an Income ledger.');
+        err.code = 'INVALID_BOOKING_LEDGER_NATURE';
+        err.statusCode = 400;
+        throw err;
+      }
+      rule.interestLedger = data.interestLedger;
+    } else {
+      rule.interestLedger = null;
+    }
+  }
+
+  if (data.ratePeriod !== undefined) rule.ratePeriod = data.ratePeriod;
+  if (data.calculationMethod !== undefined) rule.calculationMethod = data.calculationMethod;
+  if (data.gracePeriod !== undefined) rule.gracePeriod = Math.max(0, parseInt(data.gracePeriod, 10) || 0);
+  if (data.gracePeriodTreatment !== undefined) rule.gracePeriodTreatment = data.gracePeriodTreatment;
+  if (data.calculateOn !== undefined) rule.calculateOn = data.calculateOn;
+  if (data.defaultCreditPeriod !== undefined) rule.defaultCreditPeriod = Math.max(0, parseInt(data.defaultCreditPeriod, 10) || 30);
+  if (data.status !== undefined) rule.status = data.status;
+  if (data.description !== undefined) rule.description = (data.description || '').trim();
 
   rule.updatedBy = userId;
   await rule.save();

@@ -46,7 +46,7 @@ router.get(
 
 router.post(
   '/rules',
-  requirePermission('interest_calculation.configure'),
+  requirePermission('interest_calculation.configure', 'interest_calculation.create', 'interest_calculation.manage'),
   createRule
 );
 
@@ -58,13 +58,13 @@ router.get(
 
 router.patch(
   '/rules/:id',
-  requirePermission('interest_calculation.configure'),
+  requirePermission('interest_calculation.configure', 'interest_calculation.update', 'interest_calculation.manage'),
   updateRule
 );
 
 router.delete(
   '/rules/:id',
-  requirePermission('interest_calculation.configure'),
+  requirePermission('interest_calculation.configure', 'interest_calculation.delete', 'interest_calculation.manage'),
   deleteRule
 );
 

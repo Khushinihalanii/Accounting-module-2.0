@@ -48,9 +48,9 @@ export default function InterestParametersPage() {
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
 
-  const canCreate = isSuperAdmin || hasPermission('interest_calculation.create') || hasPermission('interest_calculation.manage');
-  const canUpdate = isSuperAdmin || hasPermission('interest_calculation.update') || hasPermission('interest_calculation.manage');
-  const canDelete = isSuperAdmin || hasPermission('interest_calculation.delete') || hasPermission('interest_calculation.manage');
+  const canCreate = isSuperAdmin || hasPermission('interest_calculation.configure') || hasPermission('interest_calculation.create') || hasPermission('interest_calculation.manage');
+  const canUpdate = isSuperAdmin || hasPermission('interest_calculation.configure') || hasPermission('interest_calculation.update') || hasPermission('interest_calculation.manage');
+  const canDelete = isSuperAdmin || hasPermission('interest_calculation.configure') || hasPermission('interest_calculation.delete') || hasPermission('interest_calculation.manage');
 
   // Fetch rules
   const fetchRules = useCallback(async () => {
