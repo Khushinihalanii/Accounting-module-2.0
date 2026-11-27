@@ -18,6 +18,8 @@ import {
   FileText,
   IndianRupee,
   Calculator,
+  RefreshCw,
+  CheckCircle2,
 } from 'lucide-react';
 
 export default function BudgetFormModal({
@@ -253,6 +255,35 @@ export default function BudgetFormModal({
     return [];
   };
 
+  // Client-side Validation Checks
+  const isFormValid = useMemo(() => {
+    if (!name.trim()) return false;
+    if (!financialYear.trim()) return false;
+    if (!startDate || !endDate) return false;
+    if (new Date(endDate) < new Date(startDate)) return false;
+    if (allocations.length === 0) return false;
+    for (const row of allocations) {
+      if (!row.targetId) return false;
+      const num = parseFloat(row.amount);
+      if (isNaN(num) || num < 0) return false;
+    }
+    return true;
+  }, [name, financialYear, startDate, endDate, allocations]);
+
+  const validationHint = useMemo(() => {
+    if (!name.trim()) return 'Budget Name is required';
+    if (!financialYear.trim()) return 'Financial Year is required';
+    if (!startDate || !endDate) return 'Start & End Dates are required';
+    if (new Date(endDate) < new Date(startDate)) return 'End Date cannot be before Start Date';
+    if (allocations.length === 0) return 'At least one allocation row is required';
+    for (let i = 0; i < allocations.length; i++) {
+      if (!allocations[i].targetId) return `Row ${i + 1}: Target is required`;
+      const num = parseFloat(allocations[i].amount);
+      if (isNaN(num) || num < 0) return `Row ${i + 1}: Valid amount required`;
+    }
+    return null;
+  }, [name, financialYear, startDate, endDate, allocations]);
+
   // Submit Handler
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -360,9 +391,36 @@ export default function BudgetFormModal({
       isOpen={isOpen}
       onClose={onClose}
       title={isEditing ? `Edit Budget: ${initialBudget?.name || ''}` : 'Create New Budget Master'}
-      maxWidth="920px"
+      maxWidth="940px"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        maxHeight: '90vh',
+      }}
     >
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <form
+        onSubmit={handleSubmit}
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          flex: 1,
+          minHeight: 0,
+          maxHeight: 'calc(90vh - 65px)',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          className="modal-body"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            padding: '1.25rem 1.5rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '1.25rem',
+          }}
+        >
         {error && (
           <div
             style={{
@@ -677,41 +735,101 @@ export default function BudgetFormModal({
             </div>
           </div>
         </div>
+      </div>
 
-        {/* Modal Footer Controls */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingTop: '1rem',
-            borderTop: '1px solid #e2e8f0',
-          }}
-        >
-          <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
-            {isEditing ? 'Updating existing corporate budget' : 'Creating new corporate budget'}
+      {/* Modal Footer Controls - ALWAYS VISIBLE AT BOTTOM */}
+      <div
+        className="modal-footer"
+        style={{
+          flexShrink: 0,
+          padding: '1rem 1.5rem',
+          borderTop: '1px solid #e2e8f0',
+          backgroundColor: '#f8fafc',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          boxShadow: '0 -2px 6px rgba(0,0,0,0.03)',
+          zIndex: 10,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              color: '#1e40af',
+              fontWeight: 700,
+              backgroundColor: '#eff6ff',
+              padding: '0.35rem 0.75rem',
+              borderRadius: 6,
+              border: '1px solid #bfdbfe',
+              fontSize: '0.825rem',
+            }}
+          >
+            <IndianRupee size={14} />
+            <span>
+              Total: ₹{totalBudgetAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
           </div>
-          <div style={{ display: 'flex', gap: '0.75rem' }}>
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={submitting}
-              className="btn btn-secondary"
-              style={{ fontSize: '0.85rem' }}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="btn btn-primary"
-              style={{ fontSize: '0.85rem', fontWeight: 600 }}
-            >
-              {submitting ? 'Saving Budget...' : isEditing ? 'Update Budget' : 'Create Budget'}
-            </button>
-          </div>
+
+          {validationHint ? (
+            <span style={{ color: '#d97706', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.78rem' }}>
+              <AlertCircle size={14} />
+              <span>{validationHint}</span>
+            </span>
+          ) : (
+            <span style={{ color: '#059669', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.78rem', fontWeight: 500 }}>
+              <CheckCircle2 size={14} />
+              <span>Ready to {isEditing ? 'update' : 'create'} budget</span>
+            </span>
+          )}
         </div>
-      </form>
-    </Modal>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            className="btn btn-secondary"
+            style={{
+              padding: '0.55rem 1.25rem',
+              fontSize: '0.875rem',
+              fontWeight: 500,
+              cursor: submitting ? 'not-allowed' : 'pointer',
+              borderRadius: '6px',
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={submitting || !isFormValid}
+            className="btn btn-primary"
+            style={{
+              padding: '0.55rem 1.5rem',
+              fontSize: '0.875rem',
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              borderRadius: '6px',
+              cursor: submitting || !isFormValid ? 'not-allowed' : 'pointer',
+              backgroundColor: !isFormValid || submitting ? '#94a3b8' : '#2563eb',
+              borderColor: !isFormValid || submitting ? '#94a3b8' : '#2563eb',
+              color: '#ffffff',
+              boxShadow: isFormValid && !submitting ? '0 2px 4px rgba(37, 99, 235, 0.25)' : 'none',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            {submitting && (
+              <RefreshCw size={15} style={{ animation: 'spin 0.8s linear infinite' }} />
+            )}
+            <span>{submitting ? 'Saving Budget...' : isEditing ? 'Update Budget' : 'Create Budget'}</span>
+          </button>
+        </div>
+      </div>
+    </form>
+  </Modal>
   );
 }
