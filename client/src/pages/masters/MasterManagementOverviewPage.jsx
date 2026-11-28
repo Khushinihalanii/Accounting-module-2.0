@@ -242,7 +242,11 @@ export default function MasterManagementOverviewPage() {
           Dashboard
         </Link>
         <ChevronRight size={13} />
-        <span style={{ color: '#0f172a', fontWeight: 600 }}>Master Management</span>
+        <Link to="/companies" style={{ color: '#64748b', textDecoration: 'none' }}>
+          Company Management
+        </Link>
+        <ChevronRight size={13} />
+        <span style={{ color: '#0f172a', fontWeight: 600 }}>Master Records Directory</span>
       </div>
 
       {/* Page Header */}

@@ -10,7 +10,6 @@ import {
   Clock,
   CheckCircle2,
   BookOpen,
-  ArrowLeft,
   Layers,
   ChevronRight,
   ShieldAlert,
@@ -52,8 +51,12 @@ export default function MasterPlaceholderPage({
           Dashboard
         </Link>
         <ChevronRight size={13} />
+        <Link to="/companies" style={{ color: '#64748b', textDecoration: 'none' }}>
+          Company Management
+        </Link>
+        <ChevronRight size={13} />
         <Link to="/master-management" style={{ color: '#64748b', textDecoration: 'none' }}>
-          Master Management
+          Master Records
         </Link>
         <ChevronRight size={13} />
         <span style={{ color: '#475569', fontWeight: 500 }}>{category}</span>
@@ -114,14 +117,6 @@ export default function MasterPlaceholderPage({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          <Link
-            to="/master-management"
-            className="btn btn-secondary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
-          >
-            <ArrowLeft size={14} />
-            <span>Master Hub</span>
-          </Link>
           <div style={{ position: 'relative' }}>
             <button
               type="button"
