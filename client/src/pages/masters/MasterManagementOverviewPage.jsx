@@ -48,8 +48,9 @@ export default function MasterManagementOverviewPage() {
           description: 'Suppliers, procurement partners, TDS rules, and creditor accounts.',
           path: '/master-management/vendors',
           icon: Truck,
-          status: 'Phase 1 Shell',
-          isLive: false,
+          status: 'Active Module',
+          isLive: true,
+          liveBadge: 'Existing Live Module',
         },
         {
           name: 'Customer / Buyer Master',

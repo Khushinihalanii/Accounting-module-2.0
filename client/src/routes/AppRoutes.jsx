@@ -50,6 +50,7 @@ import CashFlowPage from '../pages/reports/CashFlowPage.jsx';
 import GstReportsPage from '../pages/reports/GstReportsPage.jsx';
 import MasterManagementOverviewPage from '../pages/masters/MasterManagementOverviewPage.jsx';
 import MasterPlaceholderPage from '../pages/masters/MasterPlaceholderPage.jsx';
+import VendorsPage from '../pages/masters/VendorsPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -182,31 +183,7 @@ export default function AppRoutes() {
           path="master-management/vendors"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Vendor / Supplier Master"
-                category="Party Masters"
-                entityName="Vendor"
-                icon={Truck}
-                description="Procurement suppliers, trade creditors, TDS deduction rules, and payment credentials."
-                codePrefix="VND-"
-                defaultControlLedger="Sundry Creditors"
-                plannedFields={[
-                  'Vendor Legal Name & Trade Name',
-                  'Vendor Code (Auto-sequenced VND-0001)',
-                  'GSTIN & Registration Type (Regular / Composition / Unregistered)',
-                  'PAN & MSME Udyam Registration No.',
-                  'Registered Office & Dispatch Addresses',
-                  'TDS Section Mapping (194C, 194J, 194Q)',
-                  'Bank Account No., IFSC & Remittance Mode',
-                  'Credit Days & Credit Limit Constraints',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Accounts Payable', path: '/transaction/accounts-payable', icon: ArrowUpRightIcon },
-                  { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: FileSpreadsheetIcon },
-                  { label: 'Payable Ageing', path: '/reports/payable-ageing', icon: ClockIcon },
-                ]}
-              />
+              <VendorsPage />
             </ProtectedRoute>
           }
         />

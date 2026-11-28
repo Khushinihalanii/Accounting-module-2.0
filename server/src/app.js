@@ -34,6 +34,7 @@ import inventoryRoutes from './routes/inventory.js';
 import inventoryVoucherRoutes from './routes/inventoryVouchers.js';
 import voucherLinkRoutes from './routes/voucherLinks.js';
 import branchVoucherNumberingRoutes from './routes/branchVoucherNumbering.js';
+import vendorRoutes from './routes/vendors.js';
 
 const app = express();
 
@@ -113,6 +114,8 @@ app.use('/api/companies/:companyId/reports', reportRoutes);
 app.use('/api/companies/:companyId/inventory', inventoryRoutes);
 app.use('/api/companies/:companyId/inventory-vouchers', inventoryVoucherRoutes);
 app.use('/api/companies/:companyId/voucher-links', voucherLinkRoutes);
+app.use('/api/companies/:companyId/vendors', vendorRoutes);
+app.use('/api/vendors', vendorRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {
