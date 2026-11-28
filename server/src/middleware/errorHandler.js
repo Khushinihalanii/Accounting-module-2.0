@@ -31,6 +31,18 @@ export function errorHandler(err, req, res, next) {
     return errorResponse(res, `A record with this ${field} already exists.`, 'DUPLICATE_RECORD', 409);
   }
 
+  // Handle MongoDB Network / SSL / IP-Whitelist Server Selection Errors
+  if (
+    err.name === 'MongoServerSelectionError' ||
+    err.name === 'MongoNetworkError' ||
+    (err.message && (err.message.includes('SSL routines') || err.message.includes('SSL alert') || err.message.includes('whitelisted')))
+  ) {
+    console.error(`[Database Error] ${req.method} ${req.originalUrl}:`, err.message);
+    const friendlyMessage =
+      'Database connection failed. If using MongoDB Atlas, your current IP address is not whitelisted in Atlas Network Access, or the cluster is temporarily unreachable.';
+    return errorResponse(res, friendlyMessage, 'DATABASE_CONNECTION_ERROR', 503);
+  }
+
   // Handle JWT Errors
   if (err.name === 'JsonWebTokenError') {
     return errorResponse(res, 'Invalid authentication token.', 'UNAUTHORIZED', 401);

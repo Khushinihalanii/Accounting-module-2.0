@@ -75,7 +75,14 @@ export async function connectDB(uri = env.mongodbUri) {
     }
     return mongoose.connection;
   } catch (error) {
-    if (uri.startsWith('mongodb+srv://')) {
+    const isSslOrIpRejection =
+      error.message &&
+      (error.message.includes('SSL routines') ||
+        error.message.includes('SSL alert') ||
+        error.message.includes('tlsv1 alert internal error') ||
+        error.message.includes('whitelisted'));
+
+    if (uri.startsWith('mongodb+srv://') && !isSslOrIpRejection) {
       atlasUnavailableCached = true;
       console.warn('[Database] Primary SRV connection failed. Attempting system DNS fallback resolution...');
       const fallbackUri = resolveSrvFallback(uri);
@@ -181,6 +188,28 @@ mongoose.connection.on('error', (err) => {
   console.error('[Database] Mongoose event: Connection error:', err.message);
 });
 
+let reconnectTimer = null;
 mongoose.connection.on('disconnected', () => {
   console.warn('[Database] Mongoose event: Disconnected from cluster.');
+  const localUri = env.mongodbUriLocal || 'mongodb://127.0.0.1:27017/fids_accounting_erp';
+
+  // If disconnected from Atlas, attempt auto-reconnect to local fallback to avoid user lockout
+  if (!reconnectTimer && env.mongodbUri?.startsWith('mongodb+srv://') && localUri) {
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null;
+      if (mongoose.connection.readyState === 0) {
+        console.warn(`[Database] Attempting recovery reconnect to local MongoDB (${localUri})...`);
+        try {
+          await mongoose.connect(localUri, {
+            serverSelectionTimeoutMS: 5000,
+            autoIndex: true,
+          });
+          atlasUnavailableCached = true;
+          console.log(`[Database] Recovered and connected to local MongoDB [Host: ${mongoose.connection.host}, DB: ${mongoose.connection.name}].`);
+        } catch (recErr) {
+          console.warn('[Database] Auto-recovery reconnect failed:', recErr.message);
+        }
+      }
+    }, 4000);
+  }
 });
