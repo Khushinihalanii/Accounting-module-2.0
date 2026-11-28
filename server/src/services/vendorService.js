@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Vendor from '../models/Vendor.js';
 import Ledger from '../models/Ledger.js';
 import Branch from '../models/Branch.js';
+import MasterSequence from '../models/MasterSequence.js';
 
 // Regex constants for statutory and format validation
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -10,10 +11,9 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^[0-9+\-\s()]{7,20}$/;
 
 /**
- * Automatically generate the next sequential Vendor Code for a company.
- * Format: VND-0001, VND-0002, etc.
+ * Scan existing vendors in the company to find the highest sequential number.
  */
-export async function getNextVendorCode(companyId) {
+async function getHighestExistingVendorNumber(companyId) {
   const prefix = 'VND';
   const regex = new RegExp(`^${prefix}-(\\d+)$`, 'i');
 
@@ -30,9 +30,67 @@ export async function getNextVendorCode(companyId) {
       if (!isNaN(num) && num > maxNum) maxNum = num;
     }
   }
+  return maxNum;
+}
 
-  const nextNum = maxNum + 1;
+/**
+ * Preview the next available sequential Vendor Code without incrementing the persistent sequence.
+ * Format: VND-0001, VND-0002, etc.
+ */
+export async function getNextVendorCode(companyId) {
+  const prefix = 'VND';
+  const [seqDoc, maxExisting] = await Promise.all([
+    MasterSequence.findOne({ companyId, entityType: 'Vendor' }).lean(),
+    getHighestExistingVendorNumber(companyId),
+  ]);
+
+  const currentMax = Math.max(seqDoc?.currentSequence || 0, maxExisting);
+  const nextNum = currentMax + 1;
   return `${prefix}-${String(nextNum).padStart(4, '0')}`;
+}
+
+/**
+ * Atomically allocate and lock the next sequential Vendor Code for creation.
+ * Guaranteed uniqueness, safe against concurrency, and guarantees deleted/inactive
+ * vendor codes are NEVER reused.
+ */
+export async function allocateNextVendorCode(companyId) {
+  const prefix = 'VND';
+  const maxExisting = await getHighestExistingVendorNumber(companyId);
+
+  // 1. Ensure sequence record exists initialized to at least maxExisting
+  await MasterSequence.updateOne(
+    { companyId, entityType: 'Vendor' },
+    {
+      $setOnInsert: {
+        prefix,
+        currentSequence: maxExisting,
+      },
+    },
+    { upsert: true }
+  );
+
+  // 2. Atomically increment the sequence counter
+  const updatedSeq = await MasterSequence.findOneAndUpdate(
+    { companyId, entityType: 'Vendor' },
+    {
+      $set: { prefix },
+      $inc: { currentSequence: 1 },
+    },
+    { new: true, upsert: true }
+  );
+
+  // 3. If counter was behind highest existing record in DB, advance it safely
+  let finalNum = updatedSeq.currentSequence;
+  if (finalNum <= maxExisting) {
+    finalNum = maxExisting + 1;
+    await MasterSequence.updateOne(
+      { companyId, entityType: 'Vendor' },
+      { $set: { currentSequence: finalNum } }
+    );
+  }
+
+  return `${prefix}-${String(finalNum).padStart(4, '0')}`;
 }
 
 /**
@@ -49,21 +107,31 @@ export async function validateVendorData(companyId, data, currentVendorId = null
     }
   }
 
-  // 2. Vendor Code Uniqueness
+  // 2. Vendor Code Uniqueness & Immutability validation
   if (data.vendorCode && data.vendorCode.trim()) {
-    const codeQuery = {
-      companyId,
-      vendorCode: data.vendorCode.trim().toUpperCase(),
-    };
+    const formattedCode = data.vendorCode.trim().toUpperCase();
     if (currentVendorId) {
-      codeQuery._id = { $ne: currentVendorId };
-    }
-    const existingCode = await Vendor.findOne(codeQuery);
-    if (existingCode) {
-      const err = new Error(`Vendor code "${data.vendorCode.trim().toUpperCase()}" is already assigned to another vendor.`);
-      err.statusCode = 409;
-      err.code = 'DUPLICATE_VENDOR_CODE';
-      throw err;
+      // In update mode: vendorCode must match the existing record; cannot be altered
+      const existingVendor = await Vendor.findById(currentVendorId).lean();
+      if (existingVendor && formattedCode !== existingVendor.vendorCode) {
+        const err = new Error(
+          `Vendor Code is permanently locked and cannot be modified. (Existing: "${existingVendor.vendorCode}", Attempted: "${formattedCode}")`
+        );
+        err.statusCode = 400;
+        err.code = 'VENDOR_CODE_IMMUTABLE';
+        throw err;
+      }
+    } else {
+      const existingCode = await Vendor.findOne({
+        companyId,
+        vendorCode: formattedCode,
+      });
+      if (existingCode) {
+        const err = new Error(`Vendor code "${formattedCode}" is already assigned to another vendor.`);
+        err.statusCode = 409;
+        err.code = 'DUPLICATE_VENDOR_CODE';
+        throw err;
+      }
     }
   }
 
@@ -238,15 +306,13 @@ export async function validateVendorData(companyId, data, currentVendorId = null
 export async function createVendor(companyId, data, userId = null) {
   await validateVendorData(companyId, data);
 
-  let finalCode = data.vendorCode ? data.vendorCode.trim().toUpperCase() : '';
-  if (!finalCode) {
-    finalCode = await getNextVendorCode(companyId);
-  }
+  // Vendor Code is always auto-assigned from the atomic sequence counter and permanently locked
+  const assignedCode = await allocateNextVendorCode(companyId);
 
   const payload = {
     ...data,
     companyId,
-    vendorCode: finalCode,
+    vendorCode: assignedCode, // Strictly enforce auto-assigned sequence code
     vendorName: data.vendorName.trim(),
     legalName: data.legalName ? data.legalName.trim() : '',
     gstin: data.gstin ? data.gstin.trim().toUpperCase() : '',
@@ -268,8 +334,8 @@ export async function createVendor(companyId, data, userId = null) {
       return await getVendorById(companyId, saved._id);
     } catch (saveErr) {
       // Handle MongoDB E11000 duplicate key race on vendorCode
-      if (saveErr.code === 11000 && saveErr.keyPattern?.vendorCode && !data.vendorCode) {
-        payload.vendorCode = await getNextVendorCode(companyId);
+      if (saveErr.code === 11000 && saveErr.keyPattern?.vendorCode) {
+        payload.vendorCode = await allocateNextVendorCode(companyId);
         continue;
       }
       throw saveErr;
@@ -395,9 +461,24 @@ export async function getVendorById(companyId, vendorId) {
  */
 export async function updateVendor(companyId, vendorId, data, userId = null) {
   const existingVendor = await getVendorById(companyId, vendorId);
+
+  // Strict immutability protection: reject any attempt to modify vendorCode
+  if (data.vendorCode !== undefined && data.vendorCode !== null) {
+    const attemptedCode = String(data.vendorCode).trim().toUpperCase();
+    if (attemptedCode && attemptedCode !== existingVendor.vendorCode) {
+      const err = new Error(
+        `Vendor Code is permanently locked and cannot be modified. (Current Code: "${existingVendor.vendorCode}", Attempted: "${attemptedCode}")`
+      );
+      err.statusCode = 400;
+      err.code = 'VENDOR_CODE_IMMUTABLE';
+      throw err;
+    }
+  }
+
   const merged = {
     ...existingVendor,
     ...data,
+    vendorCode: existingVendor.vendorCode, // Keep vendorCode invariant
     linkedLedgerId: data.linkedLedgerId !== undefined ? data.linkedLedgerId : existingVendor.linkedLedgerId?._id,
     branchId: data.branchId !== undefined ? data.branchId : existingVendor.branchId?._id,
   };
@@ -408,9 +489,12 @@ export async function updateVendor(companyId, vendorId, data, userId = null) {
     updatedBy: userId,
   };
 
-  if (updateFields.vendorCode) {
-    updateFields.vendorCode = updateFields.vendorCode.trim().toUpperCase();
-  }
+  // Permanently lock: NEVER allow vendorCode to be modified
+  delete updateFields.vendorCode;
+  delete updateFields._id;
+  delete updateFields.companyId; // Company isolation: cannot be changed
+  delete updateFields.createdAt;
+
   if (updateFields.vendorName) {
     updateFields.vendorName = updateFields.vendorName.trim();
   }
@@ -420,10 +504,6 @@ export async function updateVendor(companyId, vendorId, data, userId = null) {
   if (updateFields.pan !== undefined) {
     updateFields.pan = updateFields.pan ? updateFields.pan.trim().toUpperCase() : '';
   }
-
-  delete updateFields._id;
-  delete updateFields.companyId; // Company isolation: cannot be changed
-  delete updateFields.createdAt;
 
   await Vendor.updateOne({ _id: vendorId, companyId }, { $set: updateFields }, { runValidators: true });
 

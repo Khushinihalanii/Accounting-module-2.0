@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   RefreshCw,
   Info,
+  Lock,
 } from 'lucide-react';
 
 export default function VendorFormModal({
@@ -381,18 +382,65 @@ export default function VendorFormModal({
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               <div>
-                <label className="form-label required">Vendor Code</label>
-                <input
-                  type="text"
-                  value={vendorCode}
-                  onChange={(e) => setVendorCode(e.target.value.toUpperCase())}
-                  placeholder="e.g. VND-0001"
-                  className="form-input"
-                  style={{ textTransform: 'uppercase', fontFamily: 'monospace', fontWeight: 700 }}
-                  required
-                />
-                <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
-                  Auto-sequenced sequential unique identifier
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <label className="form-label" style={{ marginBottom: 0, fontWeight: 600 }}>Vendor Code</label>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: '0.68rem',
+                      fontWeight: 700,
+                      color: '#475569',
+                      backgroundColor: '#e2e8f0',
+                      padding: '2px 6px',
+                      borderRadius: 4,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.04em',
+                    }}
+                  >
+                    <Lock size={10} color="#475569" />
+                    Permanently Locked
+                  </span>
+                </div>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type="text"
+                    value={vendorCode || (isEditing ? '' : 'Auto-generated on save')}
+                    readOnly
+                    disabled
+                    placeholder="e.g. VND-0001"
+                    className="form-input"
+                    style={{
+                      textTransform: 'uppercase',
+                      fontFamily: 'monospace',
+                      fontWeight: 700,
+                      backgroundColor: '#f1f5f9',
+                      borderColor: '#cbd5e1',
+                      color: '#334155',
+                      cursor: 'not-allowed',
+                      paddingRight: '2rem',
+                    }}
+                  />
+                  <Lock
+                    size={15}
+                    color="#94a3b8"
+                    style={{
+                      position: 'absolute',
+                      right: '10px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                </div>
+                <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <Info size={12} color="#64748b" style={{ flexShrink: 0 }} />
+                  <span>
+                    {isEditing
+                      ? 'Vendor Code is immutable and permanently locked by ERP rules.'
+                      : 'Auto-sequenced sequential unique identifier (VND-XXXX). Locked upon creation.'}
+                  </span>
                 </div>
               </div>
 
