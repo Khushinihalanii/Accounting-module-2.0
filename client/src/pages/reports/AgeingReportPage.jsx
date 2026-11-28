@@ -39,6 +39,7 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getAgeingReport } from '../../api/reports.js';
 import { listBranches } from '../../api/branches.js';
+import { branchGroupsApi } from '../../api/branchGroups.js';
 import { accountBranchMappingsApi } from '../../api/accountBranchMappings.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
@@ -89,6 +90,7 @@ export default function AgeingReportPage({ defaultType = null }) {
 
   // Filter States
   const [selectedBranch, setSelectedBranch] = useState('all');
+  const [selectedBranchGroup, setSelectedBranchGroup] = useState('all');
   const [selectedDivision, setSelectedDivision] = useState('all');
   const [selectedZone, setSelectedZone] = useState('all');
   const [branchwise, setBranchwise] = useState(false);
@@ -116,6 +118,7 @@ export default function AgeingReportPage({ defaultType = null }) {
 
   // Metadata Dropdown Options
   const [branches, setBranches] = useState([]);
+  const [branchGroups, setBranchGroups] = useState([]);
   const [divisions, setDivisions] = useState([]);
   const [zones, setZones] = useState([]);
   const [ledgers, setLedgers] = useState([]);
@@ -141,8 +144,9 @@ export default function AgeingReportPage({ defaultType = null }) {
     if (!selectedCompany?._id) return;
     const fetchMasters = async () => {
       try {
-        const [bRes, dRes, zRes, lRes] = await Promise.all([
+        const [bRes, bgRes, dRes, zRes, lRes] = await Promise.all([
           listBranches(selectedCompany._id).catch(() => ({ data: [] })),
+          branchGroupsApi.listByCompany(selectedCompany._id).catch(() => ({ groups: [] })),
           accountBranchMappingsApi.listDivisions(selectedCompany._id).catch(() => ({ data: [] })),
           accountBranchMappingsApi.listZones(selectedCompany._id).catch(() => ({ data: [] })),
           listLedgers(selectedCompany._id, { limit: 1000, isActive: true }).catch(() => ({ data: [] })),
@@ -150,6 +154,9 @@ export default function AgeingReportPage({ defaultType = null }) {
 
         const rawB = bRes?.data || bRes || [];
         setBranches(Array.isArray(rawB) ? rawB : []);
+
+        const rawBG = bgRes?.groups || bgRes?.data || [];
+        setBranchGroups(Array.isArray(rawBG) ? rawBG : []);
 
         const rawD = dRes?.data || dRes || [];
         setDivisions(Array.isArray(rawD) ? rawD : []);
@@ -226,6 +233,7 @@ export default function AgeingReportPage({ defaultType = null }) {
         ageingFilter,
         asOfDate,
         branchId: selectedBranch,
+        branchGroupId: selectedBranchGroup !== 'all' ? selectedBranchGroup : undefined,
         divisionId: selectedDivision,
         zoneId: selectedZone,
         branchwise,
@@ -466,6 +474,7 @@ export default function AgeingReportPage({ defaultType = null }) {
   // Reset Filters to defaults
   const handleResetFilters = () => {
     setSelectedBranch('all');
+    setSelectedBranchGroup('all');
     setSelectedDivision('all');
     setSelectedZone('all');
     setBranchwise(false);
@@ -731,6 +740,26 @@ export default function AgeingReportPage({ defaultType = null }) {
                   {branches.map((b) => (
                     <option key={b._id} value={b._id}>
                       {b.name} ({b.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Branch Group Filter */}
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.35rem' }}>
+                  Branch Group
+                </label>
+                <select
+                  className="form-control"
+                  value={selectedBranchGroup}
+                  onChange={(e) => setSelectedBranchGroup(e.target.value)}
+                  style={{ width: '100%', fontSize: '0.85rem' }}
+                >
+                  <option value="all">All Groups</option>
+                  {branchGroups.map((g) => (
+                    <option key={g._id} value={g._id}>
+                      {g.name} {g.code ? `(${g.code})` : ''}
                     </option>
                   ))}
                 </select>

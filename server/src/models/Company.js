@@ -100,6 +100,28 @@ const companySchema = new mongoose.Schema(
       trim: true,
       default: '₹',
     },
+    legalName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    pan: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    gstRegistrationType: {
+      type: String,
+      enum: ['Regular', 'Composition', 'Unregistered', 'SEZ', 'Other', ''],
+      default: 'Unregistered',
+    },
+    gstin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
     group: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Group',

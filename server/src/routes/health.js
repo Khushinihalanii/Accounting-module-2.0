@@ -24,6 +24,8 @@ router.get('/health/db', async (req, res) => {
       success: true,
       api: 'ok',
       database: 'connected',
+      databaseName: dbHealth.databaseName,
+      host: dbHealth.host,
     });
   }
 

@@ -35,6 +35,7 @@ import inventoryVoucherRoutes from './routes/inventoryVouchers.js';
 import voucherLinkRoutes from './routes/voucherLinks.js';
 import branchVoucherNumberingRoutes from './routes/branchVoucherNumbering.js';
 import vendorRoutes from './routes/vendors.js';
+import branchGroupRoutes from './routes/branchGroups.js';
 
 const app = express();
 
@@ -93,6 +94,7 @@ app.use('/api/roles', roleRoutes);
 app.use('/api/companies', companyRoutes);
 app.use('/api/groups', groupRoutes);
 app.use('/api/branches', branchRoutes);
+app.use('/api/branch-groups', branchGroupRoutes);
 app.use('/api/transactions', transactionRoutes);
 app.use('/api/companies/:companyId/accounting-groups', accountingGroupRoutes);
 app.use('/api/companies/:companyId/ledgers', ledgerRoutes);

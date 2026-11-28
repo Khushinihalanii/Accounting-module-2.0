@@ -6,6 +6,7 @@ import Branch from '../models/Branch.js';
 import Division from '../models/Division.js';
 import Zone from '../models/Zone.js';
 import Company from '../models/Company.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 
 /**
  * Determine a ledger's sub-ledger category:
@@ -271,7 +272,10 @@ export async function getAgeingReport(companyId, query = {}) {
     'entries.ledger': { $in: partyIds },
   };
 
-  if (branchId !== 'all' && eligibleBranchIds.length > 0) {
+  const branchReportFilter = await resolveReportBranchFilter(compId, query);
+  if (branchReportFilter.isFiltered) {
+    voucherQuery.branch = { $in: branchReportFilter.branchIds };
+  } else if (branchId !== 'all' && eligibleBranchIds.length > 0) {
     voucherQuery.branch = { $in: eligibleBranchIds.map((id) => new mongoose.Types.ObjectId(id)) };
   } else if (divisionId !== 'all' || zoneId !== 'all') {
     voucherQuery.branch = { $in: eligibleBranchIds.map((id) => new mongoose.Types.ObjectId(id)) };

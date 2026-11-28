@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Voucher from '../models/Voucher.js';
 import Company from '../models/Company.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 
 /**
  * Format ledger particulars for Day Book display.
@@ -163,11 +164,16 @@ export async function getDayBook(companyId, query = {}) {
   };
 
   const effectiveBranch = branchId || branch;
-  if (effectiveBranch) {
-    if (effectiveBranch === 'legacy' || effectiveBranch === 'unassigned') {
-      filter.branch = null;
-    } else if (effectiveBranch !== 'all' && effectiveBranch !== 'consolidated' && mongoose.Types.ObjectId.isValid(effectiveBranch)) {
-      filter.branch = new mongoose.Types.ObjectId(effectiveBranch);
+  if (effectiveBranch === 'legacy' || effectiveBranch === 'unassigned') {
+    filter.branch = null;
+  } else {
+    const branchFilter = await resolveReportBranchFilter(companyId, query);
+    if (branchFilter.isFiltered) {
+      if (branchFilter.branchIds.length === 1) {
+        filter.branch = branchFilter.branchIds[0];
+      } else {
+        filter.branch = { $in: branchFilter.branchIds };
+      }
     }
   }
 

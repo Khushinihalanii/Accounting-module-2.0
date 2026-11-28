@@ -3,6 +3,8 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getDayBook, getVoucher, deleteVoucher } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
+import { branchesApi } from '../../api/branches.js';
+import { branchGroupsApi } from '../../api/branchGroups.js';
 import VoucherDisplayModal from '../accounting/VoucherDisplayModal.jsx';
 import VoucherFormModal from '../accounting/VoucherFormModal.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
@@ -105,6 +107,10 @@ export default function DayBookPage() {
   const [toDate, setToDate] = useState('');
   const [selectedType, setSelectedType] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
+  const [selectedBranch, setSelectedBranch] = useState('ALL');
+  const [selectedBranchGroup, setSelectedBranchGroup] = useState('ALL');
+  const [branches, setBranches] = useState([]);
+  const [branchGroups, setBranchGroups] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [activePreset, setActivePreset] = useState('current_fy');
   const [selectedFY, setSelectedFY] = useState('');
@@ -124,7 +130,7 @@ export default function DayBookPage() {
   const canUpdateVoucher = isSuperAdmin || hasPermission('vouchers.update');
   const canCancelVoucher = isSuperAdmin || hasPermission('vouchers.delete');
 
-  // Fetch Voucher Types for dropdown
+  // Fetch Voucher Types, Branches, and Branch Groups for dropdowns
   useEffect(() => {
     if (!selectedCompany?._id) return;
     listVoucherTypes(selectedCompany._id, { limit: 100 })
@@ -135,6 +141,14 @@ export default function DayBookPage() {
       .catch((err) => {
         console.warn('Failed to load voucher types for filter:', err.message);
       });
+
+    branchesApi.listByCompany(selectedCompany._id)
+      .then((res) => setBranches(res.branches || []))
+      .catch(() => setBranches([]));
+
+    branchGroupsApi.listByCompany(selectedCompany._id)
+      .then((res) => setBranchGroups(res.groups || []))
+      .catch(() => setBranchGroups([]));
   }, [selectedCompany]);
 
   // Load Day Book data
@@ -148,6 +162,8 @@ export default function DayBookPage() {
       if (toDate) params.toDate = toDate;
       if (selectedType !== 'ALL') params.voucherType = selectedType;
       if (selectedStatus !== 'ALL') params.status = selectedStatus;
+      if (selectedBranch !== 'ALL') params.branch = selectedBranch;
+      if (selectedBranchGroup !== 'ALL') params.branchGroupId = selectedBranchGroup;
       if (searchTerm.trim()) params.search = searchTerm.trim();
 
       const res = await getDayBook(selectedCompany._id, params);
@@ -159,7 +175,7 @@ export default function DayBookPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedCompany, fromDate, toDate, selectedType, selectedStatus, searchTerm]);
+  }, [selectedCompany, fromDate, toDate, selectedType, selectedStatus, selectedBranch, selectedBranchGroup, searchTerm]);
 
   useEffect(() => {
     fetchDayBook();
@@ -544,6 +560,50 @@ export default function DayBookPage() {
             {voucherTypes.map((vt) => (
               <option key={vt._id} value={vt._id}>
                 {vt.name} ({vt.category})
+              </option>
+            ))}
+          </select>
+
+          {/* Branch Group Filter */}
+          <select
+            value={selectedBranchGroup}
+            onChange={(e) => setSelectedBranchGroup(e.target.value)}
+            style={{
+              padding: '0.45rem 0.65rem',
+              borderRadius: '6px',
+              border: '1px solid #cbd5e1',
+              fontSize: '0.82rem',
+              color: '#334155',
+              background: '#ffffff',
+              height: '36px',
+            }}
+          >
+            <option value="ALL">All Branch Groups</option>
+            {branchGroups.map((g) => (
+              <option key={g._id} value={g._id}>
+                {g.name} {g.code ? `(${g.code})` : ''}
+              </option>
+            ))}
+          </select>
+
+          {/* Branch Filter */}
+          <select
+            value={selectedBranch}
+            onChange={(e) => setSelectedBranch(e.target.value)}
+            style={{
+              padding: '0.45rem 0.65rem',
+              borderRadius: '6px',
+              border: '1px solid #cbd5e1',
+              fontSize: '0.82rem',
+              color: '#334155',
+              background: '#ffffff',
+              height: '36px',
+            }}
+          >
+            <option value="ALL">All Branches</option>
+            {branches.map((b) => (
+              <option key={b._id} value={b._id}>
+                {b.name} ({b.code})
               </option>
             ))}
           </select>

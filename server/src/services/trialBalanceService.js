@@ -7,6 +7,7 @@ import { calculateClosingBalance } from './ledgerService.js';
 import { parseDateBounds } from './dayBookService.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 
 /**
  * Generate a complete, hierarchical Trial Balance report for a company.
@@ -65,17 +66,23 @@ export async function getTrialBalance(companyId, query = {}) {
   }
 
   const { from, to } = parseDateBounds(effectiveFrom, effectiveTo);
+  const branchFilter = await resolveReportBranchFilter(companyId, query);
 
   // 3. Pre-period voucher movements (strictly before `from`)
   const preMovementsMap = new Map();
   if (from) {
+    const preMatch = {
+      company: companyObjectId,
+      status: 'posted',
+      date: { $lt: from },
+    };
+    if (branchFilter.isFiltered) {
+      preMatch.branch = { $in: branchFilter.branchIds };
+    }
+
     const preAgg = await Voucher.aggregate([
       {
-        $match: {
-          company: companyObjectId,
-          status: 'posted',
-          date: { $lt: from },
-        },
+        $match: preMatch,
       },
       { $unwind: '$entries' },
       {
@@ -110,6 +117,10 @@ export async function getTrialBalance(companyId, query = {}) {
     company: companyObjectId,
     status: 'posted',
   };
+
+  if (branchFilter.isFiltered) {
+    periodMatch.branch = { $in: branchFilter.branchIds };
+  }
 
   if (from || to) {
     periodMatch.date = {};

@@ -3,6 +3,8 @@ import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getProfitLossReport } from '../../api/reports.js';
+import { branchesApi } from '../../api/branches.js';
+import { branchGroupsApi } from '../../api/branchGroups.js';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
@@ -81,6 +83,29 @@ export default function ProfitLossPage() {
   // Expanded nodes map: Set of group IDs
   const [expandedNodes, setExpandedNodes] = useState(new Set());
 
+  // Branch and Branch Group Filter States
+  const [branches, setBranches] = useState([]);
+  const [branchGroups, setBranchGroups] = useState([]);
+  const [selectedBranch, setSelectedBranch] = useState('all');
+  const [selectedBranchGroup, setSelectedBranchGroup] = useState('all');
+
+  useEffect(() => {
+    if (!selectedCompany?._id) return;
+    const fetchOrgFilters = async () => {
+      try {
+        const [bRes, bgRes] = await Promise.all([
+          branchesApi.listByCompany(selectedCompany._id).catch(() => ({ branches: [] })),
+          branchGroupsApi.listByCompany(selectedCompany._id).catch(() => ({ groups: [] })),
+        ]);
+        setBranches(bRes?.branches || []);
+        setBranchGroups(bgRes?.groups || []);
+      } catch (err) {
+        console.error('Failed to load branches / branch groups for P&L:', err);
+      }
+    };
+    fetchOrgFilters();
+  }, [selectedCompany?._id]);
+
   // 1. Fetch Profit & Loss Report
   const fetchReport = useCallback(async () => {
     if (!selectedCompany?._id) {
@@ -95,6 +120,8 @@ export default function ProfitLossPage() {
       const params = {};
       if (fromDate) params.fromDate = fromDate;
       if (toDate) params.toDate = toDate;
+      if (selectedBranch !== 'all') params.branchId = selectedBranch;
+      if (selectedBranchGroup !== 'all') params.branchGroupId = selectedBranchGroup;
 
       const res = await getProfitLossReport(selectedCompany._id, params);
       const data = res.data || res;
@@ -115,7 +142,7 @@ export default function ProfitLossPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedCompany?._id, fromDate, toDate]);
+  }, [selectedCompany?._id, fromDate, toDate, selectedBranch, selectedBranchGroup]);
 
   useEffect(() => {
     fetchReport();
@@ -194,6 +221,8 @@ export default function ProfitLossPage() {
 
   const handleResetFilters = () => {
     applyPreset('current_fy');
+    setSelectedBranch('all');
+    setSelectedBranchGroup('all');
   };
 
   // Drill-down to Ledger Report
@@ -629,6 +658,47 @@ export default function ProfitLossPage() {
             />
           </div>
 
+          {/* Branch & Branch Group Organization Filters */}
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <div style={{ minWidth: '150px' }}>
+              <span style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.35rem', textTransform: 'uppercase' }}>
+                Branch Group
+              </span>
+              <select
+                className="form-select"
+                value={selectedBranchGroup}
+                onChange={(e) => setSelectedBranchGroup(e.target.value)}
+                style={{ width: '100%', height: '34px', fontSize: '0.85rem' }}
+              >
+                <option value="all">All Groups</option>
+                {branchGroups.map((g) => (
+                  <option key={g._id} value={g._id}>
+                    {g.name} {g.code ? `(${g.code})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ minWidth: '150px' }}>
+              <span style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.35rem', textTransform: 'uppercase' }}>
+                Branch
+              </span>
+              <select
+                className="form-select"
+                value={selectedBranch}
+                onChange={(e) => setSelectedBranch(e.target.value)}
+                style={{ width: '100%', height: '34px', fontSize: '0.85rem' }}
+              >
+                <option value="all">All Branches (Consolidated)</option>
+                {branches.map((b) => (
+                  <option key={b._id} value={b._id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           {/* Custom Date Inputs */}
           <div className="report-date-range-group" style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem', minWidth: '290px' }}>
             <div className="report-date-input-wrapper" style={{ flex: 1, minWidth: '135px' }}>
@@ -663,7 +733,7 @@ export default function ProfitLossPage() {
               />
             </div>
 
-            {(fromDate || toDate) && (
+            {(fromDate || toDate || selectedBranch !== 'all' || selectedBranchGroup !== 'all') && (
               <button
                 type="button"
                 className="btn btn-secondary"

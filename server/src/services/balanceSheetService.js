@@ -7,6 +7,7 @@ import { calculateClosingBalance } from './ledgerService.js';
 import { parseDateBounds } from './dayBookService.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 
 /**
  * Generate a complete, hierarchical Balance Sheet Report as of a specific cut-off date.
@@ -122,6 +123,11 @@ export async function getBalanceSheet(companyId, query = {}) {
     company: companyObjectId,
     status: 'posted',
   };
+
+  const branchFilter = await resolveReportBranchFilter(companyId, query);
+  if (branchFilter.isFiltered) {
+    voucherMatch.branch = { $in: branchFilter.branchIds };
+  }
 
   if (cutoffDate) {
     voucherMatch.date = { $lte: cutoffDate };

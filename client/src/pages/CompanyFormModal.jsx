@@ -23,7 +23,8 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   const isEditing = !!company;
 
   const initialForm = {
-    name: "", mailingName: "", address: "", country: "India", state: "", city: "", pinCode: "",
+    name: "", mailingName: "", legalName: "", pan: "", gstRegistrationType: "Unregistered", gstin: "",
+    address: "", country: "India", state: "", city: "", pinCode: "",
     financialYearFrom: "2026-04-01", booksBeginningFrom: "2026-04-01",
     currencyCode: "INR", currencySymbol: "₹", currencyFormalName: "Indian Rupees",
     suffixSymbolToAmount: false, addSpaceBetweenAmountAndSymbol: true, showAmountInMillions: false,
@@ -58,6 +59,10 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
       setForm({
         name: company.name || "", mailingName: company.mailingName || company.name || "",
+        legalName: company.legalName || "",
+        pan: company.pan || "",
+        gstRegistrationType: company.gstRegistrationType || "Unregistered",
+        gstin: company.gstin || "",
         address: company.address || "", country: company.country || "India",
         state: savedState, city: savedCity, pinCode: company.pinCode || "",
         financialYearFrom: company.financialYearFrom ? new Date(company.financialYearFrom).toISOString().split("T")[0] : "2026-04-01",
@@ -138,6 +143,30 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     if (s === 0) {
       if (!form.name.trim()) {
         setError("Company Name is required.");
+        setStep(0);
+        return false;
+      }
+      if (form.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(form.pan.trim().toUpperCase())) {
+        setError("Invalid PAN format. Expected 10 alphanumeric characters (e.g. ABCDE1234F).");
+        setStep(0);
+        return false;
+      }
+      const gstType = form.gstRegistrationType || "Unregistered";
+      const cleanGst = form.gstin ? form.gstin.trim().toUpperCase() : "";
+      if (["Regular", "Composition", "SEZ"].includes(gstType)) {
+        if (!cleanGst) {
+          setError(`GSTIN is mandatory for '${gstType}' registration type.`);
+          setStep(0);
+          return false;
+        }
+        if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(cleanGst)) {
+          setError("Invalid GSTIN format. Expected 15 characters (e.g. 27ABCDE1234F1Z5).");
+          setStep(0);
+          return false;
+        }
+      }
+      if (cleanGst && form.pan && cleanGst.substring(2, 12) !== form.pan.trim().toUpperCase()) {
+        setError(`PAN (${form.pan}) does not match the PAN embedded in GSTIN (${cleanGst.substring(2, 12)}).`);
         setStep(0);
         return false;
       }
@@ -369,6 +398,97 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
             <input type="text" name="pinCode" className="form-input" placeholder="e.g. 560068" value={form.pinCode} onChange={handleChange} />
           </div>
         </div>
+
+        <SH>Statutory & Tax Registration</SH>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+          <div className="form-group">
+            <label className="form-label">Legal Name</label>
+            <input
+              type="text"
+              name="legalName"
+              className="form-input"
+              placeholder="e.g. National Enterprises Private Limited"
+              value={form.legalName}
+              onChange={handleChange}
+            />
+            <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: 2 }}>
+              Official registered business name as per legal records (optional).
+            </div>
+          </div>
+          <div className="form-group">
+            <label className="form-label">PAN Number</label>
+            <input
+              type="text"
+              name="pan"
+              maxLength={10}
+              className="form-input"
+              placeholder="e.g. ABCDE1234F"
+              value={form.pan}
+              onChange={(e) => {
+                const val = e.target.value.toUpperCase().trim();
+                setForm((p) => ({ ...p, pan: val }));
+              }}
+            />
+            <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: 2 }}>
+              10-character Permanent Account Number.
+            </div>
+          </div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem", marginTop: "0.5rem" }}>
+          <div className="form-group">
+            <label className="form-label">GST Registration Type</label>
+            <select
+              name="gstRegistrationType"
+              className="form-select"
+              value={form.gstRegistrationType}
+              onChange={(e) => {
+                const val = e.target.value;
+                setForm((p) => ({
+                  ...p,
+                  gstRegistrationType: val,
+                  gstin: val === "Unregistered" ? "" : p.gstin,
+                }));
+              }}
+            >
+              <option value="Regular">Regular</option>
+              <option value="Composition">Composition</option>
+              <option value="Unregistered">Unregistered</option>
+              <option value="SEZ">SEZ (Special Economic Zone)</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div className="form-group">
+            <label className={`form-label ${["Regular", "Composition", "SEZ"].includes(form.gstRegistrationType) ? "required" : ""}`}>
+              GSTIN {form.gstRegistrationType === "Unregistered" && "(Disabled for Unregistered)"}
+            </label>
+            <input
+              type="text"
+              name="gstin"
+              maxLength={15}
+              disabled={form.gstRegistrationType === "Unregistered"}
+              className="form-input"
+              placeholder={form.gstRegistrationType === "Unregistered" ? "Not applicable (Unregistered)" : "e.g. 27ABCDE1234F1Z5"}
+              value={form.gstin}
+              onChange={(e) => {
+                const formatted = e.target.value.toUpperCase().trim();
+                setForm((prev) => {
+                  const updated = { ...prev, gstin: formatted };
+                  if (formatted.length >= 12 && /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}/.test(formatted)) {
+                    const extracted = formatted.substring(2, 12);
+                    if (!prev.pan || prev.pan === prev.gstin?.substring(2, 12)) {
+                      updated.pan = extracted;
+                    }
+                  }
+                  return updated;
+                });
+              }}
+              style={form.gstRegistrationType === "Unregistered" ? { backgroundColor: "#f1f5f9", cursor: "not-allowed" } : {}}
+            />
+            <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: 2 }}>
+              15-character Goods and Services Tax Identification Number.
+            </div>
+          </div>
+        </div>
       </div>
     );
 
@@ -470,7 +590,12 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.82rem", marginTop: "0.5rem" }}>
           <tbody>
             {[
-              ["Company Name", form.name], ["Mailing Name", form.mailingName], ["Address", form.address],
+              ["Company Name", form.name], ["Mailing Name", form.mailingName],
+              ["Legal Name", form.legalName],
+              ["PAN Number", form.pan],
+              ["GST Registration Type", form.gstRegistrationType],
+              ["GSTIN", form.gstin],
+              ["Address", form.address],
               ["Country / State / City", [form.country, form.state, form.city].filter(Boolean).join(", ")],
               ["PIN Code", form.pinCode], ["Financial Year From", form.financialYearFrom],
               ["Books Beginning From", form.booksBeginningFrom],

@@ -5,6 +5,7 @@ import { execSync } from 'node:child_process';
 // Prefer IPv4 stack on Windows to prevent dual-stack IPv6 NAT64 handshake drops
 try {
   dns.setDefaultResultOrder('ipv4first');
+  dns.setServers(['8.8.8.8', '1.1.1.1']);
 } catch {}
 
 import app from './app.js';

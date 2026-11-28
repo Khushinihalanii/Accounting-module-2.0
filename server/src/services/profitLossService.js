@@ -6,6 +6,7 @@ import Voucher from '../models/Voucher.js';
 import { parseDateBounds } from './dayBookService.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 
 /**
  * Generate a complete, hierarchical Profit & Loss Account (P&L) Report.
@@ -113,6 +114,11 @@ export async function getProfitLoss(companyId, query = {}) {
     status: 'posted',
     'entries.ledger': { $in: ledgerIds },
   };
+
+  const branchFilter = await resolveReportBranchFilter(companyId, query);
+  if (branchFilter.isFiltered) {
+    matchFilter.branch = { $in: branchFilter.branchIds };
+  }
 
   if (from || to) {
     matchFilter.date = {};

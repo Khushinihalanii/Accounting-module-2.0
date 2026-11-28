@@ -403,6 +403,93 @@ export default function AccountMasterModal({
     ];
   }, [branches]);
 
+  // Determine if selected parent group is tax-related
+  const isTaxGroup = useMemo(() => {
+    if (!group || groups.length === 0) return false;
+    const grp = groups.find((g) => g._id === group || g._id?.toString() === group?.toString());
+    if (!grp) return false;
+    const gName = (grp.name || '').toLowerCase();
+    const gNature = (grp.nature || '').toLowerCase();
+    return (
+      gName.includes('tax') ||
+      gName.includes('dut') ||
+      gName.includes('gst') ||
+      gName.includes('tds') ||
+      gName.includes('tcs') ||
+      gName.includes('cess') ||
+      gName.includes('vat') ||
+      gNature.includes('tax') ||
+      Boolean(grp.isTaxLedger)
+    );
+  }, [group, groups]);
+
+  // Compute visible tabs dynamically according to Account Classification
+  const visibleTabs = useMemo(() => {
+    return [
+      { id: 1, key: 'general', title: 'General Info', icon: FileText, subtitle: 'Name, Type & Group' },
+      { id: 3, key: 'accounting', title: 'Balances & Terms', icon: Coins, subtitle: 'Limits & Balances' },
+      ...(
+        // Communication: Customer, Vendor, Employee, Other (or if existing data saved)
+        ['Customer', 'Vendor', 'Employee', 'Other'].includes(accountType) ||
+        (isEditing && Boolean(contactPerson || mobile || email || address || city || state || pincode))
+          ? [{ id: 4, key: 'communication', title: 'Communication', icon: Mail, subtitle: 'Contact & Addresses' }]
+          : []
+      ),
+      ...(
+        // Tax & Statutory: Customer, Vendor, Employee, Other. For General Ledger, only if tax group.
+        ['Customer', 'Vendor', 'Employee', 'Other'].includes(accountType) ||
+        (accountType === 'General Ledger' && isTaxGroup) ||
+        (isEditing && Boolean(gstin || panNumber || (taxType && taxType !== 'Not Applicable') || parseFloat(taxRate) > 0 || tdsSection))
+          ? [{ id: 5, key: 'tax', title: 'Tax & Statutory', icon: Receipt, subtitle: 'GST, PAN & TDS' }]
+          : []
+      ),
+      ...(
+        // Banking Details: Bank, Customer, Vendor, Employee (or if existing data saved)
+        ['Bank', 'Customer', 'Vendor', 'Employee'].includes(accountType) ||
+        (isEditing && Boolean(bankName || accountNumber || ifscCode))
+          ? [{
+              id: 6,
+              key: 'banking',
+              title: accountType === 'Bank' ? 'Banking Details' : ['Customer', 'Vendor'].includes(accountType) ? 'Party Bank Details' : 'Salary Bank Details',
+              icon: Landmark,
+              subtitle: accountType === 'Bank' ? 'Account & Cheques' : 'Remittance & Payouts',
+            }]
+          : []
+      ),
+      { id: 2, key: 'mapping', title: 'Advanced Settings', icon: FolderTree, subtitle: 'Consolidation & Mapping' },
+    ];
+  }, [
+    accountType,
+    isTaxGroup,
+    isEditing,
+    contactPerson,
+    mobile,
+    email,
+    address,
+    city,
+    state,
+    pincode,
+    gstin,
+    panNumber,
+    taxType,
+    taxRate,
+    tdsSection,
+    bankName,
+    accountNumber,
+    ifscCode,
+  ]);
+
+  // Keep activeTab aligned with visibleTabs
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(visibleTabs[0].id);
+    }
+  }, [visibleTabs, activeTab]);
+
+  const currentTabIndex = visibleTabs.findIndex((t) => t.id === activeTab);
+  const prevTab = currentTabIndex > 0 ? visibleTabs[currentTabIndex - 1] : null;
+  const nextTab = currentTabIndex >= 0 && currentTabIndex < visibleTabs.length - 1 ? visibleTabs[currentTabIndex + 1] : null;
+
   // Validation
   const validateCurrent = () => {
     if (!name.trim()) {
@@ -532,7 +619,7 @@ export default function AccountMasterModal({
             padding: '0 0.5rem',
           }}
         >
-          {TABS.map((tab) => {
+          {visibleTabs.map((tab) => {
             const Icon = tab.icon;
             const isCurrent = activeTab === tab.id;
             return (
@@ -743,17 +830,17 @@ export default function AccountMasterModal({
           )}
 
           {/* ---------------------------------------------------- */}
-          {/* TAB 2: GROUP MAPPING */}
+          {/* TAB 2: ADVANCED SETTINGS / GROUP MAPPING */}
           {/* ---------------------------------------------------- */}
           {activeTab === 2 && (
             <div>
               <div
                 style={{
-                  backgroundColor: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid #cbd5e1',
                   padding: '0.75rem 1rem',
                   borderRadius: 6,
-                  color: '#166534',
+                  color: '#334155',
                   fontSize: '0.82rem',
                   marginBottom: '1.25rem',
                   display: 'flex',
@@ -761,9 +848,9 @@ export default function AccountMasterModal({
                   gap: 8,
                 }}
               >
-                <Info size={16} style={{ flexShrink: 0, marginTop: 2, color: '#15803d' }} />
+                <FolderTree size={16} style={{ flexShrink: 0, marginTop: 2, color: '#475569' }} />
                 <div>
-                  <strong>Consolidation Mapping:</strong> Use these fields to route debit/credit side balances or multi-branch consolidation rollups to specific parent heads. Leave blank to inherit directly from the primary <strong>Under Group</strong>.
+                  <strong>Advanced Consolidation & Dual-Group Mapping (Optional):</strong> Configure advanced ledger mappings for multi-branch balance sheet consolidation and dual-balance position routing. All fields are completely optional; blank values will automatically inherit directly from the primary <strong>Under Group</strong>.
                 </div>
               </div>
 
@@ -857,79 +944,90 @@ export default function AccountMasterModal({
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1.5fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Credit Limit (₹)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    className="form-input"
-                    placeholder="e.g. 100000"
-                    value={creditLimit}
-                    onChange={(e) => setCreditLimit(e.target.value)}
-                  />
-                </div>
+              {/* Show Credit Limit, Credit Period, Payment Terms & Bill-by-Bill for Customer, Vendor, and Other */}
+              {(['Customer', 'Vendor', 'Other'].includes(accountType) ||
+                (isEditing && (parseFloat(creditLimit) > 0 || parseInt(defaultCreditPeriod, 10) > 0 || paymentTerms || maintainBalancesBillByBill))) && (
+                <>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1.5fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Credit Limit (₹)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        className="form-input"
+                        placeholder="e.g. 100000"
+                        value={creditLimit}
+                        onChange={(e) => setCreditLimit(e.target.value)}
+                      />
+                    </div>
 
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Credit Period (Days)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    className="form-input"
-                    placeholder="e.g. 30"
-                    value={defaultCreditPeriod}
-                    onChange={(e) => setDefaultCreditPeriod(e.target.value)}
-                  />
-                </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Credit Period (Days)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        className="form-input"
+                        placeholder="e.g. 30"
+                        value={defaultCreditPeriod}
+                        onChange={(e) => setDefaultCreditPeriod(e.target.value)}
+                      />
+                    </div>
 
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Payment Terms</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. Net 30 Days, 50% Advance"
-                    value={paymentTerms}
-                    onChange={(e) => setPaymentTerms(e.target.value)}
-                  />
-                </div>
-              </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Payment Terms</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. Net 30 Days, 50% Advance"
+                        value={paymentTerms}
+                        onChange={(e) => setPaymentTerms(e.target.value)}
+                      />
+                    </div>
+                  </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0 }}>
-                    <input
-                      type="checkbox"
-                      checked={maintainBalancesBillByBill}
-                      onChange={(e) => setMaintainBalancesBillByBill(e.target.checked)}
-                      style={{ width: 16, height: 16, accentColor: '#2563eb' }}
-                    />
-                    <span style={{ fontSize: '0.83rem', fontWeight: 600, color: '#1e293b' }}>
-                      Maintain Balances Bill-by-Bill?
-                    </span>
-                  </label>
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem', marginLeft: 24 }}>
-                    Tracks bill references, overdue aging, and payment reconciliation.
+                  <div style={{ marginBottom: '0.85rem' }}>
+                    <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={maintainBalancesBillByBill}
+                          onChange={(e) => setMaintainBalancesBillByBill(e.target.checked)}
+                          style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                        />
+                        <span style={{ fontSize: '0.83rem', fontWeight: 600, color: '#1e293b' }}>
+                          Maintain Balances Bill-by-Bill?
+                        </span>
+                      </label>
+                      <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem', marginLeft: 24 }}>
+                        Tracks bill references, overdue aging, and payment reconciliation.
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Show Cost Centres for Customer, Vendor, Employee, General Ledger, Other (hidden for Bank and Cash) */}
+              {(!['Bank', 'Cash'].includes(accountType) || (isEditing && costCentresApplicable)) && (
+                <div style={{ marginBottom: '0.85rem' }}>
+                  <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0 }}>
+                      <input
+                        type="checkbox"
+                        checked={costCentresApplicable}
+                        onChange={(e) => setCostCentresApplicable(e.target.checked)}
+                        style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                      />
+                      <span style={{ fontSize: '0.83rem', fontWeight: 600, color: '#1e293b' }}>
+                        Cost Centres Applicable?
+                      </span>
+                    </label>
+                    <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem', marginLeft: 24 }}>
+                      Enables dynamic cost centre breakdown in vouchers.
+                    </div>
                   </div>
                 </div>
-
-                <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0 }}>
-                    <input
-                      type="checkbox"
-                      checked={costCentresApplicable}
-                      onChange={(e) => setCostCentresApplicable(e.target.checked)}
-                      style={{ width: 16, height: 16, accentColor: '#2563eb' }}
-                    />
-                    <span style={{ fontSize: '0.83rem', fontWeight: 600, color: '#1e293b' }}>
-                      Cost Centres Applicable?
-                    </span>
-                  </label>
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem', marginLeft: 24 }}>
-                    Enables dynamic cost centre breakdown in vouchers.
-                  </div>
-                </div>
-              </div>
+              )}
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label">Account Description / Notes</label>
@@ -1094,154 +1192,325 @@ export default function AccountMasterModal({
           {/* ---------------------------------------------------- */}
           {activeTab === 5 && (
             <div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.5fr 1.3fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">GST Registration Type</label>
-                  <select
-                    className="form-input"
-                    value={gstRegistrationType}
-                    onChange={(e) => setGstRegistrationType(e.target.value)}
+              {/* Employee Statutory Fields */}
+              {accountType === 'Employee' ? (
+                <div>
+                  <div
+                    style={{
+                      backgroundColor: '#eff6ff',
+                      border: '1px solid #bfdbfe',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: 6,
+                      color: '#1e40af',
+                      fontSize: '0.8rem',
+                      marginBottom: '1rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
                   >
-                    {GST_REG_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <Info size={16} style={{ flexShrink: 0, color: '#2563eb' }} />
+                    <div>
+                      <strong>Employee Statutory Identification:</strong> PAN is essential for payroll TDS computation and Form 16 annual reporting. GST registration is not applicable for individual employee salary ledgers.
+                    </div>
+                  </div>
 
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">GSTIN / UIN</label>
-                  <input
-                    type="text"
-                    maxLength={15}
-                    className="form-input"
-                    placeholder="e.g. 27AAAAA0000A1Z5"
-                    value={gstin}
-                    onChange={(e) => handleGstinChange(e.target.value)}
-                  />
-                </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">PAN Number</label>
+                      <input
+                        type="text"
+                        maxLength={10}
+                        className="form-input"
+                        placeholder="e.g. ABCDE1234F"
+                        value={panNumber}
+                        onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                      />
+                      <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4 }}>
+                        10-digit Permanent Account Number for payroll tax.
+                      </div>
+                    </div>
+                  </div>
 
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">PAN Number</label>
-                  <input
-                    type="text"
-                    maxLength={10}
-                    className="form-input"
-                    placeholder="e.g. AAAAA0000A"
-                    value={panNumber}
-                    onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
-                  />
-                </div>
-              </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div style={{ padding: '0.65rem 0.85rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={isTdsApplicable}
+                        onChange={(e) => setIsTdsApplicable(e.target.checked)}
+                        style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                      />
+                      <div>
+                        <span style={{ fontSize: '0.83rem', fontWeight: 600, color: '#1e293b' }}>
+                          Is TDS Applicable on Salary?
+                        </span>
+                      </div>
+                    </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Legal Name (as per GST)</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Registered business entity name"
-                    value={legalName}
-                    onChange={(e) => setLegalName(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Trade Name</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="DBA or brand name"
-                    value={tradeName}
-                    onChange={(e) => setTradeName(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div style={{ padding: '0.65rem 0.85rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <input
-                    type="checkbox"
-                    checked={isTdsApplicable}
-                    onChange={(e) => setIsTdsApplicable(e.target.checked)}
-                    style={{ width: 16, height: 16, accentColor: '#2563eb' }}
-                  />
-                  <div>
-                    <span style={{ fontSize: '0.83rem', fontWeight: 600, color: '#1e293b' }}>
-                      Is TDS Applicable?
-                    </span>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">TDS Section Code</label>
+                      <input
+                        type="text"
+                        disabled={!isTdsApplicable}
+                        className="form-input"
+                        placeholder="e.g. 192 (Salary TDS)"
+                        value={tdsSection}
+                        onChange={(e) => setTdsSection(e.target.value)}
+                      />
+                    </div>
                   </div>
                 </div>
-
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">TDS Section Code</label>
-                  <input
-                    type="text"
-                    disabled={!isTdsApplicable}
-                    className="form-input"
-                    placeholder="e.g. 194C, 194J"
-                    value={tdsSection}
-                    onChange={(e) => setTdsSection(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">HSN / SAC Code</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. 998311"
-                    value={hsnSacCode}
-                    onChange={(e) => setHsnSacCode(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {/* Duty / Tax Ledger specifics */}
-              <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.5rem' }}>
-                  Duties & Taxes Configuration (Applicable for GST/TDS Head Accounts)
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: '0.75rem' }}>
-                  <div>
-                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Tax Type</label>
-                    <select
-                      className="form-input"
-                      value={taxType}
-                      onChange={(e) => setTaxType(e.target.value)}
-                    >
-                      <option value="Not Applicable">Not Applicable</option>
-                      <option value="GST">GST</option>
-                      <option value="TDS">TDS</option>
-                      <option value="TCS">TCS</option>
-                      <option value="Other">Other</option>
-                    </select>
+              ) : accountType === 'General Ledger' ? (
+                /* General Ledger: Duties & Taxes Configuration */
+                <div>
+                  <div
+                    style={{
+                      backgroundColor: '#eff6ff',
+                      border: '1px solid #bfdbfe',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: 6,
+                      color: '#1e40af',
+                      fontSize: '0.8rem',
+                      marginBottom: '1rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <Info size={16} style={{ flexShrink: 0, color: '#2563eb' }} />
+                    <div>
+                      <strong>Duties & Taxes Configuration:</strong> Configure statutory tax computation rules for this tax ledger head. Party GST registrations are managed under customer and vendor party masters.
+                    </div>
                   </div>
-                  <div>
-                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Tax Subtype</label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      placeholder="e.g. CGST, SGST, IGST"
-                      value={taxSubtype}
-                      onChange={(e) => setTaxSubtype(e.target.value)}
-                    />
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                    <div>
+                      <label className="form-label">Tax Type</label>
+                      <select
+                        className="form-input"
+                        value={taxType}
+                        onChange={(e) => setTaxType(e.target.value)}
+                      >
+                        <option value="Not Applicable">Not Applicable</option>
+                        <option value="GST">GST</option>
+                        <option value="TDS">TDS</option>
+                        <option value="TCS">TCS</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="form-label">Tax Subtype</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. CGST, SGST, IGST, Cess"
+                        value={taxSubtype}
+                        onChange={(e) => setTaxSubtype(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="form-label">Tax Rate (%)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        className="form-input"
+                        placeholder="0.00"
+                        value={taxRate}
+                        onChange={(e) => setTaxRate(e.target.value)}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="form-label" style={{ fontSize: '0.75rem' }}>Tax Rate (%)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      className="form-input"
-                      placeholder="0.00"
-                      value={taxRate}
-                      onChange={(e) => setTaxRate(e.target.value)}
-                    />
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">HSN / SAC Code</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. 998311"
+                        value={hsnSacCode}
+                        onChange={(e) => setHsnSacCode(e.target.value)}
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                /* Customer, Vendor, and Other */
+                <div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.5fr 1.3fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">GST Registration Type</label>
+                      <select
+                        className="form-input"
+                        value={gstRegistrationType}
+                        onChange={(e) => setGstRegistrationType(e.target.value)}
+                      >
+                        {GST_REG_TYPES.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">GSTIN / UIN</label>
+                      <input
+                        type="text"
+                        maxLength={15}
+                        disabled={gstRegistrationType === 'Unregistered'}
+                        className="form-input"
+                        placeholder={gstRegistrationType === 'Unregistered' ? 'Unregistered (Not applicable)' : 'e.g. 27AAAAA0000A1Z5'}
+                        value={gstin}
+                        onChange={(e) => handleGstinChange(e.target.value)}
+                        style={gstRegistrationType === 'Unregistered' ? { backgroundColor: '#f1f5f9' } : {}}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">PAN Number</label>
+                      <input
+                        type="text"
+                        maxLength={10}
+                        className="form-input"
+                        placeholder="e.g. AAAAA0000A"
+                        value={panNumber}
+                        onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Legal Name (as per GST)</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="Registered business entity name"
+                        value={legalName}
+                        onChange={(e) => setLegalName(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Trade Name</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="DBA or brand name"
+                        value={tradeName}
+                        onChange={(e) => setTradeName(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Vendor & Other: TDS applicability */}
+                  {(accountType === 'Vendor' || accountType === 'Other' || (isEditing && isTdsApplicable)) && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                      <div style={{ padding: '0.65rem 0.85rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <input
+                          type="checkbox"
+                          checked={isTdsApplicable}
+                          onChange={(e) => setIsTdsApplicable(e.target.checked)}
+                          style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                        />
+                        <div>
+                          <span style={{ fontSize: '0.83rem', fontWeight: 600, color: '#1e293b' }}>
+                            Is TDS Applicable?
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">TDS Section Code</label>
+                        <input
+                          type="text"
+                          disabled={!isTdsApplicable}
+                          className="form-input"
+                          placeholder="e.g. 194C, 194J"
+                          value={tdsSection}
+                          onChange={(e) => setTdsSection(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">HSN / SAC Code</label>
+                        <input
+                          type="text"
+                          className="form-input"
+                          placeholder="e.g. 998311"
+                          value={hsnSacCode}
+                          onChange={(e) => setHsnSacCode(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Customer: HSN/SAC code without TDS */}
+                  {accountType === 'Customer' && !isTdsApplicable && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">HSN / SAC Code</label>
+                        <input
+                          type="text"
+                          className="form-input"
+                          placeholder="e.g. 998311"
+                          value={hsnSacCode}
+                          onChange={(e) => setHsnSacCode(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Duties & Taxes configuration shown only for Other or if already configured */}
+                  {(accountType === 'Other' || (isEditing && taxType !== 'Not Applicable')) && (
+                    <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0', marginTop: '0.75rem' }}>
+                      <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.5rem' }}>
+                        Duties & Taxes Configuration (Applicable for Tax Ledgers)
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: '0.75rem' }}>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.75rem' }}>Tax Type</label>
+                          <select
+                            className="form-input"
+                            value={taxType}
+                            onChange={(e) => setTaxType(e.target.value)}
+                          >
+                            <option value="Not Applicable">Not Applicable</option>
+                            <option value="GST">GST</option>
+                            <option value="TDS">TDS</option>
+                            <option value="TCS">TCS</option>
+                            <option value="Other">Other</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.75rem' }}>Tax Subtype</label>
+                          <input
+                            type="text"
+                            className="form-input"
+                            placeholder="e.g. CGST, SGST, IGST"
+                            value={taxSubtype}
+                            onChange={(e) => setTaxSubtype(e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.75rem' }}>Tax Rate (%)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            className="form-input"
+                            placeholder="0.00"
+                            value={taxRate}
+                            onChange={(e) => setTaxRate(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1250,140 +1519,325 @@ export default function AccountMasterModal({
           {/* ---------------------------------------------------- */}
           {activeTab === 6 && (
             <div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.5fr 1.2fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Bank Name</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. HDFC Bank"
-                    value={bankName}
-                    onChange={(e) => setBankName(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Account Holder Name</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. Acme Corporation Pvt Ltd"
-                    value={accountHolderName}
-                    onChange={(e) => setAccountHolderName(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Account Type</label>
-                  <select
-                    className="form-input"
-                    value={bankAccountType}
-                    onChange={(e) => setBankAccountType(e.target.value)}
+              {accountType === 'Employee' ? (
+                /* Employee Salary Bank Details */
+                <div>
+                  <div
+                    style={{
+                      backgroundColor: '#eff6ff',
+                      border: '1px solid #bfdbfe',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: 6,
+                      color: '#1e40af',
+                      fontSize: '0.8rem',
+                      marginBottom: '1rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
                   >
-                    <option value="">Select Account Type...</option>
-                    {BANK_ACCOUNT_TYPES.map((bt) => (
-                      <option key={bt} value={bt}>
-                        {bt}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.2fr 1.3fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Account Number</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. 50200012345678"
-                    value={accountNumber}
-                    onChange={(e) => setAccountNumber(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">IFSC Code</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. HDFC0000123"
-                    value={ifscCode}
-                    onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
-                  />
-                </div>
-
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Branch Name</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. Nariman Point"
-                    value={branchName}
-                    onChange={(e) => setBranchName(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">BSR Code</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. 0210001"
-                    value={bsrCode}
-                    onChange={(e) => setBsrCode(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div style={{ marginTop: '1rem', padding: '0.85rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0, marginBottom: '0.75rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={enableChequePrinting}
-                    onChange={(e) => setEnableChequePrinting(e.target.checked)}
-                    style={{ width: 16, height: 16, accentColor: '#2563eb' }}
-                  />
-                  <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#1e293b' }}>
-                    Enable Cheque Printing & Cheque Book Management
-                  </span>
-                </label>
-
-                {enableChequePrinting && (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr', gap: '0.75rem', marginTop: '0.5rem' }}>
+                    <Info size={16} style={{ flexShrink: 0, color: '#2563eb' }} />
                     <div>
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Cheque Book Name</label>
+                      <strong>Employee Salary Bank Details:</strong> Used for direct electronic payroll remittances and bank transfer advices.
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.5fr 1.2fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Bank Name</label>
                       <input
                         type="text"
                         className="form-input"
-                        placeholder="e.g. Chq Book #1"
-                        value={chequeBookName}
-                        onChange={(e) => setChequeBookName(e.target.value)}
+                        placeholder="e.g. State Bank of India"
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
                       />
                     </div>
-                    <div>
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Cheque Number From</label>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Beneficiary / Account Holder Name</label>
                       <input
                         type="text"
                         className="form-input"
-                        placeholder="e.g. 000101"
-                        value={chequeFrom}
-                        onChange={(e) => setChequeFrom(e.target.value)}
+                        placeholder="e.g. Rajesh Kumar"
+                        value={accountHolderName}
+                        onChange={(e) => setAccountHolderName(e.target.value)}
                       />
                     </div>
-                    <div>
-                      <label className="form-label" style={{ fontSize: '0.75rem' }}>Cheque Number To</label>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Account Type</label>
+                      <select
+                        className="form-input"
+                        value={bankAccountType}
+                        onChange={(e) => setBankAccountType(e.target.value)}
+                      >
+                        <option value="">Select Account Type...</option>
+                        {BANK_ACCOUNT_TYPES.map((bt) => (
+                          <option key={bt} value={bt}>
+                            {bt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.2fr 1.3fr', gap: '0.75rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Account Number</label>
                       <input
                         type="text"
                         className="form-input"
-                        placeholder="e.g. 000150"
-                        value={chequeTo}
-                        onChange={(e) => setChequeTo(e.target.value)}
+                        placeholder="e.g. 20019283741"
+                        value={accountNumber}
+                        onChange={(e) => setAccountNumber(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">IFSC Code</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. SBIN0001234"
+                        value={ifscCode}
+                        onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Branch Name</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. Connaught Place"
+                        value={branchName}
+                        onChange={(e) => setBranchName(e.target.value)}
                       />
                     </div>
                   </div>
-                )}
-              </div>
+                </div>
+              ) : accountType === 'Customer' || accountType === 'Vendor' ? (
+                /* Customer / Vendor: Party Bank Details */
+                <div>
+                  <div
+                    style={{
+                      backgroundColor: '#f0fdf4',
+                      border: '1px solid #bbf7d0',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: 6,
+                      color: '#166534',
+                      fontSize: '0.8rem',
+                      marginBottom: '1rem',
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 8,
+                    }}
+                  >
+                    <Info size={16} style={{ flexShrink: 0, marginTop: 2, color: '#15803d' }} />
+                    <div>
+                      <strong>Party Bank Details ({accountType} Remittance):</strong> Enter the party's beneficiary banking information for electronic payouts, NEFT/RTGS settlement, and voucher reconciliation. This records the third-party account and does not affect the company's internal bank ledger.
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.5fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Party Bank Name</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. HDFC Bank"
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Account Holder / Beneficiary Name</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. Acme Corporation Pvt Ltd"
+                        value={accountHolderName}
+                        onChange={(e) => setAccountHolderName(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.2fr 1.3fr', gap: '0.75rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Account Number</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. 50200012345678"
+                        value={accountNumber}
+                        onChange={(e) => setAccountNumber(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">IFSC Code</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. HDFC0000123"
+                        value={ifscCode}
+                        onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Branch Name</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. Nariman Point"
+                        value={branchName}
+                        onChange={(e) => setBranchName(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Bank Ledger & Other */
+                <div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.5fr 1.2fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Bank Name</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. HDFC Bank"
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Account Holder Name</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. Acme Corporation Pvt Ltd"
+                        value={accountHolderName}
+                        onChange={(e) => setAccountHolderName(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Account Type</label>
+                      <select
+                        className="form-input"
+                        value={bankAccountType}
+                        onChange={(e) => setBankAccountType(e.target.value)}
+                      >
+                        <option value="">Select Account Type...</option>
+                        {BANK_ACCOUNT_TYPES.map((bt) => (
+                          <option key={bt} value={bt}>
+                            {bt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.2fr 1.3fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Account Number</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. 50200012345678"
+                        value={accountNumber}
+                        onChange={(e) => setAccountNumber(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">IFSC Code</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. HDFC0000123"
+                        value={ifscCode}
+                        onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Branch Name</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. Nariman Point"
+                        value={branchName}
+                        onChange={(e) => setBranchName(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">BSR Code</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. 0210001"
+                        value={bsrCode}
+                        onChange={(e) => setBsrCode(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ marginTop: '1rem', padding: '0.85rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', margin: 0, marginBottom: '0.75rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={enableChequePrinting}
+                        onChange={(e) => setEnableChequePrinting(e.target.checked)}
+                        style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                      />
+                      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#1e293b' }}>
+                        Enable Cheque Printing & Cheque Book Management
+                      </span>
+                    </label>
+
+                    {enableChequePrinting && (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr', gap: '0.75rem', marginTop: '0.5rem' }}>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.75rem' }}>Cheque Book Name</label>
+                          <input
+                            type="text"
+                            className="form-input"
+                            placeholder="e.g. Chq Book #1"
+                            value={chequeBookName}
+                            onChange={(e) => setChequeBookName(e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.75rem' }}>Cheque Number From</label>
+                          <input
+                            type="text"
+                            className="form-input"
+                            placeholder="e.g. 000101"
+                            value={chequeFrom}
+                            onChange={(e) => setChequeFrom(e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.75rem' }}>Cheque Number To</label>
+                          <input
+                            type="text"
+                            className="form-input"
+                            placeholder="e.g. 000150"
+                            value={chequeTo}
+                            onChange={(e) => setChequeTo(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1402,18 +1856,18 @@ export default function AccountMasterModal({
           }}
         >
           <div>
-            {activeTab > 1 ? (
+            {prevTab ? (
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => {
                   setError('');
-                  setActiveTab((prev) => Math.max(1, prev - 1));
+                  setActiveTab(prevTab.id);
                 }}
                 style={{ display: 'flex', alignItems: 'center', gap: 6 }}
               >
                 <ChevronLeft size={16} />
-                Previous Tab
+                Previous: {prevTab.title}
               </button>
             ) : (
               <button type="button" className="btn btn-secondary" onClick={onClose}>
@@ -1423,21 +1877,21 @@ export default function AccountMasterModal({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {activeTab < 6 ? (
+            {nextTab && (
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => {
                   if (activeTab === 1 && !validateCurrent()) return;
                   setError('');
-                  setActiveTab((prev) => Math.min(6, prev + 1));
+                  setActiveTab(nextTab.id);
                 }}
                 style={{ display: 'flex', alignItems: 'center', gap: 6 }}
               >
-                Next Tab
+                Next: {nextTab.title}
                 <ChevronRight size={16} />
               </button>
-            ) : null}
+            )}
 
             <button
               type="button"

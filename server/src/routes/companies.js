@@ -11,6 +11,10 @@ import {
   listBranches,
   createBranch,
 } from '../controllers/branchController.js';
+import {
+  listBranchGroups,
+  createBranchGroup,
+} from '../controllers/branchGroupController.js';
 import { authenticate, requirePermission, requireBranchAccess } from '../middleware/auth.js';
 import { successResponse } from '../utils/response.js';
 
@@ -23,6 +27,7 @@ router.get('/', requirePermission('companies.read'), listCompanies);
 router.post('/', requirePermission('companies.create'), createCompany);
 router.get('/:id', requirePermission('companies.read'), getCompany);
 router.patch('/:id', requirePermission('companies.update'), updateCompany);
+router.put('/:id', requirePermission('companies.update'), updateCompany);
 router.patch('/:id/status', requirePermission('companies.archive'), updateCompanyStatus);
 router.get('/:id/last-entry', requirePermission('companies.read'), getLastEntryDate);
 
@@ -33,6 +38,14 @@ router.get(
   listBranches
 );
 router.post('/:companyId/branches', requirePermission('branches.manage'), createBranch);
+
+// Sub-resource: Branch Groups under a company
+router.get(
+  '/:companyId/branch-groups',
+  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
+  listBranchGroups
+);
+router.post('/:companyId/branch-groups', requirePermission('branches.manage'), createBranchGroup);
 
 // Branch access verification endpoints:
 router.get(

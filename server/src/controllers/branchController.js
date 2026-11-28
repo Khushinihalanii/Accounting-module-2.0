@@ -1,4 +1,5 @@
 import Branch from '../models/Branch.js';
+import BranchGroup from '../models/BranchGroup.js';
 import Company from '../models/Company.js';
 import Voucher from '../models/Voucher.js';
 import Transaction from '../models/Transaction.js';
@@ -188,8 +189,37 @@ export async function listBranches(req, res, next) {
     }
 
     const branches = await Branch.find(query).sort({ isPrimary: -1, code: 1 }).lean();
+
+    // Query active branch groups for this company to attach associated groups
+    const branchGroups = await BranchGroup.find({ company: companyId, status: 'active' })
+      .select('_id name code status branches')
+      .lean();
+
+    const branchToGroupsMap = new Map();
+    for (const bg of branchGroups) {
+      if (Array.isArray(bg.branches)) {
+        for (const bId of bg.branches) {
+          const key = bId.toString();
+          if (!branchToGroupsMap.has(key)) {
+            branchToGroupsMap.set(key, []);
+          }
+          branchToGroupsMap.get(key).push({
+            _id: bg._id,
+            name: bg.name,
+            code: bg.code,
+            status: bg.status,
+          });
+        }
+      }
+    }
+
+    const branchesWithGroups = branches.map((b) => ({
+      ...b,
+      branchGroups: branchToGroupsMap.get(b._id.toString()) || [],
+    }));
+
     return successResponse(res, {
-      branches,
+      branches: branchesWithGroups,
       companyName: company.name,
       canAccessAll: Boolean(canAccessAll),
       allBranchesAccess: Boolean(canAccessAll),

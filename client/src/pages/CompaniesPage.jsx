@@ -220,8 +220,36 @@ export default function CompaniesPage() {
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                        {comp.mailingName || comp.name} {comp.city ? `• ${comp.city}` : ''}
+                      <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
+                        <span>{comp.mailingName || comp.name}</span>
+                        {comp.city && <span>• {comp.city}</span>}
+                        {comp.gstin ? (
+                          <span
+                            style={{
+                              backgroundColor: '#e0f2fe',
+                              color: '#0369a1',
+                              fontSize: '0.7rem',
+                              fontWeight: 600,
+                              padding: '1px 5px',
+                              borderRadius: '3px',
+                            }}
+                          >
+                            GST: {comp.gstin}
+                          </span>
+                        ) : comp.pan ? (
+                          <span
+                            style={{
+                              backgroundColor: '#f1f5f9',
+                              color: '#475569',
+                              fontSize: '0.7rem',
+                              fontWeight: 600,
+                              padding: '1px 5px',
+                              borderRadius: '3px',
+                            }}
+                          >
+                            PAN: {comp.pan}
+                          </span>
+                        ) : null}
                       </div>
                     </td>
 

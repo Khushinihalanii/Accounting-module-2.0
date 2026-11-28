@@ -71,6 +71,9 @@ export async function listCompanies(req, res, next) {
   }
 }
 
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+
 export async function createCompany(req, res, next) {
   try {
     const {
@@ -92,6 +95,10 @@ export async function createCompany(req, res, next) {
       currencyCode = 'INR',
       currencySymbol = '₹',
       group,
+      legalName,
+      pan,
+      gstRegistrationType,
+      gstin,
     } = req.body;
 
     if (!name) {
@@ -123,6 +130,36 @@ export async function createCompany(req, res, next) {
       );
     }
 
+    // Statutory and Tax validations
+    let cleanPan = pan ? pan.trim().toUpperCase() : '';
+    const cleanGstType = (gstRegistrationType || 'Unregistered').trim();
+    let cleanGstin = gstin ? gstin.trim().toUpperCase() : '';
+    const cleanLegalName = legalName !== undefined ? legalName.trim() : (mailingName || name).trim();
+
+    if (cleanPan && !PAN_REGEX.test(cleanPan)) {
+      return errorResponse(res, 'Invalid PAN format. Must be 10 alphanumeric characters (e.g. ABCDE1234F).', 'VALIDATION_ERROR', 400);
+    }
+
+    if (['Regular', 'Composition', 'SEZ'].includes(cleanGstType)) {
+      if (!cleanGstin) {
+        return errorResponse(res, `GSTIN is mandatory for GST Registration Type '${cleanGstType}'.`, 'VALIDATION_ERROR', 400);
+      }
+    } else if (cleanGstType === 'Unregistered') {
+      cleanGstin = '';
+    }
+
+    if (cleanGstin) {
+      if (!GSTIN_REGEX.test(cleanGstin)) {
+        return errorResponse(res, 'Invalid GSTIN format. Must be 15 alphanumeric characters (e.g. 27ABCDE1234F1Z5).', 'VALIDATION_ERROR', 400);
+      }
+      const panFromGstin = cleanGstin.substring(2, 12);
+      if (!cleanPan) {
+        cleanPan = panFromGstin;
+      } else if (cleanPan !== panFromGstin) {
+        return errorResponse(res, `PAN (${cleanPan}) does not match the PAN in GSTIN (${panFromGstin}).`, 'VALIDATION_ERROR', 400);
+      }
+    }
+
     // Validate group if assigned
     if (group) {
       const groupDoc = await Group.findById(group);
@@ -134,6 +171,10 @@ export async function createCompany(req, res, next) {
     const company = new Company({
       name: name.trim(),
       mailingName: (mailingName || name).trim(),
+      legalName: cleanLegalName,
+      pan: cleanPan,
+      gstRegistrationType: cleanGstType,
+      gstin: cleanGstin,
       address: address || '',
       country: country || 'India',
       state: state || '',
@@ -260,7 +301,45 @@ export async function updateCompany(req, res, next) {
       currencyCode,
       currencySymbol,
       group,
+      legalName,
+      pan,
+      gstRegistrationType,
+      gstin,
     } = req.body;
+
+    // Statutory and Tax validations
+    let targetPan = pan !== undefined ? pan.trim().toUpperCase() : (company.pan || '');
+    const targetGstType = gstRegistrationType !== undefined ? gstRegistrationType.trim() : (company.gstRegistrationType || 'Unregistered');
+    let targetGstin = gstin !== undefined ? gstin.trim().toUpperCase() : (company.gstin || '');
+
+    if (targetPan && !PAN_REGEX.test(targetPan)) {
+      return errorResponse(res, 'Invalid PAN format. Must be 10 alphanumeric characters (e.g. ABCDE1234F).', 'VALIDATION_ERROR', 400);
+    }
+
+    if (['Regular', 'Composition', 'SEZ'].includes(targetGstType)) {
+      if (!targetGstin) {
+        return errorResponse(res, `GSTIN is mandatory for GST Registration Type '${targetGstType}'.`, 'VALIDATION_ERROR', 400);
+      }
+    } else if (targetGstType === 'Unregistered') {
+      targetGstin = '';
+    }
+
+    if (targetGstin) {
+      if (!GSTIN_REGEX.test(targetGstin)) {
+        return errorResponse(res, 'Invalid GSTIN format. Must be 15 alphanumeric characters (e.g. 27ABCDE1234F1Z5).', 'VALIDATION_ERROR', 400);
+      }
+      const panFromGstin = targetGstin.substring(2, 12);
+      if (!targetPan) {
+        targetPan = panFromGstin;
+      } else if (targetPan !== panFromGstin) {
+        return errorResponse(res, `PAN (${targetPan}) does not match the PAN in GSTIN (${panFromGstin}).`, 'VALIDATION_ERROR', 400);
+      }
+    }
+
+    if (legalName !== undefined) company.legalName = legalName.trim();
+    if (pan !== undefined || targetPan) company.pan = targetPan;
+    if (gstRegistrationType !== undefined) company.gstRegistrationType = targetGstType;
+    if (gstin !== undefined || targetGstType === 'Unregistered') company.gstin = targetGstin;
 
     if (name) company.name = name.trim();
     if (mailingName !== undefined) company.mailingName = mailingName.trim();
