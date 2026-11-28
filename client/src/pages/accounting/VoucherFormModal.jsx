@@ -40,7 +40,10 @@ import {
   ShoppingCart,
   ArrowRightLeft,
   Layers,
+  Lock,
+  Unlock,
 } from 'lucide-react';
+import { applySmartAutoBalance, getBalancingRowDefaults, parseAmount, calculateVoucherTotals } from '../../utils/voucherBalancing.js';
 import { getInventoryMasters, calculateInventoryAccountingEntries } from '../../api/inventory.js';
 
 const VOUCHER_SHORTCUTS = [
@@ -1044,30 +1047,10 @@ export default function VoucherFormModal({
   );
 
   // Real-time calculations: Total Debit, Total Credit, Difference
-  const { totalDebit, totalCredit, difference, isBalanced } = useMemo(() => {
-    let dr = 0;
-    let cr = 0;
-    entries.forEach((row) => {
-      if (row.type === 'Dr') {
-        const val = parseFloat(row.debit);
-        if (!isNaN(val) && val > 0) dr += val;
-      } else {
-        const val = parseFloat(row.credit);
-        if (!isNaN(val) && val > 0) cr += val;
-      }
-    });
-
-    dr = Math.round(dr * 100) / 100;
-    cr = Math.round(cr * 100) / 100;
-    const diff = Math.round(Math.abs(dr - cr) * 100) / 100;
-
-    return {
-      totalDebit: dr,
-      totalCredit: cr,
-      difference: diff,
-      isBalanced: diff === 0 && dr > 0,
-    };
-  }, [entries]);
+  const { totalDebit, totalCredit, difference, isBalanced } = useMemo(
+    () => calculateVoucherTotals(entries),
+    [entries]
+  );
 
   // GST Integration: Purchase & Sales categories
   const isPurchase = currentVoucherType?.category?.toLowerCase() === 'purchase';
@@ -1534,17 +1517,14 @@ export default function VoucherFormModal({
 
   const handleRowAmountChange = (id, type, amountStr) => {
     if (amountStr !== '' && !/^\d*\.?\d*$/.test(amountStr)) return;
+    setIsAccountingManuallyEdited(true);
 
-    setEntries((prev) =>
-      prev.map((row) => {
-        if (row.id !== id) return row;
-        return {
-          ...row,
-          debit: type === 'Dr' ? amountStr : '',
-          credit: type === 'Cr' ? amountStr : '',
-        };
-      })
-    );
+    setEntries((prev) => {
+      const idx = prev.findIndex((r) => r.id === id);
+      if (idx === -1) return prev;
+      const field = type === 'Dr' ? 'debit' : 'credit';
+      return applySmartAutoBalance(prev, idx, field, amountStr);
+    });
   };
 
   const handleRowNarrationChange = (id, val) => {
@@ -1557,34 +1537,17 @@ export default function VoucherFormModal({
   const handleAddRow = () => {
     setIsAccountingManuallyEdited(true);
     setEntries((prev) => {
-      let currentDr = 0;
-      let currentCr = 0;
-      prev.forEach((r) => {
-        if (r.type === 'Dr') currentDr += parseFloat(r.debit) || 0;
-        else currentCr += parseFloat(r.credit) || 0;
-      });
-
-      let nextType = 'Cr';
-      let suggestedAmount = '';
-      if (currentDr > currentCr) {
-        nextType = 'Cr';
-        suggestedAmount = (Math.round((currentDr - currentCr) * 100) / 100).toFixed(2);
-      } else if (currentCr > currentDr) {
-        nextType = 'Dr';
-        suggestedAmount = (Math.round((currentCr - currentDr) * 100) / 100).toFixed(2);
-      } else {
-        const lastRow = prev[prev.length - 1];
-        nextType = lastRow?.type === 'Dr' ? 'Cr' : 'Dr';
-      }
-
+      const balancing = getBalancingRowDefaults(prev);
       return [
         ...prev,
         {
           id: String(Date.now() + Math.random()),
-          type: nextType,
+          type: balancing.type,
           ledger: '',
-          debit: nextType === 'Dr' ? suggestedAmount : '',
-          credit: nextType === 'Cr' ? suggestedAmount : '',
+          debit: balancing.debit,
+          credit: balancing.credit,
+          isAutoBalanced: balancing.isAutoBalanced,
+          isManual: false,
           narration: '',
           costCentreAllocations: [],
           isAllocationsExpanded: true,
@@ -1961,6 +1924,7 @@ export default function VoucherFormModal({
       const payload = {
         voucherType: voucherTypeId,
         voucherNumber: voucherNumber.trim(),
+        isManualNumberOverride: Boolean(isManualNumberOverride),
         date,
         referenceNumber: referenceNumber.trim(),
         referenceDate: referenceDate || null,
@@ -2380,26 +2344,59 @@ export default function VoucherFormModal({
                 <label className="voucher-field-label">
                   Voucher Number <span style={{ color: '#ef4444' }}>*</span>
                 </label>
-                <button
-                  type="button"
-                  onClick={() => fetchNextNumber(voucherTypeId, date, branchId)}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: '#2563eb',
-                    fontSize: '0.72rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '3px',
-                    padding: 0,
-                  }}
-                  title="Recalculate next sequential number"
-                >
-                  <RefreshCw size={11} />
-                  <span>Auto</span>
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isManualNumberOverride) {
+                        setIsManualNumberOverride(true);
+                      } else {
+                        setIsManualNumberOverride(false);
+                        if (voucherTypeId && date) fetchNextNumber(voucherTypeId, date, branchId);
+                      }
+                    }}
+                    title={isManualNumberOverride ? 'Revert to automatic sequential numbering' : 'Override voucher number manually'}
+                    style={{
+                      border: 'none',
+                      background: isManualNumberOverride ? '#fef3c7' : '#e0f2fe',
+                      color: isManualNumberOverride ? '#b45309' : '#0369a1',
+                      fontSize: '0.7rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      padding: '2px 6px',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    {isManualNumberOverride ? <Unlock size={11} /> : <Lock size={11} />}
+                    <span>{isManualNumberOverride ? 'Manual' : 'Locked'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsManualNumberOverride(false);
+                      if (voucherTypeId && date) fetchNextNumber(voucherTypeId, date, branchId);
+                    }}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#2563eb',
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      padding: 0,
+                    }}
+                    title="Recalculate next sequential number"
+                  >
+                    <RefreshCw size={11} />
+                    <span>Auto</span>
+                  </button>
+                </div>
               </div>
               <input
                 type="text"
@@ -2409,9 +2406,14 @@ export default function VoucherFormModal({
                   setVoucherNumber(e.target.value);
                   setIsManualNumberOverride(true);
                 }}
+                readOnly={!isManualNumberOverride && !initialVoucher}
                 placeholder={isConsolidated && !branchId ? 'Select branch first' : 'Auto-generated'}
                 disabled={submitting}
-                style={{ fontWeight: 600, color: '#0f172a' }}
+                style={{
+                  fontWeight: 600,
+                  color: '#0f172a',
+                  backgroundColor: !isManualNumberOverride && !initialVoucher ? '#f8fafc' : '#ffffff',
+                }}
               />
             </div>
 
@@ -3277,26 +3279,68 @@ export default function VoucherFormModal({
 
                         {/* Debit Amount */}
                         <td>
-                          <input
-                            type="text"
-                            disabled={!isDr}
-                            value={isDr ? row.debit : ''}
-                            onChange={(e) => handleRowAmountChange(row.id, 'Dr', e.target.value)}
-                            placeholder={isDr ? '0.00' : '—'}
-                            className="voucher-amount-input debit"
-                          />
+                          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                            <input
+                              type="text"
+                              disabled={!isDr}
+                              value={isDr ? row.debit : ''}
+                              onChange={(e) => handleRowAmountChange(row.id, 'Dr', e.target.value)}
+                              placeholder={isDr ? '0.00' : '—'}
+                              className="voucher-amount-input debit"
+                            />
+                            {isDr && row.isAutoBalanced && parseAmount(row.debit) > 0 && (
+                              <span
+                                title="Auto-balanced amount"
+                                style={{
+                                  position: 'absolute',
+                                  right: '6px',
+                                  fontSize: '0.65rem',
+                                  padding: '1px 4px',
+                                  borderRadius: '3px',
+                                  background: '#ecfdf5',
+                                  color: '#047857',
+                                  border: '1px solid #a7f3d0',
+                                  fontWeight: 600,
+                                  pointerEvents: 'none',
+                                }}
+                              >
+                                ✨ Auto
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* Credit Amount */}
                         <td>
-                          <input
-                            type="text"
-                            disabled={isDr}
-                            value={!isDr ? row.credit : ''}
-                            onChange={(e) => handleRowAmountChange(row.id, 'Cr', e.target.value)}
-                            placeholder={!isDr ? '0.00' : '—'}
-                            className="voucher-amount-input credit"
-                          />
+                          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                            <input
+                              type="text"
+                              disabled={isDr}
+                              value={!isDr ? row.credit : ''}
+                              onChange={(e) => handleRowAmountChange(row.id, 'Cr', e.target.value)}
+                              placeholder={!isDr ? '0.00' : '—'}
+                              className="voucher-amount-input credit"
+                            />
+                            {!isDr && row.isAutoBalanced && parseAmount(row.credit) > 0 && (
+                              <span
+                                title="Auto-balanced amount"
+                                style={{
+                                  position: 'absolute',
+                                  right: '6px',
+                                  fontSize: '0.65rem',
+                                  padding: '1px 4px',
+                                  borderRadius: '3px',
+                                  background: '#ecfdf5',
+                                  color: '#047857',
+                                  border: '1px solid #a7f3d0',
+                                  fontWeight: 600,
+                                  pointerEvents: 'none',
+                                }}
+                              >
+                                ✨ Auto
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* Remove Row Button */}

@@ -106,10 +106,16 @@ export async function getNextVoucherNumber(companyIdOrParams, voucherTypeId, dat
     if (!companyId || companyId === 'undefined' || companyId === 'null') {
       companyId = getActiveCompanyId();
     }
-    // If date looks like a 24-character hex ObjectId and branchId wasn't set, handle (companyId, vTypeId, branchId, date)
-    if (typeof date === 'string' && date.length === 24 && (!branchId || branchId === 'all')) {
+    // Detect argument order inversion: (companyId, vTypeId, branchId, date)
+    const isHex24 = (val) => typeof val === 'string' && /^[0-9a-fA-F]{24}$/.test(val);
+    const isDateLike = (val) => val instanceof Date || (typeof val === 'string' && (val.includes('-') || val.includes('/')) && !isHex24(val));
+
+    if (isHex24(date) && (!branchId || isDateLike(branchId))) {
       bId = date;
-      vDate = branchId;
+      vDate = branchId || new Date().toISOString().split('T')[0];
+    } else if (isDateLike(date) && isHex24(branchId)) {
+      vDate = date;
+      bId = branchId;
     }
   }
 
@@ -122,9 +128,26 @@ export async function getNextVoucherNumber(companyIdOrParams, voucherTypeId, dat
 
   const query = new URLSearchParams();
   if (vTypeId) query.append('voucherTypeId', vTypeId);
-  if (vDate && vDate !== 'all') query.append('date', vDate);
+  if (vDate && vDate !== 'all') {
+    const formattedDate = vDate instanceof Date ? vDate.toISOString().split('T')[0] : vDate;
+    query.append('date', formattedDate);
+  }
   if (bId && bId !== 'all') query.append('branchId', bId);
-  return apiRequest(`/companies/${companyId}/vouchers/next-number?${query.toString()}`);
+
+  const res = await apiRequest(`/companies/${companyId}/vouchers/next-number?${query.toString()}`);
+  const payload = (res && typeof res === 'object' && res.data !== undefined) ? res.data : (res || {});
+  const resolvedNum = payload.nextNumber || payload.voucherNumber || '';
+
+  return {
+    ...payload,
+    nextNumber: resolvedNum,
+    voucherNumber: resolvedNum,
+    data: {
+      ...payload,
+      nextNumber: resolvedNum,
+      voucherNumber: resolvedNum,
+    },
+  };
 }
 
 export async function listBranchVoucherNumbering(companyId, branchId) {

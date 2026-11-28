@@ -42,7 +42,15 @@ import {
   RefreshCw,
   Clock,
   Layers,
+  Lock,
+  Unlock,
 } from 'lucide-react';
+import {
+  applySmartAutoBalance,
+  getBalancingRowDefaults,
+  calculateVoucherTotals,
+  parseAmount,
+} from '../../utils/voucherBalancing.js';
 
 // Common Indian number-to-words helper for official receipt printing
 function numberToWords(amount) {
@@ -107,6 +115,7 @@ export default function CashReceiptPage() {
   // Header / General Info Form State
   const [voucherTypeId, setVoucherTypeId] = useState('');
   const [voucherNumber, setVoucherNumber] = useState('');
+  const [isManualNumberOverride, setIsManualNumberOverride] = useState(false);
   const [voucherDate, setVoucherDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [refNo, setRefNo] = useState('');
   const [refDate, setRefDate] = useState('');
@@ -288,29 +297,10 @@ export default function CashReceiptPage() {
   };
 
   // Totals calculations
-  const totalDebit = useMemo(() => {
-    const raw = rows.reduce((acc, r) => {
-      const val = parseAmount(r.debit);
-      return acc + (r.type === 'Dr' ? val : 0);
-    }, 0);
-    return Math.round(raw * 100) / 100;
-  }, [rows]);
-
-  const totalCredit = useMemo(() => {
-    const raw = rows.reduce((acc, r) => {
-      const val = parseAmount(r.credit);
-      return acc + (r.type === 'Cr' ? val : 0);
-    }, 0);
-    return Math.round(raw * 100) / 100;
-  }, [rows]);
-
-  const difference = useMemo(() => {
-    return Math.round(Math.abs(totalDebit - totalCredit) * 100) / 100;
-  }, [totalDebit, totalCredit]);
-
-  const isBalanced = useMemo(() => {
-    return totalDebit > 0 && totalCredit > 0 && difference < 0.005;
-  }, [totalDebit, totalCredit, difference]);
+  const { totalDebit, totalCredit, difference, isBalanced } = useMemo(
+    () => calculateVoucherTotals(rows),
+    [rows]
+  );
 
   // Handle row type change
   const handleTypeChange = (index, newType) => {
@@ -318,9 +308,9 @@ export default function CashReceiptPage() {
       const next = [...prev];
       const cur = next[index];
       if (newType === 'Dr') {
-        next[index] = { ...cur, type: 'Dr', debit: cur.credit || cur.debit || '', credit: '' };
+        next[index] = { ...cur, type: 'Dr', debit: cur.credit || cur.debit || '', credit: '', isManual: true, isAutoBalanced: false };
       } else {
-        next[index] = { ...cur, type: 'Cr', credit: cur.debit || cur.credit || '', debit: '' };
+        next[index] = { ...cur, type: 'Cr', credit: cur.debit || cur.credit || '', debit: '', isManual: true, isAutoBalanced: false };
       }
       return next;
     });
@@ -328,23 +318,7 @@ export default function CashReceiptPage() {
 
   // Handle Debit or Credit input change
   const handleAmountChange = (index, field, val) => {
-    const clean = val.replace(/[^0-9.]/g, '');
-    setRows((prev) => {
-      const next = [...prev];
-      if (field === 'debit') {
-        next[index] = { ...next[index], type: 'Dr', debit: clean, credit: '' };
-        // Auto balance single counterpart row if 2 rows exist
-        if (next.length === 2 && index === 0 && (!next[1].credit || parseFloat(next[1].credit) === 0)) {
-          next[1] = { ...next[1], type: 'Cr', credit: clean, debit: '' };
-        }
-      } else {
-        next[index] = { ...next[index], type: 'Cr', credit: clean, debit: '' };
-        if (next.length === 2 && index === 1 && (!next[0].debit || parseFloat(next[0].debit) === 0)) {
-          next[0] = { ...next[0], type: 'Dr', debit: clean, credit: '' };
-        }
-      }
-      return next;
-    });
+    setRows((prev) => applySmartAutoBalance(prev, index, field, val));
   };
 
   // Select ledger for a row
@@ -383,10 +357,20 @@ export default function CashReceiptPage() {
 
   // Add Row
   const handleAddRow = () => {
-    const nextType = rows.length % 2 === 0 ? 'Dr' : 'Cr';
+    const balancing = getBalancingRowDefaults(rows);
     setRows((prev) => [
       ...prev,
-      { id: Date.now(), type: nextType, ledgerId: '', accountCode: '', accountHead: '', debit: '', credit: '' },
+      {
+        id: Date.now() + Math.random(),
+        type: balancing.type,
+        ledgerId: '',
+        accountCode: '',
+        accountHead: '',
+        debit: balancing.debit,
+        credit: balancing.credit,
+        isAutoBalanced: balancing.isAutoBalanced,
+        isManual: false,
+      },
     ]);
   };
 
@@ -485,6 +469,7 @@ export default function CashReceiptPage() {
       const payload = {
         voucherType: voucherTypeId,
         voucherNumber: voucherNumber.trim(),
+        isManualNumberOverride: Boolean(isManualNumberOverride),
         date: voucherDate,
         branch: effectiveBranchId || null,
         referenceNumber: refNo.trim(),
@@ -821,17 +806,60 @@ export default function CashReceiptPage() {
 
             {/* Voucher Number + View Button */}
             <div>
-              <label className="form-label required" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>
-                Voucher Number
-              </label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                <label className="form-label required" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155', margin: 0 }}>
+                  Voucher Number
+                </label>
+                {!loadedVoucherId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isManualNumberOverride) {
+                        setIsManualNumberOverride(true);
+                      } else {
+                        setIsManualNumberOverride(false);
+                        fetchNextNumber();
+                      }
+                    }}
+                    title={isManualNumberOverride ? 'Revert to auto numbering' : 'Override voucher number manually'}
+                    style={{
+                      border: 'none',
+                      background: isManualNumberOverride ? '#fef3c7' : '#e0f2fe',
+                      color: isManualNumberOverride ? '#b45309' : '#0369a1',
+                      fontSize: '0.7rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      padding: '1px 5px',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    {isManualNumberOverride ? <Unlock size={11} /> : <Lock size={11} />}
+                    <span>{isManualNumberOverride ? 'Manual' : 'Locked'}</span>
+                  </button>
+                )}
+              </div>
               <div style={{ display: 'flex', gap: '0.4rem' }}>
                 <input
                   type="text"
                   className="form-input"
                   value={voucherNumber}
-                  onChange={(e) => setVoucherNumber(e.target.value)}
+                  onChange={(e) => {
+                    setVoucherNumber(e.target.value);
+                    setIsManualNumberOverride(true);
+                  }}
+                  readOnly={!isManualNumberOverride && !loadedVoucherId}
                   placeholder="Auto-generated #"
-                  style={{ height: '36px', fontSize: '0.85rem', fontWeight: 600, color: '#0f172a', flex: 1 }}
+                  style={{
+                    height: '36px',
+                    fontSize: '0.85rem',
+                    fontWeight: 600,
+                    color: '#0f172a',
+                    flex: 1,
+                    backgroundColor: !isManualNumberOverride && !loadedVoucherId ? '#f8fafc' : '#ffffff',
+                  }}
                 />
                 <button
                   type="button"
@@ -1091,48 +1119,90 @@ export default function CashReceiptPage() {
 
                     {/* Debit Input */}
                     <td style={{ padding: '0.5rem 0.75rem' }}>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        placeholder="0.00"
-                        disabled={row.type !== 'Dr'}
-                        value={row.debit}
-                        onChange={(e) => handleAmountChange(idx, 'debit', e.target.value)}
-                        style={{
-                          height: '32px',
-                          fontSize: '0.85rem',
-                          textAlign: 'right',
-                          fontWeight: 600,
-                          width: '100%',
-                          backgroundColor: row.type === 'Dr' ? '#ffffff' : '#f1f5f9',
-                          borderColor: row.type === 'Dr' ? '#cbd5e1' : '#e2e8f0',
-                        }}
-                        className="form-input"
-                      />
+                      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          placeholder="0.00"
+                          disabled={row.type !== 'Dr'}
+                          value={row.debit}
+                          onChange={(e) => handleAmountChange(idx, 'debit', e.target.value)}
+                          style={{
+                            height: '32px',
+                            fontSize: '0.85rem',
+                            textAlign: 'right',
+                            fontWeight: 600,
+                            width: '100%',
+                            backgroundColor: row.type === 'Dr' ? '#ffffff' : '#f1f5f9',
+                            borderColor: row.type === 'Dr' ? '#cbd5e1' : '#e2e8f0',
+                          }}
+                          className="form-input"
+                        />
+                        {row.type === 'Dr' && row.isAutoBalanced && parseAmount(row.debit) > 0 && (
+                          <span
+                            title="Auto-balanced amount"
+                            style={{
+                              position: 'absolute',
+                              left: '6px',
+                              fontSize: '0.65rem',
+                              padding: '1px 4px',
+                              borderRadius: '3px',
+                              background: '#ecfdf5',
+                              color: '#047857',
+                              border: '1px solid #a7f3d0',
+                              fontWeight: 600,
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            ✨ Auto
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     {/* Credit Input */}
                     <td style={{ padding: '0.5rem 0.75rem' }}>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        placeholder="0.00"
-                        disabled={row.type !== 'Cr'}
-                        value={row.credit}
-                        onChange={(e) => handleAmountChange(idx, 'credit', e.target.value)}
-                        style={{
-                          height: '32px',
-                          fontSize: '0.85rem',
-                          textAlign: 'right',
-                          fontWeight: 600,
-                          width: '100%',
-                          backgroundColor: row.type === 'Cr' ? '#ffffff' : '#f1f5f9',
-                          borderColor: row.type === 'Cr' ? '#cbd5e1' : '#e2e8f0',
-                        }}
-                        className="form-input"
-                      />
+                      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          placeholder="0.00"
+                          disabled={row.type !== 'Cr'}
+                          value={row.credit}
+                          onChange={(e) => handleAmountChange(idx, 'credit', e.target.value)}
+                          style={{
+                            height: '32px',
+                            fontSize: '0.85rem',
+                            textAlign: 'right',
+                            fontWeight: 600,
+                            width: '100%',
+                            backgroundColor: row.type === 'Cr' ? '#ffffff' : '#f1f5f9',
+                            borderColor: row.type === 'Cr' ? '#cbd5e1' : '#e2e8f0',
+                          }}
+                          className="form-input"
+                        />
+                        {row.type === 'Cr' && row.isAutoBalanced && parseAmount(row.credit) > 0 && (
+                          <span
+                            title="Auto-balanced amount"
+                            style={{
+                              position: 'absolute',
+                              left: '6px',
+                              fontSize: '0.65rem',
+                              padding: '1px 4px',
+                              borderRadius: '3px',
+                              background: '#ecfdf5',
+                              color: '#047857',
+                              border: '1px solid #a7f3d0',
+                              fontWeight: 600,
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            ✨ Auto
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     {/* Delete Action */}

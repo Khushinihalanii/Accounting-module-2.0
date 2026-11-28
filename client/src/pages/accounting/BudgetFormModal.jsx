@@ -395,7 +395,7 @@ export default function BudgetFormModal({
       style={{
         display: 'flex',
         flexDirection: 'column',
-        maxHeight: '90vh',
+        maxHeight: 'min(86vh, calc(100vh - 2rem))',
       }}
     >
       <form
@@ -405,7 +405,6 @@ export default function BudgetFormModal({
           flexDirection: 'column',
           flex: 1,
           minHeight: 0,
-          maxHeight: 'calc(90vh - 65px)',
           overflow: 'hidden',
         }}
       >
@@ -742,7 +741,7 @@ export default function BudgetFormModal({
         className="modal-footer"
         style={{
           flexShrink: 0,
-          padding: '1rem 1.5rem',
+          padding: '0.75rem 1.25rem',
           borderTop: '1px solid #e2e8f0',
           backgroundColor: '#f8fafc',
           display: 'flex',

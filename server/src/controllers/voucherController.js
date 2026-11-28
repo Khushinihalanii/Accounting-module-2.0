@@ -62,10 +62,12 @@ export async function getNextVoucherNumber(req, res, next) {
       );
     }
 
+    const targetDate = date && !isNaN(new Date(date).getTime()) ? new Date(date) : new Date();
+
     const data = await serviceGetNextNumber(
       companyId,
       voucherTypeId,
-      date ? new Date(date) : new Date(),
+      targetDate,
       effectiveBranchId
     );
     return successResponse(res, data);

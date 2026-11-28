@@ -207,6 +207,7 @@ export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate 
 
   return {
     nextNumber: candidateNumber,
+    voucherNumber: candidateNumber,
     numericalNumber: nextNumerical,
     numberingMethod: method,
     preventDuplicates,
@@ -869,7 +870,7 @@ export async function createVoucher(companyId, data, userId = null) {
 
   // Check duplicate voucher number within branch (or legacy null)
   if (voucherType.preventDuplicates && finalVoucherNumber && !finalVoucherNumber.startsWith('DRAFT-')) {
-    const duplicate = await Voucher.findOne({
+    let duplicate = await Voucher.findOne({
       company: companyId,
       branch: effectiveBranchId,
       voucherType: voucherTypeId,
@@ -878,12 +879,21 @@ export async function createVoucher(companyId, data, userId = null) {
     });
 
     if (duplicate) {
-      const err = new Error(
-        `Voucher number "${finalVoucherNumber}" already exists for voucher type "${voucherType.name}". Duplicate voucher numbers are prevented.`
-      );
-      err.code = 'DUPLICATE_VOUCHER_NUMBER';
-      err.statusCode = 409;
-      throw err;
+      const isManualOverride = Boolean(data.isManualNumberOverride);
+      const method = voucherType.numberingMethod || 'Automatic';
+      if (!isManualOverride && method.includes('Automatic')) {
+        // Concurrency or auto-fill collision: automatically advance to next available sequential number
+        const autoGen = await getNextVoucherNumber(companyId, voucherTypeId, voucherDate, effectiveBranchId);
+        finalVoucherNumber = autoGen.nextNumber;
+        numericalNumber = autoGen.numericalNumber;
+      } else {
+        const err = new Error(
+          `Voucher number "${finalVoucherNumber}" already exists for voucher type "${voucherType.name}". Duplicate voucher numbers are prevented.`
+        );
+        err.code = 'DUPLICATE_VOUCHER_NUMBER';
+        err.statusCode = 409;
+        throw err;
+      }
     }
   }
 
@@ -990,14 +1000,16 @@ export async function createVoucher(companyId, data, userId = null) {
     try {
       savedVoucher = await voucher.save();
     } catch (saveErr) {
-      if (saveErr.code === 11000 && !voucherNumber && attempts < maxAttempts) {
+      const isManualOverride = Boolean(data.isManualNumberOverride);
+      if (saveErr.code === 11000 && !isManualOverride && attempts < maxAttempts) {
         // Concurrency race: add small jitter delay, re-generate next sequential number for branch, and retry
-        await new Promise((resolve) => setTimeout(resolve, Math.floor(Math.random() * 25) + 10));
+        await new Promise((resolve) => setTimeout(resolve, Math.floor(Math.random() * 40) + 15));
         const autoGen = await getNextVoucherNumber(companyId, voucherTypeId, voucherDate, effectiveBranchId);
         voucher.isNew = true;
         voucher._id = new mongoose.Types.ObjectId();
         voucher.voucherNumber = autoGen.nextNumber;
         voucher.numericalNumber = autoGen.numericalNumber;
+        finalVoucherNumber = autoGen.nextNumber;
       } else if (saveErr.code === 11000) {
         const err = new Error(
           `Voucher number "${voucher.voucherNumber}" already exists for this branch and voucher type. Duplicate voucher numbers are prevented.`
