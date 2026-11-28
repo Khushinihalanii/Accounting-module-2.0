@@ -37,6 +37,13 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Clock,
+  Truck,
+  Briefcase,
+  Contact,
+  UserCheck,
+  Building,
+  MapPin,
+  Database,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -46,6 +53,27 @@ export default function Sidebar() {
 
   // Collapsible sections state
   const isMasterRecordsActive = location.pathname.startsWith('/master-records');
+  const isMasterMgmtActive = location.pathname.startsWith('/master-management');
+  const isPartyMastersActive = [
+    '/master-management/vendors',
+    '/master-management/customers',
+    '/master-management/contractors',
+    '/master-management/transporters',
+    '/master-management/agents',
+  ].some((p) => location.pathname.startsWith(p));
+  const isWorkforceActive = [
+    '/master-management/employees',
+    '/master-management/employee-financial-profile',
+  ].some((p) => location.pathname.startsWith(p));
+  const isOrgMastersActive = [
+    '/master-management/departments',
+    '/master-management/locations',
+  ].some((p) => location.pathname.startsWith(p));
+  const isFinSupportingActive = [
+    '/master-management/payment-terms',
+    '/master-management/gst-tax-configuration',
+  ].some((p) => location.pathname.startsWith(p));
+
   const isVouchersActive = location.pathname.startsWith('/vouchers');
   const isTransactionActive = location.pathname.startsWith('/transaction');
   const isArActive = location.pathname.startsWith('/transaction/accounts-receivable');
@@ -56,6 +84,12 @@ export default function Sidebar() {
   const isAdminActive = ['/users', '/roles'].some((p) => location.pathname.startsWith(p));
 
   const [companyOpen, setCompanyOpen] = useState(true);
+  const [masterMgmtOpen, setMasterMgmtOpen] = useState(isMasterMgmtActive);
+  const [partyMastersOpen, setPartyMastersOpen] = useState(true);
+  const [workforceOpen, setWorkforceOpen] = useState(true);
+  const [orgMastersOpen, setOrgMastersOpen] = useState(true);
+  const [finSupportingOpen, setFinSupportingOpen] = useState(true);
+
   const [masterRecordsOpen, setMasterRecordsOpen] = useState(isMasterRecordsActive);
   const [vouchersOpen, setVouchersOpen] = useState(true);
   const [transactionOpen, setTransactionOpen] = useState(true);
@@ -67,13 +101,32 @@ export default function Sidebar() {
 
   // Auto-expand sections when navigating to a child page
   useEffect(() => {
+    if (isMasterMgmtActive) {
+      setMasterMgmtOpen(true);
+      if (isPartyMastersActive) setPartyMastersOpen(true);
+      if (isWorkforceActive) setWorkforceOpen(true);
+      if (isOrgMastersActive) setOrgMastersOpen(true);
+      if (isFinSupportingActive) setFinSupportingOpen(true);
+    }
     if (isMasterRecordsActive) setMasterRecordsOpen(true);
     if (isCompanyActive) setCompanyOpen(true);
     if (isVouchersActive) setVouchersOpen(true);
     if (isTransactionActive) setTransactionOpen(true);
     if (isArActive) setArOpen(true);
     if (isApActive) setApOpen(true);
-  }, [isMasterRecordsActive, isCompanyActive, isVouchersActive, isTransactionActive, isArActive, isApActive]);
+  }, [
+    isMasterMgmtActive,
+    isPartyMastersActive,
+    isWorkforceActive,
+    isOrgMastersActive,
+    isFinSupportingActive,
+    isMasterRecordsActive,
+    isCompanyActive,
+    isVouchersActive,
+    isTransactionActive,
+    isArActive,
+    isApActive,
+  ]);
 
   const generalNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -83,6 +136,38 @@ export default function Sidebar() {
     { label: 'Company Management', path: '/companies', icon: Building2, permission: 'companies.read' },
     { label: 'Group Companies', path: '/groups', icon: Network, permission: 'groups.manage' },
     { label: 'Branch Management', path: '/branches', icon: GitBranch, permission: 'branches.manage' },
+  ];
+
+  // Master Management Categories (Centralized business entity masters)
+  // 1. Party Masters
+  const partyMastersNavItems = [
+    { label: 'Vendor / Supplier Master', path: '/master-management/vendors', icon: Truck, permission: 'ledgers.read' },
+    { label: 'Customer / Buyer Master', path: '/master-management/customers', icon: Users, permission: 'ledgers.read' },
+    { label: 'Contractor Master', path: '/master-management/contractors', icon: Briefcase, permission: 'ledgers.read' },
+    { label: 'Transporter Master', path: '/master-management/transporters', icon: Truck, permission: 'ledgers.read' },
+    { label: 'Agent / Broker Master', path: '/master-management/agents', icon: Contact, permission: 'ledgers.read' },
+  ];
+
+  // 2. Employee & Workforce
+  const workforceNavItems = [
+    { label: 'Employee Master', path: '/master-management/employees', icon: UserCheck, permission: 'ledgers.read' },
+    { label: 'Employee Financial Profile', path: '/master-management/employee-financial-profile', icon: CreditCard, permission: 'ledgers.read' },
+  ];
+
+  // 3. Organizational Masters
+  const orgMastersNavItems = [
+    { label: 'Branch Master', path: '/branches', icon: GitBranch, permission: ['branches.manage', 'branches.read'] },
+    { label: 'Department Master', path: '/master-management/departments', icon: Building, permission: 'companies.read' },
+    { label: 'Cost Centre Master', path: '/accounting/cost-centres', icon: Target, permission: 'cost_centres.read' },
+    { label: 'Location Master', path: '/master-management/locations', icon: MapPin, permission: 'companies.read' },
+  ];
+
+  // 4. Financial & Supporting Masters
+  const finSupportingNavItems = [
+    { label: 'Bank Master', path: '/accounting/banking?tab=accounts', icon: Landmark, permission: ['banking.read', 'ledgers.read'] },
+    { label: 'Payment Terms', path: '/master-management/payment-terms', icon: Clock, permission: 'companies.read' },
+    { label: 'GST / Tax Configuration', path: '/master-management/gst-tax-configuration', icon: BadgePercent, permission: 'companies.read' },
+    { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: FileSpreadsheet, permission: 'companies.read' },
   ];
 
   // Master Records (Primary Group Master lives here; no duplicate Accounting Groups)
@@ -297,6 +382,16 @@ export default function Sidebar() {
 
   const visibleGeneralNav = filterNav(generalNavItems);
   const visibleCompanyNav = filterNav(companyNavItems);
+  const visiblePartyMastersNav = filterNav(partyMastersNavItems);
+  const visibleWorkforceNav = filterNav(workforceNavItems);
+  const visibleOrgMastersNav = filterNav(orgMastersNavItems);
+  const visibleFinSupportingNav = filterNav(finSupportingNavItems);
+  const hasMasterMgmtVisible =
+    visiblePartyMastersNav.length > 0 ||
+    visibleWorkforceNav.length > 0 ||
+    visibleOrgMastersNav.length > 0 ||
+    visibleFinSupportingNav.length > 0;
+
   const visibleMasterRecordsNav = filterNav(masterRecordsNavItems);
   const visibleVoucherNav = filterNav(voucherNavItems);
   const visibleArNav = filterNav(arNavItems);
@@ -378,6 +473,304 @@ export default function Sidebar() {
                     </NavLink>
                   );
                 })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Master Management Section - Collapsible Enterprise Master Directory (Phase 1) */}
+        {hasMasterMgmtVisible && (
+          <div style={{ marginTop: '0.45rem' }}>
+            <button
+              type="button"
+              onClick={() => setMasterMgmtOpen((prev) => !prev)}
+              className="nav-section-header-btn"
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                padding: '0.35rem 0.65rem',
+              }}
+              title="Expand or collapse Master Management"
+            >
+              <span className="nav-section-title" style={{ padding: 0 }}>
+                Master Management
+              </span>
+              {masterMgmtOpen ? (
+                <ChevronDown size={13} style={{ color: '#64748b' }} />
+              ) : (
+                <ChevronRight size={13} style={{ color: '#64748b' }} />
+              )}
+            </button>
+
+            {masterMgmtOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
+                {/* Master Directory Hub Link */}
+                <NavLink
+                  to="/master-management"
+                  end
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                  style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
+                >
+                  <Database size={16} />
+                  <span>Master Hub</span>
+                </NavLink>
+
+                {/* 1. Party Masters Sub-group */}
+                {visiblePartyMastersNav.length > 0 && (
+                  <div style={{ marginBottom: '0.12rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setPartyMastersOpen((prev) => !prev)}
+                      className={`nav-item ${isPartyMastersActive ? 'active' : ''}`}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        border: 'none',
+                        background: isPartyMastersActive ? 'rgba(79, 70, 229, 0.1)' : 'transparent',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        padding: '0.38rem 0.65rem',
+                        fontSize: '0.81rem',
+                      }}
+                      title="Expand or collapse Party Masters"
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <Users size={15} style={{ color: isPartyMastersActive ? '#4f46e5' : '#64748b' }} />
+                        <span style={{ fontWeight: 600 }}>Party Masters</span>
+                      </div>
+                      {partyMastersOpen ? (
+                        <ChevronDown size={12} style={{ color: '#64748b' }} />
+                      ) : (
+                        <ChevronRight size={12} style={{ color: '#64748b' }} />
+                      )}
+                    </button>
+
+                    {partyMastersOpen && (
+                      <div
+                        style={{
+                          paddingLeft: '0.85rem',
+                          marginTop: '0.1rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.1rem',
+                          borderLeft: '1px solid rgba(255, 255, 255, 0.08)',
+                          marginLeft: '0.75rem',
+                        }}
+                      >
+                        {visiblePartyMastersNav.map((subItem) => {
+                          const SubIcon = subItem.icon;
+                          return (
+                            <NavLink
+                              key={subItem.path}
+                              to={subItem.path}
+                              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                              style={{ fontSize: '0.78rem', padding: '0.32rem 0.5rem' }}
+                            >
+                              <SubIcon size={13} />
+                              <span>{subItem.label}</span>
+                            </NavLink>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 2. Employee & Workforce Sub-group */}
+                {visibleWorkforceNav.length > 0 && (
+                  <div style={{ marginBottom: '0.12rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setWorkforceOpen((prev) => !prev)}
+                      className={`nav-item ${isWorkforceActive ? 'active' : ''}`}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        border: 'none',
+                        background: isWorkforceActive ? 'rgba(79, 70, 229, 0.1)' : 'transparent',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        padding: '0.38rem 0.65rem',
+                        fontSize: '0.81rem',
+                      }}
+                      title="Expand or collapse Employee & Workforce"
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <UserCheck size={15} style={{ color: isWorkforceActive ? '#4f46e5' : '#64748b' }} />
+                        <span style={{ fontWeight: 600 }}>Employee & Workforce</span>
+                      </div>
+                      {workforceOpen ? (
+                        <ChevronDown size={12} style={{ color: '#64748b' }} />
+                      ) : (
+                        <ChevronRight size={12} style={{ color: '#64748b' }} />
+                      )}
+                    </button>
+
+                    {workforceOpen && (
+                      <div
+                        style={{
+                          paddingLeft: '0.85rem',
+                          marginTop: '0.1rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.1rem',
+                          borderLeft: '1px solid rgba(255, 255, 255, 0.08)',
+                          marginLeft: '0.75rem',
+                        }}
+                      >
+                        {visibleWorkforceNav.map((subItem) => {
+                          const SubIcon = subItem.icon;
+                          return (
+                            <NavLink
+                              key={subItem.path}
+                              to={subItem.path}
+                              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                              style={{ fontSize: '0.78rem', padding: '0.32rem 0.5rem' }}
+                            >
+                              <SubIcon size={13} />
+                              <span>{subItem.label}</span>
+                            </NavLink>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 3. Organizational Masters Sub-group */}
+                {visibleOrgMastersNav.length > 0 && (
+                  <div style={{ marginBottom: '0.12rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setOrgMastersOpen((prev) => !prev)}
+                      className={`nav-item ${isOrgMastersActive ? 'active' : ''}`}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        border: 'none',
+                        background: isOrgMastersActive ? 'rgba(79, 70, 229, 0.1)' : 'transparent',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        padding: '0.38rem 0.65rem',
+                        fontSize: '0.81rem',
+                      }}
+                      title="Expand or collapse Organizational Masters"
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <Building2 size={15} style={{ color: isOrgMastersActive ? '#4f46e5' : '#64748b' }} />
+                        <span style={{ fontWeight: 600 }}>Organizational Masters</span>
+                      </div>
+                      {orgMastersOpen ? (
+                        <ChevronDown size={12} style={{ color: '#64748b' }} />
+                      ) : (
+                        <ChevronRight size={12} style={{ color: '#64748b' }} />
+                      )}
+                    </button>
+
+                    {orgMastersOpen && (
+                      <div
+                        style={{
+                          paddingLeft: '0.85rem',
+                          marginTop: '0.1rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.1rem',
+                          borderLeft: '1px solid rgba(255, 255, 255, 0.08)',
+                          marginLeft: '0.75rem',
+                        }}
+                      >
+                        {visibleOrgMastersNav.map((subItem) => {
+                          const SubIcon = subItem.icon;
+                          return (
+                            <NavLink
+                              key={subItem.path}
+                              to={subItem.path}
+                              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                              style={{ fontSize: '0.78rem', padding: '0.32rem 0.5rem' }}
+                            >
+                              <SubIcon size={13} />
+                              <span>{subItem.label}</span>
+                            </NavLink>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 4. Financial & Supporting Masters Sub-group */}
+                {visibleFinSupportingNav.length > 0 && (
+                  <div style={{ marginBottom: '0.12rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => setFinSupportingOpen((prev) => !prev)}
+                      className={`nav-item ${isFinSupportingActive ? 'active' : ''}`}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        border: 'none',
+                        background: isFinSupportingActive ? 'rgba(79, 70, 229, 0.1)' : 'transparent',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        padding: '0.38rem 0.65rem',
+                        fontSize: '0.81rem',
+                      }}
+                      title="Expand or collapse Financial & Supporting Masters"
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <Landmark size={15} style={{ color: isFinSupportingActive ? '#4f46e5' : '#64748b' }} />
+                        <span style={{ fontWeight: 600 }}>Financial & Supporting</span>
+                      </div>
+                      {finSupportingOpen ? (
+                        <ChevronDown size={12} style={{ color: '#64748b' }} />
+                      ) : (
+                        <ChevronRight size={12} style={{ color: '#64748b' }} />
+                      )}
+                    </button>
+
+                    {finSupportingOpen && (
+                      <div
+                        style={{
+                          paddingLeft: '0.85rem',
+                          marginTop: '0.1rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.1rem',
+                          borderLeft: '1px solid rgba(255, 255, 255, 0.08)',
+                          marginLeft: '0.75rem',
+                        }}
+                      >
+                        {visibleFinSupportingNav.map((subItem) => {
+                          const SubIcon = subItem.icon;
+                          return (
+                            <NavLink
+                              key={subItem.path}
+                              to={subItem.path}
+                              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                              style={{ fontSize: '0.78rem', padding: '0.32rem 0.5rem' }}
+                            >
+                              <SubIcon size={13} />
+                              <span>{subItem.label}</span>
+                            </NavLink>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
