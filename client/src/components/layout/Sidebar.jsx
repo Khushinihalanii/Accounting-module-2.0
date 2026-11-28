@@ -43,7 +43,6 @@ import {
   UserCheck,
   Building,
   MapPin,
-  Database,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -532,17 +531,6 @@ export default function Sidebar() {
                           marginLeft: '0.75rem',
                         }}
                       >
-                        {/* Master Hub / Overview Link */}
-                        <NavLink
-                          to="/master-management"
-                          end
-                          className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                          style={{ fontSize: '0.8rem', padding: '0.35rem 0.55rem' }}
-                        >
-                          <Database size={14} />
-                          <span>Master Hub</span>
-                        </NavLink>
-
                         {/* A. Accounting Masters Sub-group */}
                         {visibleAccountingMastersNav.length > 0 && (
                           <div style={{ marginBottom: '0.1rem' }}>

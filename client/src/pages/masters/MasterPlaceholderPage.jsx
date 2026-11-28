@@ -55,9 +55,7 @@ export default function MasterPlaceholderPage({
           Company Management
         </Link>
         <ChevronRight size={13} />
-        <Link to="/master-management" style={{ color: '#64748b', textDecoration: 'none' }}>
-          Master Records
-        </Link>
+        <span style={{ color: '#64748b' }}>Master Records</span>
         <ChevronRight size={13} />
         <span style={{ color: '#475569', fontWeight: 500 }}>{category}</span>
         <ChevronRight size={13} />
@@ -285,19 +283,11 @@ export default function MasterPlaceholderPage({
         <div style={{ display: 'inline-flex', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'center' }}>
           <Link
             to="/master-records/accounts"
-            className="btn btn-secondary"
+            className="btn btn-primary"
             style={{ fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
             <BookOpen size={14} />
             <span>View Current Accounts Master</span>
-          </Link>
-          <Link
-            to="/master-management"
-            className="btn btn-primary"
-            style={{ fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <span>Explore All Masters</span>
-            <ArrowRight size={14} />
           </Link>
         </div>
       </div>
