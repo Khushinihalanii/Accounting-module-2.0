@@ -51,6 +51,7 @@ import GstReportsPage from '../pages/reports/GstReportsPage.jsx';
 import MasterManagementOverviewPage from '../pages/masters/MasterManagementOverviewPage.jsx';
 import MasterPlaceholderPage from '../pages/masters/MasterPlaceholderPage.jsx';
 import VendorsPage from '../pages/masters/VendorsPage.jsx';
+import CustomersPage from '../pages/masters/CustomersPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -191,31 +192,7 @@ export default function AppRoutes() {
           path="master-management/customers"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Customer / Buyer Master"
-                category="Party Masters"
-                entityName="Customer"
-                icon={UsersIcon}
-                description="Client buyers, trade debtors, credit limits, and sales billing accounts."
-                codePrefix="CUST-"
-                defaultControlLedger="Sundry Debtors"
-                plannedFields={[
-                  'Customer Legal Name & Billing Name',
-                  'Customer Code (Auto-sequenced CUST-0001)',
-                  'GSTIN & Place of Supply (POS)',
-                  'PAN & Credit Rating / Assessment',
-                  'Billing Address & Multiple Delivery Sites',
-                  'Credit Period (Days) & Authorized Credit Limit',
-                  'Interest Calculation Rule Assignment',
-                  'Primary Account Manager & Contact Details',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Accounts Receivable', path: '/transaction/accounts-receivable', icon: ArrowDownLeftIcon },
-                  { label: 'Receivable Ageing', path: '/reports/receivable-ageing', icon: ClockIcon },
-                  { label: 'Credit Limits & Outstanding', path: '/accounting/outstanding', icon: CreditCardIcon },
-                ]}
-              />
+              <CustomersPage />
             </ProtectedRoute>
           }
         />
