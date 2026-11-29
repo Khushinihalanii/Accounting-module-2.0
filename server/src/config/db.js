@@ -9,6 +9,7 @@ try {
 } catch {}
 
 let isConnecting = false;
+let atlasUnavailableCached = false;
 
 function resolveSrvFallback(uri) {
   if (!uri || !uri.startsWith('mongodb+srv://')) return null;
@@ -34,6 +35,13 @@ function resolveSrvFallback(uri) {
 }
 
 export async function connectDB(uri = env.mongodbUri) {
+  const localUri = env.mongodbUriLocal || 'mongodb://127.0.0.1:27017/fids_accounting_erp';
+
+  // If Atlas was previously detected as IP-whitelisted/blocked, immediately use local MongoDB
+  if (atlasUnavailableCached && uri && uri.startsWith('mongodb+srv://')) {
+    uri = localUri;
+  }
+
   if (!uri) {
     throw new Error('MongoDB connection URI is not configured.');
   }
@@ -54,8 +62,8 @@ export async function connectDB(uri = env.mongodbUri) {
     console.log(`[Database] Attempting connection to MongoDB (${maskedUri})...`);
 
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 10000,
-      connectTimeoutMS: 10000,
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 5000,
       autoIndex: true,
     });
 
@@ -68,14 +76,21 @@ export async function connectDB(uri = env.mongodbUri) {
     }
     return mongoose.connection;
   } catch (error) {
-    if (uri.startsWith('mongodb+srv://')) {
+    const isSslOrIpRejection =
+      error.message &&
+      (error.message.includes('SSL routines') ||
+        error.message.includes('SSL alert') ||
+        error.message.includes('tlsv1 alert internal error') ||
+        error.message.includes('whitelisted'));
+
+    if (uri.startsWith('mongodb+srv://') && !isSslOrIpRejection) {
       console.warn('[Database] Primary SRV connection failed. Attempting system DNS fallback resolution...');
       const fallbackUri = resolveSrvFallback(uri);
       if (fallbackUri) {
         try {
           await mongoose.connect(fallbackUri, {
-            serverSelectionTimeoutMS: 10000,
-            connectTimeoutMS: 10000,
+            serverSelectionTimeoutMS: 5000,
+            connectTimeoutMS: 5000,
             autoIndex: true,
           });
           console.log(`[Database] MongoDB connection established successfully via fallback replica set URI [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`);
@@ -91,8 +106,33 @@ export async function connectDB(uri = env.mongodbUri) {
         }
       }
     }
+
     console.error(`[Database] MongoDB Atlas connection failed: ${error.message}`);
-    console.error(`[Database] Diagnostic: If using MongoDB Atlas, ensure your IP is whitelisted in Atlas Network Access.`);
+    console.error(`[Database] Diagnostic: If using MongoDB Atlas, ensure 0.0.0.0/0 or your current IP is whitelisted in Atlas Network Access.`);
+
+    // Fallback to local MongoDB so backend server does not crash and cause "502 Bad Gateway" or buffering timeout
+    if (!uri.includes('127.0.0.1') && !uri.includes('localhost') && localUri) {
+      try {
+        console.warn(`[Database WARNING] Engaging local fallback (${localUri}) to keep FIDS ERP server online without downtime...`);
+        await mongoose.connect(localUri, {
+          serverSelectionTimeoutMS: 5000,
+          connectTimeoutMS: 5000,
+          autoIndex: true,
+        });
+        atlasUnavailableCached = true;
+        console.log(`[Database] MongoDB connected successfully via local fallback [Host: ${mongoose.connection.host}, DB: ${mongoose.connection.name}].`);
+        try {
+          const { migrateVoucherUniquenessIndex } = await import('../services/voucherIndexMigrationService.js');
+          await migrateVoucherUniquenessIndex();
+        } catch (migErr) {
+          console.warn('[Database] Voucher index check warning:', migErr.message);
+        }
+        return mongoose.connection;
+      } catch (localErr) {
+        console.error('[Database] Local fallback also failed:', localErr.message);
+      }
+    }
+
     throw error;
   } finally {
     isConnecting = false;
@@ -108,7 +148,6 @@ export async function disconnectDB() {
 
 export async function checkDbHealth() {
   const readyState = mongoose.connection.readyState;
-  // readyState: 0 = disconnected, 1 = connected, 2 = connecting, 3 = disconnecting
   const states = {
     0: 'disconnected',
     1: 'connected',
@@ -124,7 +163,6 @@ export async function checkDbHealth() {
   }
 
   try {
-    // Perform a lightweight ping operation
     if (mongoose.connection.db) {
       await mongoose.connection.db.admin().ping();
     }
@@ -151,6 +189,28 @@ mongoose.connection.on('error', (err) => {
   console.error('[Database] Mongoose event: Connection error:', err.message);
 });
 
+let reconnectTimer = null;
 mongoose.connection.on('disconnected', () => {
   console.warn('[Database] Mongoose event: Disconnected from cluster.');
+  const localUri = env.mongodbUriLocal || 'mongodb://127.0.0.1:27017/fids_accounting_erp';
+
+  // If disconnected from Atlas, attempt auto-reconnect to local fallback to avoid user lockout
+  if (!reconnectTimer && env.mongodbUri?.startsWith('mongodb+srv://') && localUri) {
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null;
+      if (mongoose.connection.readyState === 0) {
+        console.warn(`[Database] Attempting recovery reconnect to local MongoDB (${localUri})...`);
+        try {
+          await mongoose.connect(localUri, {
+            serverSelectionTimeoutMS: 5000,
+            autoIndex: true,
+          });
+          atlasUnavailableCached = true;
+          console.log(`[Database] Recovered and connected to local MongoDB [Host: ${mongoose.connection.host}, DB: ${mongoose.connection.name}].`);
+        } catch (recErr) {
+          console.warn('[Database] Auto-recovery reconnect failed:', recErr.message);
+        }
+      }
+    }, 3000);
+  }
 });
