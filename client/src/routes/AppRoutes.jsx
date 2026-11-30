@@ -52,6 +52,7 @@ import MasterManagementOverviewPage from '../pages/masters/MasterManagementOverv
 import MasterPlaceholderPage from '../pages/masters/MasterPlaceholderPage.jsx';
 import VendorsPage from '../pages/masters/VendorsPage.jsx';
 import CustomersPage from '../pages/masters/CustomersPage.jsx';
+import ContractorsPage from '../pages/masters/ContractorsPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -200,29 +201,7 @@ export default function AppRoutes() {
           path="master-management/contractors"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Contractor Master"
-                category="Party Masters"
-                entityName="Contractor"
-                icon={Briefcase}
-                description="Labour contractors, work contract partners, and Section 194C TDS compliance."
-                codePrefix="CON-"
-                defaultControlLedger="Sundry Creditors (Contractors)"
-                plannedFields={[
-                  'Contractor Firm Name & Proprietor/Director',
-                  'Contractor Code (CON-0001)',
-                  'PAN & TDS 194C Applicability (1% Indiv / 2% Co)',
-                  'GSTIN & SAC Service Accounting Code',
-                  'Labour License No. & PF/ESIC Registration',
-                  'Work Order Reference & Payment Schedule',
-                  'Bank Account & NEFT/RTGS Credentials',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Cash / Bank Payment', path: '/transaction/accounts-payable/bank-payment', icon: LandmarkIcon },
-                  { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: FileSpreadsheetIcon },
-                ]}
-              />
+              <ContractorsPage />
             </ProtectedRoute>
           }
         />
