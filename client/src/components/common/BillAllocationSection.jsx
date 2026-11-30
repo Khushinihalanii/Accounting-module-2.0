@@ -1152,6 +1152,7 @@ export default function BillAllocationSection({
                       <th style={{ padding: '0.35rem 0.5rem' }}>Voucher / Ref #</th>
                       <th style={{ padding: '0.35rem 0.5rem' }}>Date</th>
                       <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Original Amount</th>
+                      <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Prior TDS Deducted</th>
                       <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>Available Advance</th>
                     </tr>
                   </thead>
@@ -1163,6 +1164,11 @@ export default function BillAllocationSection({
                           {adv.date ? new Date(adv.date).toLocaleDateString('en-IN') : '-'}
                         </td>
                         <td style={{ padding: '0.35rem 0.5rem', textAlign: 'right' }}>{formatINR(adv.originalAmount)}</td>
+                        <td style={{ padding: '0.35rem 0.5rem', textAlign: 'right', color: '#7e22ce', fontWeight: 600 }}>
+                          {adv.tdsDeductedOnAdvance > 0
+                            ? `${formatINR(adv.tdsDeductedOnAdvance)}${adv.tdsSection ? ` (${adv.tdsSection.split('_')[0]})` : ''}`
+                            : '—'}
+                        </td>
                         <td style={{ padding: '0.35rem 0.5rem', textAlign: 'right', fontWeight: 700, color: '#047857' }}>
                           {formatINR(adv.availableAdvance)}
                         </td>

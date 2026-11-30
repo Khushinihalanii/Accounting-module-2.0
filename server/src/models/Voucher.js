@@ -305,6 +305,21 @@ const advanceAdjustmentItemSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    tdsDeductedOnAdvance: {
+      type: Number,
+      default: 0,
+      min: [0, 'TDS deducted on advance cannot be negative'],
+    },
+    tdsSection: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    tdsRate: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     notes: {
       type: String,
       trim: true,
@@ -486,6 +501,40 @@ const voucherSchema = new mongoose.Schema(
     advanceAdjustments: {
       type: [advanceAdjustmentItemSchema],
       default: [],
+    },
+    // TDS on Advance Payment fields
+    tdsDeductedOnAdvance: {
+      type: Number,
+      default: 0,
+      min: [0, 'TDS deducted on advance cannot be negative'],
+    },
+    tdsSection: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    tdsRate: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    tdsCalculationMode: {
+      type: String,
+      enum: ['Normal', 'GrossUp', 'None'],
+      default: 'None',
+    },
+    grossAdvanceAmount: {
+      type: Number,
+      default: 0,
+    },
+    netDisbursedAmount: {
+      type: Number,
+      default: 0,
+    },
+    tdsLedger: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Ledger',
+      default: null,
     },
     isPaymentHold: {
       type: Boolean,

@@ -109,3 +109,107 @@ export function calculateApplicableTds({
   };
 }
 
+/**
+ * Calculate TDS on Advance Payment supporting both Normal & Gross-Up modes
+ *
+ * Mode 'Normal': Vendor agreed on Gross amount; TDS is deducted, Net disbursed.
+ * Mode 'GrossUp': Vendor demands Net amount in hand; Gross is stepped up so Net = Amount.
+ */
+export function calculateAdvanceTds({
+  amount = 0,
+  tdsRate = 0,
+  calculationMode = 'Normal',
+  tdsSection = '194C',
+}) {
+  const baseAmt = Math.max(0, parseFloat(amount) || 0);
+  const rate = Math.max(0, parseFloat(tdsRate) || 0);
+
+  if (baseAmt === 0 || rate === 0) {
+    return {
+      calculationMode,
+      tdsSection,
+      tdsRate: rate,
+      grossAmount: baseAmt,
+      tdsAmount: 0,
+      netDisbursedAmount: baseAmt,
+    };
+  }
+
+  let grossAmount = 0;
+  let tdsAmount = 0;
+  let netDisbursedAmount = 0;
+
+  if (calculationMode === 'GrossUp') {
+    // Net desired in hand = baseAmt
+    // Gross = Net / (1 - rate/100)
+    const factor = 1 - rate / 100;
+    if (factor <= 0) {
+      throw new Error('Invalid TDS Rate for Gross-Up calculation');
+    }
+    grossAmount = Math.round((baseAmt / factor) * 100) / 100;
+    tdsAmount = Math.round((grossAmount - baseAmt) * 100) / 100;
+    netDisbursedAmount = baseAmt;
+  } else {
+    // Normal deduction from gross
+    grossAmount = baseAmt;
+    tdsAmount = Math.round(((grossAmount * rate) / 100) * 100) / 100;
+    netDisbursedAmount = Math.round((grossAmount - tdsAmount) * 100) / 100;
+  }
+
+  return {
+    calculationMode,
+    tdsSection,
+    tdsRate: rate,
+    grossAmount,
+    tdsAmount,
+    netDisbursedAmount,
+  };
+}
+
+/**
+ * Calculate Final Invoice TDS Adjustment preventing double deduction on adjusted advances
+ */
+export function calculateFinalBillTdsAdjustment({
+  invoiceAmount = 0,
+  tdsRate = 0,
+  advanceAdjustments = [],
+}) {
+  const invAmt = Math.max(0, parseFloat(invoiceAmount) || 0);
+  const rate = Math.max(0, parseFloat(tdsRate) || 0);
+
+  const totalAdvanceAdjusted = advanceAdjustments.reduce(
+    (sum, a) => sum + (parseFloat(a.adjustedAmount) || 0),
+    0
+  );
+
+  const priorTdsDeducted = advanceAdjustments.reduce((sum, a) => {
+    // If a.tdsDeductedOnAdvance is explicitly passed, use it;
+    // else if a.tdsRate was recorded, compute proportional TDS on the adjusted portion
+    if (parseFloat(a.tdsDeductedOnAdvance) > 0) {
+      return sum + parseFloat(a.tdsDeductedOnAdvance);
+    }
+    if (parseFloat(a.tdsRate) > 0) {
+      return sum + Math.round(((parseFloat(a.adjustedAmount) * parseFloat(a.tdsRate)) / 100) * 100) / 100;
+    }
+    return sum;
+  }, 0);
+
+  const totalTdsOnGross = rate > 0 ? Math.round(((invAmt * rate) / 100) * 100) / 100 : 0;
+  const netTdsToDeductNow = Math.max(0, Math.round((totalTdsOnGross - priorTdsDeducted) * 100) / 100);
+  const netPayableToVendor = Math.max(
+    0,
+    Math.round((invAmt - totalAdvanceAdjusted - netTdsToDeductNow) * 100) / 100
+  );
+
+  return {
+    invoiceAmount: invAmt,
+    tdsRate: rate,
+    totalTdsOnGross,
+    totalAdvanceAdjusted,
+    priorTdsDeducted,
+    netTdsToDeductNow,
+    netPayableToVendor,
+  };
+}
+
+

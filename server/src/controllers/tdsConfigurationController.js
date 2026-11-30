@@ -1,13 +1,18 @@
 import mongoose from 'mongoose';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import Ledger from '../models/Ledger.js';
+import Voucher from '../models/Voucher.js';
 import {
   getNextDocumentNumber,
   calculateTdsDashboardStats,
   listTdsConfigurations,
   checkRuleOverlap,
 } from '../services/tdsConfigurationService.js';
-import { calculateApplicableTds } from '../services/tdsCalculationEngine.js';
+import {
+  calculateApplicableTds,
+  calculateAdvanceTds,
+  calculateFinalBillTdsAdjustment,
+} from '../services/tdsCalculationEngine.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 /**
@@ -514,6 +519,69 @@ export async function simulateCalculation(req, res, next) {
     });
 
     return successResponse(res, result, 'TDS calculation computed successfully');
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/companies/:companyId/tds-configurations/calculate-advance-tds
+ * Computes TDS on advance with Normal or Gross-Up reverse calculation
+ */
+export async function calculateAdvancePaymentTds(req, res, next) {
+  try {
+    const { amount, tdsRate, calculationMode, tdsSection } = req.body;
+    const result = calculateAdvanceTds({
+      amount,
+      tdsRate,
+      calculationMode,
+      tdsSection,
+    });
+    return successResponse(res, result, 'Advance TDS computed successfully');
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/companies/:companyId/tds-configurations/calculate-final-bill-tds
+ * Computes TDS on final invoice adjusting for previous TDS deducted on advances
+ */
+export async function calculateFinalBillTds(req, res, next) {
+  try {
+    const { invoiceAmount, tdsRate, advanceAdjustments } = req.body;
+    const result = calculateFinalBillTdsAdjustment({
+      invoiceAmount,
+      tdsRate,
+      advanceAdjustments,
+    });
+    return successResponse(res, result, 'Final bill TDS adjustment computed successfully');
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /api/companies/:companyId/tds-configurations/parties/:partyId/advances
+ * Retrieves unadjusted advance vouchers for party with prior TDS details
+ */
+export async function getPartyAdvancesWithTds(req, res, next) {
+  try {
+    const { companyId, partyId } = req.params;
+    const advances = await Voucher.find({
+      company: companyId,
+      party: partyId,
+      isAdvance: true,
+      status: 'posted',
+      advanceRemaining: { $gt: 0 },
+    })
+      .select(
+        'voucherNumber date totalDebit totalCredit advanceRemaining tdsDeductedOnAdvance tdsSection tdsRate tdsCalculationMode grossAdvanceAmount netDisbursedAmount narration'
+      )
+      .sort({ date: 1 })
+      .lean();
+
+    return successResponse(res, advances, 'Party advances retrieved successfully');
   } catch (err) {
     next(err);
   }

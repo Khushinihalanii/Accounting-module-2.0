@@ -23,6 +23,7 @@ import {
   Calendar,
   AlertTriangle,
   Undo2,
+  Calculator,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -30,6 +31,7 @@ import { listLedgers } from '../../api/ledgers.js';
 import { billAllocationsApi } from '../../api/billAllocations.js';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import Modal from '../../components/common/Modal.jsx';
+import AdvanceTdsCalculatorModal from '../../components/accounting/AdvanceTdsCalculatorModal.jsx';
 
 const HOLD_REASONS = [
   'Quality / Specification Dispute',
@@ -83,6 +85,7 @@ export default function ManualBillAllocationPage() {
   const [historyList, setHistoryList] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [revertingId, setRevertingId] = useState(null);
+  const [isTdsModalOpen, setIsTdsModalOpen] = useState(false);
 
   // Auto-dismiss success toast
   useEffect(() => {
@@ -905,9 +908,30 @@ export default function ManualBillAllocationPage() {
                 <IndianRupee size={16} color="#15803d" />
                 <span>2. Available Unadjusted Advances & On-Account Credits ({advances.length})</span>
               </div>
-              <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                Select how much advance to draw from each voucher
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => setIsTdsModalOpen(true)}
+                  className="btn-secondary"
+                  style={{
+                    padding: '0.35rem 0.65rem',
+                    fontSize: '0.75rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    color: '#7e22ce',
+                    borderColor: '#d8b4fe',
+                    backgroundColor: '#faf5ff',
+                  }}
+                  title="Calculate TDS with Gross-Up or inspect prior advance TDS"
+                >
+                  <Calculator size={13} />
+                  <span>TDS Advance Calculator</span>
+                </button>
+                <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                  Select how much advance to draw from each voucher
+                </span>
+              </div>
             </div>
 
             <div style={{ overflowX: 'auto' }}>
@@ -918,6 +942,7 @@ export default function ManualBillAllocationPage() {
                     <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>Date</th>
                     <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>Reference</th>
                     <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Original Amount</th>
+                    <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Prior TDS Deducted</th>
                     <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Available Advance</th>
                     <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, width: '180px' }}>Amount to Apply (₹)</th>
                     <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Advance Left After</th>
@@ -926,7 +951,7 @@ export default function ManualBillAllocationPage() {
                 <tbody>
                   {advances.length === 0 ? (
                     <tr>
-                      <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                      <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                         No unadjusted advance vouchers found for this party.
                       </td>
                     </tr>
@@ -955,6 +980,11 @@ export default function ManualBillAllocationPage() {
                           </td>
                           <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontWeight: 600 }}>
                             ₹{adv.originalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          </td>
+                          <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontWeight: 600, color: '#7e22ce' }}>
+                            {adv.tdsDeductedOnAdvance > 0
+                              ? `₹${adv.tdsDeductedOnAdvance.toFixed(2)}${adv.tdsSection ? ` (${adv.tdsSection.split('_')[0]})` : ''}`
+                              : '—'}
                           </td>
                           <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontWeight: 700, color: '#15803d' }}>
                             ₹{adv.availableAdvance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
@@ -1292,6 +1322,14 @@ export default function ManualBillAllocationPage() {
           </div>
         </Modal>
       )}
+
+      {/* TDS on Advance Payment Calculator & History Modal */}
+      <AdvanceTdsCalculatorModal
+        isOpen={isTdsModalOpen}
+        onClose={() => setIsTdsModalOpen(false)}
+        companyId={companyId}
+        partyId={selectedPartyId}
+      />
     </div>
   );
 }

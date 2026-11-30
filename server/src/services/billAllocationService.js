@@ -63,7 +63,7 @@ export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam
     isAdvance: true,
     advanceRemaining: { $gt: 0 },
   })
-    .select('voucherNumber date referenceNumber referenceType docValue totalDebit totalCredit advanceRemaining')
+    .select('voucherNumber date referenceNumber referenceType docValue totalDebit totalCredit advanceRemaining tdsDeductedOnAdvance tdsSection tdsRate tdsCalculationMode')
     .sort({ date: 1 })
     .lean();
 
@@ -79,6 +79,10 @@ export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam
       originalAmount: adv.docValue || adv.totalDebit || adv.totalCredit || 0,
       availableAdvance: Math.round(adv.advanceRemaining * 100) / 100,
       reference: adv.referenceNumber || adv.referenceType || 'Advance',
+      tdsDeductedOnAdvance: adv.tdsDeductedOnAdvance || 0,
+      tdsSection: adv.tdsSection || '',
+      tdsRate: adv.tdsRate || 0,
+      tdsCalculationMode: adv.tdsCalculationMode || 'None',
     });
   }
 
