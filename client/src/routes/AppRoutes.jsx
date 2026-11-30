@@ -63,6 +63,7 @@ import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
+import ContactsPage from '../pages/masters/ContactsPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -230,6 +231,18 @@ export default function AppRoutes() {
               <AgentsPage />
             </ProtectedRoute>
           }
+        />
+        <Route
+          path="master-management/contacts"
+          element={
+            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+              <ContactsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="masters/contacts"
+          element={<Navigate to="/master-management/contacts" replace />}
         />
         <Route
           path="master-management/employees"

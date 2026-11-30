@@ -88,6 +88,15 @@ export default function MasterManagementOverviewPage() {
           isLive: true,
           liveBadge: 'Existing Live Module',
         },
+        {
+          name: 'Contact Master & Directory',
+          description: 'Commercial representatives, party liaisons, email/phone directory, and primary contacts.',
+          path: '/master-management/contacts',
+          icon: Users,
+          status: 'Active Module',
+          isLive: true,
+          liveBadge: 'Existing Live Module',
+        },
       ],
     },
     {
