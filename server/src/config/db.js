@@ -8,7 +8,8 @@ try {
   dns.setServers(['8.8.8.8', '1.1.1.1']);
 } catch {}
 
-let isConnecting = false;
+let connectionPromise = null;
+let explicitDisconnect = false;
 
 function resolveSrvFallback(uri) {
   if (!uri || !uri.startsWith('mongodb+srv://')) return null;
@@ -33,85 +34,97 @@ function resolveSrvFallback(uri) {
   }
 }
 
+async function runStartupIndexMigrations() {
+  try {
+    const { migrateVoucherUniquenessIndex } = await import(
+      '../services/voucherIndexMigrationService.js'
+    );
+    await migrateVoucherUniquenessIndex();
+  } catch (migErr) {
+    console.warn('[Database] Voucher index check warning:', migErr.message);
+  }
+
+  try {
+    const { ensureMasterSequenceIndexes } = await import(
+      '../services/codeGeneratorService.js'
+    );
+    await ensureMasterSequenceIndexes();
+  } catch (seqErr) {
+    console.warn('[Database] MasterSequence index check warning:', seqErr.message);
+  }
+}
+
 export async function connectDB(uri = env.mongodbUri) {
   if (!uri) {
     throw new Error('MongoDB connection URI is not configured.');
   }
 
+  explicitDisconnect = false;
+
   if (mongoose.connection.readyState === 1) {
     return mongoose.connection;
   }
 
-  if (isConnecting) {
-    return;
+  if (connectionPromise) {
+    return connectionPromise;
   }
 
-  isConnecting = true;
-
-  try {
-    // Mask credentials when logging
-    const maskedUri = uri.replace(/\/\/[^@]+@/, '//***:***@');
-    console.log(`[Database] Attempting connection to MongoDB (${maskedUri})...`);
-
-    await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 10000,
-      connectTimeoutMS: 10000,
-      autoIndex: true,
-    });
-
-    console.log(`[Database] MongoDB connection established successfully [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`);
+  connectionPromise = (async () => {
     try {
-      const { migrateVoucherUniquenessIndex } = await import('../services/voucherIndexMigrationService.js');
-      await migrateVoucherUniquenessIndex();
-    } catch (migErr) {
-      console.warn('[Database] Voucher index check warning:', migErr.message);
-    }
-    try {
-      const { ensureMasterSequenceIndexes } = await import('../services/codeGeneratorService.js');
-      await ensureMasterSequenceIndexes();
-    } catch (seqErr) {
-      console.warn('[Database] MasterSequence index check warning:', seqErr.message);
-    }
-    return mongoose.connection;
-  } catch (error) {
-    if (uri.startsWith('mongodb+srv://')) {
-      console.warn('[Database] Primary SRV connection failed. Attempting system DNS fallback resolution...');
-      const fallbackUri = resolveSrvFallback(uri);
-      if (fallbackUri) {
-        try {
-          await mongoose.connect(fallbackUri, {
-            serverSelectionTimeoutMS: 10000,
-            connectTimeoutMS: 10000,
-            autoIndex: true,
-          });
-          console.log(`[Database] MongoDB connection established successfully via fallback replica set URI [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`);
+      // Mask credentials when logging
+      const maskedUri = uri.replace(/\/\/[^@]+@/, '//***:***@');
+      console.log(`[Database] Connecting to MongoDB (${maskedUri})...`);
+
+      await mongoose.connect(uri, {
+        serverSelectionTimeoutMS: 15000,
+        connectTimeoutMS: 15000,
+        autoIndex: true,
+      });
+
+      console.log(
+        `[Database] MongoDB connection established successfully [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`
+      );
+
+      await runStartupIndexMigrations();
+
+      return mongoose.connection;
+    } catch (error) {
+      if (uri.startsWith('mongodb+srv://')) {
+        console.warn('[Database] Primary SRV connection failed. Attempting system DNS fallback resolution...');
+        const fallbackUri = resolveSrvFallback(uri);
+        if (fallbackUri) {
           try {
-            const { migrateVoucherUniquenessIndex } = await import('../services/voucherIndexMigrationService.js');
-            await migrateVoucherUniquenessIndex();
-          } catch (migErr) {
-            console.warn('[Database] Voucher index check warning:', migErr.message);
+            await mongoose.connect(fallbackUri, {
+              serverSelectionTimeoutMS: 15000,
+              connectTimeoutMS: 15000,
+              autoIndex: true,
+            });
+            console.log(
+              `[Database] MongoDB connection established via fallback replica set URI [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`
+            );
+            await runStartupIndexMigrations();
+            return mongoose.connection;
+          } catch (fallbackError) {
+            console.error('[Database] Fallback MongoDB connection also failed:', fallbackError.message);
           }
-          try {
-            const { ensureMasterSequenceIndexes } = await import('../services/codeGeneratorService.js');
-            await ensureMasterSequenceIndexes();
-          } catch (seqErr) {
-            console.warn('[Database] MasterSequence index check warning:', seqErr.message);
-          }
-          return mongoose.connection;
-        } catch (fallbackError) {
-          console.error('[Database] Fallback MongoDB connection also failed:', fallbackError.message);
         }
       }
+      console.error(`[Database] MongoDB connection error: ${error.message}`);
+      throw error;
     }
-    console.error(`[Database] MongoDB Atlas connection failed: ${error.message}`);
-    console.error(`[Database] Diagnostic: If using MongoDB Atlas, ensure your IP is whitelisted in Atlas Network Access.`);
-    throw error;
-  } finally {
-    isConnecting = false;
-  }
+  })().finally(() => {
+    connectionPromise = null;
+  });
+
+  return connectionPromise;
 }
 
 export async function disconnectDB() {
+  explicitDisconnect = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
     console.log('[Database] MongoDB connection closed.');
@@ -120,7 +133,6 @@ export async function disconnectDB() {
 
 export async function checkDbHealth() {
   const readyState = mongoose.connection.readyState;
-  // readyState: 0 = disconnected, 1 = connected, 2 = connecting, 3 = disconnecting
   const states = {
     0: 'disconnected',
     1: 'connected',
@@ -136,7 +148,6 @@ export async function checkDbHealth() {
   }
 
   try {
-    // Perform a lightweight ping operation
     if (mongoose.connection.db) {
       await mongoose.connection.db.admin().ping();
     }
@@ -163,6 +174,20 @@ mongoose.connection.on('error', (err) => {
   console.error('[Database] Mongoose event: Connection error:', err.message);
 });
 
+let reconnectTimer = null;
 mongoose.connection.on('disconnected', () => {
   console.warn('[Database] Mongoose event: Disconnected from cluster.');
+  if (!explicitDisconnect && !reconnectTimer && env.mongodbUri) {
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null;
+      if (mongoose.connection.readyState === 0) {
+        console.warn('[Database] Attempting reconnect to MongoDB...');
+        try {
+          await connectDB();
+        } catch (recErr) {
+          console.warn('[Database] Reconnect attempt failed:', recErr.message);
+        }
+      }
+    }, 5000);
+  }
 });

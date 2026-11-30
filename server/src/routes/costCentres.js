@@ -3,6 +3,7 @@ import {
   listCostCentres,
   getCostAllocationsReport,
   getNextCostCentreCode,
+  getBidirectionalCostReport,
   getCostCentre,
   createCostCentre,
   updateCostCentre,
@@ -26,6 +27,12 @@ router.get(
   '/next-code',
   requirePermission('cost_centres.read', 'companies.read', 'ledgers.read'),
   getNextCostCentreCode
+);
+
+router.get(
+  '/bidirectional-report',
+  requirePermission('cost_centres.read', 'cost_categories.read', 'ledgers.read', 'companies.read'),
+  getBidirectionalCostReport
 );
 
 router.get(

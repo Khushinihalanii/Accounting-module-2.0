@@ -50,8 +50,12 @@ export const GST_STATE_MAP = [
  * @returns {{ code: string, name: string }} Normalized state code and name
  */
 export function normalizeIndianState(stateStr = '', gstinStr = '') {
-  const cleanState = (stateStr || '').trim();
-  const cleanGstin = (gstinStr || '').trim().toUpperCase();
+  let rawState = stateStr;
+  if (rawState && typeof rawState === 'object') {
+    rawState = rawState.name || rawState.code || (Array.isArray(rawState.abbr) ? rawState.abbr[0] : '') || '';
+  }
+  const cleanState = (rawState || '').trim();
+  const cleanGstin = (typeof gstinStr === 'string' ? gstinStr : '').trim().toUpperCase();
 
   // 1. If state string is provided, match by state name, abbreviation, or GST state code
   if (cleanState) {

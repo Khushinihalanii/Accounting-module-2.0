@@ -19,8 +19,8 @@ export const MASTER_CODE_CONFIG = {
     entityPrefix: 'EMP',
     unitScoped: true,
     padLength: 3,
-    companyField: 'company',
-    codeField: 'code',
+    companyField: 'companyId',
+    codeField: 'employeeCode',
   },
   Party: {
     entityType: 'Party',
@@ -229,21 +229,6 @@ export async function ensureMasterSequenceIndexes(force = false) {
       if (legacyCcIdx) {
         await ccCol.dropIndex(legacyCcIdx.name);
         console.log(`[Index Migration] Dropped legacy CostCentre index '${legacyCcIdx.name}'.`);
-      }
-    } catch {}
-
-    // Drop legacy Employee unique index on (companyId, employeeCode) if present from an older schema
-    try {
-      const empCol = mongoose.connection.collection('employees');
-      const empIndexes = await empCol.indexes().catch(() => []);
-      const legacyEmpIdx = empIndexes.find(
-        (idx) =>
-          idx.name === 'companyId_1_employeeCode_1' ||
-          (idx.key && idx.key.companyId === 1 && idx.key.employeeCode === 1)
-      );
-      if (legacyEmpIdx) {
-        await empCol.dropIndex(legacyEmpIdx.name);
-        console.log(`[Index Migration] Dropped legacy Employee index '${legacyEmpIdx.name}'.`);
       }
     } catch {}
 
@@ -618,15 +603,11 @@ export async function saveWithCodeRetry(createFn, allocateFn, maxAttempts = 4) {
       const isCodeDup =
         err.code === 11000 &&
         err.keyPattern &&
-        (err.keyPattern.code || err.keyPattern.vendorCode || err.keyPattern.serviceCode || err.keyPattern.documentNumber);
-      const isLegacyEmpIdx =
-        err.code === 11000 &&
-        err.keyPattern &&
-        err.keyPattern.employeeCode;
-      if (isLegacyEmpIdx && attempts < maxAttempts) {
-        await ensureMasterSequenceIndexes(true);
-        continue;
-      }
+        (err.keyPattern.code ||
+          err.keyPattern.employeeCode ||
+          err.keyPattern.vendorCode ||
+          err.keyPattern.serviceCode ||
+          err.keyPattern.documentNumber);
       if (isCodeDup && attempts < maxAttempts) {
         continue;
       }

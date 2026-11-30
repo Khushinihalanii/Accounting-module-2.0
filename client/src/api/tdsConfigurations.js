@@ -43,6 +43,21 @@ export const tdsConfigurationsApi = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+
+  calculateAdvanceTds: (companyId, data) =>
+    apiRequest(`/companies/${companyId}/tds-configurations/calculate-advance-tds`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  calculateFinalBillTds: (companyId, data) =>
+    apiRequest(`/companies/${companyId}/tds-configurations/calculate-final-bill-tds`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  getPartyAdvancesWithTds: (companyId, partyId) =>
+    apiRequest(`/companies/${companyId}/tds-configurations/parties/${partyId}/advances`),
 };
 
 export default tdsConfigurationsApi;

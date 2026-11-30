@@ -40,7 +40,7 @@ function getLedgerPrefix(accountType) {
 }
 
 export const MASTER_REGISTRY = [
-  { key: 'Employee', model: Employee, branchField: 'branch', ...MASTER_CODE_CONFIG.Employee },
+  { key: 'Employee', model: Employee, branchField: 'branchId', ...MASTER_CODE_CONFIG.Employee },
   { key: 'Party', model: Vendor, branchField: 'branchId', ...MASTER_CODE_CONFIG.Party },
   { key: 'Warehouse', model: Warehouse, branchField: 'branch', ...MASTER_CODE_CONFIG.Warehouse },
   { key: 'CostCentre', model: CostCentre, branchField: 'branch', ...MASTER_CODE_CONFIG.CostCentre },

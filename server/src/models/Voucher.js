@@ -305,11 +305,51 @@ const advanceAdjustmentItemSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    tdsDeductedOnAdvance: {
+      type: Number,
+      default: 0,
+      min: [0, 'TDS deducted on advance cannot be negative'],
+    },
+    tdsSection: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    tdsRate: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     notes: {
       type: String,
       trim: true,
       default: '',
       maxlength: [500, 'Notes cannot exceed 500 characters'],
+    },
+  },
+  { _id: true }
+);
+
+const paymentHoldHistorySchema = new mongoose.Schema(
+  {
+    held: {
+      type: Boolean,
+      required: true,
+    },
+    reason: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Hold reason cannot exceed 500 characters'],
+    },
+    changedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    changedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
   },
   { _id: true }
@@ -461,6 +501,75 @@ const voucherSchema = new mongoose.Schema(
     advanceAdjustments: {
       type: [advanceAdjustmentItemSchema],
       default: [],
+    },
+    // TDS on Advance Payment fields
+    tdsDeductedOnAdvance: {
+      type: Number,
+      default: 0,
+      min: [0, 'TDS deducted on advance cannot be negative'],
+    },
+    tdsSection: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    tdsRate: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    tdsCalculationMode: {
+      type: String,
+      enum: ['Normal', 'GrossUp', 'None'],
+      default: 'None',
+    },
+    grossAdvanceAmount: {
+      type: Number,
+      default: 0,
+    },
+    netDisbursedAmount: {
+      type: Number,
+      default: 0,
+    },
+    tdsLedger: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Ledger',
+      default: null,
+    },
+    isPaymentHold: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    holdReason: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Hold reason cannot exceed 500 characters'],
+    },
+    holdDate: {
+      type: Date,
+      default: null,
+    },
+    heldBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    holdHistory: {
+      type: [paymentHoldHistorySchema],
+      default: [],
+    },
+    serviceOrderRecord: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ServiceOrderRecord',
+      default: null,
+      index: true,
+    },
+    sorNumber: {
+      type: String,
+      trim: true,
+      default: '',
     },
     inventoryItems: {
       type: [voucherInventoryItemSchema],

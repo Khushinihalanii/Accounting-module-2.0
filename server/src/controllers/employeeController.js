@@ -1,22 +1,30 @@
-import { successResponse, errorResponse } from '../utils/response.js';
 import {
   getNextEmployeeCode,
   createEmployee as serviceCreateEmployee,
-  listEmployees as serviceListEmployees,
   getEmployeeById as serviceGetEmployeeById,
+  listEmployees as serviceListEmployees,
   updateEmployee as serviceUpdateEmployee,
   toggleEmployeeStatus as serviceToggleEmployeeStatus,
   deleteEmployee as serviceDeleteEmployee,
+  getReportingManagerOptions,
 } from '../services/employeeService.js';
+import { successResponse, errorResponse } from '../utils/response.js';
 
-function resolveCompanyId(req) {
-  return req.params.companyId || req.body.company || req.query.companyId || req.headers['x-company-id'] || null;
+function getCompanyId(req) {
+  return (
+    req.params.companyId ||
+    req.company?._id?.toString() ||
+    req.headers['x-company-id'] ||
+    req.query.companyId
+  );
 }
 
 export async function getNextCode(req, res, next) {
   try {
-    const companyId = resolveCompanyId(req);
-    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const companyId = getCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
+    }
     const branchId = req.query.branchId || req.query.branch || null;
     const nextCode = await getNextEmployeeCode(companyId, branchId);
     return successResponse(res, { nextCode });
@@ -25,23 +33,22 @@ export async function getNextCode(req, res, next) {
   }
 }
 
-export async function createEmployee(req, res, next) {
-  try {
-    const companyId = resolveCompanyId(req);
-    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
-    const employee = await serviceCreateEmployee(companyId, req.body, req.user?._id);
-    return successResponse(res, { employee }, 'Employee created successfully.', 201);
-  } catch (err) {
-    next(err);
-  }
-}
-
 export async function listEmployees(req, res, next) {
   try {
-    const companyId = resolveCompanyId(req);
-    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const companyId = getCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
+    }
+
     const result = await serviceListEmployees(companyId, req.query);
-    return successResponse(res, result);
+    return successResponse(res, result.employees, 200, {
+      total: result.total,
+      page: result.page,
+      limit: result.limit,
+      totalPages: result.totalPages,
+      stats: result.stats,
+      departments: result.departments,
+    });
   } catch (err) {
     next(err);
   }
@@ -49,10 +56,28 @@ export async function listEmployees(req, res, next) {
 
 export async function getEmployeeById(req, res, next) {
   try {
-    const companyId = resolveCompanyId(req);
-    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
-    const employee = await serviceGetEmployeeById(companyId, req.params.id);
-    return successResponse(res, { employee });
+    const companyId = getCompanyId(req);
+    const { id } = req.params;
+    if (!companyId) {
+      return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const employee = await serviceGetEmployeeById(companyId, id);
+    return successResponse(res, employee);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createEmployee(req, res, next) {
+  try {
+    const companyId = getCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const employee = await serviceCreateEmployee(companyId, req.body, req.user?._id);
+    return successResponse(res, employee, 201);
   } catch (err) {
     next(err);
   }
@@ -60,10 +85,14 @@ export async function getEmployeeById(req, res, next) {
 
 export async function updateEmployee(req, res, next) {
   try {
-    const companyId = resolveCompanyId(req);
-    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
-    const employee = await serviceUpdateEmployee(companyId, req.params.id, req.body, req.user?._id);
-    return successResponse(res, { employee }, 'Employee updated successfully.');
+    const companyId = getCompanyId(req);
+    const { id } = req.params;
+    if (!companyId) {
+      return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const employee = await serviceUpdateEmployee(companyId, id, req.body, req.user?._id);
+    return successResponse(res, employee);
   } catch (err) {
     next(err);
   }
@@ -71,10 +100,14 @@ export async function updateEmployee(req, res, next) {
 
 export async function toggleEmployeeStatus(req, res, next) {
   try {
-    const companyId = resolveCompanyId(req);
-    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
-    const employee = await serviceToggleEmployeeStatus(companyId, req.params.id, req.user?._id);
-    return successResponse(res, { employee }, `Employee status changed to ${employee.status}.`);
+    const companyId = getCompanyId(req);
+    const { id } = req.params;
+    if (!companyId) {
+      return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const employee = await serviceToggleEmployeeStatus(companyId, id, req.body?.status, req.user?._id);
+    return successResponse(res, employee);
   } catch (err) {
     next(err);
   }
@@ -82,10 +115,28 @@ export async function toggleEmployeeStatus(req, res, next) {
 
 export async function deleteEmployee(req, res, next) {
   try {
-    const companyId = resolveCompanyId(req);
-    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
-    const result = await serviceDeleteEmployee(companyId, req.params.id);
-    return successResponse(res, result, result.message);
+    const companyId = getCompanyId(req);
+    const { id } = req.params;
+    if (!companyId) {
+      return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const result = await serviceDeleteEmployee(companyId, id);
+    return successResponse(res, result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getReportingManagers(req, res, next) {
+  try {
+    const companyId = getCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const managers = await getReportingManagerOptions(companyId, req.query?.excludeId);
+    return successResponse(res, managers);
   } catch (err) {
     next(err);
   }

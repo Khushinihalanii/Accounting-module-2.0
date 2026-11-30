@@ -152,7 +152,7 @@ describe('Unit-Wise Nature-Based Auto-Generated Master Codes (MPWPCL Scope)', ()
         Transaction.deleteMany({ company: companyId }),
         Voucher.deleteMany({ company: companyId }),
         VoucherType.deleteMany({ company: companyId }),
-        Employee.deleteMany({ company: companyId }),
+        Employee.deleteMany({ companyId }),
         OperationalBatch.deleteMany({ company: companyId }),
         Vendor.deleteMany({ companyId }),
         Warehouse.deleteMany({ company: companyId }),
@@ -181,26 +181,26 @@ describe('Unit-Wise Nature-Based Auto-Generated Master Codes (MPWPCL Scope)', ()
       .set('Authorization', `Bearer ${token}`)
       .send({
         fullName: 'Rajesh Kumar',
-        branch: jamaniBranch._id,
+        branchId: jamaniBranch._id,
         designation: 'Supervisor',
       });
     assert.equal(res1.status, 201);
-    empJam1 = res1.body.data.employee;
-    assert.equal(empJam1.code, 'JAM-EMP-001');
+    empJam1 = res1.body.data;
+    assert.equal(empJam1.employeeCode, 'JAM-EMP-001');
 
     const res2 = await request(app)
       .post(`/api/companies/${companyId}/employees`)
       .set('Authorization', `Bearer ${token}`)
       .send({
         fullName: 'Rajesh Kumar',
-        branch: jamaniBranch._id,
+        branchId: jamaniBranch._id,
         designation: 'Operator',
       });
-    assert.equal(res2.status, 201);
-    empJam2 = res2.body.data.employee;
-    assert.equal(empJam2.code, 'JAM-EMP-002');
-    assert.notEqual(empJam1.code, empJam2.code);
-    assert.equal(empJam1.code.includes('RAJESH'), false);
+    assert.equal(res2.status, 201, `res2 failed: ${JSON.stringify(res2.body)}`);
+    empJam2 = res2.body.data;
+    assert.equal(empJam2.employeeCode, 'JAM-EMP-002');
+    assert.notEqual(empJam1.employeeCode, empJam2.employeeCode);
+    assert.equal(empJam1.employeeCode.includes('RAJESH'), false);
   });
 
   test('2. Employees with the same name in different units receive unit-specific codes', async () => {
@@ -209,20 +209,20 @@ describe('Unit-Wise Nature-Based Auto-Generated Master Codes (MPWPCL Scope)', ()
       .set('Authorization', `Bearer ${token}`)
       .send({
         fullName: 'Rajesh Kumar',
-        branch: anuppurBranch._id,
+        branchId: anuppurBranch._id,
       });
     assert.equal(anpRes.status, 201);
-    assert.equal(anpRes.body.data.employee.code, 'ANP-EMP-001');
+    assert.equal(anpRes.body.data.employeeCode, 'ANP-EMP-001');
 
     const itsRes = await request(app)
       .post(`/api/companies/${companyId}/employees`)
       .set('Authorization', `Bearer ${token}`)
       .send({
         fullName: 'Rajesh Kumar',
-        branch: itarsiBranch._id,
+        branchId: itarsiBranch._id,
       });
     assert.equal(itsRes.status, 201);
-    assert.equal(itsRes.body.data.employee.code, 'ITS-EMP-001');
+    assert.equal(itsRes.body.data.employeeCode, 'ITS-EMP-001');
   });
 
   test('3. Independent sequence counters are maintained for different units', async () => {
@@ -230,20 +230,20 @@ describe('Unit-Wise Nature-Based Auto-Generated Master Codes (MPWPCL Scope)', ()
       request(app)
         .post(`/api/companies/${companyId}/employees`)
         .set('Authorization', `Bearer ${token}`)
-        .send({ fullName: 'Suresh Verma', branch: jamaniBranch._id }),
+        .send({ fullName: 'Suresh Verma', branchId: jamaniBranch._id }),
       request(app)
         .post(`/api/companies/${companyId}/employees`)
         .set('Authorization', `Bearer ${token}`)
-        .send({ fullName: 'Mahesh Tiwari', branch: anuppurBranch._id }),
+        .send({ fullName: 'Mahesh Tiwari', branchId: anuppurBranch._id }),
       request(app)
         .post(`/api/companies/${companyId}/employees`)
         .set('Authorization', `Bearer ${token}`)
-        .send({ fullName: 'Dinesh Patel', branch: itarsiBranch._id }),
+        .send({ fullName: 'Dinesh Patel', branchId: itarsiBranch._id }),
     ]);
 
-    assert.equal(jam3.body.data.employee.code, 'JAM-EMP-003');
-    assert.equal(anp2.body.data.employee.code, 'ANP-EMP-002');
-    assert.equal(its2.body.data.employee.code, 'ITS-EMP-002');
+    assert.equal(jam3.body.data.employeeCode, 'JAM-EMP-003');
+    assert.equal(anp2.body.data.employeeCode, 'ANP-EMP-002');
+    assert.equal(its2.body.data.employeeCode, 'ITS-EMP-002');
 
     const [nextJam, nextAnp, nextIts] = await Promise.all([
       request(app)
@@ -445,7 +445,7 @@ describe('Unit-Wise Nature-Based Auto-Generated Master Codes (MPWPCL Scope)', ()
         .set('Authorization', `Bearer ${token}`)
         .send({
           fullName: 'Concurrent Worker',
-          branch: jamaniBranch._id,
+          branchId: jamaniBranch._id,
           designation: `Shift ${idx + 1}`,
         })
     );
@@ -455,7 +455,7 @@ describe('Unit-Wise Nature-Based Auto-Generated Master Codes (MPWPCL Scope)', ()
       assert.equal(r.status, 201);
     }
 
-    const empCodes = empResponses.map((r) => r.body.data.employee.code).sort();
+    const empCodes = empResponses.map((r) => r.body.data.employeeCode).sort();
     assert.equal(new Set(empCodes).size, 10);
     assert.equal(empCodes[0], 'JAM-EMP-004');
     assert.equal(empCodes[9], 'JAM-EMP-013');
@@ -487,18 +487,18 @@ describe('Unit-Wise Nature-Based Auto-Generated Master Codes (MPWPCL Scope)', ()
       .set('Authorization', `Bearer ${token}`)
       .send({
         fullName: 'Rajesh Kumar Senior',
-        branch: anuppurBranch._id, // Phase 1 rule: code never mutates on edit/reassignment
+        branchId: anuppurBranch._id, // Phase 1 rule: code never mutates on edit/reassignment
         designation: 'Plant Lead',
       });
     assert.equal(editEmpRes.status, 200);
-    assert.equal(editEmpRes.body.data.employee.fullName, 'Rajesh Kumar Senior');
-    assert.equal(editEmpRes.body.data.employee.code, 'JAM-EMP-001');
+    assert.equal(editEmpRes.body.data.fullName, 'Rajesh Kumar Senior');
+    assert.equal(editEmpRes.body.data.employeeCode, 'JAM-EMP-001');
 
     // Attempted manual code alteration must be rejected
     const tamperEmpRes = await request(app)
       .put(`/api/companies/${companyId}/employees/${empJam1._id}`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ code: 'ANP-EMP-999' });
+      .send({ employeeCode: 'ANP-EMP-999' });
     assert.equal(tamperEmpRes.status, 400);
 
     // Same immutability check for CostCentre & Party
@@ -527,10 +527,10 @@ describe('Unit-Wise Nature-Based Auto-Generated Master Codes (MPWPCL Scope)', ()
       .set('Authorization', `Bearer ${token}`)
       .send({
         fullName: 'Replacement Employee',
-        branch: jamaniBranch._id,
+        branchId: jamaniBranch._id,
       });
     assert.equal(newEmpRes.status, 201);
-    assert.equal(newEmpRes.body.data.employee.code, 'JAM-EMP-014');
+    assert.equal(newEmpRes.body.data.employeeCode, 'JAM-EMP-014');
 
     const delWhRes = await request(app)
       .delete(`/api/companies/${companyId}/inventory/warehouses/${jamWarehouse._id}`)
@@ -655,15 +655,15 @@ describe('Unit-Wise Nature-Based Auto-Generated Master Codes (MPWPCL Scope)', ()
     const empB1Res = await request(app)
       .post(`/api/companies/${companyId}/employees`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ fullName: 'Bhopal Unit Worker', branch: b1._id });
+      .send({ fullName: 'Bhopal Unit Worker', branchId: b1._id });
     assert.equal(empB1Res.status, 201);
-    assert.equal(empB1Res.body.data.employee.code, 'BHO-EMP-001');
+    assert.equal(empB1Res.body.data.employeeCode, 'BHO-EMP-001');
 
     const empB3Res = await request(app)
       .post(`/api/companies/${companyId}/employees`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ fullName: 'Bhopal Cold Store Worker', branch: b3._id });
+      .send({ fullName: 'Bhopal Cold Store Worker', branchId: b3._id });
     assert.equal(empB3Res.status, 201);
-    assert.equal(empB3Res.body.data.employee.code, 'BHO003-EMP-001');
+    assert.equal(empB3Res.body.data.employeeCode, 'BHO003-EMP-001');
   });
 });

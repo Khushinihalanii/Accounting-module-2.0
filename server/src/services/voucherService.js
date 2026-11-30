@@ -977,6 +977,8 @@ export async function createVoucher(companyId, data, userId = null) {
     isAdvance: allocationProcessing.isAdvance,
     advanceRemaining: allocationProcessing.advanceRemaining,
     advanceAdjustments: allocationProcessing.advanceAdjustments,
+    serviceOrderRecord: data.serviceOrderRecord || null,
+    sorNumber: (data.sorNumber || '').trim(),
     inventoryItems: processedInventoryItems,
     inventorySubtotal: Math.round(inventorySubtotal * 100) / 100,
     inventoryTaxTotal: Math.round(inventoryTaxTotal * 100) / 100,
@@ -1036,6 +1038,19 @@ export async function createVoucher(companyId, data, userId = null) {
       // Revert saved voucher to preserve atomicity
       await Voucher.deleteOne({ _id: voucher._id });
       throw invErr;
+    }
+  }
+
+  // Link and update Service Order Record if referenced
+  if (data.serviceOrderRecord && !isDraft) {
+    try {
+      const ServiceOrderRecord = mongoose.model('ServiceOrderRecord');
+      await ServiceOrderRecord.findOneAndUpdate(
+        { _id: data.serviceOrderRecord, company: companyId },
+        { status: 'billed', voucher: savedVoucher._id }
+      );
+    } catch {
+      // Ignore if ServiceOrderRecord model is not registered yet in this context
     }
   }
 
@@ -1289,6 +1304,8 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   voucher.updatedBy = userId;
 
   if (updateData.party !== undefined) voucher.party = updateData.party || null;
+  if (updateData.serviceOrderRecord !== undefined) voucher.serviceOrderRecord = updateData.serviceOrderRecord || null;
+  if (updateData.sorNumber !== undefined) voucher.sorNumber = (updateData.sorNumber || '').trim();
   if (updateData.inventoryItems !== undefined) {
     let inventorySubtotal = 0;
     let inventoryTaxTotal = 0;
