@@ -43,7 +43,6 @@ import {
   UserCheck,
   Building,
   MapPin,
-  Upload,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -75,7 +74,6 @@ export default function Sidebar() {
     '/master-records/tds-configuration',
     '/master-management/gst-tax-configuration',
     '/master-records/service-charges-others',
-    '/master-management/data-import',
   ].some((p) => location.pathname.startsWith(p));
 
   const isMasterRecordsActive =
@@ -185,7 +183,6 @@ export default function Sidebar() {
     { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: BadgePercent, permission: 'companies.read' },
     { label: 'GST / Tax Configuration', path: '/master-management/gst-tax-configuration', icon: BadgePercent, permission: 'companies.read' },
     { label: 'Service Charges – Others', path: '/master-records/service-charges-others', icon: FileSpreadsheet, permission: 'companies.read' },
-    { label: 'Client Data Import', path: '/master-management/data-import', icon: Upload, permission: ['ledgers.create', 'companies.read'] },
   ];
 
   // Voucher Operations Submodules

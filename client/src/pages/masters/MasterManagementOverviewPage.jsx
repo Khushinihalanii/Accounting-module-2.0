@@ -26,7 +26,6 @@ import {
   Sparkles,
   ChevronRight,
   Database,
-  Upload,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 
@@ -205,15 +204,6 @@ export default function MasterManagementOverviewPage() {
           description: 'Statutory TDS sections, deduction rates, threshold limits, and exemption tracking.',
           path: '/master-records/tds-configuration',
           icon: FileSpreadsheet,
-          status: 'Active Module',
-          isLive: true,
-          liveBadge: 'Existing Live Module',
-        },
-        {
-          name: 'Client Data Migration & Import',
-          description: 'Bulk Excel/CSV upload of Customers with Buyer Hierarchy, Vendors with TDS, and Opening Balances.',
-          path: '/master-management/data-import',
-          icon: Upload,
           status: 'Active Module',
           isLive: true,
           liveBadge: 'Existing Live Module',
