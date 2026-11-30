@@ -6,6 +6,7 @@ import Branch from '../models/Branch.js';
 import Division from '../models/Division.js';
 import Zone from '../models/Zone.js';
 import Company from '../models/Company.js';
+import Customer from '../models/Customer.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
 
 /**
@@ -697,6 +698,86 @@ export async function getAgeingReport(companyId, query = {}) {
 
   for (const b of buckets) {
     grandTotals.bucketTotals[b.key] = Math.round(grandTotals.bucketTotals[b.key] * 100) / 100;
+  }
+
+  // 6b. Enrich Receivable Parties with Buyer Hierarchy & Consolidation
+  if (isReceivable) {
+    const customers = await Customer.find({ company: compId })
+      .select('customerCode customerName linkedLedgerId isMainBuyer mainBuyerId subBuyerType territory')
+      .populate('mainBuyerId', 'customerCode customerName linkedLedgerId')
+      .lean();
+
+    const ledgerToCust = new Map();
+    for (const c of customers) {
+      if (c.linkedLedgerId) {
+        ledgerToCust.set(c.linkedLedgerId.toString(), c);
+      }
+    }
+
+    for (const p of allPartySummaries) {
+      const cust = ledgerToCust.get(p.partyId.toString());
+      if (cust) {
+        p.isMainBuyer = Boolean(cust.isMainBuyer);
+        p.territory = cust.territory || null;
+        if (cust.mainBuyerId) {
+          p.mainBuyerId = cust.mainBuyerId._id;
+          p.mainBuyerCode = cust.mainBuyerId.customerCode;
+          p.mainBuyerName = cust.mainBuyerId.customerName;
+          p.mainBuyerLedgerId = cust.mainBuyerId.linkedLedgerId ? cust.mainBuyerId.linkedLedgerId.toString() : null;
+          p.subBuyerType = cust.subBuyerType || 'Sub-Buyer';
+        }
+      }
+    }
+
+    const shouldConsolidate = query.consolidateMainBuyer === true || query.consolidateMainBuyer === 'true';
+    if (shouldConsolidate) {
+      const mainBuyerSummariesMap = new Map();
+      const standaloneSummaries = [];
+
+      // First pass: identify Main Buyers
+      for (const p of allPartySummaries) {
+        if (p.isMainBuyer) {
+          p.subBuyers = [];
+          p.directPending = p.totalPending;
+          p.directNetOutstanding = p.netOutstanding;
+          p.directBillsCount = p.billsCount;
+          p.directBucketTotals = { ...p.bucketTotals };
+          mainBuyerSummariesMap.set(p.partyId.toString(), p);
+        }
+      }
+
+      // Second pass: attach sub-buyers to their main buyers or keep standalone
+      for (const p of allPartySummaries) {
+        if (p.isMainBuyer) {
+          continue;
+        }
+
+        if (p.mainBuyerLedgerId && mainBuyerSummariesMap.has(p.mainBuyerLedgerId)) {
+          const mb = mainBuyerSummariesMap.get(p.mainBuyerLedgerId);
+          mb.subBuyers.push(p);
+
+          // Consolidate totals into Main Buyer
+          mb.totalBilled = Math.round((mb.totalBilled + p.totalBilled) * 100) / 100;
+          mb.totalAllocated = Math.round((mb.totalAllocated + p.totalAllocated) * 100) / 100;
+          mb.totalPending = Math.round((mb.totalPending + p.totalPending) * 100) / 100;
+          mb.totalAdvances = Math.round((mb.totalAdvances + p.totalAdvances) * 100) / 100;
+          mb.netOutstanding = Math.round((mb.netOutstanding + p.netOutstanding) * 100) / 100;
+          mb.overdueAmount = Math.round((mb.overdueAmount + p.overdueAmount) * 100) / 100;
+          mb.undueAmount = Math.round((mb.undueAmount + p.undueAmount) * 100) / 100;
+          mb.billsCount += p.billsCount;
+
+          for (const b of buckets) {
+            mb.bucketTotals[b.key] = Math.round(((mb.bucketTotals[b.key] || 0) + (p.bucketTotals[b.key] || 0)) * 100) / 100;
+          }
+        } else {
+          standaloneSummaries.push(p);
+        }
+      }
+
+      // Reassemble allPartySummaries with consolidated main buyers first, followed by standalone buyers
+      allPartySummaries.length = 0;
+      allPartySummaries.push(...Array.from(mainBuyerSummariesMap.values()), ...standaloneSummaries);
+    }
   }
 
   // 7. Hierarchical grouping according to `groupBy` or `branchwise`

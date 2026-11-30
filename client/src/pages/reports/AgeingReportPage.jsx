@@ -101,6 +101,7 @@ export default function AgeingReportPage({ defaultType = null }) {
   const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [selectedPartyId, setSelectedPartyId] = useState('all');
   const [groupBy, setGroupBy] = useState('party');            // 'party' | 'control_account' | 'branch' | 'sub_ledger' | 'all'
+  const [consolidateMainBuyer, setConsolidateMainBuyer] = useState(false);
 
   // Configurable Ageing Slabs (Client MOM Standard 8–10 slabs default)
   const [intervals, setIntervals] = useState([7, 15, 30, 90, 180, 365, 700, 1095]);
@@ -238,6 +239,7 @@ export default function AgeingReportPage({ defaultType = null }) {
         zoneId: selectedZone,
         branchwise,
         groupBy,
+        consolidateMainBuyer,
         periods: intervals.join(','),
       };
 
@@ -784,6 +786,37 @@ export default function AgeingReportPage({ defaultType = null }) {
                 </select>
               </div>
             </div>
+
+            {/* Buyer Hierarchy Consolidation Option (For Receivables) */}
+            {ageingType === 'receivable' && (
+              <div
+                style={{
+                  marginTop: '1rem',
+                  padding: '0.75rem 1rem',
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 6,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.75rem',
+                }}
+              >
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.82rem', fontWeight: 600, color: '#1e293b' }}>
+                  <input
+                    type="checkbox"
+                    checked={consolidateMainBuyer}
+                    onChange={(e) => setConsolidateMainBuyer(e.target.checked)}
+                    style={{ width: 16, height: 16, accentColor: '#0284c7' }}
+                  />
+                  <span>Consolidate Sub-Buyers under Main Buyer (Parent Grouping)</span>
+                </label>
+                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                  Roll up retail counters, plants & traders under Main Buyer for group-level ageing analysis
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Configurable Ageing Slabs Configurator */}
@@ -1220,17 +1253,37 @@ export default function AgeingReportPage({ defaultType = null }) {
                               </td>
 
                               <td style={{ padding: '0.55rem 0.5rem', fontWeight: 600, color: '#0f172a' }}>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDrilldownParty(p.partyId)}
-                                  title="Drill down into Detailed View for this party"
-                                  style={{ border: 'none', background: 'transparent', color: 'inherit', textAlign: 'left', cursor: 'pointer', padding: 0, fontWeight: 600 }}
-                                >
-                                  {p.partyName}
-                                </button>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDrilldownParty(p.partyId)}
+                                    title="Drill down into Detailed View for this party"
+                                    style={{ border: 'none', background: 'transparent', color: 'inherit', textAlign: 'left', cursor: 'pointer', padding: 0, fontWeight: 600 }}
+                                  >
+                                    {p.partyName}
+                                  </button>
+                                  {p.isMainBuyer && (
+                                    <span
+                                      style={{
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        backgroundColor: '#eff6ff',
+                                        color: '#1d4ed8',
+                                        border: '1px solid #bfdbfe',
+                                        padding: '1px 5px',
+                                        borderRadius: 4,
+                                      }}
+                                    >
+                                      Main Buyer
+                                    </span>
+                                  )}
+                                  {p.territory && (
+                                    <span style={{ fontSize: '0.68rem', color: '#64748b' }}>({p.territory})</span>
+                                  )}
+                                </div>
                                 {p.billsCount > 0 && (
-                                  <span style={{ marginLeft: '0.4rem', fontSize: '0.7rem', color: '#64748b', fontWeight: 400 }}>
-                                    ({p.billsCount} bills)
+                                  <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 400 }}>
+                                    ({p.billsCount} bills {p.subBuyers?.length > 0 ? `• ${p.subBuyers.length} sub-buyers consolidated` : ''})
                                   </span>
                                 )}
                               </td>
@@ -1293,6 +1346,41 @@ export default function AgeingReportPage({ defaultType = null }) {
                               <tr style={{ backgroundColor: '#f8fafc' }}>
                                 <td colSpan={13 + (reportResult.buckets?.length || 0)} style={{ padding: '0.75rem 1.25rem' }}>
                                   <div style={{ background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', padding: '0.65rem' }}>
+                                    {/* Consolidated Sub-Buyers Breakdown Table */}
+                                    {p.subBuyers && p.subBuyers.length > 0 && (
+                                      <div style={{ marginBottom: '0.75rem', paddingBottom: '0.75rem', borderBottom: '1px solid #e2e8f0' }}>
+                                        <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#1e40af', marginBottom: '0.4rem' }}>
+                                          Consolidated Sub-Buyers Breakdown ({p.subBuyers.length})
+                                        </div>
+                                        <table style={{ width: '100%', fontSize: '0.74rem', borderCollapse: 'collapse', backgroundColor: '#eff6ff', borderRadius: 4 }}>
+                                          <thead>
+                                            <tr style={{ borderBottom: '1px solid #bfdbfe', color: '#1e40af' }}>
+                                              <th style={{ padding: '0.35rem', textAlign: 'left' }}>Sub-Buyer</th>
+                                              <th style={{ padding: '0.35rem', textAlign: 'left' }}>Classification</th>
+                                              <th style={{ padding: '0.35rem', textAlign: 'left' }}>Territory</th>
+                                              <th style={{ padding: '0.35rem', textAlign: 'center' }}>Bills</th>
+                                              <th style={{ padding: '0.35rem', textAlign: 'right' }}>Pending (₹)</th>
+                                              <th style={{ padding: '0.35rem', textAlign: 'right' }}>Advance (₹)</th>
+                                              <th style={{ padding: '0.35rem', textAlign: 'right' }}>Net Due (₹)</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody>
+                                            {p.subBuyers.map((sb, sbIdx) => (
+                                              <tr key={sbIdx} style={{ borderBottom: '1px solid #dbeafe' }}>
+                                                <td style={{ padding: '0.35rem', fontWeight: 600, color: '#1e3a8a' }}>{sb.partyName} ({sb.partyCode || 'No Code'})</td>
+                                                <td style={{ padding: '0.35rem' }}>{sb.subBuyerType || 'Sub-Buyer'}</td>
+                                                <td style={{ padding: '0.35rem', color: '#64748b' }}>{sb.territory || '-'}</td>
+                                                <td style={{ padding: '0.35rem', textAlign: 'center' }}>{sb.billsCount}</td>
+                                                <td style={{ padding: '0.35rem', textAlign: 'right', fontWeight: 600 }}>₹{formatINR(sb.totalPending)}</td>
+                                                <td style={{ padding: '0.35rem', textAlign: 'right', color: '#15803d' }}>₹{formatINR(sb.totalAdvances)}</td>
+                                                <td style={{ padding: '0.35rem', textAlign: 'right', fontWeight: 700, color: '#1d4ed8' }}>₹{formatINR(sb.netOutstanding)}</td>
+                                              </tr>
+                                            ))}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    )}
+
                                     <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#334155', marginBottom: '0.4rem' }}>
                                       Underlying Open Bills for {p.partyName}
                                     </div>
@@ -1337,6 +1425,22 @@ export default function AgeingReportPage({ defaultType = null }) {
                                               <span style={{ padding: '0.15rem 0.4rem', borderRadius: '4px', fontSize: '0.68rem', fontWeight: 600, background: bill.ageDays > 0 ? '#fee2e2' : '#f0fdf4', color: bill.ageDays > 0 ? '#b91c1c' : '#15803d' }}>
                                                 {bill.status}
                                               </span>
+                                              {bill.isPaymentHold && (
+                                                <span
+                                                  style={{
+                                                    marginLeft: 4,
+                                                    padding: '0.15rem 0.4rem',
+                                                    borderRadius: '4px',
+                                                    fontSize: '0.65rem',
+                                                    fontWeight: 700,
+                                                    backgroundColor: '#991b1b',
+                                                    color: '#ffffff',
+                                                  }}
+                                                  title={`On Hold: ${bill.holdReason || 'Disputed'}`}
+                                                >
+                                                  HOLD
+                                                </span>
+                                              )}
                                             </td>
                                           </tr>
                                         ))}
