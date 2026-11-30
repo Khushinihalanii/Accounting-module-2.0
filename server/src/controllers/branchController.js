@@ -5,6 +5,14 @@ import Voucher from '../models/Voucher.js';
 import Transaction from '../models/Transaction.js';
 import { GST_STATE_MAP, normalizeIndianState } from '../utils/gstUtils.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import {
+  previewNextCode,
+  allocateNextCode,
+  syncSequenceFloor,
+  assertCodeImmutable,
+  saveWithCodeRetry,
+  deriveBranchPrefix,
+} from '../services/codeGeneratorService.js';
 
 const VALID_GST_TYPES = ['Regular', 'Composition', 'Consumer', 'Unregistered', 'SEZ'];
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
@@ -230,6 +238,43 @@ export async function listBranches(req, res, next) {
   }
 }
 
+export async function getNextBranchCode(req, res, next) {
+  try {
+    const companyId = req.params.companyId || req.query.companyId;
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const company = await Company.findById(companyId).select('_id').lean();
+    if (!company) {
+      return errorResponse(res, 'Parent company not found.', 'NOT_FOUND', 404);
+    }
+
+    if (!req.isSuperAdmin) {
+      const assigned = (req.user.assignedCompanies || []).map((id) => id.toString());
+      if (!assigned.includes(companyId.toString())) {
+        return errorResponse(res, 'Access denied.', 'FORBIDDEN', 403);
+      }
+    }
+
+    const entityPrefix = deriveBranchPrefix(req.query.name || '');
+    const result = await previewNextCode({
+      companyId,
+      branchId: null,
+      entityType: 'Branch',
+      entityPrefix,
+      padLength: 3,
+      model: Branch,
+      companyField: 'company',
+      codeField: 'code',
+    });
+
+    return successResponse(res, { nextCode: result.code, prefix: entityPrefix });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function createBranch(req, res, next) {
   try {
     const companyId = req.params.companyId || req.body.company;
@@ -254,6 +299,7 @@ export async function createBranch(req, res, next) {
     const {
       name,
       code,
+      autoGenerateCode,
       address,
       city,
       state,
@@ -270,24 +316,8 @@ export async function createBranch(req, res, next) {
       isDefault,
     } = req.body;
 
-    if (!name || !code) {
-      return errorResponse(res, 'Branch name and branch code are required.', 'VALIDATION_ERROR', 400);
-    }
-
-    const normalizedCode = code.trim().toUpperCase();
-
-    // Check code uniqueness within this company
-    const existingCode = await Branch.findOne({
-      company: companyId,
-      code: normalizedCode,
-    });
-    if (existingCode) {
-      return errorResponse(
-        res,
-        `A branch with code '${normalizedCode}' already exists for this company.`,
-        'DUPLICATE_RECORD',
-        409
-      );
+    if (!name || !name.trim()) {
+      return errorResponse(res, 'Branch name is required.', 'VALIDATION_ERROR', 400);
     }
 
     const statValidation = validateBranchStatutoryDetails({
@@ -302,10 +332,10 @@ export async function createBranch(req, res, next) {
       return errorResponse(res, statValidation.error, 'VALIDATION_ERROR', 400);
     }
 
-    const branch = new Branch({
+    const buildBranchPayload = (assignedCode) => ({
       company: companyId,
       name: name.trim(),
-      code: normalizedCode,
+      code: assignedCode,
       address: address || '',
       city: city || '',
       state: state || '',
@@ -325,7 +355,52 @@ export async function createBranch(req, res, next) {
       updatedBy: req.user._id,
     });
 
-    await branch.save();
+    const entityPrefix = deriveBranchPrefix(name);
+    const shouldAutoGenerate = autoGenerateCode === true || !code || !String(code).trim();
+
+    let branch;
+    if (shouldAutoGenerate) {
+      branch = await saveWithCodeRetry(
+        async (assignedCode) => new Branch(buildBranchPayload(assignedCode)).save(),
+        () =>
+          allocateNextCode({
+            companyId,
+            branchId: null,
+            entityType: 'Branch',
+            entityPrefix,
+            padLength: 3,
+            model: Branch,
+            companyField: 'company',
+            codeField: 'code',
+          })
+      );
+    } else {
+      const normalizedCode = String(code).trim().toUpperCase();
+      const existingCode = await Branch.findOne({
+        company: companyId,
+        code: normalizedCode,
+      });
+      if (existingCode) {
+        return errorResponse(
+          res,
+          `A branch with code '${normalizedCode}' already exists for this company.`,
+          'DUPLICATE_RECORD',
+          409
+        );
+      }
+
+      branch = new Branch(buildBranchPayload(normalizedCode));
+      await branch.save();
+
+      await syncSequenceFloor({
+        companyId,
+        branchId: null,
+        entityType: 'Branch',
+        entityPrefix,
+        codeValue: normalizedCode,
+      });
+    }
+
     return successResponse(res, { branch }, 201);
   } catch (err) {
     next(err);
@@ -427,25 +502,7 @@ export async function updateBranch(req, res, next) {
       isDefault,
     } = req.body;
 
-    if (code) {
-      const normalizedCode = code.trim().toUpperCase();
-      if (normalizedCode !== branch.code) {
-        const existing = await Branch.findOne({
-          company: branch.company,
-          code: normalizedCode,
-          _id: { $ne: branch._id },
-        });
-        if (existing) {
-          return errorResponse(
-            res,
-            `A branch with code '${normalizedCode}' already exists for this company.`,
-            'DUPLICATE_RECORD',
-            409
-          );
-        }
-        branch.code = normalizedCode;
-      }
-    }
+    assertCodeImmutable(branch.code, code, 'Branch');
 
     const effectiveState = state !== undefined ? state : branch.state;
     const statValidation = validateBranchStatutoryDetails({

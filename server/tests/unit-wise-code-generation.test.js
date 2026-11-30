@@ -573,4 +573,97 @@ describe('Unit-Wise Nature-Based Auto-Generated Master Codes (MPWPCL Scope)', ()
     const persistedItem = await StockItem.findById(sharedStockItem._id).lean();
     assert.equal(persistedItem.code, 'ITM-001');
   });
+
+  test('11. Branch auto-generated codes: preview, collision resolution, concurrency, immutability, and downstream EMP codes', async () => {
+    // 1. Preview next branch code from name
+    const previewRes = await request(app)
+      .get(`/api/companies/${companyId}/branches/next-code?name=${encodeURIComponent('Bhopal Breeder Unit')}`)
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(previewRes.status, 200);
+    assert.equal(previewRes.body.data.nextCode, 'BHO-001');
+    assert.equal(previewRes.body.data.prefix, 'BHO');
+
+    // 2. Create first branch -> persists BHO-001
+    const b1Res = await request(app)
+      .post(`/api/companies/${companyId}/branches`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Bhopal Breeder Unit', city: 'Bhopal', state: 'Madhya Pradesh', autoGenerateCode: true });
+    assert.equal(b1Res.status, 201);
+    const b1 = b1Res.body.data.branch;
+    assert.equal(b1.code, 'BHO-001');
+
+    // 3. Create second branch with same derived prefix -> resolves collision cleanly to BHO-002
+    const b2Res = await request(app)
+      .post(`/api/companies/${companyId}/branches`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Bhopal Feed Plant', city: 'Bhopal', state: 'Madhya Pradesh', autoGenerateCode: true });
+    assert.equal(b2Res.status, 201);
+    const b2 = b2Res.body.data.branch;
+    assert.equal(b2.code, 'BHO-002');
+
+    // 4. Concurrent creations sharing prefix -> atomic unique sequence GWA-001..003
+    const concRes = await Promise.all([
+      request(app)
+        .post(`/api/companies/${companyId}/branches`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'Gwalior Hatchery North', autoGenerateCode: true }),
+      request(app)
+        .post(`/api/companies/${companyId}/branches`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'Gwalior Hatchery South', autoGenerateCode: true }),
+      request(app)
+        .post(`/api/companies/${companyId}/branches`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'Gwalior Feed Mill', autoGenerateCode: true }),
+    ]);
+    for (const r of concRes) {
+      assert.equal(r.status, 201);
+    }
+    const gwaCodes = concRes.map((r) => r.body.data.branch.code).sort();
+    assert.deepEqual(gwaCodes, ['GWA-001', 'GWA-002', 'GWA-003']);
+
+    // 5. Editing branch name preserves existing code; manual code tampering rejected
+    const editRes = await request(app)
+      .patch(`/api/branches/${b1._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Bhopal Renamed Breeder Division' });
+    assert.equal(editRes.status, 200);
+    assert.equal(editRes.body.data.branch.name, 'Bhopal Renamed Breeder Division');
+    assert.equal(editRes.body.data.branch.code, 'BHO-001');
+
+    const tamperRes = await request(app)
+      .patch(`/api/branches/${b1._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ code: 'NEW-999' });
+    assert.equal(tamperRes.status, 400);
+
+    // 6. Deleting BHO-002 and creating another Bhopal branch never reuses BHO-002 -> gets BHO-003
+    const delRes = await request(app)
+      .delete(`/api/branches/${b2._id}`)
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(delRes.status, 200);
+
+    const b3Res = await request(app)
+      .post(`/api/companies/${companyId}/branches`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Bhopal Cold Store', autoGenerateCode: true });
+    assert.equal(b3Res.status, 201);
+    const b3 = b3Res.body.data.branch;
+    assert.equal(b3.code, 'BHO-003');
+
+    // 7. Downstream unit-wise masters use the auto-generated branch prefix cleanly without collision
+    const empB1Res = await request(app)
+      .post(`/api/companies/${companyId}/employees`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ fullName: 'Bhopal Unit Worker', branch: b1._id });
+    assert.equal(empB1Res.status, 201);
+    assert.equal(empB1Res.body.data.employee.code, 'BHO-EMP-001');
+
+    const empB3Res = await request(app)
+      .post(`/api/companies/${companyId}/employees`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ fullName: 'Bhopal Cold Store Worker', branch: b3._id });
+    assert.equal(empB3Res.status, 201);
+    assert.equal(empB3Res.body.data.employee.code, 'BHO003-EMP-001');
+  });
 });

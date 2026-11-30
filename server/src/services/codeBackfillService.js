@@ -14,6 +14,7 @@ import CostCategory from '../models/CostCategory.js';
 import Budget from '../models/Budget.js';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import BranchGroup from '../models/BranchGroup.js';
+import Branch from '../models/Branch.js';
 import {
   MASTER_CODE_CONFIG,
   ensureMasterSequenceIndexes,
@@ -54,6 +55,7 @@ export const MASTER_REGISTRY = [
   { key: 'Budget', model: Budget, branchField: null, ...MASTER_CODE_CONFIG.Budget },
   { key: 'TdsConfiguration', model: TdsConfiguration, branchField: null, ...MASTER_CODE_CONFIG.TdsConfiguration },
   { key: 'BranchGroup', model: BranchGroup, branchField: null, ...MASTER_CODE_CONFIG.BranchGroup },
+  { key: 'Branch', model: Branch, branchField: null, ...MASTER_CODE_CONFIG.Branch },
 ];
 
 function buildMissingCodeQuery(codeField) {
