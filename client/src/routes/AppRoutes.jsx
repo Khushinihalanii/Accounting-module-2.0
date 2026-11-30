@@ -56,6 +56,7 @@ import ContractorsPage from '../pages/masters/ContractorsPage.jsx';
 import TransportersPage from '../pages/masters/TransportersPage.jsx';
 import AgentsPage from '../pages/masters/AgentsPage.jsx';
 import EmployeesPage from '../pages/masters/EmployeesPage.jsx';
+import EmployeeFinancialProfilesPage from '../pages/masters/EmployeeFinancialProfilesPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -236,28 +237,7 @@ export default function AppRoutes() {
           path="master-management/employee-financial-profile"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Employee Financial Profile"
-                category="Employee & Workforce"
-                entityName="Financial Profile"
-                icon={CreditCardIcon}
-                description="Salary structures, staff advances, loan recovery ledgers, and reimbursement claims."
-                codePrefix="EFP-"
-                defaultControlLedger="Staff Advances / Employee Recoveries"
-                plannedFields={[
-                  'Employee Salary Structure & CTC Breakup',
-                  'Staff Loan & Advance Ledger Linking',
-                  'Monthly Recovery / EMI Schedules',
-                  'TDS on Salary (Section 192) Tax Regime (Old/New)',
-                  'Reimbursement Limits (Medical, Travel, Daily Allowance)',
-                  'Expense Claim Approver Hierarchy',
-                ]}
-                relatedLinks={[
-                  { label: 'Employee Master', path: '/master-management/employees', icon: UserCheck },
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Bank Payment', path: '/transaction/accounts-payable/bank-payment', icon: LandmarkIcon },
-                ]}
-              />
+              <EmployeeFinancialProfilesPage />
             </ProtectedRoute>
           }
         />
