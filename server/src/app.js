@@ -43,6 +43,10 @@ import transporterRoutes from './routes/transporters.js';
 import agentRoutes from './routes/agents.js';
 import employeeRoutes from './routes/employees.js';
 import employeeFinancialProfileRoutes from './routes/employeeFinancialProfiles.js';
+import paymentTermRoutes from './routes/paymentTerms.js';
+import locationRoutes from './routes/locations.js';
+import departmentRoutes from './routes/departments.js';
+import gstConfigurationRoutes from './routes/gstConfigurations.js';
 
 const app = express();
 
@@ -159,6 +163,14 @@ app.use('/api/companies/:companyId/employees', employeeRoutes);
 app.use('/api/employees', employeeRoutes);
 app.use('/api/companies/:companyId/employee-financial-profiles', employeeFinancialProfileRoutes);
 app.use('/api/employee-financial-profiles', employeeFinancialProfileRoutes);
+app.use('/api/companies/:companyId/payment-terms', paymentTermRoutes);
+app.use('/api/payment-terms', paymentTermRoutes);
+app.use('/api/companies/:companyId/locations', locationRoutes);
+app.use('/api/locations', locationRoutes);
+app.use('/api/companies/:companyId/departments', departmentRoutes);
+app.use('/api/departments', departmentRoutes);
+app.use('/api/companies/:companyId/gst-configurations', gstConfigurationRoutes);
+app.use('/api/gst-configurations', gstConfigurationRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {

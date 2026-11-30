@@ -49,7 +49,6 @@ import CashBookPage from '../pages/reports/CashBookPage.jsx';
 import CashFlowPage from '../pages/reports/CashFlowPage.jsx';
 import GstReportsPage from '../pages/reports/GstReportsPage.jsx';
 import MasterManagementOverviewPage from '../pages/masters/MasterManagementOverviewPage.jsx';
-import MasterPlaceholderPage from '../pages/masters/MasterPlaceholderPage.jsx';
 import VendorsPage from '../pages/masters/VendorsPage.jsx';
 import CustomersPage from '../pages/masters/CustomersPage.jsx';
 import ContractorsPage from '../pages/masters/ContractorsPage.jsx';
@@ -57,6 +56,10 @@ import TransportersPage from '../pages/masters/TransportersPage.jsx';
 import AgentsPage from '../pages/masters/AgentsPage.jsx';
 import EmployeesPage from '../pages/masters/EmployeesPage.jsx';
 import EmployeeFinancialProfilesPage from '../pages/masters/EmployeeFinancialProfilesPage.jsx';
+import PaymentTermsPage from '../pages/masters/PaymentTermsPage.jsx';
+import LocationsPage from '../pages/masters/LocationsPage.jsx';
+import DepartmentsPage from '../pages/masters/DepartmentsPage.jsx';
+import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -245,28 +248,7 @@ export default function AppRoutes() {
           path="master-management/departments"
           element={
             <ProtectedRoute permission={['companies.read']}>
-              <MasterPlaceholderPage
-                title="Department Master"
-                category="Organizational Masters"
-                entityName="Department"
-                icon={Building}
-                description="Operational departments, divisional hierarchies, and expense centers."
-                codePrefix="DEPT-"
-                defaultControlLedger="Cost Centre Allocation"
-                plannedFields={[
-                  'Department Name & Short Code (DEPT-0001)',
-                  'Parent Department / Division Hierarchy',
-                  'Department Head (HOD) Assignment',
-                  'Associated Cost Centre / Cost Category',
-                  'Operating Budget Allocation Link',
-                  'Status (Active / Suspended)',
-                ]}
-                relatedLinks={[
-                  { label: 'Cost Centres & Categories', path: '/accounting/cost-centres', icon: TargetIcon },
-                  { label: 'Budget Management', path: '/accounting/budgets', icon: CalculatorIcon },
-                  { label: 'Branch Management', path: '/branches', icon: GitBranchIcon },
-                ]}
-              />
+              <DepartmentsPage />
             </ProtectedRoute>
           }
         />
@@ -274,27 +256,7 @@ export default function AppRoutes() {
           path="master-management/locations"
           element={
             <ProtectedRoute permission={['companies.read']}>
-              <MasterPlaceholderPage
-                title="Location Master"
-                category="Organizational Masters"
-                entityName="Location"
-                icon={MapPin}
-                description="Physical sites, operating plants, warehouses, dispatch hubs, and jurisdictions."
-                codePrefix="LOC-"
-                defaultControlLedger="Branch / Location Costing"
-                plannedFields={[
-                  'Location Name & Location Code (LOC-0001)',
-                  'Location Type (Factory, Warehouse, Office, Depot)',
-                  'Full Postal Address, State & PIN Code',
-                  'Associated Corporate Branch Link',
-                  'State Code & GST Jurisdiction',
-                  'Site Contact Person & Emergency Number',
-                ]}
-                relatedLinks={[
-                  { label: 'Branch Management', path: '/branches', icon: GitBranchIcon },
-                  { label: 'Cost Centres', path: '/accounting/cost-centres', icon: TargetIcon },
-                ]}
-              />
+              <LocationsPage />
             </ProtectedRoute>
           }
         />
@@ -302,28 +264,7 @@ export default function AppRoutes() {
           path="master-management/payment-terms"
           element={
             <ProtectedRoute permission={['companies.read']}>
-              <MasterPlaceholderPage
-                title="Payment Terms"
-                category="Financial & Supporting Masters"
-                entityName="Payment Term"
-                icon={ClockIcon}
-                description="Commercial credit days, due date calculation baselines, and early discount policies."
-                codePrefix="TERM-"
-                defaultControlLedger="Credit Period Configuration"
-                plannedFields={[
-                  'Terms Name (e.g. Net 30, Net 45, 2/10 Net 30)',
-                  'Credit Period Days from Invoice / Bill Date',
-                  'Cash Discount (%) & Eligibility Window (Days)',
-                  'Grace Period (Days) before Overdue Trigger',
-                  'Overdue Interest Charge Linking',
-                  'Default Applicability (Debtors / Creditors / General)',
-                ]}
-                relatedLinks={[
-                  { label: 'Interest Calculation', path: '/accounting/interest-parameters', icon: PercentIcon },
-                  { label: 'Credit Limits & Outstanding', path: '/accounting/outstanding', icon: CreditCardIcon },
-                  { label: 'Ageing Reports', path: '/reports/receivable-ageing', icon: ClockIcon },
-                ]}
-              />
+              <PaymentTermsPage />
             </ProtectedRoute>
           }
         />
@@ -331,28 +272,7 @@ export default function AppRoutes() {
           path="master-management/gst-tax-configuration"
           element={
             <ProtectedRoute permission={['companies.read']}>
-              <MasterPlaceholderPage
-                title="GST / Tax Configuration"
-                category="Financial & Supporting Masters"
-                entityName="Tax Configuration"
-                icon={BadgePercentIcon}
-                description="GST rate classifications, HSN/SAC codes, reverse charge (RCM), and statutory tax ledgers."
-                codePrefix="GST-"
-                defaultControlLedger="Duties & Taxes (CGST, SGST, IGST)"
-                plannedFields={[
-                  'Tax Rate Classification (0%, 5%, 12%, 18%, 28%)',
-                  'HSN / SAC Code Directory & Description',
-                  'CGST, SGST, IGST Output Ledgers',
-                  'CGST, SGST, IGST Input Tax Credit (ITC) Ledgers',
-                  'Reverse Charge Mechanism (RCM) Default Applicability',
-                  'E-Invoicing & E-Way Bill Category Rules',
-                ]}
-                relatedLinks={[
-                  { label: 'GST Reports', path: '/reports/gst', icon: BadgePercentIcon },
-                  { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: FileSpreadsheetIcon },
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                ]}
-              />
+              <GstConfigurationsPage />
             </ProtectedRoute>
           }
         />

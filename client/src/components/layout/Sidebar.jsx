@@ -72,6 +72,7 @@ export default function Sidebar() {
 
   const isSupportingMastersActive = [
     '/master-management/payment-terms',
+    '/master-management/departments',
     '/master-management/locations',
   ].some((p) => location.pathname.startsWith(p)) || location.search.includes('tab=accounts');
 
@@ -192,6 +193,7 @@ export default function Sidebar() {
     { label: 'Bank Master', path: '/accounting/banking?tab=accounts', icon: Landmark, permission: ['banking.read', 'ledgers.read'] },
     { label: 'Payment Terms', path: '/master-management/payment-terms', icon: Clock, permission: 'companies.read' },
     { label: 'Cost Centre', path: '/accounting/cost-centres', icon: Target, permission: 'cost_centres.read' },
+    { label: 'Department', path: '/master-management/departments', icon: Building, permission: 'companies.read' },
     { label: 'Location', path: '/master-management/locations', icon: MapPin, permission: 'companies.read' },
   ];
 

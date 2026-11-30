@@ -11,7 +11,19 @@ const masterSequenceSchema = new mongoose.Schema(
     entityType: {
       type: String,
       required: [true, 'Entity type is required'],
-      enum: ['Vendor', 'Customer', 'Employee', 'Contractor', 'Transporter', 'Agent', 'EmployeeFinancialProfile'],
+      enum: [
+        'Vendor',
+        'Customer',
+        'Employee',
+        'Contractor',
+        'Transporter',
+        'Agent',
+        'EmployeeFinancialProfile',
+        'PaymentTerm',
+        'Location',
+        'Department',
+        'GstConfiguration',
+      ],
       index: true,
     },
     prefix: {
