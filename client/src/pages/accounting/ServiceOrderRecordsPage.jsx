@@ -20,10 +20,12 @@ import {
   Layers,
   ArrowRight,
   Clock,
+  IndianRupee,
 } from 'lucide-react';
 import { serviceOrderRecordsApi } from '../../api/serviceOrderRecords.js';
 import { branchesApi } from '../../api/branches.js';
 import ServiceOrderRecordModal from './ServiceOrderRecordModal.jsx';
+import Modal from '../../components/common/Modal.jsx';
 
 export default function ServiceOrderRecordsPage() {
   const [companyId, setCompanyId] = useState('');
@@ -136,108 +138,274 @@ export default function ServiceOrderRecordsPage() {
   const totalTdsDeducted = records.reduce((sum, r) => sum + (r.tdsAmount || 0), 0);
   const pendingApprovals = records.filter((r) => r.status === 'draft').length;
 
+  const getStatusBadgeStyle = (status) => {
+    switch (status) {
+      case 'approved':
+        return { backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe' };
+      case 'billed':
+        return { backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' };
+      case 'cancelled':
+        return { backgroundColor: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' };
+      case 'draft':
+      default:
+        return { backgroundColor: '#fffbeb', color: '#b45309', border: '1px solid #fde68a' };
+    }
+  };
+
   return (
-    <div className="p-6 space-y-6 max-w-[1600px] mx-auto animate-in fade-in duration-150">
+    <div style={{ padding: '1.25rem 1.75rem', width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}>
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 rounded-xl">
-              <FileText className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-                Service Order Records (SOR)
-              </h1>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                Mandatory service expense routing, SAC verification, inline GST & TDS deduction
-              </p>
-            </div>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '1rem',
+          marginBottom: '1.25rem',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+          <div
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 10,
+              backgroundColor: '#eef2ff',
+              color: '#4f46e5',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <FileText size={24} />
+          </div>
+          <div>
+            <h1 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+              Service Order Records (SOR)
+            </h1>
+            <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b' }}>
+              Mandatory service expense routing, SAC verification, inline GST & TDS deduction
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
           <button
+            type="button"
+            className="btn btn-secondary"
             onClick={() => fetchRecords(pagination.page)}
             disabled={loading}
-            className="p-2 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem' }}
             title="Refresh"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw size={14} className={loading ? 'spin' : ''} />
+            <span>Refresh</span>
           </button>
 
           <button
+            type="button"
+            className="btn btn-primary"
             onClick={() => {
               setEditingSor(null);
               setIsModalOpen(true);
             }}
-            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg text-sm shadow-sm flex items-center gap-2 transition-colors"
+            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', fontWeight: 700 }}
           >
-            <Plus className="w-4 h-4" />
-            Create Service Order
+            <Plus size={16} />
+            <span>Create Service Order</span>
           </button>
         </div>
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
-            <span>TOTAL ORDERS</span>
-            <FileText className="w-4 h-4 text-indigo-500" />
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+          gap: '1rem',
+          marginBottom: '1.25rem',
+        }}
+      >
+        {/* Total Orders */}
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: 8,
+            padding: '1rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.85rem',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+          }}
+        >
+          <div
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: 8,
+              backgroundColor: '#eff6ff',
+              color: '#2563eb',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <FileText size={20} />
           </div>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-2">
-            {totalSorCount}
-          </p>
-          <span className="text-xs text-slate-500">Across branches</span>
+          <div>
+            <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+              Total Orders
+            </div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0f172a' }}>{totalSorCount}</div>
+            <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Across branches</div>
+          </div>
         </div>
 
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
-            <span>TOTAL VALUE (PAGE)</span>
-            <TrendingUp className="w-4 h-4 text-emerald-500" />
+        {/* Total Value */}
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: 8,
+            padding: '1rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.85rem',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+          }}
+        >
+          <div
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: 8,
+              backgroundColor: '#f0fdf4',
+              color: '#16a34a',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <TrendingUp size={20} />
           </div>
-          <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-2 font-mono">
-            ₹{totalBilledValue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-          </p>
-          <span className="text-xs text-slate-500">Gross order value</span>
+          <div>
+            <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+              Total Value (Page)
+            </div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#16a34a', fontFamily: 'monospace' }}>
+              ₹{totalBilledValue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+            <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Gross order value</div>
+          </div>
         </div>
 
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
-            <span>TDS PAYABLE (PAGE)</span>
-            <ShieldAlert className="w-4 h-4 text-purple-500" />
+        {/* TDS Payable */}
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: 8,
+            padding: '1rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.85rem',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+          }}
+        >
+          <div
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: 8,
+              backgroundColor: '#faf5ff',
+              color: '#9333ea',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <ShieldAlert size={20} />
           </div>
-          <p className="text-2xl font-bold text-purple-600 dark:text-purple-400 mt-2 font-mono">
-            ₹{totalTdsDeducted.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-          </p>
-          <span className="text-xs text-slate-500">Section 194C / 194J / 194H</span>
+          <div>
+            <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+              TDS Payable (Page)
+            </div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#9333ea', fontFamily: 'monospace' }}>
+              ₹{totalTdsDeducted.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+            <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Sec 194C / 194J / 194H</div>
+          </div>
         </div>
 
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-semibold">
-            <span>PENDING APPROVAL</span>
-            <Clock className="w-4 h-4 text-amber-500" />
+        {/* Pending Approvals */}
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: 8,
+            padding: '1rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.85rem',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+          }}
+        >
+          <div
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: 8,
+              backgroundColor: '#fffbeb',
+              color: '#d97706',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Clock size={20} />
           </div>
-          <p className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-2">
-            {pendingApprovals}
-          </p>
-          <span className="text-xs text-slate-500">Draft orders requiring review</span>
+          <div>
+            <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+              Pending Approval
+            </div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#d97706' }}>{pendingApprovals}</div>
+            <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Draft orders awaiting review</div>
+          </div>
         </div>
       </div>
 
       {/* Filter Toolbar */}
-      <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
-          {/* Search */}
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+      <div
+        style={{
+          backgroundColor: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: 8,
+          padding: '0.85rem 1rem',
+          marginBottom: '1rem',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.85rem',
+          flexWrap: 'wrap',
+          boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+        }}
+      >
+        <div style={{ display: 'flex', flex: 1, minWidth: 260, gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          {/* Search Input */}
+          <div style={{ position: 'relative', flex: 1, minWidth: 220 }}>
+            <Search
+              size={15}
+              style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
+            />
             <input
               type="text"
               placeholder="Search by SOR #, Vendor, Expense Head, SAC..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full text-xs pl-9 pr-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+              className="form-input"
+              style={{ paddingLeft: '2rem', fontSize: '0.8rem', width: '100%' }}
             />
           </div>
 
@@ -245,7 +413,8 @@ export default function ServiceOrderRecordsPage() {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="text-xs border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+            className="form-select"
+            style={{ fontSize: '0.8rem', minWidth: 140 }}
           >
             <option value="all">All Statuses</option>
             <option value="draft">Draft (Pending)</option>
@@ -258,7 +427,8 @@ export default function ServiceOrderRecordsPage() {
           <select
             value={selectedBranch}
             onChange={(e) => setSelectedBranch(e.target.value)}
-            className="text-xs border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+            className="form-select"
+            style={{ fontSize: '0.8rem', minWidth: 150 }}
           >
             <option value="">All Branches</option>
             {branches.map((b) => (
@@ -269,208 +439,275 @@ export default function ServiceOrderRecordsPage() {
           </select>
         </div>
 
-        {/* Date Filters */}
-        <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-500 dark:text-slate-400">Date:</span>
+        {/* Date Filter */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.78rem', color: '#475569' }}>
+          <span>Date:</span>
           <input
             type="date"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            className="border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+            className="form-input"
+            style={{ fontSize: '0.78rem', padding: '0.25rem 0.5rem' }}
           />
-          <span className="text-slate-400">to</span>
+          <span>to</span>
           <input
             type="date"
             value={endDate}
             onChange={(e) => setEndDate(e.target.value)}
-            className="border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+            className="form-input"
+            style={{ fontSize: '0.78rem', padding: '0.25rem 0.5rem' }}
           />
         </div>
       </div>
 
-      {/* Error Message */}
+      {/* Error Alert */}
       {error && (
-        <div className="p-4 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl flex items-center gap-3 text-rose-700 dark:text-rose-300 text-sm">
-          <AlertCircle className="w-5 h-5 shrink-0" />
+        <div
+          style={{
+            backgroundColor: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#dc2626',
+            padding: '0.75rem 1rem',
+            borderRadius: 8,
+            marginBottom: '1rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: '0.82rem',
+          }}
+        >
+          <AlertCircle size={16} />
           <span>{error}</span>
         </div>
       )}
 
-      {/* SOR Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+      {/* Main Table */}
+      <div
+        style={{
+          backgroundColor: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: 8,
+          overflow: 'hidden',
+          boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+        }}
+      >
+        <div style={{ overflowX: 'auto' }}>
+          <table className="erp-table" style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.8rem' }}>
             <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 font-semibold uppercase tracking-wider">
-                <th className="py-3 px-4">SOR # & Date</th>
-                <th className="py-3 px-4">Vendor / Service Provider</th>
-                <th className="py-3 px-4">Expense Head</th>
-                <th className="py-3 px-4">SAC Code</th>
-                <th className="py-3 px-4 text-right">Taxable (₹)</th>
-                <th className="py-3 px-4 text-right">GST (₹)</th>
-                <th className="py-3 px-4 text-right">TDS (₹)</th>
-                <th className="py-3 px-4 text-right">Net Payable (₹)</th>
-                <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4 text-center">Actions</th>
+              <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
+                <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>SOR # & Date</th>
+                <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>Vendor / Service Provider</th>
+                <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>Expense Head</th>
+                <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>SAC Code</th>
+                <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Taxable (₹)</th>
+                <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>GST (₹)</th>
+                <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>TDS (₹)</th>
+                <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Net Payable (₹)</th>
+                <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'center' }}>Status</th>
+                <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+            <tbody>
               {loading && records.length === 0 ? (
                 <tr>
-                  <td colSpan="10" className="py-12 text-center text-slate-500">
-                    <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-500" />
-                    Loading Service Order Records...
+                  <td colSpan={10} style={{ textAlign: 'center', padding: '3rem', color: '#64748b' }}>
+                    <RefreshCw size={24} className="spin" style={{ margin: '0 auto 8px' }} />
+                    <div>Loading Service Order Records...</div>
                   </td>
                 </tr>
               ) : records.length === 0 ? (
                 <tr>
-                  <td colSpan="10" className="py-12 text-center text-slate-400">
-                    <FileText className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                    <p className="text-base font-semibold text-slate-600 dark:text-slate-300">
+                  <td colSpan={10} style={{ textAlign: 'center', padding: '3rem', color: '#64748b' }}>
+                    <FileText size={36} style={{ margin: '0 auto 10px', opacity: 0.3 }} />
+                    <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#334155' }}>
                       No Service Order Records Found
-                    </p>
-                    <p className="text-xs text-slate-400 mt-1">
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>
                       Create an approved SOR before booking service expense vouchers.
-                    </p>
+                    </div>
                   </td>
                 </tr>
               ) : (
-                records.map((sor) => {
-                  const statusColors = {
-                    draft:
-                      'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300',
-                    approved:
-                      'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border-blue-300',
-                    billed:
-                      'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300',
-                    cancelled:
-                      'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-300',
-                  };
+                records.map((sor) => (
+                  <tr
+                    key={sor._id}
+                    style={{ borderBottom: '1px solid #f1f5f9' }}
+                    className="erp-table-row"
+                  >
+                    {/* SOR Number & Date */}
+                    <td style={{ padding: '0.65rem 0.85rem' }}>
+                      <div style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a' }}>
+                        {sor.sorNumber}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                        {sor.orderDate ? new Date(sor.orderDate).toLocaleDateString('en-IN') : '-'}
+                      </div>
+                    </td>
 
-                  return (
-                    <tr
-                      key={sor._id}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-                    >
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-slate-900 dark:text-white font-mono">
-                          {sor.sorNumber}
+                    {/* Vendor */}
+                    <td style={{ padding: '0.65rem 0.85rem' }}>
+                      <div style={{ fontWeight: 600, color: '#1e293b' }}>
+                        {sor.vendorName || sor.vendor?.name || 'Unknown Vendor'}
+                      </div>
+                      {sor.vendorGstin && (
+                        <div style={{ fontSize: '0.7rem', color: '#64748b', fontFamily: 'monospace' }}>
+                          GSTIN: {sor.vendorGstin}
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          {sor.orderDate ? new Date(sor.orderDate).toLocaleDateString('en-IN') : 'NA'}
+                      )}
+                    </td>
+
+                    {/* Expense Head */}
+                    <td style={{ padding: '0.65rem 0.85rem' }}>
+                      <div style={{ color: '#334155', fontWeight: 500 }}>
+                        {sor.expenseLedgerName || sor.expenseLedger?.name || 'Expense Head'}
+                      </div>
+                      {sor.costCentreAllocations?.length > 0 && (
+                        <div style={{ fontSize: '0.7rem', color: '#4f46e5' }}>
+                          {sor.costCentreAllocations.length} Cost Centre(s) mapped
                         </div>
-                      </td>
+                      )}
+                    </td>
 
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
-                          {sor.vendorName || sor.vendor?.name || 'Unknown Vendor'}
+                    {/* SAC Code */}
+                    <td style={{ padding: '0.65rem 0.85rem', fontFamily: 'monospace', color: '#475569' }}>
+                      {sor.sacCode || '—'}
+                    </td>
+
+                    {/* Taxable */}
+                    <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontFamily: 'monospace', fontWeight: 600 }}>
+                      ₹{(sor.taxableAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </td>
+
+                    {/* GST */}
+                    <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontFamily: 'monospace', color: '#16a34a', fontWeight: 600 }}>
+                      {sor.isGstExempt ? (
+                        <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>EXEMPT</span>
+                      ) : (
+                        `₹${(sor.totalGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                      )}
+                    </td>
+
+                    {/* TDS */}
+                    <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontFamily: 'monospace', color: '#9333ea', fontWeight: 600 }}>
+                      {sor.tdsAmount > 0 ? (
+                        <div>
+                          <div>₹{sor.tdsAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</div>
+                          {sor.tdsSection && sor.tdsSection !== 'None' && (
+                            <div style={{ fontSize: '0.68rem', color: '#6b7280' }}>
+                              {sor.tdsSection.split('_')[0]} ({sor.tdsRate}%)
+                            </div>
+                          )}
                         </div>
-                        {sor.vendorGstin && (
-                          <div className="text-[10px] font-mono text-slate-500">
-                            GSTIN: {sor.vendorGstin}
-                          </div>
-                        )}
-                      </td>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
 
-                      <td className="py-3 px-4">
-                        <div className="text-slate-700 dark:text-slate-300">
-                          {sor.expenseLedgerName || sor.expenseLedger?.name || 'Expense Head'}
-                        </div>
-                        {sor.costCentreAllocations?.length > 0 && (
-                          <div className="text-[10px] text-indigo-600 dark:text-indigo-400">
-                            {sor.costCentreAllocations.length} Cost Centre(s) mapped
-                          </div>
-                        )}
-                      </td>
+                    {/* Net Payable */}
+                    <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontFamily: 'monospace', color: '#2563eb', fontWeight: 800 }}>
+                      ₹{(sor.netPayableAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </td>
 
-                      <td className="py-3 px-4 font-mono font-medium text-slate-600 dark:text-slate-300">
-                        {sor.sacCode || '—'}
-                      </td>
+                    {/* Status */}
+                    <td style={{ padding: '0.65rem 0.85rem', textAlign: 'center' }}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '0.2rem 0.6rem',
+                          borderRadius: 20,
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          textTransform: 'uppercase',
+                          ...getStatusBadgeStyle(sor.status),
+                        }}
+                      >
+                        {sor.status}
+                      </span>
+                    </td>
 
-                      <td className="py-3 px-4 text-right font-mono text-slate-900 dark:text-white font-medium">
-                        ₹{(sor.taxableAmount || 0).toFixed(2)}
-                      </td>
-
-                      <td className="py-3 px-4 text-right font-mono text-emerald-600 dark:text-emerald-400 font-medium">
-                        {sor.isGstExempt ? (
-                          <span className="text-[10px] text-slate-400">EXEMPT</span>
-                        ) : (
-                          `₹${(sor.totalGstAmount || 0).toFixed(2)}`
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4 text-right font-mono text-purple-600 dark:text-purple-400 font-medium">
-                        {sor.tdsAmount > 0 ? `₹${sor.tdsAmount.toFixed(2)}` : '—'}
-                        {sor.tdsSection && sor.tdsSection !== 'None' && (
-                          <div className="text-[9px] text-slate-400">{sor.tdsSection}</div>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4 text-right font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                        ₹{(sor.netPayableAmount || 0).toFixed(2)}
-                      </td>
-
-                      <td className="py-3 px-4 text-center">
-                        <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider border ${
-                            statusColors[sor.status] || statusColors.draft
-                          }`}
+                    {/* Actions */}
+                    <td style={{ padding: '0.65rem 0.85rem', textAlign: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          onClick={() => setViewingSor(sor)}
+                          style={{
+                            border: '1px solid #e2e8f0',
+                            borderRadius: 6,
+                            padding: 5,
+                            backgroundColor: '#ffffff',
+                            color: '#475569',
+                            cursor: 'pointer',
+                          }}
+                          title="View Details"
                         >
-                          {sor.status}
-                        </span>
-                      </td>
+                          <Eye size={14} />
+                        </button>
 
-                      <td className="py-3 px-4 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
-                          {/* View details */}
+                        {sor.status === 'draft' && (
                           <button
-                            onClick={() => setViewingSor(sor)}
-                            className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
-                            title="View Details"
+                            type="button"
+                            className="btn-icon"
+                            onClick={() => {
+                              setEditingSor(sor);
+                              setIsModalOpen(true);
+                            }}
+                            style={{
+                              border: '1px solid #bfdbfe',
+                              borderRadius: 6,
+                              padding: 5,
+                              backgroundColor: '#eff6ff',
+                              color: '#2563eb',
+                              cursor: 'pointer',
+                            }}
+                            title="Edit Draft"
                           >
-                            <Eye className="w-4 h-4" />
+                            <Edit2 size={14} />
                           </button>
+                        )}
 
-                          {/* Edit (only if draft) */}
-                          {sor.status === 'draft' && (
-                            <button
-                              onClick={() => {
-                                setEditingSor(sor);
-                                setIsModalOpen(true);
-                              }}
-                              className="p-1 text-blue-500 hover:text-blue-700 rounded hover:bg-blue-50 dark:hover:bg-blue-950/40"
-                              title="Edit Draft"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-                          )}
+                        {sor.status === 'draft' && (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            onClick={() => handleApprove(sor)}
+                            style={{
+                              border: '1px solid #bbf7d0',
+                              borderRadius: 6,
+                              padding: 5,
+                              backgroundColor: '#f0fdf4',
+                              color: '#16a34a',
+                              cursor: 'pointer',
+                            }}
+                            title="Approve Order"
+                          >
+                            <CheckCircle2 size={14} />
+                          </button>
+                        )}
 
-                          {/* Quick Approve (only if draft) */}
-                          {sor.status === 'draft' && (
-                            <button
-                              onClick={() => handleApprove(sor)}
-                              className="p-1 text-emerald-600 hover:text-emerald-800 rounded hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
-                              title="Approve SOR"
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
-                            </button>
-                          )}
-
-                          {/* Cancel (if not cancelled or billed) */}
-                          {sor.status !== 'cancelled' && sor.status !== 'billed' && (
-                            <button
-                              onClick={() => handleCancel(sor)}
-                              className="p-1 text-rose-500 hover:text-rose-700 rounded hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                              title="Cancel SOR"
-                            >
-                              <XCircle className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
+                        {sor.status !== 'cancelled' && sor.status !== 'billed' && (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            onClick={() => handleCancel(sor)}
+                            style={{
+                              border: '1px solid #fecaca',
+                              borderRadius: 6,
+                              padding: 5,
+                              backgroundColor: '#fef2f2',
+                              color: '#dc2626',
+                              cursor: 'pointer',
+                            }}
+                            title="Cancel Order"
+                          >
+                            <XCircle size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
@@ -478,15 +715,27 @@ export default function ServiceOrderRecordsPage() {
 
         {/* Pagination Footer */}
         {pagination.pages > 1 && (
-          <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+          <div
+            style={{
+              padding: '0.75rem 1rem',
+              borderTop: '1px solid #e2e8f0',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontSize: '0.78rem',
+              color: '#64748b',
+            }}
+          >
             <span>
               Showing {records.length} of {pagination.total} records
             </span>
-            <div className="flex items-center gap-2">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <button
+                type="button"
+                className="btn btn-secondary"
                 disabled={pagination.page <= 1}
                 onClick={() => fetchRecords(pagination.page - 1)}
-                className="px-2.5 py-1 border border-slate-300 dark:border-slate-700 rounded disabled:opacity-40"
+                style={{ padding: '0.25rem 0.65rem', fontSize: '0.75rem' }}
               >
                 Previous
               </button>
@@ -494,9 +743,11 @@ export default function ServiceOrderRecordsPage() {
                 Page {pagination.page} of {pagination.pages}
               </span>
               <button
+                type="button"
+                className="btn btn-secondary"
                 disabled={pagination.page >= pagination.pages}
                 onClick={() => fetchRecords(pagination.page + 1)}
-                className="px-2.5 py-1 border border-slate-300 dark:border-slate-700 rounded disabled:opacity-40"
+                style={{ padding: '0.25rem 0.65rem', fontSize: '0.75rem' }}
               >
                 Next
               </button>
@@ -505,7 +756,7 @@ export default function ServiceOrderRecordsPage() {
         )}
       </div>
 
-      {/* Service Order Create/Edit Modal */}
+      {/* SOR Create / Edit Modal */}
       <ServiceOrderRecordModal
         isOpen={isModalOpen}
         onClose={() => {
@@ -518,93 +769,95 @@ export default function ServiceOrderRecordsPage() {
         onSaved={() => fetchRecords(pagination.page)}
       />
 
-      {/* Viewing Details Modal */}
+      {/* Details View Modal */}
       {viewingSor && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full max-w-2xl p-6 border border-slate-200 dark:border-slate-800 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+        <Modal
+          isOpen={Boolean(viewingSor)}
+          onClose={() => setViewingSor(null)}
+          title={`Service Order: ${viewingSor.sorNumber}`}
+          maxWidth="680px"
+        >
+          <div style={{ padding: '0.5rem 0', fontSize: '0.82rem', color: '#334155' }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '0.75rem',
+                backgroundColor: '#f8fafc',
+                padding: '0.75rem 1rem',
+                borderRadius: 8,
+                marginBottom: '1rem',
+                border: '1px solid #e2e8f0',
+              }}
+            >
               <div>
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <span>{viewingSor.sorNumber}</span>
-                  <span className="text-xs px-2 py-0.5 rounded-full uppercase border font-semibold">
-                    {viewingSor.status}
-                  </span>
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Date:{' '}
-                  {viewingSor.orderDate
-                    ? new Date(viewingSor.orderDate).toLocaleDateString('en-IN')
-                    : 'NA'}
-                </p>
-              </div>
-              <button
-                onClick={() => setViewingSor(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <XCircle className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <span className="text-slate-500">Service Provider:</span>
-                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                <span style={{ fontSize: '0.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 600 }}>
+                  Service Provider / Vendor
+                </span>
+                <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.9rem' }}>
                   {viewingSor.vendorName || viewingSor.vendor?.name}
-                </p>
-                <p className="text-[10px] font-mono text-slate-400">
-                  GSTIN: {viewingSor.vendorGstin || 'NA'}
-                </p>
+                </div>
+                {viewingSor.vendorGstin && (
+                  <div style={{ fontSize: '0.72rem', fontFamily: 'monospace', color: '#64748b' }}>
+                    GSTIN: {viewingSor.vendorGstin}
+                  </div>
+                )}
               </div>
+
               <div>
-                <span className="text-slate-500">Expense Ledger:</span>
-                <p className="font-semibold text-slate-800 dark:text-slate-200">
+                <span style={{ fontSize: '0.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 600 }}>
+                  Expense Head & Code
+                </span>
+                <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.9rem' }}>
                   {viewingSor.expenseLedgerName || viewingSor.expenseLedger?.name}
-                </p>
-                <p className="text-[10px] font-mono text-slate-400">
-                  SAC Code: {viewingSor.sacCode || 'NA'}
-                </p>
+                </div>
+                <div style={{ fontSize: '0.72rem', fontFamily: 'monospace', color: '#4f46e5' }}>
+                  SAC Code: {viewingSor.sacCode || '—'}
+                </div>
               </div>
             </div>
 
             {viewingSor.description && (
-              <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-lg text-xs">
-                <span className="text-slate-500 font-semibold block mb-0.5">Scope of Work:</span>
-                <p className="text-slate-700 dark:text-slate-300">{viewingSor.description}</p>
+              <div style={{ marginBottom: '1rem', padding: '0.65rem 0.85rem', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 6 }}>
+                <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600, display: 'block', marginBottom: 2 }}>
+                  Scope of Work / Description:
+                </span>
+                <div style={{ color: '#1e293b' }}>{viewingSor.description}</div>
               </div>
             )}
 
-            {/* Financial Breakdown Table */}
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden text-xs">
-              <table className="w-full text-left font-mono">
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  <tr>
-                    <td className="p-2 text-slate-500 font-sans">Taxable Amount</td>
-                    <td className="p-2 text-right">₹{(viewingSor.taxableAmount || 0).toFixed(2)}</td>
+            {/* Financial Breakdown */}
+            <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden', marginBottom: '1rem' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                <tbody>
+                  <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
+                    <td style={{ padding: '0.5rem 0.75rem', color: '#64748b' }}>Taxable Amount:</td>
+                    <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', fontWeight: 600, fontFamily: 'monospace' }}>
+                      ₹{(viewingSor.taxableAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </td>
                   </tr>
-                  <tr>
-                    <td className="p-2 text-slate-500 font-sans">
+                  <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
+                    <td style={{ padding: '0.5rem 0.75rem', color: '#64748b' }}>
                       GST ({viewingSor.gstRate}%)
                       {viewingSor.isGstExempt && ' [EXEMPT]'}
                       {viewingSor.isRcm && ' [RCM]'}
                     </td>
-                    <td className="p-2 text-right text-emerald-600 dark:text-emerald-400">
-                      + ₹{(viewingSor.totalGstAmount || 0).toFixed(2)}
+                    <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', fontWeight: 600, fontFamily: 'monospace', color: '#16a34a' }}>
+                      + ₹{(viewingSor.totalGstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                     </td>
                   </tr>
-                  <tr>
-                    <td className="p-2 text-slate-500 font-sans">
-                      TDS Deduction ({viewingSor.tdsSection} @ {viewingSor.tdsRate}%)
+                  <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
+                    <td style={{ padding: '0.5rem 0.75rem', color: '#64748b' }}>
+                      TDS Deduction ({viewingSor.tdsSection} @ {viewingSor.tdsRate}%):
                     </td>
-                    <td className="p-2 text-right text-purple-600 dark:text-purple-400">
-                      - ₹{(viewingSor.tdsAmount || 0).toFixed(2)}
+                    <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right', fontWeight: 600, fontFamily: 'monospace', color: '#9333ea' }}>
+                      - ₹{(viewingSor.tdsAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                     </td>
                   </tr>
-                  <tr className="bg-slate-50 dark:bg-slate-800/60 font-bold">
-                    <td className="p-2 font-sans text-slate-900 dark:text-white">
-                      Net Payable to Vendor
-                    </td>
-                    <td className="p-2 text-right text-indigo-600 dark:text-indigo-400">
-                      ₹{(viewingSor.netPayableAmount || 0).toFixed(2)}
+                  <tr style={{ backgroundColor: '#f8fafc', fontWeight: 800 }}>
+                    <td style={{ padding: '0.65rem 0.75rem', color: '#0f172a' }}>Net Payable Amount:</td>
+                    <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', color: '#2563eb', fontFamily: 'monospace', fontSize: '1rem' }}>
+                      ₹{(viewingSor.netPayableAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                     </td>
                   </tr>
                 </tbody>
@@ -613,33 +866,33 @@ export default function ServiceOrderRecordsPage() {
 
             {/* Cost Centre Allocations */}
             {viewingSor.costCentreAllocations?.length > 0 && (
-              <div>
-                <span className="text-xs font-semibold text-slate-600 dark:text-slate-400 block mb-1">
+              <div style={{ marginBottom: '1rem' }}>
+                <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase', display: 'block', marginBottom: 4 }}>
                   Cost Centre Allocations:
                 </span>
-                <div className="p-2.5 bg-slate-50 dark:bg-slate-800/50 rounded-lg space-y-1 text-xs font-mono">
+                <div style={{ border: '1px solid #e2e8f0', borderRadius: 6, padding: '0.5rem 0.75rem', backgroundColor: '#f8fafc' }}>
                   {viewingSor.costCentreAllocations.map((a, i) => (
-                    <div key={i} className="flex justify-between">
-                      <span className="text-slate-600 dark:text-slate-300">
-                        {a.costCentre?.name || 'Cost Centre'} ({a.percentage || 100}%)
-                      </span>
-                      <span className="font-semibold">₹{(a.amount || 0).toFixed(2)}</span>
+                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', padding: '2px 0' }}>
+                      <span>{a.costCentre?.name || 'Cost Centre'} ({a.percentage || 100}%)</span>
+                      <strong style={{ fontFamily: 'monospace' }}>₹{(a.amount || 0).toLocaleString('en-IN')}</strong>
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
-            <div className="pt-2 flex justify-end">
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
               <button
+                type="button"
+                className="btn btn-secondary"
                 onClick={() => setViewingSor(null)}
-                className="px-4 py-1.5 text-xs font-semibold bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 rounded-lg text-slate-800 dark:text-slate-200"
+                style={{ fontSize: '0.8rem' }}
               >
                 Close
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

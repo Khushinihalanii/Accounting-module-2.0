@@ -91,7 +91,7 @@ export const IMPORT_TEMPLATES = {
         '100000',
         '12000',
         'Dr',
-        '9822334455',
+        '9876543212',
         'kisan@agro.com',
         'Solapur',
         'Maharashtra',
@@ -180,172 +180,143 @@ export default function ClientDataImportPage() {
   const [previewData, setPreviewData] = useState(null);
   const [previewFilter, setPreviewFilter] = useState('all'); // 'all' | 'valid' | 'warning' | 'error'
 
-  // Execution Results
+  // Execution result
   const [executionResult, setExecutionResult] = useState(null);
 
+  // Sync active company
   useEffect(() => {
-    const cid =
-      localStorage.getItem('selectedCompanyId') ||
-      localStorage.getItem('companyId') ||
-      '';
-    setCompanyId(cid);
+    const raw = localStorage.getItem('currentCompany');
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        setCompanyId(parsed._id || parsed.id || '');
+      } catch {
+        setCompanyId(raw);
+      }
+    }
   }, []);
 
-  // Download Sample Template
+  // Download template as Excel
   const handleDownloadTemplate = (type) => {
     const tmpl = IMPORT_TEMPLATES[type];
     if (!tmpl) return;
 
-    const ws = XLSX.utils.aoa_to_sheet([tmpl.headers, ...tmpl.sampleData]);
+    const wsData = [tmpl.headers, ...tmpl.sampleData];
+    const ws = XLSX.utils.aoa_to_sheet(wsData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Template');
     XLSX.writeFile(wb, `${type}_import_template.xlsx`);
   };
 
-  // Handle File Upload & Parse
+  // Handle file select
   const handleFileUpload = (e) => {
-    const uploaded = e.target.files?.[0];
-    if (!uploaded) return;
+    const uploadedFile = e.target.files?.[0];
+    if (!uploadedFile) return;
 
-    setFile(uploaded);
-    setFileName(uploaded.name);
+    setFile(uploadedFile);
+    setFileName(uploadedFile.name);
+    parseUploadedFile(uploadedFile);
+  };
+
+  // Parse Excel or CSV
+  const parseUploadedFile = (uploadedFile) => {
     setError('');
+    setLoading(true);
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
         const bstr = evt.target.result;
         const wb = XLSX.read(bstr, { type: 'binary' });
-        const wsName = wb.SheetNames[0];
-        const ws = wb.Sheets[wsName];
-        const data = XLSX.utils.sheet_to_json(ws, { defval: '' });
+        const wsname = wb.SheetNames[0];
+        const ws = wb.Sheets[wsname];
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1 });
 
-        if (!data || data.length === 0) {
-          setError('The uploaded file contains no data rows.');
+        if (rows.length < 2) {
+          setError('The uploaded file does not contain any data rows.');
+          setLoading(false);
           return;
         }
 
-        // Generate Preview
-        generatePreview(data);
+        const headers = rows[0].map((h) => String(h || '').trim());
+        const dataRows = rows.slice(1).filter((r) => r.some((c) => c !== undefined && c !== ''));
+
+        // Validate via backend
+        await runBackendValidation(headers, dataRows);
       } catch (err) {
-        setError(`Failed to parse file: ${err.message}`);
+        setError(`Failed to read spreadsheet: ${err.message}`);
+        setLoading(false);
       }
     };
-    reader.readAsBinaryString(uploaded);
+    reader.readAsBinaryString(uploadedFile);
   };
 
-  // Handle Pasted CSV Parse
-  const handleParsePastedCsv = () => {
+  // Parse pasted CSV
+  const handleParsePastedCsv = async () => {
+    setError('');
     if (!pastedCsv.trim()) {
-      setError('Please paste CSV data rows.');
+      setError('Please paste CSV text before proceeding.');
       return;
     }
 
+    setLoading(true);
     try {
-      const wb = XLSX.read(pastedCsv, { type: 'string' });
-      const wsName = wb.SheetNames[0];
-      const ws = wb.Sheets[wsName];
-      const data = XLSX.utils.sheet_to_json(ws, { defval: '' });
+      const lines = pastedCsv
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
 
-      if (!data || data.length === 0) {
-        setError('Could not parse valid rows from pasted CSV text.');
+      if (lines.length < 2) {
+        setError('At least one header row and one data row are required.');
+        setLoading(false);
         return;
       }
 
-      generatePreview(data);
+      const headers = lines[0].split(',').map((h) => h.trim().replace(/^["']|["']$/g, ''));
+      const dataRows = lines.slice(1).map((line) => {
+        return line.split(',').map((c) => c.trim().replace(/^["']|["']$/g, ''));
+      });
+
+      await runBackendValidation(headers, dataRows);
     } catch (err) {
-      setError(`Failed to parse CSV text: ${err.message}`);
+      setError(`Parsing error: ${err.message}`);
+      setLoading(false);
     }
   };
 
-  // Call Backend Preview Endpoint
-  const generatePreview = async (rows) => {
-    if (!companyId) {
-      setError('Please select an active company first.');
-      return;
-    }
-
+  // Send raw tabular data to backend validator
+  const runBackendValidation = async (headers, rows) => {
     try {
-      setLoading(true);
-      setError('');
-
-      // Normalize keys by matching with template header aliases
-      const normalizedRows = rows.map((r) => {
-        const norm = {};
-        Object.entries(r).forEach(([k, v]) => {
-          const cleanKey = k.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-          if (cleanKey.includes('customercode') || cleanKey.includes('vendorcode') || cleanKey === 'code') {
-            norm.customerCode = v;
-            norm.vendorCode = v;
-            norm.code = v;
-          } else if (cleanKey.includes('name') || cleanKey.includes('particulars')) {
-            norm.name = v;
-          } else if (cleanKey.includes('gstin') || cleanKey.includes('taxnumber')) {
-            norm.gstin = v;
-          } else if (cleanKey.includes('pan')) {
-            norm.pan = v;
-          } else if (cleanKey.includes('mainbuyer') && !cleanKey.includes('code')) {
-            norm.isMainBuyer = v;
-          } else if (cleanKey.includes('mainbuyercode') || cleanKey.includes('parent')) {
-            norm.mainBuyerCode = v;
-          } else if (cleanKey.includes('subbuyertype')) {
-            norm.subBuyerType = v;
-          } else if (cleanKey.includes('territory') || cleanKey.includes('region')) {
-            norm.territory = v;
-          } else if (cleanKey.includes('creditlimit')) {
-            norm.creditLimit = v;
-          } else if (cleanKey.includes('balance') || cleanKey.includes('amount')) {
-            norm.openingBalance = v;
-          } else if (cleanKey.includes('drcr') || cleanKey.includes('type')) {
-            norm.openingBalanceType = v;
-          } else if (cleanKey.includes('tdsapp')) {
-            norm.tdsApplicable = v;
-          } else if (cleanKey.includes('tdssec')) {
-            norm.tdsSection = v;
-          } else if (cleanKey.includes('tdsrate')) {
-            norm.tdsRate = v;
-          } else if (cleanKey.includes('mobile') || cleanKey.includes('phone')) {
-            norm.mobile = v;
-          } else if (cleanKey.includes('email')) {
-            norm.email = v;
-          } else if (cleanKey.includes('city')) {
-            norm.city = v;
-          } else if (cleanKey.includes('state')) {
-            norm.state = v;
-          } else {
-            norm[k] = v;
-          }
-        });
-        return norm;
-      });
-
-      const res = await clientDataImportsApi.preview(companyId, {
+      const res = await clientDataImportsApi.validatePreview(companyId, {
         importType,
-        rows: normalizedRows,
-        options: { updateExisting },
+        headers,
+        rows,
+        updateExisting,
       });
 
       setPreviewData(res.data);
       setCurrentStep(3); // Go to Preview Step
     } catch (err) {
-      setError(err.message || 'Validation error during preview');
+      setError(err.message || 'Validation request failed');
     } finally {
       setLoading(false);
     }
   };
 
-  // Execute Batch Import
+  // Execute Import
   const handleExecuteImport = async () => {
-    if (!previewData || !previewData.previewRows) return;
+    if (!previewData?.validCount && !previewData?.warningCount) {
+      setError('No valid rows found to import.');
+      return;
+    }
 
     try {
       setLoading(true);
       setError('');
-
-      const res = await clientDataImportsApi.execute(companyId, {
+      const res = await clientDataImportsApi.executeImport(companyId, {
         importType,
-        validatedRows: previewData.previewRows,
-        options: { updateExisting },
+        updateExisting,
+        previewRows: previewData.previewRows,
       });
 
       setExecutionResult(res.data);
@@ -357,7 +328,6 @@ export default function ClientDataImportPage() {
     }
   };
 
-  // Filtered preview rows
   const displayedRows =
     previewData?.previewRows?.filter((r) => {
       if (previewFilter === 'all') return true;
@@ -365,122 +335,181 @@ export default function ClientDataImportPage() {
     }) || [];
 
   return (
-    <div className="p-6 space-y-6 max-w-[1600px] mx-auto animate-in fade-in duration-150">
+    <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 rounded-xl">
-            <Upload className="w-6 h-6" />
+      <div
+        style={{
+          backgroundColor: '#ffffff',
+          borderRadius: '12px',
+          padding: '1.25rem 1.5rem',
+          border: '1px solid #e2e8f0',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '1rem',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <div
+            style={{
+              padding: '0.75rem',
+              backgroundColor: '#eff6ff',
+              color: '#2563eb',
+              borderRadius: '10px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Upload size={24} />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#1e293b', margin: 0 }}>
               Client Data Migration & Master Import
             </h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
+            <p style={{ fontSize: '0.8125rem', color: '#64748b', margin: '0.2rem 0 0 0' }}>
               Bulk import legacy data: Customers with Buyer Hierarchy, Vendors with TDS, and Opening Balances
             </p>
           </div>
         </div>
 
         {/* Stepper Progress */}
-        <div className="flex items-center gap-2 text-xs font-semibold">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.75rem', fontWeight: 600 }}>
           <span
-            className={`px-3 py-1.5 rounded-lg ${
-              currentStep === 1
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-            }`}
+            style={{
+              padding: '0.35rem 0.75rem',
+              borderRadius: '6px',
+              backgroundColor: currentStep === 1 ? '#2563eb' : '#f1f5f9',
+              color: currentStep === 1 ? '#ffffff' : '#64748b',
+            }}
           >
             1. Master Type
           </span>
-          <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+          <ArrowRight size={14} color="#94a3b8" />
           <span
-            className={`px-3 py-1.5 rounded-lg ${
-              currentStep === 2
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-            }`}
+            style={{
+              padding: '0.35rem 0.75rem',
+              borderRadius: '6px',
+              backgroundColor: currentStep === 2 ? '#2563eb' : '#f1f5f9',
+              color: currentStep === 2 ? '#ffffff' : '#64748b',
+            }}
           >
             2. Upload & Parse
           </span>
-          <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+          <ArrowRight size={14} color="#94a3b8" />
           <span
-            className={`px-3 py-1.5 rounded-lg ${
-              currentStep === 3
-                ? 'bg-indigo-600 text-white'
-                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-            }`}
+            style={{
+              padding: '0.35rem 0.75rem',
+              borderRadius: '6px',
+              backgroundColor: currentStep === 3 ? '#2563eb' : '#f1f5f9',
+              color: currentStep === 3 ? '#ffffff' : '#64748b',
+            }}
           >
             3. Validation Preview
           </span>
-          <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+          <ArrowRight size={14} color="#94a3b8" />
           <span
-            className={`px-3 py-1.5 rounded-lg ${
-              currentStep === 4
-                ? 'bg-emerald-600 text-white'
-                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-            }`}
+            style={{
+              padding: '0.35rem 0.75rem',
+              borderRadius: '6px',
+              backgroundColor: currentStep === 4 ? '#16a34a' : '#f1f5f9',
+              color: currentStep === 4 ? '#ffffff' : '#64748b',
+            }}
           >
             4. Execution Summary
           </span>
         </div>
       </div>
 
-      {/* Error Banner */}
+      {/* Error Alert */}
       {error && (
-        <div className="p-4 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl flex items-center gap-3 text-rose-700 dark:text-rose-300 text-sm">
-          <AlertCircle className="w-5 h-5 shrink-0" />
+        <div
+          style={{
+            padding: '0.75rem 1rem',
+            backgroundColor: '#fef2f2',
+            border: '1px solid #fecaca',
+            borderRadius: '8px',
+            color: '#991b1b',
+            fontSize: '0.875rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+          }}
+        >
+          <AlertCircle size={18} />
           <span>{error}</span>
         </div>
       )}
 
       {/* STEP 1: Select Master Type */}
       {currentStep === 1 && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1.25rem' }}>
             {Object.entries(IMPORT_TEMPLATES).map(([key, item]) => {
               const isSelected = importType === key;
               return (
                 <div
                   key={key}
                   onClick={() => setImportType(key)}
-                  className={`p-6 rounded-2xl border-2 cursor-pointer transition-all ${
-                    isSelected
-                      ? 'border-indigo-600 bg-indigo-50/40 dark:bg-indigo-950/30 ring-2 ring-indigo-500/20 shadow-md'
-                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300'
-                  }`}
+                  style={{
+                    padding: '1.5rem',
+                    borderRadius: '10px',
+                    border: isSelected ? '2px solid #2563eb' : '1px solid #e2e8f0',
+                    backgroundColor: isSelected ? '#eff6ff' : '#ffffff',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    boxShadow: isSelected ? '0 4px 6px -1px rgba(37, 99, 235, 0.1)' : 'none',
+                    transition: 'all 0.15s ease',
+                  }}
                 >
-                  <div className="flex items-center justify-between mb-4">
-                    <div
-                      className={`p-3 rounded-xl ${
-                        key === 'customers'
-                          ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/50 dark:text-blue-400'
-                          : key === 'vendors'
-                          ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/50 dark:text-emerald-400'
-                          : 'bg-purple-100 text-purple-600 dark:bg-purple-900/50 dark:text-purple-400'
-                      }`}
-                    >
-                      {key === 'customers' ? (
-                        <Users className="w-6 h-6" />
-                      ) : key === 'vendors' ? (
-                        <Truck className="w-6 h-6" />
-                      ) : (
-                        <Database className="w-6 h-6" />
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                      <div
+                        style={{
+                          padding: '0.6rem',
+                          borderRadius: '8px',
+                          backgroundColor:
+                            key === 'customers' ? '#dbeafe' : key === 'vendors' ? '#dcfce7' : '#f3e8ff',
+                          color:
+                            key === 'customers' ? '#2563eb' : key === 'vendors' ? '#16a34a' : '#9333ea',
+                        }}
+                      >
+                        {key === 'customers' ? (
+                          <Users size={22} />
+                        ) : key === 'vendors' ? (
+                          <Truck size={22} />
+                        ) : (
+                          <Database size={22} />
+                        )}
+                      </div>
+                      {isSelected && (
+                        <div
+                          style={{
+                            width: '24px',
+                            height: '24px',
+                            borderRadius: '50%',
+                            backgroundColor: '#2563eb',
+                            color: '#ffffff',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Check size={14} />
+                        </div>
                       )}
                     </div>
-                    {isSelected && (
-                      <span className="p-1 rounded-full bg-indigo-600 text-white">
-                        <Check className="w-4 h-4" />
-                      </span>
-                    )}
-                  </div>
 
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white mb-2">
-                    {item.title}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-5 leading-relaxed">
-                    {item.description}
-                  </p>
+                    <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#1e293b', marginBottom: '0.5rem' }}>
+                      {item.title}
+                    </h3>
+                    <p style={{ fontSize: '0.8125rem', color: '#64748b', lineHeight: 1.5, marginBottom: '1rem' }}>
+                      {item.description}
+                    </p>
+                  </div>
 
                   <button
                     type="button"
@@ -488,9 +517,20 @@ export default function ClientDataImportPage() {
                       e.stopPropagation();
                       handleDownloadTemplate(key);
                     }}
-                    className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1.5"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#2563eb',
+                      fontSize: '0.8125rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      padding: 0,
+                    }}
                   >
-                    <Download className="w-3.5 h-3.5" />
+                    <Download size={14} />
                     Download Sample Excel
                   </button>
                 </div>
@@ -498,12 +538,14 @@ export default function ClientDataImportPage() {
             })}
           </div>
 
-          <div className="flex justify-end pt-4">
+          <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '0.5rem' }}>
             <button
+              type="button"
               onClick={() => setCurrentStep(2)}
-              className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl text-sm shadow-sm flex items-center gap-2 transition-colors"
+              className="btn btn-primary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
             >
-              Next: Upload File <ArrowRight className="w-4 h-4" />
+              Next: Upload File <ArrowRight size={16} />
             </button>
           </div>
         </div>
@@ -511,92 +553,131 @@ export default function ClientDataImportPage() {
 
       {/* STEP 2: Upload File / Paste Data */}
       {currentStep === 2 && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            borderRadius: '12px',
+            border: '1px solid #e2e8f0',
+            padding: '1.5rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '1.25rem',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: '1rem' }}>
             <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+              <h2 style={{ fontSize: '1.125rem', fontWeight: 700, color: '#1e293b', margin: 0 }}>
                 Upload {IMPORT_TEMPLATES[importType]?.title}
               </h2>
-              <p className="text-xs text-slate-500">
+              <p style={{ fontSize: '0.8125rem', color: '#64748b', margin: '0.25rem 0 0 0' }}>
                 Select an Excel (.xlsx, .xls) or CSV file, or paste raw tabular text
               </p>
             </div>
             <button
               type="button"
               onClick={() => handleDownloadTemplate(importType)}
-              className="px-3.5 py-1.5 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 flex items-center gap-1.5"
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8125rem' }}
             >
-              <Download className="w-3.5 h-3.5" /> Sample Template
+              <Download size={14} /> Sample Template
             </button>
           </div>
 
           {/* Mode Switcher */}
-          <div className="flex gap-4 text-xs font-semibold">
+          <div style={{ display: 'flex', gap: '0.75rem' }}>
             <button
               type="button"
               onClick={() => setInputMode('file')}
-              className={`px-4 py-2 rounded-lg border transition-colors ${
-                inputMode === 'file'
-                  ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300'
-                  : 'border-slate-200 text-slate-600 dark:border-slate-700'
-              }`}
+              style={{
+                padding: '0.5rem 1rem',
+                borderRadius: '6px',
+                border: inputMode === 'file' ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                backgroundColor: inputMode === 'file' ? '#eff6ff' : '#ffffff',
+                color: inputMode === 'file' ? '#2563eb' : '#475569',
+                fontWeight: 600,
+                fontSize: '0.8125rem',
+                cursor: 'pointer',
+              }}
             >
               Upload Excel / CSV File
             </button>
             <button
               type="button"
               onClick={() => setInputMode('paste')}
-              className={`px-4 py-2 rounded-lg border transition-colors ${
-                inputMode === 'paste'
-                  ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300'
-                  : 'border-slate-200 text-slate-600 dark:border-slate-700'
-              }`}
+              style={{
+                padding: '0.5rem 1rem',
+                borderRadius: '6px',
+                border: inputMode === 'paste' ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                backgroundColor: inputMode === 'paste' ? '#eff6ff' : '#ffffff',
+                color: inputMode === 'paste' ? '#2563eb' : '#475569',
+                fontWeight: 600,
+                fontSize: '0.8125rem',
+                cursor: 'pointer',
+              }}
             >
               Direct CSV Text Paste
             </button>
           </div>
 
           {inputMode === 'file' ? (
-            <div className="border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-10 text-center hover:border-indigo-500 transition-colors bg-slate-50/50 dark:bg-slate-800/30">
-              <Upload className="w-12 h-12 text-slate-400 mx-auto mb-3" />
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+            <div
+              style={{
+                border: '2px dashed #cbd5e1',
+                borderRadius: '10px',
+                padding: '2.5rem',
+                textAlign: 'center',
+                backgroundColor: '#f8fafc',
+              }}
+            >
+              <Upload size={40} color="#94a3b8" style={{ margin: '0 auto 0.75rem auto' }} />
+              <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: '#1e293b' }}>
                 Drag and drop your spreadsheet here, or browse
-              </p>
-              <p className="text-xs text-slate-400 mt-1 mb-4">
+              </div>
+              <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.25rem', marginBottom: '1rem' }}>
                 Supports .xlsx, .xls, and .csv files up to 10 MB
-              </p>
+              </div>
               <input
                 type="file"
                 accept=".xlsx, .xls, .csv"
                 onChange={handleFileUpload}
-                className="hidden"
+                style={{ display: 'none' }}
                 id="file-upload-input"
               />
               <label
                 htmlFor="file-upload-input"
-                className="inline-block px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg text-xs cursor-pointer shadow-sm transition-colors"
+                className="btn btn-primary"
+                style={{ display: 'inline-block', cursor: 'pointer', fontSize: '0.8125rem' }}
               >
                 Choose File
               </label>
               {fileName && (
-                <p className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 mt-3">
+                <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#16a34a', marginTop: '0.75rem', fontFamily: 'monospace' }}>
                   Selected: {fileName}
-                </p>
+                </div>
               )}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               <textarea
                 rows={10}
                 value={pastedCsv}
                 onChange={(e) => setPastedCsv(e.target.value)}
                 placeholder="Paste CSV rows with headers e.g.&#10;Customer Code,Customer Name,GSTIN,Is Main Buyer&#10;CUST-001,Apex Poultry,27AAACA1234A1Z5,Yes"
-                className="w-full text-xs font-mono border border-slate-300 dark:border-slate-700 rounded-xl p-3 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                style={{
+                  width: '100%',
+                  padding: '0.75rem',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  fontFamily: 'monospace',
+                  fontSize: '0.8125rem',
+                  boxSizing: 'border-box',
+                }}
               />
               <button
                 type="button"
                 onClick={handleParsePastedCsv}
-                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg text-xs"
+                className="btn btn-primary"
+                style={{ alignSelf: 'flex-start', fontSize: '0.8125rem' }}
               >
                 Parse & Validate Data
               </button>
@@ -604,27 +685,39 @@ export default function ClientDataImportPage() {
           )}
 
           {/* Options */}
-          <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-            <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-300">
+          <div
+            style={{
+              padding: '0.875rem 1rem',
+              backgroundColor: '#f8fafc',
+              borderRadius: '8px',
+              border: '1px solid #e2e8f0',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              fontSize: '0.8125rem',
+            }}
+          >
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
               <input
                 type="checkbox"
                 checked={updateExisting}
                 onChange={(e) => setUpdateExisting(e.target.checked)}
-                className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
               />
               <span>Update existing records if matching code is found in database</span>
             </label>
-            <span className="text-slate-400 text-[11px]">
+            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
               If unchecked, existing duplicate codes will trigger validation errors.
             </span>
           </div>
 
-          <div className="flex justify-between pt-2">
+          <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '0.5rem' }}>
             <button
+              type="button"
               onClick={() => setCurrentStep(1)}
-              className="px-5 py-2 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-2"
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
             >
-              <ArrowLeft className="w-4 h-4" /> Back
+              <ArrowLeft size={16} /> Back
             </button>
           </div>
         </div>
@@ -632,235 +725,285 @@ export default function ClientDataImportPage() {
 
       {/* STEP 3: Validation Preview Table */}
       {currentStep === 3 && previewData && (
-        <div className="space-y-6">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           {/* KPI Summary Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
-              <span className="text-xs text-slate-500 font-semibold">TOTAL ROWS</span>
-              <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem' }}>
+            <div style={{ backgroundColor: '#ffffff', padding: '1rem 1.25rem', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>TOTAL ROWS</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#1e293b', marginTop: '0.25rem' }}>
                 {previewData.totalRows}
-              </p>
+              </div>
             </div>
 
-            <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
-              <span className="text-xs text-emerald-600 font-semibold">VALID ROWS</span>
-              <p className="text-2xl font-bold text-emerald-600 mt-1">
+            <div style={{ backgroundColor: '#ffffff', padding: '1rem 1.25rem', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#16a34a' }}>VALID ROWS</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#16a34a', marginTop: '0.25rem' }}>
                 {previewData.validCount}
-              </p>
+              </div>
             </div>
 
-            <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
-              <span className="text-xs text-amber-600 font-semibold">WARNINGS</span>
-              <p className="text-2xl font-bold text-amber-600 mt-1">
+            <div style={{ backgroundColor: '#ffffff', padding: '1rem 1.25rem', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#d97706' }}>WARNINGS</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#d97706', marginTop: '0.25rem' }}>
                 {previewData.warningCount}
-              </p>
+              </div>
             </div>
 
-            <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
-              <span className="text-xs text-rose-600 font-semibold">ERRORS</span>
-              <p className="text-2xl font-bold text-rose-600 mt-1">
+            <div style={{ backgroundColor: '#ffffff', padding: '1rem 1.25rem', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#dc2626' }}>ERRORS</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#dc2626', marginTop: '0.25rem' }}>
                 {previewData.errorCount}
-              </p>
+              </div>
             </div>
           </div>
 
           {/* Filter Bar */}
-          <div className="flex items-center justify-between bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
-            <div className="flex gap-2">
+          <div
+            style={{
+              backgroundColor: '#ffffff',
+              padding: '0.75rem 1rem',
+              borderRadius: '8px',
+              border: '1px solid #e2e8f0',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
               <button
+                type="button"
                 onClick={() => setPreviewFilter('all')}
-                className={`px-3 py-1.5 rounded-lg font-semibold ${
-                  previewFilter === 'all'
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800'
-                }`}
+                style={{
+                  padding: '0.35rem 0.75rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: previewFilter === 'all' ? '#1e293b' : '#f1f5f9',
+                  color: previewFilter === 'all' ? '#ffffff' : '#475569',
+                  fontWeight: 600,
+                  fontSize: '0.75rem',
+                  cursor: 'pointer',
+                }}
               >
                 All ({previewData.previewRows.length})
               </button>
               <button
+                type="button"
                 onClick={() => setPreviewFilter('valid')}
-                className={`px-3 py-1.5 rounded-lg font-semibold ${
-                  previewFilter === 'valid'
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                }`}
+                style={{
+                  padding: '0.35rem 0.75rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: previewFilter === 'valid' ? '#16a34a' : '#dcfce7',
+                  color: previewFilter === 'valid' ? '#ffffff' : '#15803d',
+                  fontWeight: 600,
+                  fontSize: '0.75rem',
+                  cursor: 'pointer',
+                }}
               >
                 Valid ({previewData.validCount})
               </button>
               <button
+                type="button"
                 onClick={() => setPreviewFilter('warning')}
-                className={`px-3 py-1.5 rounded-lg font-semibold ${
-                  previewFilter === 'warning'
-                    ? 'bg-amber-600 text-white'
-                    : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
-                }`}
+                style={{
+                  padding: '0.35rem 0.75rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: previewFilter === 'warning' ? '#d97706' : '#fef3c7',
+                  color: previewFilter === 'warning' ? '#ffffff' : '#b45309',
+                  fontWeight: 600,
+                  fontSize: '0.75rem',
+                  cursor: 'pointer',
+                }}
               >
                 Warnings ({previewData.warningCount})
               </button>
               <button
+                type="button"
                 onClick={() => setPreviewFilter('error')}
-                className={`px-3 py-1.5 rounded-lg font-semibold ${
-                  previewFilter === 'error'
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                }`}
+                style={{
+                  padding: '0.35rem 0.75rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: previewFilter === 'error' ? '#dc2626' : '#fee2e2',
+                  color: previewFilter === 'error' ? '#ffffff' : '#b91c1c',
+                  fontWeight: 600,
+                  fontSize: '0.75rem',
+                  cursor: 'pointer',
+                }}
               >
                 Errors ({previewData.errorCount})
               </button>
             </div>
 
-            <div className="text-xs text-slate-500">
+            <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
               Only valid and warning rows will be imported. Error rows will be skipped.
             </div>
           </div>
 
           {/* Table */}
-          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-800">
-                    <th className="p-3 w-12 text-center">#</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Code & Name</th>
-                    {importType === 'customers' && <th className="p-3">Buyer Hierarchy</th>}
-                    {importType === 'vendors' && <th className="p-3">TDS Rule</th>}
-                    <th className="p-3">GSTIN / PAN</th>
-                    <th className="p-3 text-right">Opening Balance</th>
-                    <th className="p-3">Validation Findings</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-mono">
-                  {displayedRows.map((r) => {
-                    const statusBadge = {
-                      valid: 'bg-emerald-100 text-emerald-800 border-emerald-300',
-                      warning: 'bg-amber-100 text-amber-800 border-amber-300',
-                      error: 'bg-rose-100 text-rose-800 border-rose-300',
-                    }[r.status];
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+            <table className="erp-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '40px', textAlign: 'center' }}>#</th>
+                  <th>Status</th>
+                  <th>Code & Name</th>
+                  {importType === 'customers' && <th>Buyer Hierarchy</th>}
+                  {importType === 'vendors' && <th>TDS Rule</th>}
+                  <th>GSTIN / PAN</th>
+                  <th style={{ textAlign: 'right' }}>Opening Balance</th>
+                  <th>Validation Findings</th>
+                </tr>
+              </thead>
+              <tbody>
+                {displayedRows.map((r) => {
+                  const statusColor =
+                    r.status === 'valid' ? '#16a34a' : r.status === 'warning' ? '#d97706' : '#dc2626';
+                  const statusBg =
+                    r.status === 'valid' ? '#dcfce7' : r.status === 'warning' ? '#fef3c7' : '#fee2e2';
 
-                    return (
-                      <tr
-                        key={r.rowNumber}
-                        className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
-                          r.status === 'error' ? 'bg-rose-50/30' : ''
-                        }`}
-                      >
-                        <td className="p-3 text-center text-slate-400 font-sans">{r.rowNumber}</td>
-                        <td className="p-3 font-sans">
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${statusBadge}`}
-                          >
-                            {r.status}
-                          </span>
-                        </td>
-                        <td className="p-3">
-                          <div className="font-bold text-slate-900 dark:text-white">
-                            {r.data.customerCode || r.data.vendorCode || r.data.ledgerCode || '—'}
-                          </div>
-                          <div className="text-slate-600 dark:text-slate-300 font-sans font-medium">
-                            {r.data.name || r.data.ledgerName}
-                          </div>
-                        </td>
+                  return (
+                    <tr key={r.rowNumber}>
+                      <td style={{ textAlign: 'center', color: '#94a3b8' }}>{r.rowNumber}</td>
+                      <td>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '0.2rem 0.5rem',
+                            borderRadius: '4px',
+                            fontSize: '0.6875rem',
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            backgroundColor: statusBg,
+                            color: statusColor,
+                          }}
+                        >
+                          {r.status}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 700, color: '#1e293b', fontFamily: 'monospace' }}>
+                          {r.data.customerCode || r.data.vendorCode || r.data.ledgerCode || '—'}
+                        </div>
+                        <div style={{ color: '#475569', fontSize: '0.8125rem' }}>
+                          {r.data.name || r.data.ledgerName}
+                        </div>
+                      </td>
 
-                        {importType === 'customers' && (
-                          <td className="p-3 font-sans">
-                            {r.data.isMainBuyer ? (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300">
-                                MAIN BUYER
+                      {importType === 'customers' && (
+                        <td>
+                          {r.data.isMainBuyer ? (
+                            <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', backgroundColor: '#e0e7ff', color: '#4338ca', fontSize: '0.6875rem', fontWeight: 700 }}>
+                              MAIN BUYER
+                            </span>
+                          ) : r.data.mainBuyerCode ? (
+                            <div>
+                              <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', backgroundColor: '#eff6ff', color: '#1e40af', fontSize: '0.6875rem', fontWeight: 600 }}>
+                                Sub-Buyer
                               </span>
-                            ) : r.data.mainBuyerCode ? (
-                              <div>
-                                <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-800 border border-blue-200">
-                                  Sub-Buyer
-                                </span>
-                                <span className="text-[10px] text-slate-400 block font-mono">
-                                  Parent: {r.data.mainBuyerCode}
-                                </span>
+                              <div style={{ fontSize: '0.6875rem', color: '#94a3b8', fontFamily: 'monospace', marginTop: '0.15rem' }}>
+                                Parent: {r.data.mainBuyerCode}
                               </div>
-                            ) : (
-                              <span className="text-slate-400 text-[11px]">Direct</span>
-                            )}
-                          </td>
-                        )}
-
-                        {importType === 'vendors' && (
-                          <td className="p-3 font-sans">
-                            {r.data.tdsApplicable ? (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800">
-                                {r.data.tdsSection} @ {r.data.tdsRate}%
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 text-[11px]">No TDS</span>
-                            )}
-                          </td>
-                        )}
-
-                        <td className="p-3 text-slate-600 dark:text-slate-300 text-[11px]">
-                          <div>{r.data.gstin || 'No GSTIN'}</div>
-                          {r.data.pan && <div className="text-slate-400">PAN: {r.data.pan}</div>}
-                        </td>
-
-                        <td className="p-3 text-right">
-                          <span className="font-bold text-slate-900 dark:text-white">
-                            ₹{(r.data.openingBalance || 0).toLocaleString('en-IN', {
-                              minimumFractionDigits: 2,
-                            })}
-                          </span>
-                          <span className="text-slate-400 text-[10px] ml-1 font-sans">
-                            {r.data.openingBalanceType || 'Dr'}
-                          </span>
-                        </td>
-
-                        <td className="p-3 font-sans">
-                          {r.issues?.length > 0 ? (
-                            <div className="space-y-1">
-                              {r.issues.map((iss, idx) => (
-                                <div
-                                  key={idx}
-                                  className={`text-[11px] flex items-center gap-1 ${
-                                    iss.severity === 'error' ? 'text-rose-600 font-semibold' : 'text-amber-600'
-                                  }`}
-                                >
-                                  <span>•</span>
-                                  <span>{iss.message}</span>
-                                </div>
-                              ))}
                             </div>
                           ) : (
-                            <span className="text-emerald-600 text-xs flex items-center gap-1">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Ready for import
-                            </span>
+                            <span style={{ color: '#94a3b8', fontSize: '0.75rem' }}>Direct</span>
                           )}
                         </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                      )}
+
+                      {importType === 'vendors' && (
+                        <td>
+                          {r.data.tdsApplicable ? (
+                            <span style={{ padding: '0.2rem 0.5rem', borderRadius: '4px', backgroundColor: '#f3e8ff', color: '#7e22ce', fontSize: '0.6875rem', fontWeight: 700 }}>
+                              {r.data.tdsSection} @ {r.data.tdsRate}%
+                            </span>
+                          ) : (
+                            <span style={{ color: '#94a3b8', fontSize: '0.75rem' }}>No TDS</span>
+                          )}
+                        </td>
+                      )}
+
+                      <td style={{ fontSize: '0.75rem', fontFamily: 'monospace' }}>
+                        <div>{r.data.gstin || 'No GSTIN'}</div>
+                        {r.data.pan && <div style={{ color: '#94a3b8' }}>PAN: {r.data.pan}</div>}
+                      </td>
+
+                      <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>
+                        <strong>
+                          ₹{(r.data.openingBalance || 0).toLocaleString('en-IN', {
+                            minimumFractionDigits: 2,
+                          })}
+                        </strong>
+                        <span style={{ color: '#94a3b8', fontSize: '0.6875rem', marginLeft: '0.25rem' }}>
+                          {r.data.openingBalanceType || 'Dr'}
+                        </span>
+                      </td>
+
+                      <td>
+                        {r.issues?.length > 0 ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                            {r.issues.map((iss, idx) => (
+                              <div
+                                key={idx}
+                                style={{
+                                  fontSize: '0.75rem',
+                                  color: iss.severity === 'error' ? '#dc2626' : '#d97706',
+                                  fontWeight: iss.severity === 'error' ? 600 : 400,
+                                }}
+                              >
+                                • {iss.message}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <span style={{ color: '#16a34a', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                            <CheckCircle2 size={14} /> Ready for import
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
 
           {/* Action Bar */}
-          <div className="flex items-center justify-between bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+          <div
+            style={{
+              backgroundColor: '#ffffff',
+              padding: '1rem',
+              borderRadius: '8px',
+              border: '1px solid #e2e8f0',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
             <button
+              type="button"
               onClick={() => setCurrentStep(2)}
-              className="px-5 py-2 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-2"
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
             >
-              <ArrowLeft className="w-4 h-4" /> Back to Upload
+              <ArrowLeft size={16} /> Back to Upload
             </button>
 
             <button
+              type="button"
               onClick={handleExecuteImport}
               disabled={loading || previewData.validCount + previewData.warningCount === 0}
-              className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md flex items-center gap-2 transition-colors"
+              className="btn btn-primary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', backgroundColor: '#16a34a', borderColor: '#16a34a' }}
             >
               {loading ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin" /> Importing into Database...
+                  <RefreshCw size={16} className="animate-spin" /> Importing into Database...
                 </>
               ) : (
                 <>
-                  <CheckCircle className="w-4 h-4" /> Execute Import (
+                  <CheckCircle size={16} /> Execute Import (
                   {previewData.validCount + previewData.warningCount} Records)
                 </>
               )}
@@ -871,61 +1014,87 @@ export default function ClientDataImportPage() {
 
       {/* STEP 4: Execution Results Summary */}
       {currentStep === 4 && executionResult && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 space-y-6 animate-in zoom-in-95 duration-200">
-          <div className="flex items-center gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
-            <div className="p-3 bg-emerald-100 text-emerald-600 dark:bg-emerald-900/50 dark:text-emerald-400 rounded-xl">
-              <CheckCircle className="w-8 h-8" />
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            borderRadius: '12px',
+            border: '1px solid #e2e8f0',
+            padding: '2rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '1.5rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', borderBottom: '1px solid #e2e8f0', paddingBottom: '1rem' }}>
+            <div
+              style={{
+                padding: '0.75rem',
+                backgroundColor: '#dcfce7',
+                color: '#16a34a',
+                borderRadius: '10px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <CheckCircle size={32} />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#1e293b', margin: 0 }}>
                 Batch Import Completed Successfully
               </h2>
-              <p className="text-xs text-slate-500">
+              <p style={{ fontSize: '0.8125rem', color: '#64748b', margin: '0.25rem 0 0 0' }}>
                 All valid records have been committed to the live MongoDB database
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-800">
-              <span className="text-xs text-slate-500 font-semibold">TOTAL PROCESSED</span>
-              <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem' }}>
+            <div style={{ backgroundColor: '#f8fafc', padding: '1rem 1.25rem', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>TOTAL PROCESSED</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#1e293b', marginTop: '0.25rem' }}>
                 {executionResult.totalEligible}
-              </p>
+              </div>
             </div>
 
-            <div className="p-4 bg-emerald-50 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800/60">
-              <span className="text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
-                NEW INSERTIONS
-              </span>
-              <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+            <div style={{ backgroundColor: '#f0fdf4', padding: '1rem 1.25rem', borderRadius: '10px', border: '1px solid #bbf7d0' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#16a34a' }}>NEW INSERTIONS</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#16a34a', marginTop: '0.25rem' }}>
                 {executionResult.insertedCount}
-              </p>
+              </div>
             </div>
 
-            <div className="p-4 bg-blue-50 dark:bg-blue-950/30 rounded-xl border border-blue-200 dark:border-blue-800/60">
-              <span className="text-xs text-blue-700 dark:text-blue-300 font-semibold">
-                UPDATED RECORDS
-              </span>
-              <p className="text-2xl font-bold text-blue-600 dark:text-blue-400 mt-1">
+            <div style={{ backgroundColor: '#eff6ff', padding: '1rem 1.25rem', borderRadius: '10px', border: '1px solid #bfdbfe' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#2563eb' }}>UPDATED RECORDS</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#2563eb', marginTop: '0.25rem' }}>
                 {executionResult.updatedCount}
-              </p>
+              </div>
             </div>
 
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-800">
-              <span className="text-xs text-slate-500 font-semibold">SKIPPED</span>
-              <p className="text-2xl font-bold text-slate-600 dark:text-slate-400 mt-1">
+            <div style={{ backgroundColor: '#f8fafc', padding: '1rem 1.25rem', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>SKIPPED</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#64748b', marginTop: '0.25rem' }}>
                 {executionResult.skippedCount}
-              </p>
+              </div>
             </div>
           </div>
 
           {executionResult.errors?.length > 0 && (
-            <div className="p-4 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-xl space-y-2">
-              <span className="text-xs font-bold text-rose-700 dark:text-rose-300 block">
+            <div
+              style={{
+                padding: '1rem',
+                backgroundColor: '#fef2f2',
+                border: '1px solid #fecaca',
+                borderRadius: '8px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+              }}
+            >
+              <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#991b1b' }}>
                 Exceptions encountered during batch save:
-              </span>
-              <div className="max-h-40 overflow-y-auto space-y-1 text-xs text-rose-600 font-mono">
+              </div>
+              <div style={{ maxHeight: '160px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.25rem', fontFamily: 'monospace', fontSize: '0.75rem', color: '#b91c1c' }}>
                 {executionResult.errors.map((e, i) => (
                   <div key={i}>
                     Row #{e.rowNumber}: {e.error}
@@ -935,8 +1104,9 @@ export default function ClientDataImportPage() {
             </div>
           )}
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+          <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '1rem', borderTop: '1px solid #e2e8f0' }}>
             <button
+              type="button"
               onClick={() => {
                 setCurrentStep(1);
                 setPreviewData(null);
@@ -944,7 +1114,7 @@ export default function ClientDataImportPage() {
                 setFile(null);
                 setFileName('');
               }}
-              className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl text-xs shadow-sm"
+              className="btn btn-primary"
             >
               Start Another Import
             </button>

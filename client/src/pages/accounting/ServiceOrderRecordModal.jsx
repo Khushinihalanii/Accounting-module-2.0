@@ -1,11 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import {
-  X,
   FileText,
   Building2,
   Calendar,
   AlertCircle,
-  CheckCircle2,
   Percent,
   Plus,
   Trash2,
@@ -14,6 +12,7 @@ import {
   Layers,
   ArrowRight,
 } from 'lucide-react';
+import Modal from '../../components/common/Modal.jsx';
 import { serviceOrderRecordsApi } from '../../api/serviceOrderRecords.js';
 import { branchesApi } from '../../api/branches.js';
 import { listLedgers } from '../../api/ledgers.js';
@@ -99,86 +98,81 @@ export default function ServiceOrderRecordModal({
   useEffect(() => {
     if (!isOpen || !companyId) return;
 
-    let mounted = true;
-    async function loadData() {
+    let isMounted = true;
+    const fetchDependencies = async () => {
       try {
-        setLoading(true);
         const [branchRes, ledgersRes, ccRes, catRes] = await Promise.all([
-          branchesApi.list(companyId).catch(() => ({ success: true, data: [] })),
-          listLedgers(companyId).catch(() => ({ success: true, data: [] })),
-          costCentresApi.list(companyId).catch(() => ({ success: true, data: [] })),
-          costCategoriesApi.list(companyId).catch(() => ({ success: true, data: [] })),
+          branchesApi.getAll(companyId).catch(() => ({ data: [] })),
+          listLedgers(companyId, { limit: 1000 }).catch(() => ({ data: [] })),
+          costCentresApi.getAll(companyId).catch(() => ({ data: [] })),
+          costCategoriesApi.getAll(companyId).catch(() => ({ data: [] })),
         ]);
 
-        if (!mounted) return;
+        if (!isMounted) return;
 
-        const bList = branchRes.data?.branches || branchRes.data || [];
+        const bList = branchRes?.data || branchRes?.branches || [];
         setBranches(bList);
         if (!branch && bList.length > 0) {
-          setBranch(selectedBranchId || bList[0]._id);
+          setBranch(selectedBranchId || bList[0]._id || bList[0].id);
         }
 
-        const allLedgers = ledgersRes.data || [];
-        // Filter vendors / suppliers / contractors / sundry creditors
-        const vList = allLedgers.filter((l) => {
-          const cat = (l.accountType || '').toLowerCase();
-          const gName = (l.group?.name || '').toLowerCase();
-          return (
-            cat === 'vendor' ||
-            cat === 'contractor' ||
-            cat === 'transporter' ||
-            cat === 'agent' ||
-            gName.includes('creditor') ||
-            gName.includes('payable')
-          );
-        });
-        setVendors(vList.length > 0 ? vList : allLedgers);
+        const lList = ledgersRes?.data || ledgersRes?.ledgers || [];
+        const vendorList = lList.filter(
+          (l) =>
+            l.group?.code === 'SUNDRY_CREDITORS' ||
+            l.group?.name?.toLowerCase().includes('creditor') ||
+            l.groupType === 'Sundry Creditor' ||
+            l.partyType === 'Vendor'
+        );
+        const expList = lList.filter(
+          (l) =>
+            l.group?.code === 'DIRECT_EXPENSES' ||
+            l.group?.code === 'INDIRECT_EXPENSES' ||
+            l.group?.name?.toLowerCase().includes('expense') ||
+            l.groupType === 'Expense' ||
+            l.type === 'Expense'
+        );
 
-        // Filter expense ledgers
-        const expList = allLedgers.filter((l) => {
-          const cat = (l.accountType || '').toLowerCase();
-          const gName = (l.group?.name || '').toLowerCase();
-          return (
-            cat === 'expense' ||
-            cat === 'indirect expense' ||
-            cat === 'direct expense' ||
-            gName.includes('expense') ||
-            gName.includes('charge') ||
-            gName.includes('service')
-          );
-        });
-        setExpenseLedgers(expList.length > 0 ? expList : allLedgers);
+        setVendors(vendorList.length > 0 ? vendorList : lList);
+        setExpenseLedgers(expList.length > 0 ? expList : lList);
 
-        setCostCentres(ccRes.data?.costCentres || ccRes.data || []);
-        setCostCategories(catRes.data?.costCategories || catRes.data || []);
-
-        // Next number if new
-        if (!editingSor) {
-          try {
-            const nextRes = await serviceOrderRecordsApi.getNextNumber(companyId);
-            if (nextRes?.data?.nextNumber) {
-              setSorNumber(nextRes.data.nextNumber);
-            }
-          } catch {
-            setSorNumber(`SOR-${new Date().getFullYear()}-0001`);
-          }
-        }
+        setCostCentres(ccRes?.data || []);
+        setCostCategories(catRes?.data || []);
       } catch (err) {
-        if (mounted) setError(err.message || 'Failed to load form prerequisites');
-      } finally {
-        if (mounted) setLoading(false);
+        console.error('Error loading SOR dependencies:', err);
       }
-    }
-
-    loadData();
-    return () => {
-      mounted = false;
     };
-  }, [isOpen, companyId, selectedBranchId, editingSor]);
 
-  // Load editing SOR data
+    fetchDependencies();
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, companyId, selectedBranchId]);
+
+  // Set next SOR Number if new
+  useEffect(() => {
+    if (!isOpen || editingSor || !companyId) return;
+
+    const generateNextSor = async () => {
+      try {
+        const res = await serviceOrderRecordsApi.getNextNumber(companyId, branch);
+        if (res?.data?.nextNumber) {
+          setSorNumber(res.data.nextNumber);
+        } else {
+          setSorNumber(`SOR-${Date.now().toString().slice(-6)}`);
+        }
+      } catch {
+        setSorNumber(`SOR-${Date.now().toString().slice(-6)}`);
+      }
+    };
+
+    generateNextSor();
+  }, [isOpen, companyId, branch, editingSor]);
+
+  // Initialize form when editing
   useEffect(() => {
     if (!editingSor) return;
+
     setBranch(editingSor.branch?._id || editingSor.branch || '');
     setSorNumber(editingSor.sorNumber || '');
     setOrderDate(
@@ -227,7 +221,6 @@ export default function ServiceOrderRecordModal({
         stateCode,
       });
 
-      // If vendor has default TDS rate/section
       if (found.tdsSection && found.tdsSection !== 'None') {
         setTdsSection(found.tdsSection);
         setTdsRate(found.tdsRate || 2);
@@ -243,7 +236,7 @@ export default function ServiceOrderRecordModal({
     setTaxableAmount(computed);
   }, [quantity, rate]);
 
-  // Calculate taxes locally or via backend helper
+  // Calculate taxes locally
   useEffect(() => {
     const selectedBranchDoc = branches.find((b) => (b._id || b.id) === branch);
     const branchStateCode = selectedBranchDoc?.gstNumber
@@ -298,7 +291,6 @@ export default function ServiceOrderRecordModal({
     tdsRate,
   ]);
 
-  // Handle TDS section dropdown change
   const handleTdsSectionChange = (secVal) => {
     setTdsSection(secVal);
     const opt = TDS_SECTION_OPTIONS.find((o) => o.value === secVal);
@@ -307,7 +299,6 @@ export default function ServiceOrderRecordModal({
     }
   };
 
-  // Cost Centre Allocation helpers
   const handleAddCostCentre = () => {
     setCostCentreAllocations((prev) => [
       ...prev,
@@ -341,7 +332,6 @@ export default function ServiceOrderRecordModal({
     });
   };
 
-  // Handle Form Submission
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -359,23 +349,18 @@ export default function ServiceOrderRecordModal({
       return;
     }
     if (!expenseLedger) {
-      setError('Please select an Expense Head / Ledger.');
+      setError('Please select an Expense Head Ledger.');
       return;
     }
     if (!sacCode.trim()) {
-      setError('SAC Code is required for Service Order Record.');
+      setError('SAC Code is required for service expenses.');
       return;
     }
-    if (parseFloat(taxableAmount) <= 0) {
-      setError('Taxable Amount must be greater than zero.');
-      return;
-    }
-    if (isGstExempt && !gstExemptionReason.trim()) {
-      setError('Please provide a reason for GST exemption.');
+    if (!taxableAmount || taxableAmount <= 0) {
+      setError('Taxable amount must be greater than 0.');
       return;
     }
 
-    // Validate cost centres if any allocated
     if (costCentreAllocations.length > 0) {
       const allocatedSum = costCentreAllocations.reduce(
         (sum, a) => sum + (parseFloat(a.amount) || 0),
@@ -437,54 +422,89 @@ export default function ServiceOrderRecordModal({
     }
   };
 
-  if (!isOpen) return null;
+  const labelStyle = {
+    display: 'block',
+    fontSize: '0.8125rem',
+    fontWeight: 600,
+    color: '#334155',
+    marginBottom: '0.35rem',
+  };
+
+  const inputStyle = {
+    width: '100%',
+    padding: '0.5rem 0.75rem',
+    borderRadius: '6px',
+    border: '1px solid #cbd5e1',
+    fontSize: '0.875rem',
+    color: '#1e293b',
+    backgroundColor: '#ffffff',
+    outline: 'none',
+    boxSizing: 'border-box',
+  };
+
+  const sectionBoxStyle = {
+    backgroundColor: '#f8fafc',
+    padding: '1rem',
+    borderRadius: '8px',
+    border: '1px solid #e2e8f0',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '0.75rem',
+  };
+
+  const sectionHeaderStyle = {
+    fontSize: '0.8125rem',
+    fontWeight: 700,
+    color: '#1e293b',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.5rem',
+  };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-150">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 rounded-t-xl">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 rounded-lg">
-              <FileText className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                {editingSor ? 'Edit Service Order Record (SOR)' : 'New Service Order Record (SOR)'}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Mandatory service expense routing with SAC, inline taxes & TDS deduction
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <FileText size={18} color="#4f46e5" />
+          <span>{editingSor ? 'Edit Service Order Record (SOR)' : 'New Service Order Record (SOR)'}</span>
         </div>
-
-        {/* Error Alert */}
+      }
+      maxWidth="880px"
+    >
+      <div style={{ maxHeight: 'calc(88vh - 70px)', overflowY: 'auto', padding: '1.25rem' }}>
         {error && (
-          <div className="mx-6 mt-4 p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-lg flex items-center gap-3 text-rose-700 dark:text-rose-300 text-sm">
-            <AlertCircle className="w-5 h-5 shrink-0" />
+          <div
+            style={{
+              padding: '0.75rem 1rem',
+              backgroundColor: '#fef2f2',
+              border: '1px solid #fecaca',
+              borderRadius: '6px',
+              color: '#991b1b',
+              fontSize: '0.875rem',
+              marginBottom: '1rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <AlertCircle size={18} />
             <span>{error}</span>
           </div>
         )}
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* Section 1: Order Header */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {/* Order Header Grid */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem' }}>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Branch <span className="text-rose-500">*</span>
+              <label style={labelStyle}>
+                Branch <span style={{ color: '#ef4444' }}>*</span>
               </label>
               <select
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
-                className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                style={inputStyle}
                 required
               >
                 <option value="">Select Branch</option>
@@ -497,61 +517,59 @@ export default function ServiceOrderRecordModal({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                SOR Number <span className="text-rose-500">*</span>
+              <label style={labelStyle}>
+                SOR Number <span style={{ color: '#ef4444' }}>*</span>
               </label>
               <input
                 type="text"
                 value={sorNumber}
                 onChange={(e) => setSorNumber(e.target.value)}
                 placeholder="SOR-2026-0001"
-                className="w-full text-sm font-mono uppercase font-semibold border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                style={{ ...inputStyle, fontFamily: 'monospace', fontWeight: 600 }}
                 required
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Order Date <span className="text-rose-500">*</span>
+              <label style={labelStyle}>
+                Order Date <span style={{ color: '#ef4444' }}>*</span>
               </label>
               <input
                 type="date"
                 value={orderDate}
                 onChange={(e) => setOrderDate(e.target.value)}
-                className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                style={inputStyle}
                 required
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Target Completion Date
-              </label>
+              <label style={labelStyle}>Target Completion Date</label>
               <input
                 type="date"
                 value={completionDate}
                 onChange={(e) => setCompletionDate(e.target.value)}
-                className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                style={inputStyle}
               />
             </div>
           </div>
 
-          {/* Section 2: Parties & Accounting Heads */}
-          <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-800 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-indigo-500" />
-              Service Provider & Expense Ledger Routing
-            </h3>
+          {/* Service Provider & Expense Ledger */}
+          <div style={sectionBoxStyle}>
+            <div style={sectionHeaderStyle}>
+              <Building2 size={16} color="#4f46e5" />
+              <span>Service Provider & Expense Ledger Routing</span>
+            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.75rem' }}>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Service Provider / Vendor <span className="text-rose-500">*</span>
+                <label style={labelStyle}>
+                  Service Provider / Vendor <span style={{ color: '#ef4444' }}>*</span>
                 </label>
                 <select
                   value={vendor}
                   onChange={(e) => handleVendorChange(e.target.value)}
-                  className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                  style={inputStyle}
                   required
                 >
                   <option value="">Select Vendor / Service Provider</option>
@@ -562,20 +580,20 @@ export default function ServiceOrderRecordModal({
                   ))}
                 </select>
                 {vendorDetails.gstin && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.25rem', fontFamily: 'monospace' }}>
                     GSTIN: {vendorDetails.gstin} | State Code: {vendorDetails.stateCode || 'NA'}
-                  </p>
+                  </div>
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Expense Head / Ledger <span className="text-rose-500">*</span>
+                <label style={labelStyle}>
+                  Expense Head / Ledger <span style={{ color: '#ef4444' }}>*</span>
                 </label>
                 <select
                   value={expenseLedger}
                   onChange={(e) => setExpenseLedger(e.target.value)}
-                  className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                  style={inputStyle}
                   required
                 >
                   <option value="">Select Expense Account</option>
@@ -585,83 +603,75 @@ export default function ServiceOrderRecordModal({
                     </option>
                   ))}
                 </select>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  The profit & loss expense head debited for this service order.
-                </p>
+                <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.25rem' }}>
+                  The P&L expense head debited for this service order.
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Section 3: Service Scope & Pricing */}
-          <div className="space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
-              <Layers className="w-4 h-4 text-indigo-500" />
-              Service Particulars & SAC Code
-            </h3>
+          {/* Service Particulars & SAC Code */}
+          <div style={sectionBoxStyle}>
+            <div style={sectionHeaderStyle}>
+              <Layers size={16} color="#0284c7" />
+              <span>Service Scope & SAC Code</span>
+            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '0.75rem' }}>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  SAC Code <span className="text-rose-500">*</span>
+                <label style={labelStyle}>
+                  SAC Code <span style={{ color: '#ef4444' }}>*</span>
                 </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={sacCode}
-                    onChange={(e) => setSacCode(e.target.value)}
-                    placeholder="e.g. 998311"
-                    list="sac-presets-list"
-                    className="w-full text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
-                    required
-                  />
-                  <datalist id="sac-presets-list">
-                    {SAC_PRESETS.map((p) => (
-                      <option key={p.code} value={p.code}>
-                        {p.code} - {p.label}
-                      </option>
-                    ))}
-                  </datalist>
-                </div>
+                <input
+                  type="text"
+                  value={sacCode}
+                  onChange={(e) => setSacCode(e.target.value)}
+                  placeholder="e.g. 998311"
+                  list="modal-sac-presets-list"
+                  style={{ ...inputStyle, fontFamily: 'monospace' }}
+                  required
+                />
+                <datalist id="modal-sac-presets-list">
+                  {SAC_PRESETS.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.code} - {p.label}
+                    </option>
+                  ))}
+                </datalist>
               </div>
 
-              <div className="md:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Scope / Work Description
-                </label>
+              <div>
+                <label style={labelStyle}>Scope / Work Description</label>
                 <input
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="e.g. Server maintenance, annual software subscription, legal audit fee"
-                  className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                  placeholder="e.g. Annual software subscription, electrical maintenance, legal advisory"
+                  style={inputStyle}
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem' }}>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Quantity
-                </label>
+                <label style={labelStyle}>Quantity</label>
                 <input
                   type="number"
                   min="0.01"
                   step="0.01"
                   value={quantity}
                   onChange={(e) => setQuantity(e.target.value)}
-                  className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                  style={inputStyle}
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  UOM
-                </label>
+                <label style={labelStyle}>UOM</label>
                 <select
                   value={uom}
                   onChange={(e) => setUom(e.target.value)}
-                  className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                  style={inputStyle}
                 >
                   <option value="JOB">Job / Contract</option>
                   <option value="HRS">Hours</option>
@@ -674,23 +684,21 @@ export default function ServiceOrderRecordModal({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Rate (₹)
-                </label>
+                <label style={labelStyle}>Rate (₹)</label>
                 <input
                   type="number"
                   min="0"
                   step="0.01"
                   value={rate}
                   onChange={(e) => setRate(e.target.value)}
-                  className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                  style={inputStyle}
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Taxable Amount (₹) <span className="text-rose-500">*</span>
+                <label style={labelStyle}>
+                  Taxable Amount (₹) <span style={{ color: '#ef4444' }}>*</span>
                 </label>
                 <input
                   type="number"
@@ -698,30 +706,28 @@ export default function ServiceOrderRecordModal({
                   step="0.01"
                   value={taxableAmount}
                   onChange={(e) => setTaxableAmount(parseFloat(e.target.value) || 0)}
-                  className="w-full text-sm font-semibold border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                  style={{ ...inputStyle, fontWeight: 700, backgroundColor: '#f1f5f9' }}
                   required
                 />
               </div>
             </div>
           </div>
 
-          {/* Section 4: GST & Taxes */}
-          <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-800 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
-              <Percent className="w-4 h-4 text-emerald-500" />
-              GST Configuration & Reverse Charge (RCM)
-            </h3>
+          {/* GST Configuration & RCM */}
+          <div style={sectionBoxStyle}>
+            <div style={sectionHeaderStyle}>
+              <Percent size={16} color="#16a34a" />
+              <span>GST Configuration & Reverse Charge (RCM)</span>
+            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', alignItems: 'center' }}>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  GST Rate (%)
-                </label>
+                <label style={labelStyle}>GST Rate (%)</label>
                 <select
                   value={gstRate}
                   onChange={(e) => setGstRate(parseFloat(e.target.value))}
                   disabled={isGstExempt}
-                  className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                  style={inputStyle}
                 >
                   <option value={0}>0% (Nil / Exempt)</option>
                   <option value={5}>5%</option>
@@ -731,97 +737,79 @@ export default function ServiceOrderRecordModal({
                 </select>
               </div>
 
-              <div className="flex items-center gap-6 pt-5">
-                <label className="flex items-center gap-2 cursor-pointer text-sm text-slate-800 dark:text-slate-200">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', paddingTop: '1.25rem' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.875rem', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={isGstExempt}
                     onChange={(e) => setIsGstExempt(e.target.checked)}
-                    className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
                   />
                   <span>GST Exempt</span>
                 </label>
 
-                <label className="flex items-center gap-2 cursor-pointer text-sm text-slate-800 dark:text-slate-200">
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.875rem', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={isRcm}
                     onChange={(e) => setIsRcm(e.target.checked)}
-                    className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
                   />
                   <span>Reverse Charge (RCM)</span>
                 </label>
               </div>
-
-              {isGstExempt && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Exemption Reason <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={gstExemptionReason}
-                    onChange={(e) => setGstExemptionReason(e.target.value)}
-                    placeholder="e.g. Notification No. 12/2017"
-                    className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
-                    required={isGstExempt}
-                  />
-                </div>
-              )}
             </div>
 
-            {/* GST Split Display */}
+            {isGstExempt && (
+              <div>
+                <label style={labelStyle}>
+                  Exemption Reason <span style={{ color: '#ef4444' }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  value={gstExemptionReason}
+                  onChange={(e) => setGstExemptionReason(e.target.value)}
+                  placeholder="e.g. Notification No. 12/2017 - Central Tax (Rate)"
+                  style={inputStyle}
+                  required={isGstExempt}
+                />
+              </div>
+            )}
+
             {!isGstExempt && (
-              <div className="p-3 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between text-xs gap-3 font-mono">
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400">CGST: </span>
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    ₹{taxSummary.cgstAmount.toFixed(2)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400">SGST: </span>
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    ₹{taxSummary.sgstAmount.toFixed(2)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400">IGST: </span>
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    ₹{taxSummary.igstAmount.toFixed(2)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400">Total GST: </span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                    ₹{taxSummary.totalGstAmount.toFixed(2)}
-                  </span>
-                </div>
-                {isRcm && (
-                  <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[11px] font-sans">
-                    RCM: Paid by Company directly to Govt
-                  </span>
-                )}
+              <div
+                style={{
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '6px',
+                  padding: '0.5rem 0.75rem',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: '0.8125rem',
+                  fontFamily: 'monospace',
+                }}
+              >
+                <div>CGST: <strong>₹{taxSummary.cgstAmount.toFixed(2)}</strong></div>
+                <div>SGST: <strong>₹{taxSummary.sgstAmount.toFixed(2)}</strong></div>
+                <div>IGST: <strong>₹{taxSummary.igstAmount.toFixed(2)}</strong></div>
+                <div style={{ color: '#16a34a' }}>Total GST: <strong>₹{taxSummary.totalGstAmount.toFixed(2)}</strong></div>
+                {isRcm && <span style={{ color: '#d97706', fontWeight: 600 }}>RCM Applicable</span>}
               </div>
             )}
           </div>
 
-          {/* Section 5: TDS Configuration */}
-          <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-800 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-purple-500" />
-              TDS Deduction Configuration
-            </h3>
+          {/* TDS Configuration */}
+          <div style={sectionBoxStyle}>
+            <div style={sectionHeaderStyle}>
+              <ShieldAlert size={16} color="#9333ea" />
+              <span>TDS Deduction Configuration</span>
+            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '0.75rem' }}>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  TDS Section
-                </label>
+                <label style={labelStyle}>TDS Section</label>
                 <select
                   value={tdsSection}
                   onChange={(e) => handleTdsSectionChange(e.target.value)}
-                  className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                  style={inputStyle}
                 >
                   {TDS_SECTION_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -832,9 +820,7 @@ export default function ServiceOrderRecordModal({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  TDS Rate (%)
-                </label>
+                <label style={labelStyle}>TDS Rate (%)</label>
                 <input
                   type="number"
                   min="0"
@@ -843,196 +829,197 @@ export default function ServiceOrderRecordModal({
                   value={tdsRate}
                   onChange={(e) => setTdsRate(parseFloat(e.target.value) || 0)}
                   disabled={tdsSection === 'None'}
-                  className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                  style={inputStyle}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  TDS Deducted Amount (₹)
-                </label>
+                <label style={labelStyle}>TDS Amount (₹)</label>
                 <input
                   type="text"
                   readOnly
                   value={`₹ ${taxSummary.tdsAmount.toFixed(2)}`}
-                  className="w-full text-sm font-semibold font-mono border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 text-purple-600 dark:text-purple-400 cursor-not-allowed"
+                  style={{ ...inputStyle, fontFamily: 'monospace', fontWeight: 600, color: '#9333ea', backgroundColor: '#f5f3ff' }}
                 />
               </div>
             </div>
           </div>
 
-          {/* Section 6: Cost Centre Allocations */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-2">
-                <Calculator className="w-4 h-4 text-blue-500" />
-                Cost Centre Allocations (Optional)
-              </h3>
+          {/* Cost Centre Allocations */}
+          <div style={sectionBoxStyle}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={sectionHeaderStyle}>
+                <Calculator size={16} color="#2563eb" />
+                <span>Cost Centre Allocations (Optional)</span>
+              </div>
               <button
                 type="button"
                 onClick={handleAddCostCentre}
-                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 flex items-center gap-1"
+                className="btn btn-secondary"
+                style={{ fontSize: '0.75rem', padding: '0.25rem 0.5rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
               >
-                <Plus className="w-3.5 h-3.5" /> Add Allocation Row
+                <Plus size={14} /> Add Row
               </button>
             </div>
 
             {costCentreAllocations.length > 0 ? (
-              <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                    <tr>
-                      <th className="p-2.5">Category</th>
-                      <th className="p-2.5">Cost Centre</th>
-                      <th className="p-2.5">Amount (₹)</th>
-                      <th className="p-2.5">% Share</th>
-                      <th className="p-2.5 w-10"></th>
+              <table className="erp-table" style={{ fontSize: '0.8125rem', marginTop: '0.25rem' }}>
+                <thead>
+                  <tr>
+                    <th>Category</th>
+                    <th>Cost Centre</th>
+                    <th>Amount (₹)</th>
+                    <th>% Share</th>
+                    <th style={{ width: '40px' }}></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {costCentreAllocations.map((alloc, idx) => (
+                    <tr key={idx}>
+                      <td>
+                        <select
+                          value={alloc.costCategory || ''}
+                          onChange={(e) => handleUpdateCostCentre(idx, 'costCategory', e.target.value)}
+                          style={{ width: '100%', padding: '0.25rem', fontSize: '0.8125rem' }}
+                        >
+                          <option value="">None / Primary</option>
+                          {costCategories.map((c) => (
+                            <option key={c._id || c.id} value={c._id || c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          value={alloc.costCentre || ''}
+                          onChange={(e) => handleUpdateCostCentre(idx, 'costCentre', e.target.value)}
+                          style={{ width: '100%', padding: '0.25rem', fontSize: '0.8125rem' }}
+                          required
+                        >
+                          <option value="">Select Centre</option>
+                          {costCentres.map((c) => (
+                            <option key={c._id || c.id} value={c._id || c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={alloc.amount}
+                          onChange={(e) => handleUpdateCostCentre(idx, 'amount', e.target.value)}
+                          style={{ width: '100%', padding: '0.25rem', fontSize: '0.8125rem', fontFamily: 'monospace' }}
+                          required
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.1"
+                          value={alloc.percentage}
+                          onChange={(e) => handleUpdateCostCentre(idx, 'percentage', e.target.value)}
+                          style={{ width: '80px', padding: '0.25rem', fontSize: '0.8125rem', fontFamily: 'monospace' }}
+                        />
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCostCentre(idx)}
+                          style={{ border: 'none', background: 'transparent', color: '#ef4444', cursor: 'pointer' }}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {costCentreAllocations.map((alloc, idx) => (
-                      <tr key={idx} className="bg-white dark:bg-slate-900">
-                        <td className="p-2">
-                          <select
-                            value={alloc.costCategory || ''}
-                            onChange={(e) => handleUpdateCostCentre(idx, 'costCategory', e.target.value)}
-                            className="w-full text-xs border border-slate-300 dark:border-slate-700 rounded px-2 py-1 bg-white dark:bg-slate-800"
-                          >
-                            <option value="">None / Primary</option>
-                            {costCategories.map((c) => (
-                              <option key={c._id || c.id} value={c._id || c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="p-2">
-                          <select
-                            value={alloc.costCentre || ''}
-                            onChange={(e) => handleUpdateCostCentre(idx, 'costCentre', e.target.value)}
-                            className="w-full text-xs border border-slate-300 dark:border-slate-700 rounded px-2 py-1 bg-white dark:bg-slate-800"
-                            required
-                          >
-                            <option value="">Select Centre</option>
-                            {costCentres.map((c) => (
-                              <option key={c._id || c.id} value={c._id || c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="p-2">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={alloc.amount}
-                            onChange={(e) => handleUpdateCostCentre(idx, 'amount', e.target.value)}
-                            className="w-full text-xs font-mono border border-slate-300 dark:border-slate-700 rounded px-2 py-1 bg-white dark:bg-slate-800"
-                            required
-                          />
-                        </td>
-                        <td className="p-2">
-                          <input
-                            type="number"
-                            min="0"
-                            max="100"
-                            step="0.1"
-                            value={alloc.percentage}
-                            onChange={(e) => handleUpdateCostCentre(idx, 'percentage', e.target.value)}
-                            className="w-20 text-xs font-mono border border-slate-300 dark:border-slate-700 rounded px-2 py-1 bg-white dark:bg-slate-800"
-                          />
-                        </td>
-                        <td className="p-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveCostCentre(idx)}
-                            className="text-rose-500 hover:text-rose-700 p-1"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             ) : (
-              <p className="text-xs text-slate-500 italic">
-                No cost centre allocations specified. Full expense will be debited to the selected expense ledger.
-              </p>
+              <div style={{ fontSize: '0.75rem', color: '#64748b', fontStyle: 'italic' }}>
+                No cost centre allocations specified. Expense will be debited entirely to the expense ledger.
+              </div>
             )}
           </div>
 
-          {/* Section 7: Live Summary Card */}
-          <div className="p-4 bg-gradient-to-br from-indigo-50/80 to-slate-50 dark:from-slate-800/80 dark:to-slate-900 rounded-xl border border-indigo-200 dark:border-indigo-900/50">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400 mb-3 flex items-center justify-between">
-              <span>Financial Settlement Summary</span>
-              <span className="text-[11px] font-normal text-slate-500">Live Breakdown</span>
-            </h4>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs font-mono">
+          {/* Financial Settlement Live Summary */}
+          <div
+            style={{
+              backgroundColor: '#eff6ff',
+              border: '1px solid #bfdbfe',
+              borderRadius: '8px',
+              padding: '1rem',
+            }}
+          >
+            <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#1e40af', marginBottom: '0.5rem', display: 'flex', justifyContent: 'space-between' }}>
+              <span>FINANCIAL SETTLEMENT SUMMARY</span>
+              <span style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}>Automatic Breakdown</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem', fontSize: '0.8125rem' }}>
               <div>
-                <p className="text-slate-500 dark:text-slate-400">Taxable Amount</p>
-                <p className="text-base font-bold text-slate-900 dark:text-white">
-                  ₹{taxSummary.taxableAmount?.toFixed(2) || taxableAmount.toFixed(2)}
-                </p>
+                <div style={{ color: '#64748b', fontSize: '0.75rem' }}>Taxable Amount</div>
+                <div style={{ fontSize: '1rem', fontWeight: 700, color: '#1e293b' }}>
+                  ₹{taxableAmount.toFixed(2)}
+                </div>
               </div>
               <div>
-                <p className="text-slate-500 dark:text-slate-400">Total GST ({gstRate}%)</p>
-                <p className="text-base font-bold text-emerald-600 dark:text-emerald-400">
+                <div style={{ color: '#64748b', fontSize: '0.75rem' }}>Total GST ({gstRate}%)</div>
+                <div style={{ fontSize: '1rem', fontWeight: 700, color: '#16a34a' }}>
                   + ₹{taxSummary.totalGstAmount.toFixed(2)}
-                </p>
+                </div>
               </div>
               <div>
-                <p className="text-slate-500 dark:text-slate-400">TDS Deduction ({tdsRate}%)</p>
-                <p className="text-base font-bold text-purple-600 dark:text-purple-400">
+                <div style={{ color: '#64748b', fontSize: '0.75rem' }}>TDS Deduction ({tdsRate}%)</div>
+                <div style={{ fontSize: '1rem', fontWeight: 700, color: '#9333ea' }}>
                   - ₹{taxSummary.tdsAmount.toFixed(2)}
-                </p>
+                </div>
               </div>
               <div>
-                <p className="text-slate-500 dark:text-slate-400">Net Payable to Vendor</p>
-                <p className="text-base font-extrabold text-indigo-600 dark:text-indigo-400">
+                <div style={{ color: '#64748b', fontSize: '0.75rem' }}>Net Payable to Vendor</div>
+                <div style={{ fontSize: '1.125rem', fontWeight: 800, color: '#2563eb' }}>
                   ₹{taxSummary.netPayableAmount.toFixed(2)}
-                </p>
+                </div>
               </div>
             </div>
           </div>
 
           {/* Remarks */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Remarks / Narration
-            </label>
+            <label style={labelStyle}>Remarks / Narration</label>
             <textarea
               rows="2"
               value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
-              placeholder="Internal audit notes or service contract reference numbers..."
-              className="w-full text-sm border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+              placeholder="Internal notes or service contract reference details..."
+              style={{ ...inputStyle, resize: 'vertical' }}
             />
           </div>
-        </form>
 
-        {/* Modal Footer */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 rounded-b-xl">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-sm font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-lg transition-colors"
+          {/* Form Actions Footer */}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: '0.75rem',
+              marginTop: '0.5rem',
+              paddingTop: '0.75rem',
+              borderTop: '1px solid #e2e8f0',
+            }}
           >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={loading}
-            className="px-6 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg shadow-sm flex items-center gap-2 transition-colors"
-          >
-            {loading ? 'Saving...' : editingSor ? 'Update Service Order' : 'Create Service Order'}
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={loading}>
+              {loading ? 'Saving...' : editingSor ? 'Update Service Order' : 'Create Service Order'}
+            </button>
+          </div>
+        </form>
       </div>
-    </div>
+    </Modal>
   );
 }
