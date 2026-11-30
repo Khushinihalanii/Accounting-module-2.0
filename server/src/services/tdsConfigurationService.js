@@ -2,6 +2,10 @@ import mongoose from 'mongoose';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
+import {
+  previewNextCode,
+  allocateNextCode,
+} from './codeGeneratorService.js';
 
 export const STANDARD_TDS_SECTIONS = [
   { nature: '194Q', name: 'TDS on Purchase of Goods', rate: 0.1, threshold: 5000000, type: 'Purchase' },
@@ -14,30 +18,42 @@ export const STANDARD_TDS_SECTIONS = [
 ];
 
 /**
- * Generate the next sequential document number for TDS configuration within a company.
+ * Preview the next sequential document number for TDS configuration within a company.
  * Format: TDS-YYYY-0001
  */
 export async function getNextDocumentNumber(companyId) {
   const currentYear = new Date().getFullYear();
-  const prefix = `TDS-${currentYear}-`;
+  const prefix = `TDS-${currentYear}`;
+  const result = await previewNextCode({
+    companyId,
+    branchId: null,
+    entityType: `TdsConfiguration:${currentYear}`,
+    entityPrefix: prefix,
+    padLength: 4,
+    model: TdsConfiguration,
+    companyField: 'company',
+    codeField: 'documentNumber',
+  });
+  return result.code;
+}
 
-  const latestDoc = await TdsConfiguration.findOne({
-    company: companyId,
-    documentNumber: new RegExp(`^${prefix}\\d+$`),
-  })
-    .sort({ documentNumber: -1 })
-    .lean();
-
-  let nextSeq = 1;
-  if (latestDoc && latestDoc.documentNumber) {
-    const parts = latestDoc.documentNumber.split('-');
-    const lastNum = parseInt(parts[parts.length - 1], 10);
-    if (!isNaN(lastNum)) {
-      nextSeq = lastNum + 1;
-    }
-  }
-
-  return `${prefix}${String(nextSeq).padStart(4, '0')}`;
+/**
+ * Atomically allocate the next sequential document number for TDS configuration.
+ */
+export async function allocateNextDocumentNumber(companyId) {
+  const currentYear = new Date().getFullYear();
+  const prefix = `TDS-${currentYear}`;
+  const result = await allocateNextCode({
+    companyId,
+    branchId: null,
+    entityType: `TdsConfiguration:${currentYear}`,
+    entityPrefix: prefix,
+    padLength: 4,
+    model: TdsConfiguration,
+    companyField: 'company',
+    codeField: 'documentNumber',
+  });
+  return result.code;
 }
 
 /**

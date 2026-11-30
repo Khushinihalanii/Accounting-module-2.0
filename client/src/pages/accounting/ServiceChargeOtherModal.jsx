@@ -19,6 +19,7 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import serviceChargesOthersApi from '../../api/serviceChargesOthers.js';
+import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { branchesApi } from '../../api/branches.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
@@ -255,6 +256,28 @@ export default function ServiceChargeOtherModal({
     }
   }, [isOpen, serviceCharge, companyId]);
 
+  // Refresh preview service code whenever branch changes in create mode
+  useEffect(() => {
+    let active = true;
+    if (isOpen && !isEditing && companyId) {
+      setLoadingCode(true);
+      serviceChargesOthersApi
+        .getNextCode(companyId, 'SCO', formData.branch || null)
+        .then((res) => {
+          if (active && res?.nextCode) {
+            setFormData((prev) => ({ ...prev, serviceCode: res.nextCode }));
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setLoadingCode(false);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [isOpen, isEditing, companyId, formData.branch]);
+
   if (!isOpen) return null;
 
   const handleChange = (e) => {
@@ -307,10 +330,6 @@ export default function ServiceChargeOtherModal({
   const validateStep = (step) => {
     setError('');
     if (step === 1) {
-      if (!formData.serviceCode.trim()) {
-        setError('Service Code is required.');
-        return false;
-      }
       if (!formData.serviceName.trim()) {
         setError('Service Name is required.');
         return false;
@@ -355,8 +374,9 @@ export default function ServiceChargeOtherModal({
 
     setSubmitting(true);
 
+    const { serviceCode: _omitCode, ...restFormData } = formData;
     const payload = {
-      ...formData,
+      ...restFormData,
       branch: formData.branch || null,
       serviceProvider: formData.serviceProvider || null,
       tdsConfiguration: formData.tdsConfiguration || null,
@@ -365,6 +385,7 @@ export default function ServiceChargeOtherModal({
       defaultTaxRate: Number(formData.defaultTaxRate) || 0,
       effectiveFrom: formData.effectiveFrom || null,
       effectiveTo: formData.effectiveTo || null,
+      ...(isEditing ? {} : { autoGenerateCode: true }),
     };
 
     try {
@@ -605,32 +626,18 @@ export default function ServiceChargeOtherModal({
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1.25rem' }}>
                   {/* Service Code */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
-                      Service Code <span style={{ color: '#ef4444' }}>*</span>
-                    </label>
-                    <input
-                      type="text"
-                      name="serviceCode"
-                      value={formData.serviceCode}
-                      onChange={handleChange}
-                      placeholder="e.g. SCO-0001"
-                      disabled={loadingCode}
-                      style={{
-                        width: '100%',
-                        padding: '9px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid #cbd5e1',
-                        fontSize: '0.875rem',
-                        fontFamily: 'monospace',
-                        fontWeight: 600,
-                        backgroundColor: '#f8fafc',
-                      }}
-                    />
-                    <span style={{ fontSize: '0.725rem', color: '#64748b', marginTop: '2px', display: 'block' }}>
-                      Unique identifier for this service master
-                    </span>
-                  </div>
+                  <AutoCodeField
+                    label="Service Code"
+                    value={formData.serviceCode}
+                    loading={loadingCode}
+                    isEditing={isEditing}
+                    required={!isEditing}
+                    hint={
+                      formData.branch
+                        ? 'Unit-wise auto-generated code (e.g. JAM-SCO-0001)'
+                        : 'Auto-generated code (select a branch below for unit prefix)'
+                    }
+                  />
 
                   {/* Service Name */}
                   <div>

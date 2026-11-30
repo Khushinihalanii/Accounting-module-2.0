@@ -3,12 +3,17 @@ import TdsConfiguration from '../models/TdsConfiguration.js';
 import Ledger from '../models/Ledger.js';
 import {
   getNextDocumentNumber,
+  allocateNextDocumentNumber,
   calculateTdsDashboardStats,
   listTdsConfigurations,
   checkRuleOverlap,
 } from '../services/tdsConfigurationService.js';
 import { calculateApplicableTds } from '../services/tdsCalculationEngine.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import {
+  syncSequenceFloor,
+  assertCodeImmutable,
+} from '../services/codeGeneratorService.js';
 
 /**
  * GET /api/companies/:companyId/tds-configurations/dashboard-stats
@@ -178,9 +183,20 @@ export async function createRule(req, res, next) {
     }
 
     // Auto-generate or sanitize document number
-    let finalDocNumber = documentNumber && documentNumber.trim();
-    if (!finalDocNumber) {
-      finalDocNumber = await getNextDocumentNumber(companyId);
+    const shouldAutoGenerate = Boolean(req.body.autoGenerateCode) || !documentNumber || !documentNumber.trim();
+    let finalDocNumber;
+    if (shouldAutoGenerate) {
+      finalDocNumber = await allocateNextDocumentNumber(companyId);
+    } else {
+      finalDocNumber = documentNumber.trim().toUpperCase();
+      const currentYear = new Date().getFullYear();
+      await syncSequenceFloor({
+        companyId,
+        branchId: null,
+        entityType: `TdsConfiguration:${currentYear}`,
+        entityPrefix: `TDS-${currentYear}`,
+        codeValue: finalDocNumber,
+      });
     }
 
     // Ensure document number is unique in this company
@@ -346,23 +362,8 @@ export async function updateRule(req, res, next) {
       return errorResponse(res, 'Effective To date cannot be earlier than Effective From date', 'INVALID_DATE_RANGE', 400);
     }
 
-    // Check duplicate document number if changed
-    if (documentNumber && documentNumber.toUpperCase() !== existingRule.documentNumber) {
-      const duplicateDoc = await TdsConfiguration.findOne({
-        company: companyId,
-        _id: { $ne: id },
-        documentNumber: documentNumber.toUpperCase(),
-      });
-      if (duplicateDoc) {
-        return errorResponse(
-          res,
-          `Document Number "${documentNumber}" already exists in this company`,
-          'DUPLICATE_DOCUMENT_NUMBER',
-          409
-        );
-      }
-      existingRule.documentNumber = documentNumber.toUpperCase();
-    }
+    // Document number is permanently locked once assigned
+    assertCodeImmutable(existingRule.documentNumber, documentNumber, 'TDS Rule Document Number');
 
     // Check overlap if key criteria or status changed
     const targetStatus = status !== undefined ? status : existingRule.status;

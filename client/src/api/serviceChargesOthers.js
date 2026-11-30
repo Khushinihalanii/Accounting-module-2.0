@@ -4,8 +4,13 @@ export const serviceChargesOthersApi = {
   getDashboardStats: (companyId) =>
     apiRequest(`/companies/${companyId}/service-charges-others/dashboard-stats`),
 
-  getNextCode: (companyId) =>
-    apiRequest(`/companies/${companyId}/service-charges-others/next-code`),
+  getNextCode: (companyId, prefix = 'SCO', branchId = null) => {
+    const query = new URLSearchParams();
+    if (prefix) query.append('prefix', prefix);
+    if (branchId) query.append('branchId', branchId);
+    const qs = query.toString();
+    return apiRequest(`/companies/${companyId}/service-charges-others/next-code${qs ? `?${qs}` : ''}`);
+  },
 
   listCharges: (companyId, params = {}) => {
     const query = new URLSearchParams();

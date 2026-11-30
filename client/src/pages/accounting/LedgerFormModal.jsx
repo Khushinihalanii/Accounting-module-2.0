@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
-import { createLedger, updateLedger } from '../../api/ledgers.js';
+import { createLedger, updateLedger, getNextLedgerCode } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { INDIAN_STATES, getCitiesForState } from '../../data/indiaLocations.js';
 import {
@@ -238,6 +239,7 @@ export default function LedgerFormModal({
   const [name, setName] = useState('');
   const [alias, setAlias] = useState('');
   const [code, setCode] = useState('');
+  const [codeLoading, setCodeLoading] = useState(false);
   const [groupId, setGroupId] = useState('');
   const [openingBalance, setOpeningBalance] = useState('0');
   const [openingBalanceType, setOpeningBalanceType] = useState('Dr');
@@ -517,6 +519,27 @@ export default function LedgerFormModal({
     }
   }, [isOpen, ledger?._id, initialGroupId]);
 
+  useEffect(() => {
+    let active = true;
+    if (isOpen && companyId && !ledger) {
+      setCodeLoading(true);
+      getNextLedgerCode(companyId, { accountType: 'General Ledger' })
+        .then((res) => {
+          const next = res?.nextCode || res?.data?.nextCode;
+          if (active && next) setCode(next);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setCodeLoading(false);
+        });
+    } else {
+      setCodeLoading(false);
+    }
+    return () => {
+      active = false;
+    };
+  }, [isOpen, companyId, ledger?._id]);
+
   // When group selection changes, auto-suggest Dr/Cr type and defaults safely
   const handleGroupChange = (newGroupId) => {
     const oldGroupDoc = groups.find((g) => g._id === groupId);
@@ -666,9 +689,9 @@ export default function LedgerFormModal({
       const payload = {
         name: name.trim(),
         alias: alias.trim(),
-        code: code.trim(),
         group: groupId,
         openingBalance: numBalance,
+        ...(isEditing ? {} : { autoGenerateCode: true }),
         openingBalanceType,
         description: description.trim(),
         isActive,
@@ -1153,16 +1176,14 @@ export default function LedgerFormModal({
               </div>
 
               {/* Code */}
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>Ledger Code</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Optional internal code"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                />
-              </div>
+              <AutoCodeField
+                label="Ledger Code"
+                value={code}
+                loading={codeLoading}
+                isEditing={isEditing}
+                required={false}
+                hint="Company-level shared ledger code (e.g. ACC-001)"
+              />
 
               {/* Accounting Group (Under) - Spans full width */}
               <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>

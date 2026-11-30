@@ -3,6 +3,7 @@ import {
   listCostCategories,
   getCostCategoryStats,
   getCostAllocationsReport,
+  getNextCostCategoryCode,
   getCostCategory,
   createCostCategory,
   updateCostCategory,
@@ -26,6 +27,12 @@ router.get(
   '/stats',
   requirePermission('cost_categories.read', 'companies.read', 'ledgers.read'),
   getCostCategoryStats
+);
+
+router.get(
+  '/next-code',
+  requirePermission('cost_categories.read', 'companies.read', 'ledgers.read'),
+  getNextCostCategoryCode
 );
 
 router.get(

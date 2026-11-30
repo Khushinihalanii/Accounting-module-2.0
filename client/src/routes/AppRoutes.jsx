@@ -51,6 +51,9 @@ import GstReportsPage from '../pages/reports/GstReportsPage.jsx';
 import MasterManagementOverviewPage from '../pages/masters/MasterManagementOverviewPage.jsx';
 import MasterPlaceholderPage from '../pages/masters/MasterPlaceholderPage.jsx';
 import VendorsPage from '../pages/masters/VendorsPage.jsx';
+import EmployeesPage from '../pages/masters/EmployeesPage.jsx';
+import OperationalBatchesPage from '../pages/masters/OperationalBatchesPage.jsx';
+import InventoryMastersPage from '../pages/inventory/InventoryMastersPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -191,31 +194,7 @@ export default function AppRoutes() {
           path="master-management/customers"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Customer / Buyer Master"
-                category="Party Masters"
-                entityName="Customer"
-                icon={UsersIcon}
-                description="Client buyers, trade debtors, credit limits, and sales billing accounts."
-                codePrefix="CUST-"
-                defaultControlLedger="Sundry Debtors"
-                plannedFields={[
-                  'Customer Legal Name & Billing Name',
-                  'Customer Code (Auto-sequenced CUST-0001)',
-                  'GSTIN & Place of Supply (POS)',
-                  'PAN & Credit Rating / Assessment',
-                  'Billing Address & Multiple Delivery Sites',
-                  'Credit Period (Days) & Authorized Credit Limit',
-                  'Interest Calculation Rule Assignment',
-                  'Primary Account Manager & Contact Details',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Accounts Receivable', path: '/transaction/accounts-receivable', icon: ArrowDownLeftIcon },
-                  { label: 'Receivable Ageing', path: '/reports/receivable-ageing', icon: ClockIcon },
-                  { label: 'Credit Limits & Outstanding', path: '/accounting/outstanding', icon: CreditCardIcon },
-                ]}
-              />
+              <VendorsPage initialRoleFilter="Customer" />
             </ProtectedRoute>
           }
         />
@@ -312,29 +291,15 @@ export default function AppRoutes() {
           path="master-management/employees"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Employee Master"
-                category="Employee & Workforce"
-                entityName="Employee"
-                icon={UserCheck}
-                description="Staff personnel directory, employee codes, department postings, and workforce profiles."
-                codePrefix="EMP-"
-                defaultControlLedger="Salary Payable / Staff Imprest"
-                plannedFields={[
-                  'Employee Full Name & Official Email',
-                  'Employee Code (Auto-sequenced EMP-0001)',
-                  'Department & Designation Mapping',
-                  'PAN, Aadhaar & UAN / PF Account No.',
-                  'Date of Joining & Employment Status',
-                  'Bank Account No. & IFSC for Direct Salary Credit',
-                  'Imprest / Travel Advance Sub-Ledger Account',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Day Book', path: '/reports/daybook', icon: CalendarDaysIcon },
-                  { label: 'Cash Payment', path: '/transaction/accounts-payable/cash-payment', icon: WalletIcon },
-                ]}
-              />
+              <EmployeesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="master-management/batches"
+          element={
+            <ProtectedRoute permission={['companies.read', 'ledgers.read']}>
+              <OperationalBatchesPage />
             </ProtectedRoute>
           }
         />
@@ -576,6 +541,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="vouchers.read">
               <VouchersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="inventory/masters"
+          element={
+            <ProtectedRoute permission={['companies.read', 'vouchers.read', 'ledgers.read']}>
+              <InventoryMastersPage />
             </ProtectedRoute>
           }
         />

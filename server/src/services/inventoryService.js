@@ -9,6 +9,13 @@ import AccountingGroup from '../models/AccountingGroup.js';
 import Branch from '../models/Branch.js';
 import Company from '../models/Company.js';
 import { seedCompanyGstLedgers } from './ledgerService.js';
+import {
+  MASTER_CODE_CONFIG,
+  previewNextCode,
+  allocateNextCode,
+  assertCodeImmutable,
+  saveWithCodeRetry,
+} from './codeGeneratorService.js';
 
 /**
  * Seed standard Inventory Masters for a company:
@@ -94,11 +101,11 @@ export async function seedCompanyInventoryMasters(companyId) {
 
   // 4. Seed Standard Units of Measurement (UOM)
   const defaultUoms = [
-    { name: 'Pairs', symbol: 'PRS', decimalPlaces: 0 },
-    { name: 'Pieces', symbol: 'PCS', decimalPlaces: 0 },
-    { name: 'Boxes', symbol: 'BOX', decimalPlaces: 0 },
-    { name: 'Numbers', symbol: 'NOS', decimalPlaces: 0 },
-    { name: 'Kilograms', symbol: 'KGS', decimalPlaces: 2 },
+    { name: 'Pairs', symbol: 'PRS', code: 'UOM-001', decimalPlaces: 0 },
+    { name: 'Pieces', symbol: 'PCS', code: 'UOM-002', decimalPlaces: 0 },
+    { name: 'Boxes', symbol: 'BOX', code: 'UOM-003', decimalPlaces: 0 },
+    { name: 'Numbers', symbol: 'NOS', code: 'UOM-004', decimalPlaces: 0 },
+    { name: 'Kilograms', symbol: 'KGS', code: 'UOM-005', decimalPlaces: 2 },
   ];
 
   const uomMap = new Map();
@@ -230,7 +237,7 @@ export async function getInventoryMasters(companyId, branchId = null) {
       .lean(),
     ItemCategory.find({ company: compId, status: 'active' }).sort({ name: 1 }).lean(),
     UnitOfMeasurement.find({ company: compId, status: 'active' }).sort({ symbol: 1 }).lean(),
-    Warehouse.find({ company: compId, status: 'active' }).sort({ isDefault: -1, name: 1 }).lean(),
+    Warehouse.find({ company: compId, status: 'active' }).populate('branch', 'name code').sort({ isDefault: -1, name: 1 }).lean(),
     Ledger.find({
       company: compId,
       accountType: { $in: ['Customer', 'Vendor', 'Cash', 'Bank'] },
@@ -811,4 +818,386 @@ export async function revertInventoryMovements(voucherId) {
 
   // Delete or mark movements as cancelled
   await StockMovement.deleteMany({ voucher: voucherId });
+}
+
+// =========================================================================
+// INVENTORY MASTER CRUD WITH CENTRALIZED AUTO-CODE GENERATION
+// =========================================================================
+
+// --- 1. WAREHOUSE / GODOWN (Unit-Wise: {UNITPREFIX}-WH-001 or WH-001) ---
+export async function getNextWarehouseCode(companyId, branchId = null) {
+  const result = await previewNextCode({
+    companyId,
+    branchId: branchId || null,
+    ...MASTER_CODE_CONFIG.Warehouse,
+    model: Warehouse,
+  });
+  return result.code;
+}
+
+export async function createWarehouse(companyId, data, userId = null) {
+  const name = (data.name || '').trim();
+  if (!name) {
+    const err = new Error('Warehouse name is required.');
+    err.statusCode = 400;
+    err.code = 'VALIDATION_ERROR';
+    throw err;
+  }
+
+  const branchId = data.branch || data.branchId || null;
+  const saved = await saveWithCodeRetry(
+    async (assignedCode) => {
+      const doc = new Warehouse({
+        company: companyId,
+        branch: branchId || null,
+        name,
+        code: assignedCode,
+        address: (data.address || '').trim(),
+        isDefault: Boolean(data.isDefault),
+        status: data.status === 'inactive' ? 'inactive' : 'active',
+        createdBy: userId,
+        updatedBy: userId,
+      });
+      return doc.save();
+    },
+    () =>
+      allocateNextCode({
+        companyId,
+        branchId: branchId || null,
+        ...MASTER_CODE_CONFIG.Warehouse,
+        model: Warehouse,
+      })
+  );
+
+  return Warehouse.findById(saved._id).populate('branch', 'name code').lean();
+}
+
+export async function updateWarehouse(companyId, warehouseId, data, userId = null) {
+  const existing = await Warehouse.findOne({ _id: warehouseId, company: companyId });
+  if (!existing) {
+    const err = new Error('Warehouse not found.');
+    err.statusCode = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
+  assertCodeImmutable(existing.code, data.code, 'Warehouse');
+
+  if (data.name !== undefined) {
+    const nm = (data.name || '').trim();
+    if (!nm) {
+      const err = new Error('Warehouse name is required.');
+      err.statusCode = 400;
+      err.code = 'VALIDATION_ERROR';
+      throw err;
+    }
+    existing.name = nm;
+  }
+  if (data.branch !== undefined || data.branchId !== undefined) {
+    existing.branch = data.branch || data.branchId || null;
+  }
+  if (data.address !== undefined) existing.address = (data.address || '').trim();
+  if (data.isDefault !== undefined) existing.isDefault = Boolean(data.isDefault);
+  if (data.status && ['active', 'inactive'].includes(data.status)) existing.status = data.status;
+  existing.updatedBy = userId;
+
+  await existing.save();
+  return Warehouse.findById(existing._id).populate('branch', 'name code').lean();
+}
+
+export async function deleteWarehouse(companyId, warehouseId) {
+  const existing = await Warehouse.findOne({ _id: warehouseId, company: companyId });
+  if (!existing) {
+    const err = new Error('Warehouse not found.');
+    err.statusCode = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+  await Warehouse.deleteOne({ _id: warehouseId, company: companyId });
+  return { deleted: true, warehouseId, message: `Warehouse "${existing.name}" (${existing.code}) deleted.` };
+}
+
+// --- 2. STOCK ITEM (Common Organization-Level: ITM-001) ---
+export async function getNextStockItemCode(companyId) {
+  const result = await previewNextCode({
+    companyId,
+    branchId: null,
+    ...MASTER_CODE_CONFIG.StockItem,
+    model: StockItem,
+  });
+  return result.code;
+}
+
+export async function createStockItem(companyId, data, userId = null) {
+  const name = (data.name || '').trim();
+  if (!name) {
+    const err = new Error('Stock item name is required.');
+    err.statusCode = 400;
+    err.code = 'VALIDATION_ERROR';
+    throw err;
+  }
+
+  const saved = await saveWithCodeRetry(
+    async (assignedCode) => {
+      const doc = new StockItem({
+        company: companyId,
+        name,
+        code: assignedCode,
+        category: data.category && mongoose.Types.ObjectId.isValid(data.category) ? data.category : null,
+        uom: data.uom && mongoose.Types.ObjectId.isValid(data.uom) ? data.uom : null,
+        hsnCode: (data.hsnCode || '').trim(),
+        gstRate: Math.max(0, Number(data.gstRate ?? 18)),
+        defaultWarehouse:
+          data.defaultWarehouse && mongoose.Types.ObjectId.isValid(data.defaultWarehouse) ? data.defaultWarehouse : null,
+        purchaseAccount:
+          data.purchaseAccount && mongoose.Types.ObjectId.isValid(data.purchaseAccount) ? data.purchaseAccount : null,
+        salesAccount: data.salesAccount && mongoose.Types.ObjectId.isValid(data.salesAccount) ? data.salesAccount : null,
+        standardPurchaseRate: Math.max(0, Number(data.standardPurchaseRate || 0)),
+        standardSellingRate: Math.max(0, Number(data.standardSellingRate || 0)),
+        costingMethod: ['FIFO', 'Weighted Average', 'Standard Cost'].includes(data.costingMethod)
+          ? data.costingMethod
+          : 'FIFO',
+        openingStock: Math.max(0, Number(data.openingStock || 0)),
+        openingRate: Math.max(0, Number(data.openingRate || 0)),
+        currentStock: Math.max(0, Number(data.openingStock || 0)),
+        status: data.status === 'inactive' ? 'inactive' : 'active',
+        createdBy: userId,
+        updatedBy: userId,
+      });
+      return doc.save();
+    },
+    () =>
+      allocateNextCode({
+        companyId,
+        branchId: null,
+        ...MASTER_CODE_CONFIG.StockItem,
+        model: StockItem,
+      })
+  );
+
+  return StockItem.findById(saved._id)
+    .populate('category', 'name code')
+    .populate('uom', 'name symbol code')
+    .populate('defaultWarehouse', 'name code')
+    .lean();
+}
+
+export async function updateStockItem(companyId, itemId, data, userId = null) {
+  const existing = await StockItem.findOne({ _id: itemId, company: companyId });
+  if (!existing) {
+    const err = new Error('Stock item not found.');
+    err.statusCode = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
+  assertCodeImmutable(existing.code, data.code, 'Stock Item');
+
+  if (data.name !== undefined) {
+    const nm = (data.name || '').trim();
+    if (!nm) {
+      const err = new Error('Stock item name is required.');
+      err.statusCode = 400;
+      err.code = 'VALIDATION_ERROR';
+      throw err;
+    }
+    existing.name = nm;
+  }
+  if (data.category !== undefined) {
+    existing.category = data.category && mongoose.Types.ObjectId.isValid(data.category) ? data.category : null;
+  }
+  if (data.uom !== undefined) {
+    existing.uom = data.uom && mongoose.Types.ObjectId.isValid(data.uom) ? data.uom : null;
+  }
+  if (data.hsnCode !== undefined) existing.hsnCode = (data.hsnCode || '').trim();
+  if (data.gstRate !== undefined) existing.gstRate = Math.max(0, Number(data.gstRate) || 0);
+  if (data.defaultWarehouse !== undefined) {
+    existing.defaultWarehouse =
+      data.defaultWarehouse && mongoose.Types.ObjectId.isValid(data.defaultWarehouse) ? data.defaultWarehouse : null;
+  }
+  if (data.standardPurchaseRate !== undefined) {
+    existing.standardPurchaseRate = Math.max(0, Number(data.standardPurchaseRate) || 0);
+  }
+  if (data.standardSellingRate !== undefined) {
+    existing.standardSellingRate = Math.max(0, Number(data.standardSellingRate) || 0);
+  }
+  if (data.status && ['active', 'inactive'].includes(data.status)) existing.status = data.status;
+  existing.updatedBy = userId;
+
+  await existing.save();
+  return StockItem.findById(existing._id)
+    .populate('category', 'name code')
+    .populate('uom', 'name symbol code')
+    .populate('defaultWarehouse', 'name code')
+    .lean();
+}
+
+export async function deleteStockItem(companyId, itemId) {
+  const existing = await StockItem.findOne({ _id: itemId, company: companyId });
+  if (!existing) {
+    const err = new Error('Stock item not found.');
+    err.statusCode = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+  await StockItem.deleteOne({ _id: itemId, company: companyId });
+  return { deleted: true, itemId, message: `Stock item "${existing.name}" (${existing.code}) deleted.` };
+}
+
+// --- 3. UNIT OF MEASUREMENT (Common Organization-Level: UOM-001) ---
+export async function getNextUomCode(companyId) {
+  const result = await previewNextCode({
+    companyId,
+    branchId: null,
+    ...MASTER_CODE_CONFIG.UnitOfMeasurement,
+    model: UnitOfMeasurement,
+  });
+  return result.code;
+}
+
+export async function createUom(companyId, data, userId = null) {
+  const name = (data.name || '').trim();
+  const symbol = (data.symbol || '').trim().toUpperCase();
+  if (!name || !symbol) {
+    const err = new Error('UOM name and symbol are required.');
+    err.statusCode = 400;
+    err.code = 'VALIDATION_ERROR';
+    throw err;
+  }
+
+  const saved = await saveWithCodeRetry(
+    async (assignedCode) => {
+      const doc = new UnitOfMeasurement({
+        company: companyId,
+        name,
+        symbol,
+        code: assignedCode,
+        decimalPlaces: Math.min(4, Math.max(0, parseInt(data.decimalPlaces, 10) || 0)),
+        status: data.status === 'inactive' ? 'inactive' : 'active',
+        createdBy: userId,
+        updatedBy: userId,
+      });
+      return doc.save();
+    },
+    () =>
+      allocateNextCode({
+        companyId,
+        branchId: null,
+        ...MASTER_CODE_CONFIG.UnitOfMeasurement,
+        model: UnitOfMeasurement,
+      })
+  );
+
+  return saved.toObject();
+}
+
+export async function updateUom(companyId, uomId, data, userId = null) {
+  const existing = await UnitOfMeasurement.findOne({ _id: uomId, company: companyId });
+  if (!existing) {
+    const err = new Error('Unit of Measurement not found.');
+    err.statusCode = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
+  assertCodeImmutable(existing.code, data.code, 'Unit of Measurement');
+  if (data.name !== undefined && data.name.trim()) existing.name = data.name.trim();
+  if (data.symbol !== undefined && data.symbol.trim()) existing.symbol = data.symbol.trim().toUpperCase();
+  if (data.decimalPlaces !== undefined) {
+    existing.decimalPlaces = Math.min(4, Math.max(0, parseInt(data.decimalPlaces, 10) || 0));
+  }
+  if (data.status && ['active', 'inactive'].includes(data.status)) existing.status = data.status;
+  existing.updatedBy = userId;
+
+  await existing.save();
+  return existing.toObject();
+}
+
+export async function deleteUom(companyId, uomId) {
+  const existing = await UnitOfMeasurement.findOne({ _id: uomId, company: companyId });
+  if (!existing) {
+    const err = new Error('Unit of Measurement not found.');
+    err.statusCode = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+  await UnitOfMeasurement.deleteOne({ _id: uomId, company: companyId });
+  return { deleted: true, uomId, message: `UOM "${existing.name}" (${existing.code || existing.symbol}) deleted.` };
+}
+
+// --- 4. ITEM CATEGORY (Common Organization-Level: ICAT-001) ---
+export async function getNextItemCategoryCode(companyId) {
+  const result = await previewNextCode({
+    companyId,
+    branchId: null,
+    ...MASTER_CODE_CONFIG.ItemCategory,
+    model: ItemCategory,
+  });
+  return result.code;
+}
+
+export async function createItemCategory(companyId, data, userId = null) {
+  const name = (data.name || '').trim();
+  if (!name) {
+    const err = new Error('Category name is required.');
+    err.statusCode = 400;
+    err.code = 'VALIDATION_ERROR';
+    throw err;
+  }
+
+  const saved = await saveWithCodeRetry(
+    async (assignedCode) => {
+      const doc = new ItemCategory({
+        company: companyId,
+        name,
+        code: assignedCode,
+        parent: data.parent && mongoose.Types.ObjectId.isValid(data.parent) ? data.parent : null,
+        description: (data.description || '').trim(),
+        status: data.status === 'inactive' ? 'inactive' : 'active',
+        createdBy: userId,
+        updatedBy: userId,
+      });
+      return doc.save();
+    },
+    () =>
+      allocateNextCode({
+        companyId,
+        branchId: null,
+        ...MASTER_CODE_CONFIG.ItemCategory,
+        model: ItemCategory,
+      })
+  );
+
+  return saved.toObject();
+}
+
+export async function updateItemCategory(companyId, catId, data, userId = null) {
+  const existing = await ItemCategory.findOne({ _id: catId, company: companyId });
+  if (!existing) {
+    const err = new Error('Item category not found.');
+    err.statusCode = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
+  assertCodeImmutable(existing.code, data.code, 'Item Category');
+  if (data.name !== undefined && data.name.trim()) existing.name = data.name.trim();
+  if (data.description !== undefined) existing.description = (data.description || '').trim();
+  if (data.status && ['active', 'inactive'].includes(data.status)) existing.status = data.status;
+  existing.updatedBy = userId;
+
+  await existing.save();
+  return existing.toObject();
+}
+
+export async function deleteItemCategory(companyId, catId) {
+  const existing = await ItemCategory.findOne({ _id: catId, company: companyId });
+  if (!existing) {
+    const err = new Error('Item category not found.');
+    err.statusCode = 404;
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+  await ItemCategory.deleteOne({ _id: catId, company: companyId });
+  return { deleted: true, catId, message: `Item category "${existing.name}" (${existing.code}) deleted.` };
 }

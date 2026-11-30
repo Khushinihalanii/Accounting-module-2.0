@@ -4,6 +4,10 @@ import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import Branch from '../models/Branch.js';
+import {
+  previewNextCode,
+  allocateNextCode,
+} from './codeGeneratorService.js';
 
 export const STANDARD_SERVICE_TYPES = [
   { code: 'MSC', name: 'Maintenance Services' },
@@ -18,28 +22,39 @@ export const STANDARD_SERVICE_TYPES = [
 ];
 
 /**
- * Generate sequential service code for a company (e.g. SCO-0001).
+ * Preview sequential service code for a company (e.g. SCO-0001 or JAM-SCO-0001 when unit-scoped).
  */
-export async function getNextServiceCode(companyId, prefix = 'SCO') {
-  const codePrefix = `${prefix}-`;
+export async function getNextServiceCode(companyId, prefix = 'SCO', branchId = null) {
+  const cleanPrefix = (prefix || 'SCO').trim().toUpperCase() || 'SCO';
+  const result = await previewNextCode({
+    companyId,
+    branchId: branchId || null,
+    entityType: `ServiceChargeOther:${cleanPrefix}`,
+    entityPrefix: cleanPrefix,
+    padLength: 4,
+    model: ServiceChargeOther,
+    companyField: 'company',
+    codeField: 'serviceCode',
+  });
+  return result.code;
+}
 
-  const latest = await ServiceChargeOther.findOne({
-    company: companyId,
-    serviceCode: new RegExp(`^${codePrefix}\\d+$`),
-  })
-    .sort({ serviceCode: -1 })
-    .lean();
-
-  let nextSeq = 1;
-  if (latest && latest.serviceCode) {
-    const parts = latest.serviceCode.split('-');
-    const lastNum = parseInt(parts[parts.length - 1], 10);
-    if (!isNaN(lastNum)) {
-      nextSeq = lastNum + 1;
-    }
-  }
-
-  return `${codePrefix}${String(nextSeq).padStart(4, '0')}`;
+/**
+ * Atomically allocate sequential service code for a company/unit.
+ */
+export async function allocateNextServiceCode(companyId, prefix = 'SCO', branchId = null) {
+  const cleanPrefix = (prefix || 'SCO').trim().toUpperCase() || 'SCO';
+  const result = await allocateNextCode({
+    companyId,
+    branchId: branchId || null,
+    entityType: `ServiceChargeOther:${cleanPrefix}`,
+    entityPrefix: cleanPrefix,
+    padLength: 4,
+    model: ServiceChargeOther,
+    companyField: 'company',
+    codeField: 'serviceCode',
+  });
+  return result.code;
 }
 
 /**

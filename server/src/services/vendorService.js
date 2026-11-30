@@ -3,6 +3,12 @@ import Vendor from '../models/Vendor.js';
 import Ledger from '../models/Ledger.js';
 import Branch from '../models/Branch.js';
 import MasterSequence from '../models/MasterSequence.js';
+import {
+  MASTER_CODE_CONFIG,
+  previewNextCode,
+  allocateNextCode,
+  assertCodeImmutable,
+} from './codeGeneratorService.js';
 
 // Regex constants for statutory and format validation
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -11,86 +17,32 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^[0-9+\-\s()]{7,20}$/;
 
 /**
- * Scan existing vendors in the company to find the highest sequential number.
+ * Preview the next available sequential Party / Vendor Code without incrementing the persistent sequence.
+ * Format: {UNITPREFIX}-PTY-001 (unit-wise when branchId is selected) or PTY-001 (organization-level).
  */
-async function getHighestExistingVendorNumber(companyId) {
-  const prefix = 'VND';
-  const regex = new RegExp(`^${prefix}-(\\d+)$`, 'i');
-
-  const vendors = await Vendor.find(
-    { companyId, vendorCode: { $regex: regex } },
-    { vendorCode: 1 }
-  ).lean();
-
-  let maxNum = 0;
-  for (const v of vendors) {
-    const match = v.vendorCode?.match(regex);
-    if (match) {
-      const num = parseInt(match[1], 10);
-      if (!isNaN(num) && num > maxNum) maxNum = num;
-    }
-  }
-  return maxNum;
+export async function getNextVendorCode(companyId, branchId = null) {
+  const result = await previewNextCode({
+    companyId,
+    branchId: branchId || null,
+    ...MASTER_CODE_CONFIG.Party,
+    model: Vendor,
+  });
+  return result.code;
 }
 
 /**
- * Preview the next available sequential Vendor Code without incrementing the persistent sequence.
- * Format: VND-0001, VND-0002, etc.
- */
-export async function getNextVendorCode(companyId) {
-  const prefix = 'VND';
-  const [seqDoc, maxExisting] = await Promise.all([
-    MasterSequence.findOne({ companyId, entityType: 'Vendor' }).lean(),
-    getHighestExistingVendorNumber(companyId),
-  ]);
-
-  const currentMax = Math.max(seqDoc?.currentSequence || 0, maxExisting);
-  const nextNum = currentMax + 1;
-  return `${prefix}-${String(nextNum).padStart(4, '0')}`;
-}
-
-/**
- * Atomically allocate and lock the next sequential Vendor Code for creation.
+ * Atomically allocate and lock the next sequential Party / Vendor Code for creation.
  * Guaranteed uniqueness, safe against concurrency, and guarantees deleted/inactive
- * vendor codes are NEVER reused.
+ * party codes are NEVER reused.
  */
-export async function allocateNextVendorCode(companyId) {
-  const prefix = 'VND';
-  const maxExisting = await getHighestExistingVendorNumber(companyId);
-
-  // 1. Ensure sequence record exists initialized to at least maxExisting
-  await MasterSequence.updateOne(
-    { companyId, entityType: 'Vendor' },
-    {
-      $setOnInsert: {
-        prefix,
-        currentSequence: maxExisting,
-      },
-    },
-    { upsert: true }
-  );
-
-  // 2. Atomically increment the sequence counter
-  const updatedSeq = await MasterSequence.findOneAndUpdate(
-    { companyId, entityType: 'Vendor' },
-    {
-      $set: { prefix },
-      $inc: { currentSequence: 1 },
-    },
-    { new: true, upsert: true }
-  );
-
-  // 3. If counter was behind highest existing record in DB, advance it safely
-  let finalNum = updatedSeq.currentSequence;
-  if (finalNum <= maxExisting) {
-    finalNum = maxExisting + 1;
-    await MasterSequence.updateOne(
-      { companyId, entityType: 'Vendor' },
-      { $set: { currentSequence: finalNum } }
-    );
-  }
-
-  return `${prefix}-${String(finalNum).padStart(4, '0')}`;
+export async function allocateNextVendorCode(companyId, branchId = null) {
+  const result = await allocateNextCode({
+    companyId,
+    branchId: branchId || null,
+    ...MASTER_CODE_CONFIG.Party,
+    model: Vendor,
+  });
+  return result.code;
 }
 
 /**
@@ -107,31 +59,27 @@ export async function validateVendorData(companyId, data, currentVendorId = null
     }
   }
 
-  // 2. Vendor Code Uniqueness & Immutability validation
-  if (data.vendorCode && data.vendorCode.trim()) {
+  // 2. Vendor / Party Code Immutability validation (on create, code is auto-assigned atomically)
+  if (currentVendorId && data.vendorCode && data.vendorCode.trim()) {
     const formattedCode = data.vendorCode.trim().toUpperCase();
-    if (currentVendorId) {
-      // In update mode: vendorCode must match the existing record; cannot be altered
-      const existingVendor = await Vendor.findById(currentVendorId).lean();
-      if (existingVendor && formattedCode !== existingVendor.vendorCode) {
-        const err = new Error(
-          `Vendor Code is permanently locked and cannot be modified. (Existing: "${existingVendor.vendorCode}", Attempted: "${formattedCode}")`
-        );
-        err.statusCode = 400;
-        err.code = 'VENDOR_CODE_IMMUTABLE';
-        throw err;
-      }
-    } else {
-      const existingCode = await Vendor.findOne({
-        companyId,
-        vendorCode: formattedCode,
-      });
-      if (existingCode) {
-        const err = new Error(`Vendor code "${formattedCode}" is already assigned to another vendor.`);
-        err.statusCode = 409;
-        err.code = 'DUPLICATE_VENDOR_CODE';
-        throw err;
-      }
+    const existingVendor = await Vendor.findById(currentVendorId).lean();
+    if (existingVendor && formattedCode !== existingVendor.vendorCode) {
+      const err = new Error(
+        `Vendor Code is permanently locked and cannot be modified. (Existing: "${existingVendor.vendorCode}", Attempted: "${formattedCode}")`
+      );
+      err.statusCode = 400;
+      err.code = 'VENDOR_CODE_IMMUTABLE';
+      throw err;
+    }
+  }
+
+  // 2b. Party Role validation
+  if (data.partyRole !== undefined && data.partyRole !== null && data.partyRole !== '') {
+    if (!['Supplier', 'Customer', 'Both'].includes(data.partyRole)) {
+      const err = new Error('Party role must be Supplier, Customer, or Both.');
+      err.statusCode = 400;
+      err.code = 'VALIDATION_ERROR';
+      throw err;
     }
   }
 
@@ -306,12 +254,17 @@ export async function validateVendorData(companyId, data, currentVendorId = null
 export async function createVendor(companyId, data, userId = null) {
   await validateVendorData(companyId, data);
 
-  // Vendor Code is always auto-assigned from the atomic sequence counter and permanently locked
-  const assignedCode = await allocateNextVendorCode(companyId);
+  const branchId = data.branchId || data.branch || null;
+  const partyRole = ['Supplier', 'Customer', 'Both'].includes(data.partyRole) ? data.partyRole : 'Supplier';
+
+  // Party / Vendor Code is always auto-assigned from the atomic unit-aware sequence counter and permanently locked
+  const assignedCode = await allocateNextVendorCode(companyId, branchId);
 
   const payload = {
     ...data,
     companyId,
+    branchId: branchId || null,
+    partyRole,
     vendorCode: assignedCode, // Strictly enforce auto-assigned sequence code
     vendorName: data.vendorName.trim(),
     legalName: data.legalName ? data.legalName.trim() : '',
@@ -335,7 +288,7 @@ export async function createVendor(companyId, data, userId = null) {
     } catch (saveErr) {
       // Handle MongoDB E11000 duplicate key race on vendorCode
       if (saveErr.code === 11000 && saveErr.keyPattern?.vendorCode) {
-        payload.vendorCode = await allocateNextVendorCode(companyId);
+        payload.vendorCode = await allocateNextVendorCode(companyId, branchId);
         continue;
       }
       throw saveErr;
@@ -357,6 +310,16 @@ export async function listVendors(companyId, query = {}) {
 
   if (query.vendorType && query.vendorType !== 'all' && query.vendorType !== 'All') {
     filter.vendorType = query.vendorType;
+  }
+
+  if (query.partyRole && query.partyRole !== 'all' && query.partyRole !== 'All') {
+    if (query.partyRole === 'Supplier') {
+      filter.partyRole = { $in: ['Supplier', 'Both'] };
+    } else if (query.partyRole === 'Customer') {
+      filter.partyRole = { $in: ['Customer', 'Both'] };
+    } else {
+      filter.partyRole = query.partyRole;
+    }
   }
 
   if (query.branchId && query.branchId !== 'all') {

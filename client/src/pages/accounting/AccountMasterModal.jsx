@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { createLedger, updateLedger, getNextLedgerCode } from '../../api/ledgers.js';
@@ -347,7 +348,7 @@ export default function AccountMasterModal({
   // Suggest Default Group based on Account Type
   const handleAccountTypeChange = (newType) => {
     setAccountType(newType);
-    if (!isEditing && !code) {
+    if (!isEditing) {
       fetchNextCode(newType);
     }
 
@@ -522,11 +523,11 @@ export default function AccountMasterModal({
     const payload = {
       name: name.trim(),
       alias: alias.trim(),
-      code: code.trim(),
       accountType,
       branch: branch || null,
       group,
       openingBalance: parseFloat(openingBalance) || 0,
+      ...(isEditing ? {} : { autoGenerateCode: true }),
       openingBalanceType,
       maintainBalancesBillByBill: Boolean(maintainBalancesBillByBill),
       creditLimit: parseFloat(creditLimit) || 0,
@@ -705,40 +706,14 @@ export default function AccountMasterModal({
           {activeTab === 1 && (
             <div>
               <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 2fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <label className="form-label required">Account Code</label>
-                    {!isEditing && (
-                      <button
-                        type="button"
-                        onClick={() => fetchNextCode(accountType)}
-                        disabled={loadingCode}
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: '#4f46e5',
-                          fontSize: '0.72rem',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 3,
-                          padding: 0,
-                        }}
-                      >
-                        <Sparkles size={11} />
-                        {loadingCode ? 'Generating...' : 'Auto Code'}
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. CUST-001"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value.toUpperCase())}
-                  />
-                </div>
+                <AutoCodeField
+                  label="Account Code"
+                  value={code}
+                  loading={loadingCode}
+                  isEditing={isEditing}
+                  required={!isEditing}
+                  hint="Shared company-level ledger code"
+                />
 
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label required">Account Name *</label>

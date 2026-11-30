@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import {
@@ -205,10 +206,6 @@ export default function GroupFormModal({
         setError('Group Name is required.');
         return false;
       }
-      if (!code.trim()) {
-        setError('Group Code is required.');
-        return false;
-      }
     }
     return true;
   };
@@ -238,7 +235,6 @@ export default function GroupFormModal({
       const payload = {
         name: name.trim(),
         alias: alias.trim(),
-        code: code.trim(),
         parent: parent || null,
         nature: matched.nature,
         affectsGrossProfit: Boolean(affectsGrossProfit),
@@ -248,6 +244,7 @@ export default function GroupFormModal({
         nettBalance: Boolean(nettBalance),
         description: description.trim(),
         status,
+        ...(isEditing ? {} : { autoGenerateCode: true }),
       };
 
       let result;
@@ -438,43 +435,14 @@ export default function GroupFormModal({
           {currentStep === 1 && (
             <div>
               <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 2fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                {/* Group Code */}
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <label className="form-label required">Group Code</label>
-                    {!isEditing && (
-                      <button
-                        type="button"
-                        onClick={fetchNextCode}
-                        disabled={loadingCode}
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: '#4f46e5',
-                          fontSize: '0.72rem',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 3,
-                          padding: 0,
-                        }}
-                        title="Generate next sequential code"
-                      >
-                        <Sparkles size={11} />
-                        {loadingCode ? 'Generating...' : 'Auto Code'}
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. GRP-029"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value.toUpperCase())}
-                    required
-                  />
-                </div>
+                <AutoCodeField
+                  label="Group Code"
+                  value={code}
+                  loading={loadingCode}
+                  isEditing={isEditing}
+                  required={!isEditing}
+                  hint="Common accounting group code (e.g. GRP-001)"
+                />
 
                 {/* Group Name */}
                 <div className="form-group" style={{ marginBottom: 0 }}>

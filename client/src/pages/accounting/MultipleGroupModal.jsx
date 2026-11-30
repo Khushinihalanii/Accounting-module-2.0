@@ -129,7 +129,7 @@ export default function MultipleGroupModal({
       preparedGroups.push({
         name: row.name.trim(),
         alias: row.alias.trim(),
-        code: row.code.trim(),
+        autoGenerateCode: true,
         isSubLedger: row.isSubLedger,
         nature: natureInfo.nature,
       });
@@ -357,10 +357,18 @@ export default function MultipleGroupModal({
                         <input
                           type="text"
                           className="form-input"
-                          style={{ padding: '0.35rem 0.55rem', fontSize: '0.825rem' }}
-                          placeholder="Code"
-                          value={row.code}
-                          onChange={(e) => handleRowChange(idx, 'code', e.target.value)}
+                          style={{
+                            padding: '0.35rem 0.55rem',
+                            fontSize: '0.78rem',
+                            backgroundColor: '#f1f5f9',
+                            color: '#475569',
+                            fontFamily: 'monospace',
+                            cursor: 'not-allowed',
+                          }}
+                          value="Auto (GRP-XXX)"
+                          readOnly
+                          disabled
+                          title="Code is auto-generated sequentially when saved"
                         />
                       </td>
 

@@ -5,6 +5,14 @@ import Voucher from '../models/Voucher.js';
 import Company from '../models/Company.js';
 import AuditLog from '../models/AuditLog.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import {
+  MASTER_CODE_CONFIG,
+  previewNextCode,
+  allocateNextCode,
+  syncSequenceFloor,
+  assertCodeImmutable,
+  saveWithCodeRetry,
+} from '../services/codeGeneratorService.js';
 
 export { getCostAllocationsReport } from './costCentreController.js';
 
@@ -184,6 +192,26 @@ export async function getCostCategory(req, res, next) {
 }
 
 /**
+ * Get next auto-generated cost category code (e.g. CCAT-001)
+ */
+export async function getNextCostCategoryCode(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+    const result = await previewNextCode({
+      companyId,
+      ...MASTER_CODE_CONFIG.CostCategory,
+      model: CostCategory,
+    });
+    return successResponse(res, { nextCode: result.code });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
  * Create a new cost category
  */
 export async function createCostCategory(req, res, next) {
@@ -198,32 +226,14 @@ export async function createCostCategory(req, res, next) {
       return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
     }
 
-    const { name, code, description, status } = req.body;
+    const { name, code, autoGenerateCode, description, status } = req.body;
 
     if (!name || !name.trim()) {
       return errorResponse(res, 'Cost category name is required.', 'VALIDATION_ERROR', 400);
     }
 
-    if (!code || !code.trim()) {
-      return errorResponse(res, 'Cost category code is required.', 'VALIDATION_ERROR', 400);
-    }
-
     const normalizedName = name.trim();
-    const normalizedCode = code.trim().toUpperCase();
-
-    // Check code uniqueness per company
-    const existingCode = await CostCategory.findOne({
-      company: companyId,
-      code: normalizedCode,
-    });
-    if (existingCode) {
-      return errorResponse(
-        res,
-        `A cost category with code '${normalizedCode}' already exists for this company.`,
-        'DUPLICATE_CODE',
-        409
-      );
-    }
+    const shouldAutoGenerate = Boolean(autoGenerateCode) || !code || !code.trim();
 
     // Check name uniqueness per company (case-insensitive)
     const existingName = await CostCategory.findOne({
@@ -239,17 +249,59 @@ export async function createCostCategory(req, res, next) {
       );
     }
 
-    const category = new CostCategory({
-      company: companyId,
-      name: normalizedName,
-      code: normalizedCode,
-      description: (description || '').trim(),
-      status: status === 'inactive' ? 'inactive' : 'active',
-      createdBy: req.user?._id || null,
-      updatedBy: req.user?._id || null,
-    });
+    let category;
+    if (shouldAutoGenerate) {
+      category = await saveWithCodeRetry(
+        async (assignedCode) => {
+          const doc = new CostCategory({
+            company: companyId,
+            name: normalizedName,
+            code: assignedCode,
+            description: (description || '').trim(),
+            status: status === 'inactive' ? 'inactive' : 'active',
+            createdBy: req.user?._id || null,
+            updatedBy: req.user?._id || null,
+          });
+          return doc.save();
+        },
+        () =>
+          allocateNextCode({
+            companyId,
+            ...MASTER_CODE_CONFIG.CostCategory,
+            model: CostCategory,
+          })
+      );
+    } else {
+      const normalizedCode = code.trim().toUpperCase();
+      const existingCode = await CostCategory.findOne({
+        company: companyId,
+        code: normalizedCode,
+      });
+      if (existingCode) {
+        return errorResponse(
+          res,
+          `A cost category with code '${normalizedCode}' already exists for this company.`,
+          'DUPLICATE_CODE',
+          409
+        );
+      }
 
-    await category.save();
+      category = new CostCategory({
+        company: companyId,
+        name: normalizedName,
+        code: normalizedCode,
+        description: (description || '').trim(),
+        status: status === 'inactive' ? 'inactive' : 'active',
+        createdBy: req.user?._id || null,
+        updatedBy: req.user?._id || null,
+      });
+      await category.save();
+      await syncSequenceFloor({
+        companyId,
+        ...MASTER_CODE_CONFIG.CostCategory,
+        codeValue: normalizedCode,
+      });
+    }
 
     await AuditLog.create({
       action: 'COST_CATEGORY_CREATED',
@@ -286,25 +338,7 @@ export async function updateCostCategory(req, res, next) {
 
     const { name, code, description, status } = req.body;
 
-    if (code) {
-      const normalizedCode = code.trim().toUpperCase();
-      if (normalizedCode !== category.code) {
-        const existingCode = await CostCategory.findOne({
-          company: category.company,
-          code: normalizedCode,
-          _id: { $ne: category._id },
-        });
-        if (existingCode) {
-          return errorResponse(
-            res,
-            `A cost category with code '${normalizedCode}' already exists for this company.`,
-            'DUPLICATE_CODE',
-            409
-          );
-        }
-        category.code = normalizedCode;
-      }
-    }
+    assertCodeImmutable(category.code, code, 'Cost Category');
 
     if (name) {
       const normalizedName = name.trim();

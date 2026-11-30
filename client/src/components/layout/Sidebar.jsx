@@ -73,6 +73,8 @@ export default function Sidebar() {
   const isSupportingMastersActive = [
     '/master-management/payment-terms',
     '/master-management/locations',
+    '/master-management/batches',
+    '/inventory/masters',
   ].some((p) => location.pathname.startsWith(p)) || location.search.includes('tab=accounts');
 
   const isConfigurationsActive = [
@@ -193,6 +195,8 @@ export default function Sidebar() {
     { label: 'Payment Terms', path: '/master-management/payment-terms', icon: Clock, permission: 'companies.read' },
     { label: 'Cost Centre', path: '/accounting/cost-centres', icon: Target, permission: 'cost_centres.read' },
     { label: 'Location', path: '/master-management/locations', icon: MapPin, permission: 'companies.read' },
+    { label: 'Operational Batches', path: '/master-management/batches', icon: Layers, permission: ['companies.read', 'ledgers.read'] },
+    { label: 'Warehouse & Stock Masters', path: '/inventory/masters', icon: Boxes, permission: ['companies.read', 'vouchers.read', 'ledgers.read'] },
   ];
 
   // E. Configurations

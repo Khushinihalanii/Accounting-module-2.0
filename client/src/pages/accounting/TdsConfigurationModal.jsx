@@ -13,6 +13,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import tdsConfigurationsApi from '../../api/tdsConfigurations.js';
+import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { listLedgers } from '../../api/ledgers.js';
 
 export const TDS_NATURE_OPTIONS = [
@@ -364,10 +365,10 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
     setError('');
 
     const payload = {
-      documentNumber,
       documentDate,
       ruleName: ruleName.trim(),
       tdsAccount,
+      ...(isEditing ? {} : { autoGenerateCode: true }),
       tdsNature,
       sectionDescription,
       transactionType,
@@ -578,19 +579,13 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
           {activeTab === 'general' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">
-                    Document Number <span style={{ color: '#ef4444' }}>*</span>
-                  </label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={documentNumber}
-                    onChange={(e) => setDocumentNumber(e.target.value.toUpperCase())}
-                    placeholder="Auto-generated (e.g. TDS-2026-0001)"
-                    style={{ fontWeight: 600, fontFamily: 'monospace' }}
-                  />
-                </div>
+                <AutoCodeField
+                  label="Document Number"
+                  value={documentNumber}
+                  isEditing={isEditing}
+                  required={!isEditing}
+                  hint="Auto-generated FY sequence (e.g. TDS-2026-0001)"
+                />
 
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label">

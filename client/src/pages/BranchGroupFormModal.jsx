@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Search, X, Check, Building2, AlertCircle } from 'lucide-react';
 import Modal from '../components/common/Modal.jsx';
+import AutoCodeField from '../components/common/AutoCodeField.jsx';
 import { branchGroupsApi } from '../api/branchGroups.js';
 
 export default function BranchGroupFormModal({
@@ -15,6 +16,7 @@ export default function BranchGroupFormModal({
 
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
+  const [codeLoading, setCodeLoading] = useState(false);
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState('active');
   const [selectedBranchIds, setSelectedBranchIds] = useState([]);
@@ -24,6 +26,7 @@ export default function BranchGroupFormModal({
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    let active = true;
     if (isOpen) {
       if (group) {
         setName(group.name || '');
@@ -34,17 +37,33 @@ export default function BranchGroupFormModal({
           ? group.branches.map((b) => (b._id ? b._id.toString() : b.toString()))
           : [];
         setSelectedBranchIds(bIds);
+        setCodeLoading(false);
       } else {
         setName('');
         setCode('');
         setDescription('');
         setStatus('active');
         setSelectedBranchIds([]);
+        if (companyId) {
+          setCodeLoading(true);
+          branchGroupsApi
+            .getNextCode(companyId)
+            .then((res) => {
+              if (active && res?.nextCode) setCode(res.nextCode);
+            })
+            .catch(() => {})
+            .finally(() => {
+              if (active) setCodeLoading(false);
+            });
+        }
       }
       setBranchSearch('');
       setError(null);
     }
-  }, [isOpen, group]);
+    return () => {
+      active = false;
+    };
+  }, [isOpen, companyId, group]);
 
   const handleToggleBranch = (branchId) => {
     setSelectedBranchIds((prev) => {
@@ -98,10 +117,10 @@ export default function BranchGroupFormModal({
 
       const payload = {
         name: name.trim(),
-        code: code.trim().toUpperCase(),
         description: description.trim(),
         status,
         branches: selectedBranchIds,
+        ...(isEditing ? {} : { autoGenerateCode: true }),
       };
 
       if (isEditing) {
@@ -161,17 +180,14 @@ export default function BranchGroupFormModal({
             />
           </div>
 
-          <div>
-            <label className="form-label">Group Code</label>
-            <input
-              type="text"
-              className="form-input"
-              placeholder="e.g. BG-01"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              style={{ textTransform: 'uppercase' }}
-            />
-          </div>
+          <AutoCodeField
+            label="Group Code"
+            value={code}
+            loading={codeLoading}
+            isEditing={isEditing}
+            required={false}
+            hint="Auto-generated"
+          />
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px', gap: '1rem' }}>

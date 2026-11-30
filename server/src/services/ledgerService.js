@@ -5,6 +5,10 @@ import Transaction from '../models/Transaction.js';
 import Voucher from '../models/Voucher.js';
 import Company from '../models/Company.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
+import {
+  previewNextCode,
+  allocateNextCode,
+} from './codeGeneratorService.js';
 
 /**
  * Auto-initialize the 2 predefined system ledgers mandated by Tally.ERP 9:
@@ -547,41 +551,50 @@ export async function calculateLedgerStats(companyId, movementMap = null) {
   };
 }
 
+export function resolveLedgerPrefix(accountType = 'General Ledger') {
+  if (accountType === 'Customer') return 'CUST';
+  if (accountType === 'Vendor') return 'VEND';
+  if (accountType === 'Bank') return 'BANK';
+  if (accountType === 'Cash') return 'CASH';
+  if (accountType === 'Employee') return 'EMP';
+  return 'ACC';
+}
+
 /**
- * Generates the next sequential ledger/account code for a company based on account type.
+ * Previews the next sequential ledger/account code for a company based on account type.
+ * Uses centralized MasterSequence counter without mutating state.
  */
 export async function getNextLedgerCode(companyId, accountType = 'General Ledger') {
-  let prefix = 'ACC';
-  if (accountType === 'Customer') prefix = 'CUST';
-  else if (accountType === 'Vendor') prefix = 'VEND';
-  else if (accountType === 'Bank') prefix = 'BANK';
-  else if (accountType === 'Cash') prefix = 'CASH';
-  else if (accountType === 'Employee') prefix = 'EMP';
+  const prefix = resolveLedgerPrefix(accountType);
+  const result = await previewNextCode({
+    companyId,
+    branchId: null,
+    entityType: `Ledger:${prefix}`,
+    entityPrefix: prefix,
+    padLength: 3,
+    model: Ledger,
+    companyField: 'company',
+    codeField: 'code',
+  });
+  return result.code;
+}
 
-  const regex = new RegExp(`^${prefix}-(\\d+)$`, 'i');
-  const ledgers = await Ledger.find(
-    { company: companyId, code: { $regex: regex } },
-    { code: 1 }
-  ).lean();
-
-  let maxNum = 0;
-  for (const l of ledgers) {
-    const match = l.code?.match(regex);
-    if (match) {
-      const num = parseInt(match[1], 10);
-      if (!isNaN(num) && num > maxNum) maxNum = num;
-    }
-  }
-
-  if (maxNum === 0) {
-    // If no existing code with this prefix, count ledgers of this accountType
-    const count = await Ledger.countDocuments({ company: companyId, accountType });
-    maxNum = count;
-  }
-
-  const nextNum = maxNum + 1;
-  const padded = String(nextNum).padStart(3, '0');
-  return `${prefix}-${padded}`;
+/**
+ * Atomically allocates the next sequential ledger/account code for a company based on account type.
+ */
+export async function allocateNextLedgerCode(companyId, accountType = 'General Ledger') {
+  const prefix = resolveLedgerPrefix(accountType);
+  const result = await allocateNextCode({
+    companyId,
+    branchId: null,
+    entityType: `Ledger:${prefix}`,
+    entityPrefix: prefix,
+    padLength: 3,
+    model: Ledger,
+    companyField: 'company',
+    codeField: 'code',
+  });
+  return result.code;
 }
 
 /**

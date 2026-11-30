@@ -12,6 +12,7 @@ import {
   createBranch,
 } from '../controllers/branchController.js';
 import {
+  getNextBranchGroupCode,
   listBranchGroups,
   createBranchGroup,
 } from '../controllers/branchGroupController.js';
@@ -40,6 +41,11 @@ router.get(
 router.post('/:companyId/branches', requirePermission('branches.manage'), createBranch);
 
 // Sub-resource: Branch Groups under a company
+router.get(
+  '/:companyId/branch-groups/next-code',
+  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
+  getNextBranchGroupCode
+);
 router.get(
   '/:companyId/branch-groups',
   requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),

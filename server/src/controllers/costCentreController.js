@@ -7,6 +7,14 @@ import Ledger from '../models/Ledger.js';
 import Company from '../models/Company.js';
 import AuditLog from '../models/AuditLog.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import {
+  MASTER_CODE_CONFIG,
+  previewNextCode,
+  allocateNextCode,
+  syncSequenceFloor,
+  assertCodeImmutable,
+  saveWithCodeRetry,
+} from '../services/codeGeneratorService.js';
 
 function resolveCompanyId(req) {
   return (
@@ -53,11 +61,16 @@ export async function listCostCentres(req, res, next) {
       return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     }
 
-    const { search, category, status } = req.query;
+    const { search, category, branch, branchId, status } = req.query;
     const filter = { company: companyId };
 
     if (category) {
       filter.category = category;
+    }
+
+    const effectiveBranch = branch || branchId;
+    if (effectiveBranch && effectiveBranch !== 'all') {
+      filter.branch = effectiveBranch;
     }
 
     if (status && ['active', 'inactive'].includes(status.toLowerCase())) {
@@ -76,6 +89,7 @@ export async function listCostCentres(req, res, next) {
     const centres = await CostCentre.find(filter)
       .sort({ code: 1, name: 1 })
       .populate('category', 'name code status')
+      .populate('branch', 'name code city')
       .populate('parent', 'name code status')
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email');
@@ -148,6 +162,7 @@ export async function getCostCentre(req, res, next) {
     const { id } = req.params;
     const centre = await CostCentre.findById(id)
       .populate('category', 'name code status')
+      .populate('branch', 'name code city')
       .populate('parent', 'name code status')
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email');
@@ -161,6 +176,28 @@ export async function getCostCentre(req, res, next) {
     obj.childCount = childCount;
 
     return successResponse(res, { centre: obj });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Get next auto-generated unit-wise cost centre code (e.g. JAM-CC-001 or CC-001)
+ */
+export async function getNextCostCentreCode(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+    const branchId = req.query.branchId || req.query.branch || null;
+    const result = await previewNextCode({
+      companyId,
+      branchId: branchId || null,
+      ...MASTER_CODE_CONFIG.CostCentre,
+      model: CostCentre,
+    });
+    return successResponse(res, { nextCode: result.code });
   } catch (err) {
     next(err);
   }
@@ -181,14 +218,10 @@ export async function createCostCentre(req, res, next) {
       return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
     }
 
-    const { name, code, category, parent, description, status } = req.body;
+    const { name, code, autoGenerateCode, category, branch, branchId, parent, description, status } = req.body;
 
     if (!name || !name.trim()) {
       return errorResponse(res, 'Cost centre name is required.', 'VALIDATION_ERROR', 400);
-    }
-
-    if (!code || !code.trim()) {
-      return errorResponse(res, 'Cost centre code is required.', 'VALIDATION_ERROR', 400);
     }
 
     if (!category) {
@@ -201,33 +234,21 @@ export async function createCostCentre(req, res, next) {
       return errorResponse(res, 'Selected cost category does not exist for this company.', 'INVALID_CATEGORY', 400);
     }
 
+    const resolvedBranchId = branch || branchId || null;
     const normalizedName = name.trim();
-    const normalizedCode = code.trim().toUpperCase();
+    const shouldAutoGenerate = Boolean(autoGenerateCode) || !code || !code.trim();
 
-    // Check code uniqueness per company
-    const existingCode = await CostCentre.findOne({
-      company: companyId,
-      code: normalizedCode,
-    });
-    if (existingCode) {
-      return errorResponse(
-        res,
-        `A cost centre with code '${normalizedCode}' already exists for this company.`,
-        'DUPLICATE_CODE',
-        409
-      );
-    }
-
-    // Check name uniqueness per category in same company (case-insensitive)
+    // Check name uniqueness per category and unit/branch in same company (case-insensitive)
     const existingName = await CostCentre.findOne({
       company: companyId,
       category: categoryDoc._id,
+      branch: resolvedBranchId || null,
       name: { $regex: `^${normalizedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' },
     });
     if (existingName) {
       return errorResponse(
         res,
-        `A cost centre named '${normalizedName}' already exists under the category '${categoryDoc.name}'.`,
+        `A cost centre named '${normalizedName}' already exists under the category '${categoryDoc.name}' for this unit.`,
         'DUPLICATE_NAME',
         409
       );
@@ -242,19 +263,67 @@ export async function createCostCentre(req, res, next) {
       parentId = parentDoc._id;
     }
 
-    const centre = new CostCentre({
-      company: companyId,
-      name: normalizedName,
-      code: normalizedCode,
-      category: categoryDoc._id,
-      parent: parentId,
-      description: (description || '').trim(),
-      status: status === 'inactive' ? 'inactive' : 'active',
-      createdBy: req.user?._id || null,
-      updatedBy: req.user?._id || null,
-    });
+    let centre;
+    if (shouldAutoGenerate) {
+      centre = await saveWithCodeRetry(
+        async (assignedCode) => {
+          const doc = new CostCentre({
+            company: companyId,
+            branch: resolvedBranchId || null,
+            name: normalizedName,
+            code: assignedCode,
+            category: categoryDoc._id,
+            parent: parentId,
+            description: (description || '').trim(),
+            status: status === 'inactive' ? 'inactive' : 'active',
+            createdBy: req.user?._id || null,
+            updatedBy: req.user?._id || null,
+          });
+          return doc.save();
+        },
+        () =>
+          allocateNextCode({
+            companyId,
+            branchId: resolvedBranchId || null,
+            ...MASTER_CODE_CONFIG.CostCentre,
+            model: CostCentre,
+          })
+      );
+    } else {
+      const normalizedCode = code.trim().toUpperCase();
+      const existingCode = await CostCentre.findOne({
+        company: companyId,
+        code: normalizedCode,
+      });
+      if (existingCode) {
+        return errorResponse(
+          res,
+          `A cost centre with code '${normalizedCode}' already exists for this company.`,
+          'DUPLICATE_CODE',
+          409
+        );
+      }
 
-    await centre.save();
+      centre = new CostCentre({
+        company: companyId,
+        branch: resolvedBranchId || null,
+        name: normalizedName,
+        code: normalizedCode,
+        category: categoryDoc._id,
+        parent: parentId,
+        description: (description || '').trim(),
+        status: status === 'inactive' ? 'inactive' : 'active',
+        createdBy: req.user?._id || null,
+        updatedBy: req.user?._id || null,
+      });
+      await centre.save();
+      await syncSequenceFloor({
+        companyId,
+        branchId: resolvedBranchId || null,
+        ...MASTER_CODE_CONFIG.CostCentre,
+        codeValue: normalizedCode,
+      });
+    }
 
     await AuditLog.create({
       action: 'COST_CENTRE_CREATED',
@@ -262,11 +331,12 @@ export async function createCostCentre(req, res, next) {
       targetName: centre.name,
       company: companyId,
       performedBy: req.user?._id || null,
-      details: { code: centre.code, category: categoryDoc.name, parent: parentId },
+      details: { code: centre.code, category: categoryDoc.name, branch: resolvedBranchId, parent: parentId },
     });
 
     const populated = await CostCentre.findById(centre._id)
       .populate('category', 'name code')
+      .populate('branch', 'name code')
       .populate('parent', 'name code');
 
     return successResponse(res, {
@@ -293,7 +363,14 @@ export async function updateCostCentre(req, res, next) {
       return errorResponse(res, 'Cost centre not found.', 'NOT_FOUND', 404);
     }
 
-    const { name, code, category, parent, description, status } = req.body;
+    const { name, code, category, branch, branchId, parent, description, status } = req.body;
+
+    // Code is permanently locked after creation
+    assertCodeImmutable(centre.code, code, 'Cost Centre');
+
+    if (branch !== undefined || branchId !== undefined) {
+      centre.branch = branch || branchId || null;
+    }
 
     // Category update validation
     let categoryId = centre.category;
@@ -306,27 +383,6 @@ export async function updateCostCentre(req, res, next) {
       centre.category = categoryId;
     }
 
-    // Code update validation
-    if (code) {
-      const normalizedCode = code.trim().toUpperCase();
-      if (normalizedCode !== centre.code) {
-        const existingCode = await CostCentre.findOne({
-          company: centre.company,
-          code: normalizedCode,
-          _id: { $ne: centre._id },
-        });
-        if (existingCode) {
-          return errorResponse(
-            res,
-            `A cost centre with code '${normalizedCode}' already exists for this company.`,
-            'DUPLICATE_CODE',
-            409
-          );
-        }
-        centre.code = normalizedCode;
-      }
-    }
-
     // Name update validation
     if (name) {
       const normalizedName = name.trim();
@@ -334,6 +390,7 @@ export async function updateCostCentre(req, res, next) {
         const existingName = await CostCentre.findOne({
           company: centre.company,
           category: categoryId,
+          branch: centre.branch || null,
           name: { $regex: `^${normalizedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' },
           _id: { $ne: centre._id },
         });
@@ -399,6 +456,7 @@ export async function updateCostCentre(req, res, next) {
 
     const populated = await CostCentre.findById(centre._id)
       .populate('category', 'name code')
+      .populate('branch', 'name code')
       .populate('parent', 'name code');
 
     return successResponse(res, {

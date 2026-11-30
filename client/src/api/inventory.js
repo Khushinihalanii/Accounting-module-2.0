@@ -28,3 +28,59 @@ export async function getStockSummaryReport(companyId, params = {}) {
   const qs = query.toString() ? `?${query.toString()}` : '';
   return apiRequest(`/companies/${companyId}/inventory/stock-summary${qs}`);
 }
+
+export const inventoryMastersApi = {
+  // Warehouses (Unit-wise: {UNITPREFIX}-WH-001 or WH-001)
+  getNextWarehouseCode: (companyId, branchId = null) => {
+    const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
+    return apiRequest(`/companies/${companyId}/inventory/warehouses/next-code${qs}`);
+  },
+  listWarehouses: (companyId, params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return apiRequest(`/companies/${companyId}/inventory/warehouses${qs ? `?${qs}` : ''}`);
+  },
+  createWarehouse: (companyId, data) =>
+    apiRequest(`/companies/${companyId}/inventory/warehouses`, { method: 'POST', body: data }),
+  updateWarehouse: (companyId, id, data) =>
+    apiRequest(`/companies/${companyId}/inventory/warehouses/${id}`, { method: 'PUT', body: data }),
+  deleteWarehouse: (companyId, id) =>
+    apiRequest(`/companies/${companyId}/inventory/warehouses/${id}`, { method: 'DELETE' }),
+
+  // Stock Items (Common Org-level: ITM-001)
+  getNextStockItemCode: (companyId) =>
+    apiRequest(`/companies/${companyId}/inventory/stock-items/next-code`),
+  listStockItems: (companyId, params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return apiRequest(`/companies/${companyId}/inventory/stock-items${qs ? `?${qs}` : ''}`);
+  },
+  createStockItem: (companyId, data) =>
+    apiRequest(`/companies/${companyId}/inventory/stock-items`, { method: 'POST', body: data }),
+  updateStockItem: (companyId, id, data) =>
+    apiRequest(`/companies/${companyId}/inventory/stock-items/${id}`, { method: 'PUT', body: data }),
+  deleteStockItem: (companyId, id) =>
+    apiRequest(`/companies/${companyId}/inventory/stock-items/${id}`, { method: 'DELETE' }),
+
+  // Units of Measurement (Common Org-level: UOM-001)
+  getNextUomCode: (companyId) =>
+    apiRequest(`/companies/${companyId}/inventory/uoms/next-code`),
+  listUoms: (companyId) =>
+    apiRequest(`/companies/${companyId}/inventory/uoms`),
+  createUom: (companyId, data) =>
+    apiRequest(`/companies/${companyId}/inventory/uoms`, { method: 'POST', body: data }),
+  updateUom: (companyId, id, data) =>
+    apiRequest(`/companies/${companyId}/inventory/uoms/${id}`, { method: 'PUT', body: data }),
+  deleteUom: (companyId, id) =>
+    apiRequest(`/companies/${companyId}/inventory/uoms/${id}`, { method: 'DELETE' }),
+
+  // Item Categories (Common Org-level: ICAT-001)
+  getNextCategoryCode: (companyId) =>
+    apiRequest(`/companies/${companyId}/inventory/categories/next-code`),
+  listCategories: (companyId) =>
+    apiRequest(`/companies/${companyId}/inventory/categories`),
+  createCategory: (companyId, data) =>
+    apiRequest(`/companies/${companyId}/inventory/categories`, { method: 'POST', body: data }),
+  updateCategory: (companyId, id, data) =>
+    apiRequest(`/companies/${companyId}/inventory/categories/${id}`, { method: 'PUT', body: data }),
+  deleteCategory: (companyId, id) =>
+    apiRequest(`/companies/${companyId}/inventory/categories/${id}`, { method: 'DELETE' }),
+};

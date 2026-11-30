@@ -13,7 +13,13 @@ import {
   getLedgerVoucherMovements,
   enrichLedgerWithBalances,
   getNextLedgerCode,
+  allocateNextLedgerCode,
+  resolveLedgerPrefix,
 } from '../services/ledgerService.js';
+import {
+  syncSequenceFloor,
+  assertCodeImmutable,
+} from '../services/codeGeneratorService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 /**
@@ -271,9 +277,22 @@ export async function createLedger(req, res, next) {
       return errorResponse(res, 'Opening balance type must be either "Dr" or "Cr".', 'INVALID_BALANCE_TYPE', 400);
     }
 
-    let finalCode = (code || '').trim();
-    if (!finalCode) {
-      finalCode = await getNextLedgerCode(companyId, accountType);
+    const normalizedAccountType = ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(accountType)
+      ? accountType
+      : 'General Ledger';
+
+    let finalCode = (code || '').trim().toUpperCase();
+    const shouldAutoGenerate = Boolean(req.body.autoGenerateCode) || !finalCode;
+    if (shouldAutoGenerate) {
+      finalCode = await allocateNextLedgerCode(companyId, normalizedAccountType);
+    } else {
+      await syncSequenceFloor({
+        companyId,
+        branchId: null,
+        entityType: `Ledger:${resolveLedgerPrefix(normalizedAccountType)}`,
+        entityPrefix: resolveLedgerPrefix(normalizedAccountType),
+        codeValue: finalCode,
+      });
     }
 
     const ledger = await Ledger.create({
@@ -420,11 +439,20 @@ export async function createMultipleLedgers(req, res, next) {
       const bal = Number(item.openingBalance) || 0;
       const balType = ['Dr', 'Cr'].includes(item.openingBalanceType) ? item.openingBalanceType : 'Dr';
 
+      const itemCode = (item.code || '').trim().toUpperCase();
+      const resolvedItemType = ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(item.accountType)
+        ? item.accountType
+        : 'General Ledger';
+      const finalItemCode = (item.autoGenerateCode || !itemCode)
+        ? await allocateNextLedgerCode(companyId, resolvedItemType)
+        : itemCode;
+
       const created = await Ledger.create({
         company: companyId,
         name: item.name.trim(),
         alias: (item.alias || '').trim(),
-        code: (item.code || '').trim(),
+        code: finalItemCode,
+        accountType: resolvedItemType,
         group: item.group,
         openingBalance: Math.max(0, bal),
         openingBalanceType: balType,
@@ -522,7 +550,13 @@ export async function updateLedger(req, res, next) {
     }
 
     if (typeof alias !== 'undefined') ledger.alias = alias.trim();
-    if (typeof code !== 'undefined') ledger.code = code.trim();
+    if (typeof code !== 'undefined') {
+      if (ledger.code) {
+        assertCodeImmutable(ledger.code, code, 'Ledger');
+      } else if (code.trim()) {
+        ledger.code = code.trim().toUpperCase();
+      }
+    }
     if (typeof description !== 'undefined') ledger.description = description.trim();
     if (typeof paymentTerms !== 'undefined') ledger.paymentTerms = paymentTerms.trim();
 

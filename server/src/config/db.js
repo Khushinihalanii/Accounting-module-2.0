@@ -66,6 +66,12 @@ export async function connectDB(uri = env.mongodbUri) {
     } catch (migErr) {
       console.warn('[Database] Voucher index check warning:', migErr.message);
     }
+    try {
+      const { ensureMasterSequenceIndexes } = await import('../services/codeGeneratorService.js');
+      await ensureMasterSequenceIndexes();
+    } catch (seqErr) {
+      console.warn('[Database] MasterSequence index check warning:', seqErr.message);
+    }
     return mongoose.connection;
   } catch (error) {
     if (uri.startsWith('mongodb+srv://')) {
@@ -84,6 +90,12 @@ export async function connectDB(uri = env.mongodbUri) {
             await migrateVoucherUniquenessIndex();
           } catch (migErr) {
             console.warn('[Database] Voucher index check warning:', migErr.message);
+          }
+          try {
+            const { ensureMasterSequenceIndexes } = await import('../services/codeGeneratorService.js');
+            await ensureMasterSequenceIndexes();
+          } catch (seqErr) {
+            console.warn('[Database] MasterSequence index check warning:', seqErr.message);
           }
           return mongoose.connection;
         } catch (fallbackError) {

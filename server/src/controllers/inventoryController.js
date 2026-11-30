@@ -3,10 +3,29 @@ import {
   getInventoryMasters as serviceGetInventoryMasters,
   generateAccountingEntriesFromInventory as serviceGenerateEntries,
   calculateInventoryRow,
+  getNextWarehouseCode,
+  createWarehouse as serviceCreateWarehouse,
+  updateWarehouse as serviceUpdateWarehouse,
+  deleteWarehouse as serviceDeleteWarehouse,
+  getNextStockItemCode,
+  createStockItem as serviceCreateStockItem,
+  updateStockItem as serviceUpdateStockItem,
+  deleteStockItem as serviceDeleteStockItem,
+  getNextUomCode,
+  createUom as serviceCreateUom,
+  updateUom as serviceUpdateUom,
+  deleteUom as serviceDeleteUom,
+  getNextItemCategoryCode,
+  createItemCategory as serviceCreateItemCategory,
+  updateItemCategory as serviceUpdateItemCategory,
+  deleteItemCategory as serviceDeleteItemCategory,
 } from '../services/inventoryService.js';
 import StockItem from '../models/StockItem.js';
 import StockMovement from '../models/StockMovement.js';
-import { successResponse } from '../utils/response.js';
+import Warehouse from '../models/Warehouse.js';
+import UnitOfMeasurement from '../models/UnitOfMeasurement.js';
+import ItemCategory from '../models/ItemCategory.js';
+import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function getInventoryMasters(req, res, next) {
   try {
@@ -64,6 +83,203 @@ export async function getStockSummaryReport(req, res, next) {
     }));
 
     return successResponse(res, { items: summary });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// --- Warehouse / Godown CRUD ---
+export async function getWarehouseNextCode(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const branchId = req.query.branchId || req.query.branch || null;
+    const nextCode = await getNextWarehouseCode(companyId, branchId);
+    return successResponse(res, { nextCode });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listWarehouses(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const filter = { company: companyId };
+    if (req.query.branchId && req.query.branchId !== 'all') filter.branch = req.query.branchId;
+    if (req.query.status && req.query.status !== 'all') filter.status = req.query.status;
+    const warehouses = await Warehouse.find(filter).populate('branch', 'name code').sort({ createdAt: -1 }).lean();
+    return successResponse(res, { warehouses });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createWarehouse(req, res, next) {
+  try {
+    const warehouse = await serviceCreateWarehouse(req.params.companyId, req.body, req.user?._id);
+    return successResponse(res, { warehouse }, 'Warehouse created successfully.', 201);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateWarehouse(req, res, next) {
+  try {
+    const warehouse = await serviceUpdateWarehouse(req.params.companyId, req.params.id, req.body, req.user?._id);
+    return successResponse(res, { warehouse }, 'Warehouse updated successfully.');
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteWarehouse(req, res, next) {
+  try {
+    const result = await serviceDeleteWarehouse(req.params.companyId, req.params.id);
+    return successResponse(res, result, result.message);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// --- Stock Item CRUD ---
+export async function getStockItemNextCode(req, res, next) {
+  try {
+    const nextCode = await getNextStockItemCode(req.params.companyId);
+    return successResponse(res, { nextCode });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listStockItems(req, res, next) {
+  try {
+    const filter = { company: req.params.companyId };
+    if (req.query.status && req.query.status !== 'all') filter.status = req.query.status;
+    const items = await StockItem.find(filter)
+      .populate('category', 'name code')
+      .populate('uom', 'name symbol code')
+      .populate('defaultWarehouse', 'name code')
+      .sort({ createdAt: -1 })
+      .lean();
+    return successResponse(res, { items });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createStockItem(req, res, next) {
+  try {
+    const item = await serviceCreateStockItem(req.params.companyId, req.body, req.user?._id);
+    return successResponse(res, { item }, 'Stock item created successfully.', 201);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateStockItem(req, res, next) {
+  try {
+    const item = await serviceUpdateStockItem(req.params.companyId, req.params.id, req.body, req.user?._id);
+    return successResponse(res, { item }, 'Stock item updated successfully.');
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteStockItem(req, res, next) {
+  try {
+    const result = await serviceDeleteStockItem(req.params.companyId, req.params.id);
+    return successResponse(res, result, result.message);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// --- UOM CRUD ---
+export async function getUomNextCode(req, res, next) {
+  try {
+    const nextCode = await getNextUomCode(req.params.companyId);
+    return successResponse(res, { nextCode });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listUoms(req, res, next) {
+  try {
+    const uoms = await UnitOfMeasurement.find({ company: req.params.companyId }).sort({ createdAt: -1 }).lean();
+    return successResponse(res, { uoms });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createUom(req, res, next) {
+  try {
+    const uom = await serviceCreateUom(req.params.companyId, req.body, req.user?._id);
+    return successResponse(res, { uom }, 'UOM created successfully.', 201);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateUom(req, res, next) {
+  try {
+    const uom = await serviceUpdateUom(req.params.companyId, req.params.id, req.body, req.user?._id);
+    return successResponse(res, { uom }, 'UOM updated successfully.');
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteUom(req, res, next) {
+  try {
+    const result = await serviceDeleteUom(req.params.companyId, req.params.id);
+    return successResponse(res, result, result.message);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// --- Item Category CRUD ---
+export async function getItemCategoryNextCode(req, res, next) {
+  try {
+    const nextCode = await getNextItemCategoryCode(req.params.companyId);
+    return successResponse(res, { nextCode });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listItemCategories(req, res, next) {
+  try {
+    const categories = await ItemCategory.find({ company: req.params.companyId }).sort({ createdAt: -1 }).lean();
+    return successResponse(res, { categories });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createItemCategory(req, res, next) {
+  try {
+    const category = await serviceCreateItemCategory(req.params.companyId, req.body, req.user?._id);
+    return successResponse(res, { category }, 'Item category created successfully.', 201);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateItemCategory(req, res, next) {
+  try {
+    const category = await serviceUpdateItemCategory(req.params.companyId, req.params.id, req.body, req.user?._id);
+    return successResponse(res, { category }, 'Item category updated successfully.');
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteItemCategory(req, res, next) {
+  try {
+    const result = await serviceDeleteItemCategory(req.params.companyId, req.params.id);
+    return successResponse(res, result, result.message);
   } catch (err) {
     next(err);
   }

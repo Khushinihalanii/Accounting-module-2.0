@@ -3,6 +3,8 @@ import Modal from '../../components/common/Modal.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import { vendorsApi } from '../../api/vendors.js';
 import { listLedgers } from '../../api/ledgers.js';
+import { branchesApi } from '../../api/branches.js';
+import { useBranch } from '../../context/BranchContext.jsx';
 import { GST_STATE_MAP, normalizeIndianState } from '../../utils/gstUtils.js';
 import {
   Truck,
@@ -48,6 +50,7 @@ export default function VendorFormModal({
   onSuccess,
 }) {
   const isEditing = Boolean(initialVendor?._id);
+  const { selectedBranch } = useBranch();
 
   // Stepper state
   const [currentStep, setCurrentStep] = useState(1);
@@ -55,11 +58,14 @@ export default function VendorFormModal({
 
   // Step 1: Basic Details
   const [vendorCode, setVendorCode] = useState('');
+  const [branchId, setBranchId] = useState('');
+  const [partyRole, setPartyRole] = useState('Supplier');
   const [vendorName, setVendorName] = useState('');
   const [legalName, setLegalName] = useState('');
   const [vendorType, setVendorType] = useState('Regular');
   const [contactPerson, setContactPerson] = useState('');
   const [status, setStatus] = useState('Active');
+  const [branches, setBranches] = useState([]);
 
   // Step 2: GST & Tax Compliance
   const [gstRegistrationType, setGstRegistrationType] = useState('Unregistered');
@@ -106,15 +112,18 @@ export default function VendorFormModal({
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState(null);
 
-  // Load candidate ledgers for linking
+  // Load candidate ledgers & unit branches for linking
   useEffect(() => {
     if (!companyId || !isOpen) return;
     setLoadingLedgers(true);
-    listLedgers(companyId, { limit: 500 })
-      .then((res) => {
-        setLedgers(res.data?.ledgers || res.ledgers || []);
+    Promise.all([
+      listLedgers(companyId, { limit: 500 }).catch(() => ({ ledgers: [] })),
+      branchesApi.listByCompany(companyId).catch(() => ({ branches: [] })),
+    ])
+      .then(([ledRes, brRes]) => {
+        setLedgers(ledRes.data?.ledgers || ledRes.ledgers || []);
+        setBranches(brRes.branches || []);
       })
-      .catch((err) => console.warn('Failed to load ledgers for vendor linkage:', err.message))
       .finally(() => setLoadingLedgers(false));
   }, [companyId, isOpen]);
 
@@ -128,6 +137,8 @@ export default function VendorFormModal({
 
     if (initialVendor) {
       setVendorCode(initialVendor.vendorCode || '');
+      setBranchId(initialVendor.branchId?._id || initialVendor.branchId || '');
+      setPartyRole(initialVendor.partyRole || 'Supplier');
       setVendorName(initialVendor.vendorName || '');
       setLegalName(initialVendor.legalName || '');
       setVendorType(initialVendor.vendorType || 'Regular');
@@ -169,7 +180,9 @@ export default function VendorFormModal({
       setBankBranch(initialVendor.bankBranch || '');
       setRemarks(initialVendor.remarks || '');
     } else {
-      // New Vendor: reset defaults
+      // New Party/Vendor: reset defaults
+      setBranchId(selectedBranch?._id || '');
+      setPartyRole('Supplier');
       setVendorName('');
       setLegalName('');
       setVendorType('Regular');
@@ -210,16 +223,27 @@ export default function VendorFormModal({
       setIfscCode('');
       setBankBranch('');
       setRemarks('');
-
-      // Auto-preview next available vendor code
-      vendorsApi.getNextCode(companyId)
-        .then((res) => {
-          const next = res.data?.nextCode || res.nextCode;
-          if (next) setVendorCode(next);
-        })
-        .catch(() => setVendorCode('VND-0001'));
     }
-  }, [isOpen, initialVendor, companyId]);
+  }, [isOpen, initialVendor, companyId, selectedBranch?._id]);
+
+  // Auto-preview unit-wise party code on create or when unit changes
+  useEffect(() => {
+    if (!isOpen || isEditing || !companyId) return;
+    let active = true;
+    vendorsApi
+      .getNextCode(companyId, branchId || null)
+      .then((res) => {
+        if (!active) return;
+        const next = res.data?.nextCode || res.nextCode;
+        if (next) setVendorCode(next);
+      })
+      .catch(() => {
+        if (active) setVendorCode('PTY-001');
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, isEditing, companyId, branchId]);
 
   // Dynamic GSTIN sync with PAN, State & State Code
   const handleGstinChange = (value) => {
@@ -408,6 +432,8 @@ export default function VendorFormModal({
 
     const payload = {
       vendorCode: vendorCode.trim().toUpperCase(),
+      branchId: branchId || null,
+      partyRole,
       vendorName: vendorName.trim(),
       legalName: legalName.trim(),
       vendorType,
@@ -726,9 +752,48 @@ export default function VendorFormModal({
                     <Info size={12} color="#64748b" style={{ flexShrink: 0 }} />
                     <span>
                       {isEditing
-                        ? 'Vendor Code is immutable and permanently locked by ERP sequence.'
-                        : 'Auto-sequenced sequential unique identifier (VND-XXXX). Locked on creation.'}
+                        ? 'Party Code is immutable and permanently locked by ERP sequence.'
+                        : 'Unit-wise auto-generated Party code (e.g. JAM-PTY-001 or PTY-001). Locked on creation.'}
                     </span>
+                  </div>
+                </div>
+
+                {/* Unit / Branch */}
+                <div>
+                  <label className="form-label">Unit / Branch</label>
+                  <select
+                    value={branchId}
+                    onChange={(e) => setBranchId(e.target.value)}
+                    className="form-select"
+                  >
+                    <option value="">Organization-Wide / Central (PTY-XXX)</option>
+                    {branches.map((b) => (
+                      <option key={b._id} value={b._id}>
+                        {b.name} ({b.code})
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
+                    {isEditing
+                      ? 'Existing code remains unchanged even if unit/role is edited.'
+                      : 'Determines unit prefix (e.g. JAM-PTY-001).'}
+                  </div>
+                </div>
+
+                {/* Party Role */}
+                <div>
+                  <label className="form-label required">Party Role</label>
+                  <select
+                    value={partyRole}
+                    onChange={(e) => setPartyRole(e.target.value)}
+                    className="form-select"
+                  >
+                    <option value="Supplier">Supplier / Vendor</option>
+                    <option value="Customer">Customer / Buyer</option>
+                    <option value="Both">Both (Customer & Supplier — Single Code)</option>
+                  </select>
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
+                    Use "Both" for a party acting as customer and supplier under one code.
                   </div>
                 </div>
 

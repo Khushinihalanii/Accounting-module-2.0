@@ -3,6 +3,31 @@ import BranchGroup from '../models/BranchGroup.js';
 import Branch from '../models/Branch.js';
 import Company from '../models/Company.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import {
+  MASTER_CODE_CONFIG,
+  previewNextCode,
+  allocateNextCode,
+  syncSequenceFloor,
+  assertCodeImmutable,
+} from '../services/codeGeneratorService.js';
+
+export async function getNextBranchGroupCode(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(companyId)) {
+      return errorResponse(res, 'Invalid company ID.', 'VALIDATION_ERROR', 400);
+    }
+    const result = await previewNextCode({
+      companyId,
+      branchId: null,
+      ...MASTER_CODE_CONFIG.BranchGroup,
+      model: BranchGroup,
+    });
+    return successResponse(res, { nextCode: result.code });
+  } catch (err) {
+    next(err);
+  }
+}
 
 /**
  * Check if the authenticated user has access to the specified company.
@@ -118,10 +143,30 @@ export async function createBranchGroup(req, res, next) {
       }
     }
 
+    const shouldAutoGenerate = Boolean(req.body.autoGenerateCode) || !code || !code.trim();
+    let finalCode;
+    if (shouldAutoGenerate) {
+      const allocated = await allocateNextCode({
+        companyId,
+        branchId: null,
+        ...MASTER_CODE_CONFIG.BranchGroup,
+        model: BranchGroup,
+      });
+      finalCode = allocated.code;
+    } else {
+      finalCode = code.trim().toUpperCase();
+      await syncSequenceFloor({
+        companyId,
+        branchId: null,
+        ...MASTER_CODE_CONFIG.BranchGroup,
+        codeValue: finalCode,
+      });
+    }
+
     const group = new BranchGroup({
       company: companyId,
       name: name.trim(),
-      code: code ? code.trim().toUpperCase() : '',
+      code: finalCode,
       description: description ? description.trim() : '',
       branches: validBranchIds,
       status: status === 'inactive' ? 'inactive' : 'active',
@@ -229,7 +274,11 @@ export async function updateBranchGroup(req, res, next) {
     }
 
     if (code !== undefined) {
-      group.code = code ? code.trim().toUpperCase() : '';
+      if (group.code) {
+        assertCodeImmutable(group.code, code, 'Branch Group');
+      } else if (code && code.trim()) {
+        group.code = code.trim().toUpperCase();
+      }
     }
 
     if (description !== undefined) {
