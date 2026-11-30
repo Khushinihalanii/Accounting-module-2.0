@@ -49,7 +49,6 @@ import departmentRoutes from './routes/departments.js';
 import gstConfigurationRoutes from './routes/gstConfigurations.js';
 import billAllocationRoutes from './routes/billAllocations.js';
 import serviceOrderRecordRoutes from './routes/serviceOrderRecords.js';
-import contactRoutes from './routes/contacts.js';
 import clientDataImportRoutes from './routes/clientDataImports.js';
 
 const app = express();
@@ -179,8 +178,6 @@ app.use('/api/companies/:companyId/bill-allocations', billAllocationRoutes);
 app.use('/api/bill-allocations', billAllocationRoutes);
 app.use('/api/companies/:companyId/service-order-records', serviceOrderRecordRoutes);
 app.use('/api/service-order-records', serviceOrderRecordRoutes);
-app.use('/api/companies/:companyId/contacts', contactRoutes);
-app.use('/api/contacts', contactRoutes);
 app.use('/api/companies/:companyId/client-data-imports', clientDataImportRoutes);
 app.use('/api/client-data-imports', clientDataImportRoutes);
 

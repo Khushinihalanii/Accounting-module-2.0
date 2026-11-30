@@ -181,7 +181,6 @@ export default function Sidebar() {
     { label: 'Contractor Master', path: '/master-management/contractors', icon: Briefcase, permission: 'ledgers.read' },
     { label: 'Transporter Master', path: '/master-management/transporters', icon: Truck, permission: 'ledgers.read' },
     { label: 'Agent / Broker Master', path: '/master-management/agents', icon: Contact, permission: 'ledgers.read' },
-    { label: 'Contact Directory', path: '/master-management/contacts', icon: Users, permission: 'ledgers.read' },
   ];
 
   // C. Employee Masters
