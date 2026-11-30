@@ -43,6 +43,7 @@ import {
   UserCheck,
   Building,
   MapPin,
+  Upload,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -196,6 +197,7 @@ export default function Sidebar() {
     { label: 'Cost Centre', path: '/accounting/cost-centres', icon: Target, permission: 'cost_centres.read' },
     { label: 'Department', path: '/master-management/departments', icon: Building, permission: 'companies.read' },
     { label: 'Location', path: '/master-management/locations', icon: MapPin, permission: 'companies.read' },
+    { label: 'Client Data Import', path: '/master-management/data-import', icon: Upload, permission: ['ledgers.create', 'companies.read'] },
   ];
 
   // E. Configurations

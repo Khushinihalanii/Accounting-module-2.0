@@ -64,6 +64,7 @@ import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPa
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
 import ContactsPage from '../pages/masters/ContactsPage.jsx';
+import ClientDataImportPage from '../pages/masters/ClientDataImportPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -243,6 +244,18 @@ export default function AppRoutes() {
         <Route
           path="masters/contacts"
           element={<Navigate to="/master-management/contacts" replace />}
+        />
+        <Route
+          path="master-management/data-import"
+          element={
+            <ProtectedRoute permission={['ledgers.create', 'companies.manage', 'companies.read']}>
+              <ClientDataImportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="masters/data-import"
+          element={<Navigate to="/master-management/data-import" replace />}
         />
         <Route
           path="master-management/employees"
