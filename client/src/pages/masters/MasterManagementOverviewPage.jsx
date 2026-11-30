@@ -75,8 +75,9 @@ export default function MasterManagementOverviewPage() {
           description: 'Logistics providers, fleet operators, E-Way Bill transporter IDs, and freight.',
           path: '/master-management/transporters',
           icon: Truck,
-          status: 'Phase 1 Shell',
-          isLive: false,
+          status: 'Active Module',
+          isLive: true,
+          liveBadge: 'Existing Live Module',
         },
         {
           name: 'Agent / Broker Master',

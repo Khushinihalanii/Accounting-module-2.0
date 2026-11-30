@@ -53,6 +53,7 @@ import MasterPlaceholderPage from '../pages/masters/MasterPlaceholderPage.jsx';
 import VendorsPage from '../pages/masters/VendorsPage.jsx';
 import CustomersPage from '../pages/masters/CustomersPage.jsx';
 import ContractorsPage from '../pages/masters/ContractorsPage.jsx';
+import TransportersPage from '../pages/masters/TransportersPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -209,28 +210,7 @@ export default function AppRoutes() {
           path="master-management/transporters"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Transporter Master"
-                category="Party Masters"
-                entityName="Transporter"
-                icon={Truck}
-                description="Logistics providers, freight carriers, vehicle fleets, and E-Way Bill transporter IDs."
-                codePrefix="TRN-"
-                defaultControlLedger="Freight & Carriage / Sundry Creditors"
-                plannedFields={[
-                  'Transporter Business Name',
-                  'Transporter ID (TRANSIN / GSTIN for E-Way Bills)',
-                  'PAN & Declaration for Non-Deduction of TDS (194C)',
-                  'Fleet Classification (Goods Carriages)',
-                  'Freight Rate Matrix per Ton/Km',
-                  'Primary Booking Hub & Operating Regions',
-                  'Contact Helpline & Tracking Integration',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Bank Payment', path: '/transaction/accounts-payable/bank-payment', icon: LandmarkIcon },
-                ]}
-              />
+              <TransportersPage />
             </ProtectedRoute>
           }
         />
