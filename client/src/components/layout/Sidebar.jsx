@@ -240,6 +240,12 @@ export default function Sidebar() {
       permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
     },
     {
+      label: 'Manual Bill Allocation',
+      path: '/accounting/manual-bill-allocation',
+      icon: Layers,
+      permission: ['vouchers.read', 'ledgers.read'],
+    },
+    {
       label: 'Receivables Overview',
       path: '/transaction/accounts-receivable',
       icon: ArrowDownLeft,
@@ -288,6 +294,12 @@ export default function Sidebar() {
       path: '/accounting/outstanding',
       icon: CreditCard,
       permission: ['credit_limits.read', 'reports.read', 'ledgers.read'],
+    },
+    {
+      label: 'Manual Bill Allocation & Hold',
+      path: '/accounting/manual-bill-allocation',
+      icon: Layers,
+      permission: ['vouchers.read', 'ledgers.read'],
     },
     {
       label: 'Interest Calculation',

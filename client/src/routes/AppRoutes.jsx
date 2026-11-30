@@ -60,6 +60,7 @@ import PaymentTermsPage from '../pages/masters/PaymentTermsPage.jsx';
 import LocationsPage from '../pages/masters/LocationsPage.jsx';
 import DepartmentsPage from '../pages/masters/DepartmentsPage.jsx';
 import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
+import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -388,6 +389,34 @@ export default function AppRoutes() {
               <VoucherLinkRegisterPage />
             </ProtectedRoute>
           }
+        />
+        <Route
+          path="accounting/manual-bill-allocation"
+          element={
+            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
+              <ManualBillAllocationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="transaction/accounts-receivable/manual-bill-allocation"
+          element={
+            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
+              <ManualBillAllocationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="transaction/accounts-payable/manual-bill-allocation"
+          element={
+            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
+              <ManualBillAllocationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="manual-bill-allocation"
+          element={<Navigate to="/accounting/manual-bill-allocation" replace />}
         />
         {/* Transaction Submodules - Accounts Receivable (Cash Receipt & Bank Receipt) */}
         <Route

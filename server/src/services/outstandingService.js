@@ -145,6 +145,10 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
           remainingAmount: amt,
           settlementRecords: [],
           isOpening: false,
+          isPaymentHold: Boolean(v.isPaymentHold),
+          holdReason: v.holdReason || '',
+          holdDate: v.holdDate || null,
+          heldBy: v.heldBy || null,
         });
       } else if (entry.type === paymentEntryType) {
         const pRef = (v.referenceNumber && v.referenceNumber.trim()) ? v.referenceNumber.trim() : null;
@@ -154,6 +158,7 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
           reference: pRef,
           voucherNumber: v.voucherNumber,
           voucherId: v._id,
+          billAllocations: v.billAllocations || [],
           isOpening: false,
         });
       }
@@ -165,6 +170,26 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
 
   for (const p of payments) {
     let unapplied = p.amount;
+
+    // A0. Explicit bill allocations attached to the voucher
+    if (Array.isArray(p.billAllocations) && p.billAllocations.length > 0) {
+      for (const alloc of p.billAllocations) {
+        const match = openBills.find(
+          (b) =>
+            b.remainingAmount > 0 &&
+            !b.isPaymentHold &&
+            ((alloc.billVoucher && b.voucherId && alloc.billVoucher.toString() === b.voucherId.toString()) ||
+              (alloc.billReference && b.billReference.toLowerCase() === alloc.billReference.toLowerCase()))
+        );
+        if (match && unapplied > 0) {
+          const allocAmt = Math.min(unapplied, Math.min(alloc.allocatedAmount || unapplied, match.remainingAmount));
+          match.settledAmount += allocAmt;
+          match.remainingAmount -= allocAmt;
+          match.settlementRecords.push({ date: p.date, amount: allocAmt, voucherNumber: p.voucherNumber });
+          unapplied -= allocAmt;
+        }
+      }
+    }
 
     // A. Specific reference match
     if (p.reference) {
@@ -180,9 +205,10 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
       }
     }
 
-    // B. Chronological FIFO settlement for remaining amount
+    // B. Chronological FIFO settlement for remaining amount (Skipping held bills)
     if (unapplied > 0) {
       for (const bill of openBills) {
+        if (bill.isPaymentHold) continue; // Skip bills on Payment Hold
         if (bill.remainingAmount > 0 && unapplied > 0) {
           const alloc = Math.min(unapplied, bill.remainingAmount);
           bill.settledAmount += alloc;

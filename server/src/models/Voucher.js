@@ -315,6 +315,31 @@ const advanceAdjustmentItemSchema = new mongoose.Schema(
   { _id: true }
 );
 
+const paymentHoldHistorySchema = new mongoose.Schema(
+  {
+    held: {
+      type: Boolean,
+      required: true,
+    },
+    reason: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Hold reason cannot exceed 500 characters'],
+    },
+    changedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    changedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+  },
+  { _id: true }
+);
+
 const voucherSchema = new mongoose.Schema(
   {
     company: {
@@ -460,6 +485,30 @@ const voucherSchema = new mongoose.Schema(
     },
     advanceAdjustments: {
       type: [advanceAdjustmentItemSchema],
+      default: [],
+    },
+    isPaymentHold: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    holdReason: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Hold reason cannot exceed 500 characters'],
+    },
+    holdDate: {
+      type: Date,
+      default: null,
+    },
+    heldBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    holdHistory: {
+      type: [paymentHoldHistorySchema],
       default: [],
     },
     inventoryItems: {

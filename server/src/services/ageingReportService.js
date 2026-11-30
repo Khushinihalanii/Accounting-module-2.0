@@ -456,6 +456,8 @@ export async function getAgeingReport(companyId, query = {}) {
           pendingAmount: amt,
           entryType: entry.type,
           isOpening: (v.referenceNumber || '').toUpperCase().includes('OPENING'),
+          isPaymentHold: Boolean(v.isPaymentHold),
+          holdReason: v.holdReason || '',
           voucherId: v._id,
           voucherType: v.voucherType?.name || 'Voucher',
           billAllocations: v.billAllocations || [],
@@ -488,6 +490,7 @@ export async function getAgeingReport(companyId, query = {}) {
           const match = openBills.find(
             (b) =>
               b.pendingAmount > 0 &&
+              !b.isPaymentHold &&
               ((alloc.billVoucher && b.voucherId && alloc.billVoucher.toString() === b.voucherId.toString()) ||
                 (alloc.billReference && b.refNumber.toLowerCase() === alloc.billReference.toLowerCase()))
           );
@@ -516,6 +519,7 @@ export async function getAgeingReport(companyId, query = {}) {
       // 3. Chronological FIFO settlement for remaining unallocated amount (oldest bills/opening first)
       if (unapplied > 0) {
         for (const bill of openBills) {
+          if (bill.isPaymentHold) continue; // Skip bills on Payment Hold
           if (bill.pendingAmount > 0 && unapplied > 0) {
             const allocAmt = Math.min(unapplied, bill.pendingAmount);
             bill.allocatedAmount += allocAmt;
