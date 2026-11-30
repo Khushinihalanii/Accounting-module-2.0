@@ -511,6 +511,17 @@ const voucherSchema = new mongoose.Schema(
       type: [paymentHoldHistorySchema],
       default: [],
     },
+    serviceOrderRecord: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ServiceOrderRecord',
+      default: null,
+      index: true,
+    },
+    sorNumber: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     inventoryItems: {
       type: [voucherInventoryItemSchema],
       default: [],

@@ -273,6 +273,12 @@ export default function Sidebar() {
       permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
     },
     {
+      label: 'Service Orders (SOR)',
+      path: '/accounting/service-order-records',
+      icon: FileSpreadsheet,
+      permission: ['vouchers.read', 'ledgers.read'],
+    },
+    {
       label: 'Payables Overview',
       path: '/transaction/accounts-payable',
       icon: ArrowUpRight,
@@ -299,6 +305,12 @@ export default function Sidebar() {
       label: 'Manual Bill Allocation & Hold',
       path: '/accounting/manual-bill-allocation',
       icon: Layers,
+      permission: ['vouchers.read', 'ledgers.read'],
+    },
+    {
+      label: 'Service Orders (SOR)',
+      path: '/accounting/service-order-records',
+      icon: FileSpreadsheet,
       permission: ['vouchers.read', 'ledgers.read'],
     },
     {

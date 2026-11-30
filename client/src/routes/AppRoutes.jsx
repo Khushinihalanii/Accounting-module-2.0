@@ -62,6 +62,7 @@ import DepartmentsPage from '../pages/masters/DepartmentsPage.jsx';
 import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
+import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -418,6 +419,26 @@ export default function AppRoutes() {
         <Route
           path="manual-bill-allocation"
           element={<Navigate to="/accounting/manual-bill-allocation" replace />}
+        />
+        <Route
+          path="accounting/service-order-records"
+          element={
+            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
+              <ServiceOrderRecordsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="transaction/service-order-records"
+          element={
+            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
+              <ServiceOrderRecordsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="service-order-records"
+          element={<Navigate to="/accounting/service-order-records" replace />}
         />
         {/* Transaction Submodules - Accounts Receivable (Cash Receipt & Bank Receipt) */}
         <Route
