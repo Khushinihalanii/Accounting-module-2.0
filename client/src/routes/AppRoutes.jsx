@@ -55,6 +55,7 @@ import CustomersPage from '../pages/masters/CustomersPage.jsx';
 import ContractorsPage from '../pages/masters/ContractorsPage.jsx';
 import TransportersPage from '../pages/masters/TransportersPage.jsx';
 import AgentsPage from '../pages/masters/AgentsPage.jsx';
+import EmployeesPage from '../pages/masters/EmployeesPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -227,29 +228,7 @@ export default function AppRoutes() {
           path="master-management/employees"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Employee Master"
-                category="Employee & Workforce"
-                entityName="Employee"
-                icon={UserCheck}
-                description="Staff personnel directory, employee codes, department postings, and workforce profiles."
-                codePrefix="EMP-"
-                defaultControlLedger="Salary Payable / Staff Imprest"
-                plannedFields={[
-                  'Employee Full Name & Official Email',
-                  'Employee Code (Auto-sequenced EMP-0001)',
-                  'Department & Designation Mapping',
-                  'PAN, Aadhaar & UAN / PF Account No.',
-                  'Date of Joining & Employment Status',
-                  'Bank Account No. & IFSC for Direct Salary Credit',
-                  'Imprest / Travel Advance Sub-Ledger Account',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Day Book', path: '/reports/daybook', icon: CalendarDaysIcon },
-                  { label: 'Cash Payment', path: '/transaction/accounts-payable/cash-payment', icon: WalletIcon },
-                ]}
-              />
+              <EmployeesPage />
             </ProtectedRoute>
           }
         />

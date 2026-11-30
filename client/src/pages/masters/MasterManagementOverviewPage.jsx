@@ -103,8 +103,9 @@ export default function MasterManagementOverviewPage() {
           description: 'Staff directory, payroll codes, department mapping, and personal details.',
           path: '/master-management/employees',
           icon: UserCheck,
-          status: 'Phase 1 Shell',
-          isLive: false,
+          status: 'Active Module',
+          isLive: true,
+          liveBadge: 'Existing Live Module',
         },
         {
           name: 'Employee Financial Profile',
