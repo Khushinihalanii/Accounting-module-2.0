@@ -386,6 +386,12 @@ export default function Sidebar() {
       icon: Clock,
       permission: ['reports.read', 'ledgers.read', 'vouchers.read'],
     },
+    {
+      label: 'Cost Centre Reports',
+      path: '/reports/cost-centres',
+      icon: Target,
+      permission: ['cost_centres.read', 'reports.read', 'ledgers.read'],
+    },
   ];
 
   const adminNavItems = [

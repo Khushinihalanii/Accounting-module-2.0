@@ -61,6 +61,7 @@ import LocationsPage from '../pages/masters/LocationsPage.jsx';
 import DepartmentsPage from '../pages/masters/DepartmentsPage.jsx';
 import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
+import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -744,6 +745,22 @@ export default function AppRoutes() {
               <BankReconciliationReportPage />
             </ProtectedRoute>
           }
+        />
+        <Route
+          path="reports/cost-centres"
+          element={
+            <ProtectedRoute permission={['cost_centres.read', 'reports.read', 'ledgers.read']}>
+              <CostCentreReportsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/cost-centres"
+          element={<Navigate to="/reports/cost-centres" replace />}
+        />
+        <Route
+          path="reports/cost-centre-allocations"
+          element={<Navigate to="/reports/cost-centres" replace />}
         />
         <Route
           path="reports/bank-book"

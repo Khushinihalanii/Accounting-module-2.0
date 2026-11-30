@@ -11,6 +11,18 @@ export const costCentresApi = {
     const qs = query.toString();
     return apiRequest(`/companies/${companyId}/cost-centres/allocations${qs ? `?${qs}` : ''}`);
   },
+  getBidirectionalReport: (companyId, params = {}) => {
+    const query = new URLSearchParams();
+    if (params.search) query.append('search', params.search);
+    if (params.categoryId) query.append('categoryId', params.categoryId);
+    if (params.centreId) query.append('centreId', params.centreId);
+    if (params.ledgerId) query.append('ledgerId', params.ledgerId);
+    if (params.branchId) query.append('branchId', params.branchId);
+    if (params.fromDate) query.append('fromDate', params.fromDate);
+    if (params.toDate) query.append('toDate', params.toDate);
+    const qs = query.toString();
+    return apiRequest(`/companies/${companyId}/cost-centres/bidirectional-report${qs ? `?${qs}` : ''}`);
+  },
   list: (companyId, params = {}) => {
     const query = new URLSearchParams();
     if (params.search) query.append('search', params.search);
