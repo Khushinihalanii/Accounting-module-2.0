@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
+import '../models/Role.js';
+import '../models/Branch.js';
 import { expandEffectivePermissions } from '../config/modulesRegistry.js';
 import { generateToken } from '../utils/token.js';
 import { successResponse, errorResponse } from '../utils/response.js';
@@ -89,6 +91,14 @@ export async function login(req, res, next) {
         return errorResponse(
           res,
           'Database is temporarily unavailable. If connecting to MongoDB Atlas, please ensure 0.0.0.0/0 or your current IP is whitelisted.',
+          'DATABASE_UNAVAILABLE',
+          503
+        );
+      }
+      if (mongoose.connection.readyState !== 1) {
+        return errorResponse(
+          res,
+          'Database connection is still establishing. Please try again in a few moments.',
           'DATABASE_UNAVAILABLE',
           503
         );

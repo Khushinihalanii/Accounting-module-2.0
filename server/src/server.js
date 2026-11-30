@@ -100,7 +100,14 @@ async function startServer() {
     // 2. Clear any stale zombie process holding port 5000 before binding
     killProcessOnPort(env.port);
 
-    // 3. Start HTTP server IMMEDIATELY so Vite proxy never gets 502 Bad Gateway
+    // 3. Connect to MongoDB (Atlas with seamless local fallback) before accepting HTTP traffic
+    try {
+      await connectDB();
+    } catch (dbErr) {
+      console.warn('[Database] Initial connection note:', dbErr.message);
+    }
+
+    // 4. Start HTTP server
     const server = await listenWithRetry(app, env.port);
 
     console.log(`====================================================`);
@@ -109,11 +116,6 @@ async function startServer() {
     console.log(` Health Check: http://localhost:${env.port}/api/health`);
     console.log(` Database Check: http://localhost:${env.port}/api/health/db`);
     console.log(`====================================================`);
-
-    // 4. Connect to MongoDB Atlas (with seamless local fallback)
-    connectDB().catch((dbErr) => {
-      console.warn('[Database] Initial connection note:', dbErr.message);
-    });
 
     // Handle graceful shutdown
     const handleShutdown = async (signal) => {

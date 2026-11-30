@@ -3,6 +3,7 @@ import helmet from 'helmet';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
+import mongoose from 'mongoose';
 import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { errorResponse } from './utils/response.js';
@@ -86,6 +87,28 @@ const apiLimiter = rateLimit({
   },
 });
 app.use('/api', apiLimiter);
+
+// Database connection guard for API routes to prevent buffering timeouts
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health' || req.path === '/health/db') {
+    return next();
+  }
+  if (mongoose.connection.readyState !== 1) {
+    try {
+      const { connectDB } = await import('./config/db.js');
+      await connectDB();
+    } catch {
+      return res.status(503).json({
+        success: false,
+        error: {
+          code: 'DATABASE_UNAVAILABLE',
+          message: 'Database connection is still establishing or temporarily unavailable. Please retry in a few moments.',
+        },
+      });
+    }
+  }
+  next();
+});
 
 // Mount modular API routes
 app.use('/api', healthRoutes);
