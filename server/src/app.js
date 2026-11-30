@@ -40,6 +40,7 @@ import branchGroupRoutes from './routes/branchGroups.js';
 import customerRoutes from './routes/customers.js';
 import contractorRoutes from './routes/contractors.js';
 import transporterRoutes from './routes/transporters.js';
+import agentRoutes from './routes/agents.js';
 
 const app = express();
 
@@ -150,6 +151,8 @@ app.use('/api/companies/:companyId/contractors', contractorRoutes);
 app.use('/api/contractors', contractorRoutes);
 app.use('/api/companies/:companyId/transporters', transporterRoutes);
 app.use('/api/transporters', transporterRoutes);
+app.use('/api/companies/:companyId/agents', agentRoutes);
+app.use('/api/agents', agentRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {

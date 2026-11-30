@@ -54,6 +54,7 @@ import VendorsPage from '../pages/masters/VendorsPage.jsx';
 import CustomersPage from '../pages/masters/CustomersPage.jsx';
 import ContractorsPage from '../pages/masters/ContractorsPage.jsx';
 import TransportersPage from '../pages/masters/TransportersPage.jsx';
+import AgentsPage from '../pages/masters/AgentsPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -218,29 +219,7 @@ export default function AppRoutes() {
           path="master-management/agents"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Agent / Broker Master"
-                category="Party Masters"
-                entityName="Agent"
-                icon={Contact}
-                description="Commercial brokers, sales commission agents, and TDS Section 194H rules."
-                codePrefix="AGT-"
-                defaultControlLedger="Commission Payable / Brokerage"
-                plannedFields={[
-                  'Agent / Broker Full Name & Agency',
-                  'Agent Code (AGT-0001)',
-                  'PAN & TDS Section 194H Deductions (5%)',
-                  'GSTIN (if commission exceeds threshold)',
-                  'Commission Slab (%) or Fixed Fee Schedule',
-                  'Territory / Sales Zone Assignment',
-                  'Settlement Bank Account Details',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Accounts Receivable', path: '/transaction/accounts-receivable', icon: ArrowDownLeftIcon },
-                  { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: FileSpreadsheetIcon },
-                ]}
-              />
+              <AgentsPage />
             </ProtectedRoute>
           }
         />
