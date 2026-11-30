@@ -60,6 +60,13 @@ export default function CustomerFormModal({
   const [contactPerson, setContactPerson] = useState('');
   const [status, setStatus] = useState('Active');
 
+  // Buyer Hierarchy State
+  const [isMainBuyer, setIsMainBuyer] = useState(false);
+  const [mainBuyerId, setMainBuyerId] = useState('');
+  const [subBuyerType, setSubBuyerType] = useState('None');
+  const [territory, setTerritory] = useState('');
+  const [mainBuyersList, setMainBuyersList] = useState([]);
+
   // Step 2: GST & Tax
   const [gstRegistrationType, setGstRegistrationType] = useState('Unregistered');
   const [gstin, setGstin] = useState('');
@@ -100,7 +107,7 @@ export default function CustomerFormModal({
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState(null);
 
-  // Load candidate ledgers for linking
+  // Load candidate ledgers and available main buyers
   useEffect(() => {
     if (!companyId || !isOpen) return;
     setLoadingLedgers(true);
@@ -110,6 +117,14 @@ export default function CustomerFormModal({
       })
       .catch((err) => console.warn('Failed to load ledgers for customer linkage:', err.message))
       .finally(() => setLoadingLedgers(false));
+
+    // Load Main Buyers for hierarchy mapping
+    customersApi.list(companyId, { isMainBuyer: true, limit: 500 })
+      .then((res) => {
+        const list = res.data?.customers || res.customers || [];
+        setMainBuyersList(list);
+      })
+      .catch((err) => console.warn('Failed to load main buyers:', err.message));
   }, [companyId, isOpen]);
 
   // Initialize or reset form data
@@ -127,6 +142,11 @@ export default function CustomerFormModal({
       setCustomerType(initialCustomer.customerType || 'Regular');
       setContactPerson(initialCustomer.contactPerson || '');
       setStatus(initialCustomer.status || 'Active');
+
+      setIsMainBuyer(Boolean(initialCustomer.isMainBuyer));
+      setMainBuyerId(initialCustomer.mainBuyerId?._id || initialCustomer.mainBuyerId || '');
+      setSubBuyerType(initialCustomer.subBuyerType || 'None');
+      setTerritory(initialCustomer.territory || '');
 
       setGstRegistrationType(initialCustomer.gstRegistrationType || 'Unregistered');
       setGstin(initialCustomer.gstin || '');
@@ -164,6 +184,11 @@ export default function CustomerFormModal({
       setCustomerType('Regular');
       setContactPerson('');
       setStatus('Active');
+
+      setIsMainBuyer(false);
+      setMainBuyerId('');
+      setSubBuyerType('None');
+      setTerritory('');
 
       setGstRegistrationType('Unregistered');
       setGstin('');
@@ -392,6 +417,11 @@ export default function CustomerFormModal({
       customerType,
       contactPerson: contactPerson.trim(),
       status,
+
+      isMainBuyer,
+      mainBuyerId: isMainBuyer ? null : (mainBuyerId || null),
+      subBuyerType: isMainBuyer ? 'None' : (mainBuyerId ? subBuyerType : 'None'),
+      territory: territory.trim(),
 
       mobile: mobile.trim(),
       alternateMobile: alternateMobile.trim(),
@@ -782,6 +812,123 @@ export default function CustomerFormModal({
                     <option value="Inactive">Inactive (Disabled for new invoices)</option>
                   </select>
                 </div>
+              </div>
+
+              {/* Buyer Hierarchy & Grouping Sub-Section */}
+              <div
+                style={{
+                  marginTop: '0.75rem',
+                  padding: '1rem',
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 8,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Building size={16} color="#2563eb" />
+                    <span style={{ fontWeight: 700, fontSize: '0.85rem', color: '#1e293b' }}>
+                      Buyer Hierarchy & Grouping (Main Buyer / Sub-Buyer Mapping)
+                    </span>
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.82rem', fontWeight: 600, color: '#1e293b' }}>
+                    <input
+                      type="checkbox"
+                      checked={isMainBuyer}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setIsMainBuyer(checked);
+                        if (checked) {
+                          setMainBuyerId('');
+                          setSubBuyerType('None');
+                        }
+                      }}
+                      style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+                    />
+                    <span>Designate as Main Buyer (Parent Buyer)</span>
+                  </label>
+                </div>
+
+                {isMainBuyer ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div style={{ padding: '0.65rem 0.85rem', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 6, fontSize: '0.8rem', color: '#1e40af' }}>
+                      <strong>Main Buyer Configured:</strong> This account will serve as a primary parent buyer. You can link multiple sub-buyers (branches, retail counters, individual traders) under this buyer to view consolidated outstanding balances and ageing summaries.
+                    </div>
+                    <div style={{ maxWidth: 350, marginTop: 4 }}>
+                      <label className="form-label" style={{ fontSize: '0.78rem' }}>Main Buyer Territory / Operational Zone</label>
+                      <input
+                        type="text"
+                        value={territory}
+                        onChange={(e) => setTerritory(e.target.value)}
+                        placeholder="e.g. Malwa Region / Central MP"
+                        className="form-input"
+                        style={{ fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem', marginTop: 4 }}>
+                    <div>
+                      <label className="form-label" style={{ fontSize: '0.78rem' }}>Map Under Main Buyer (Optional)</label>
+                      <select
+                        value={mainBuyerId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setMainBuyerId(val);
+                          if (!val) setSubBuyerType('None');
+                          else if (subBuyerType === 'None') setSubBuyerType('Retail Counter');
+                        }}
+                        className="form-select"
+                        style={{ fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
+                      >
+                        <option value="">-- None (Standalone Independent Buyer) --</option>
+                        {mainBuyersList
+                          .filter((b) => !initialCustomer || b._id !== initialCustomer._id)
+                          .map((b) => (
+                            <option key={b._id} value={b._id}>
+                              {b.customerCode} - {b.customerName} {b.territory ? `(${b.territory})` : ''}
+                            </option>
+                          ))}
+                      </select>
+                      <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: 2 }}>
+                        Leave as None if this customer operates independently.
+                      </div>
+                    </div>
+
+                    {mainBuyerId && (
+                      <>
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.78rem' }}>Sub-Buyer Classification Type</label>
+                          <select
+                            value={subBuyerType}
+                            onChange={(e) => setSubBuyerType(e.target.value)}
+                            className="form-select"
+                            style={{ fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
+                          >
+                            <option value="Retail Counter">Retail Counter</option>
+                            <option value="Branch Counter">Branch Counter</option>
+                            <option value="Wholesale Counter">Wholesale Counter</option>
+                            <option value="Unit / Plant">Unit / Plant</option>
+                            <option value="Individual Trader">Individual Trader</option>
+                            <option value="Other">Other</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="form-label" style={{ fontSize: '0.78rem' }}>Sub-Buyer Territory / Station</label>
+                          <input
+                            type="text"
+                            value={territory}
+                            onChange={(e) => setTerritory(e.target.value)}
+                            placeholder="e.g. Sanwer Plant, Counter #2"
+                            className="form-input"
+                            style={{ fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1360,6 +1507,16 @@ export default function CustomerFormModal({
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ color: '#64748b' }}>Contact Person:</span>
                       <span style={{ color: '#0f172a' }}>{contactPerson || '-'}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: '#64748b' }}>Hierarchy Role:</span>
+                      <span style={{ fontWeight: 600, color: isMainBuyer ? '#2563eb' : mainBuyerId ? '#7c3aed' : '#475569' }}>
+                        {isMainBuyer
+                          ? `Main Buyer ${territory ? `(${territory})` : ''}`
+                          : mainBuyerId
+                          ? `Sub-Buyer (${subBuyerType})`
+                          : 'Standalone Independent'}
+                      </span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ color: '#64748b' }}>Status:</span>

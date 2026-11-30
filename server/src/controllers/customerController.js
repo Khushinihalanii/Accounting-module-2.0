@@ -7,6 +7,9 @@ import {
   toggleCustomerStatus as serviceToggleCustomerStatus,
   deleteCustomer as serviceDeleteCustomer,
   getNextCustomerCode as serviceGetNextCustomerCode,
+  getBuyerHierarchy as serviceGetBuyerHierarchy,
+  getSubBuyers as serviceGetSubBuyers,
+  getConsolidatedBuyerBalance as serviceGetConsolidatedBuyerBalance,
 } from '../services/customerService.js';
 
 function resolveCompanyId(req) {
@@ -134,6 +137,56 @@ export async function deleteCustomer(req, res, next) {
     }
     const result = await serviceDeleteCustomer(companyId, id, req.user?._id);
     return successResponse(res, result, result.message);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Get full buyer hierarchy (Main buyers with nested sub-buyers and standalone buyers)
+ */
+export async function getBuyerHierarchy(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+    const hierarchy = await serviceGetBuyerHierarchy(companyId);
+    return successResponse(res, hierarchy);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Get all sub-buyers mapped under a main buyer with outstanding balances
+ */
+export async function getSubBuyers(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    const { id } = req.params;
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+    const subBuyers = await serviceGetSubBuyers(companyId, id);
+    return successResponse(res, subBuyers);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Get consolidated balance for a main buyer + all its sub-buyers
+ */
+export async function getConsolidatedBalance(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    const { id } = req.params;
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+    const balance = await serviceGetConsolidatedBuyerBalance(companyId, id);
+    return successResponse(res, balance);
   } catch (error) {
     next(error);
   }

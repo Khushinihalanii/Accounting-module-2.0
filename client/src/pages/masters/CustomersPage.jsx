@@ -30,6 +30,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { customersApi } from '../../api/customers.js';
 import CustomerFormModal from './CustomerFormModal.jsx';
 import CustomerDisplayModal from './CustomerDisplayModal.jsx';
+import ConsolidatedBalanceModal from './ConsolidatedBalanceModal.jsx';
 
 export default function CustomersPage() {
   const { selectedCompany } = useCompany();
@@ -51,12 +52,15 @@ export default function CustomersPage() {
   const [search, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [typeFilter, setTypeFilter] = useState('All');
+  const [hierarchyFilter, setHierarchyFilter] = useState('All');
   const [sortField, setSortField] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState('desc');
 
   // Modals
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [isDisplayModalOpen, setIsDisplayModalOpen] = useState(false);
+  const [isConsolidatedModalOpen, setIsConsolidatedModalOpen] = useState(false);
+  const [selectedMainBuyerForConsolidated, setSelectedMainBuyerForConsolidated] = useState(null);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [customerToDelete, setCustomerToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -79,6 +83,7 @@ export default function CustomersPage() {
       if (search.trim()) params.search = search.trim();
       if (statusFilter !== 'All') params.status = statusFilter;
       if (typeFilter !== 'All') params.customerType = typeFilter;
+      if (hierarchyFilter !== 'All') params.hierarchyFilter = hierarchyFilter;
       params.sortField = sortField;
       params.sortOrder = sortOrder;
       params.limit = 100;
@@ -94,7 +99,7 @@ export default function CustomersPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, typeFilter, sortField, sortOrder]);
+  }, [companyId, search, statusFilter, typeFilter, hierarchyFilter, sortField, sortOrder]);
 
   useEffect(() => {
     fetchCustomers();
@@ -347,7 +352,7 @@ export default function CustomersPage() {
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value)}
               className="form-select"
-              style={{ width: '160px', padding: '0.4rem 0.6rem', fontSize: '0.82rem' }}
+              style={{ width: '150px', padding: '0.4rem 0.6rem', fontSize: '0.82rem' }}
             >
               <option value="All">All Types</option>
               <option value="Regular">Regular</option>
@@ -361,8 +366,24 @@ export default function CustomersPage() {
             </select>
           </div>
 
+          {/* Hierarchy Filter */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>Hierarchy:</span>
+            <select
+              value={hierarchyFilter}
+              onChange={(e) => setHierarchyFilter(e.target.value)}
+              className="form-select"
+              style={{ width: '160px', padding: '0.4rem 0.6rem', fontSize: '0.82rem' }}
+            >
+              <option value="All">All Buyers</option>
+              <option value="main_only">Main Buyers Only</option>
+              <option value="sub_only">Sub-Buyers Only</option>
+              <option value="standalone_only">Standalone Only</option>
+            </select>
+          </div>
+
           {/* Reset Filters */}
-          {(search || statusFilter !== 'All' || typeFilter !== 'All') && (
+          {(search || statusFilter !== 'All' || typeFilter !== 'All' || hierarchyFilter !== 'All') && (
             <button
               type="button"
               className="btn btn-secondary"
@@ -370,6 +391,7 @@ export default function CustomersPage() {
                 setSearchTerm('');
                 setStatusFilter('All');
                 setTypeFilter('All');
+                setHierarchyFilter('All');
               }}
               style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: 4 }}
             >
@@ -504,9 +526,71 @@ export default function CustomersPage() {
 
                     {/* Customer Name */}
                     <td style={{ padding: '0.75rem 1rem' }}>
-                      <div style={{ fontWeight: 700, color: '#0f172a' }}>{c.customerName}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 700, color: '#0f172a' }}>{c.customerName}</span>
+                        {c.isMainBuyer && (
+                          <span
+                            style={{
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              backgroundColor: '#eff6ff',
+                              color: '#1d4ed8',
+                              border: '1px solid #bfdbfe',
+                              padding: '1px 6px',
+                              borderRadius: 4,
+                            }}
+                          >
+                            Main Buyer
+                          </span>
+                        )}
+                        {c.mainBuyerId && (
+                          <span
+                            style={{
+                              fontSize: '0.7rem',
+                              fontWeight: 600,
+                              backgroundColor: '#fef3c7',
+                              color: '#92400e',
+                              border: '1px solid #fde68a',
+                              padding: '1px 6px',
+                              borderRadius: 4,
+                            }}
+                          >
+                            Sub-Buyer ↳ {c.mainBuyerId?.customerName || 'Main'} ({c.subBuyerType || 'Sub'})
+                          </span>
+                        )}
+                      </div>
                       {c.legalName && (
                         <div style={{ fontSize: '0.72rem', color: '#64748b' }}>{c.legalName}</div>
+                      )}
+                      {c.territory && (
+                        <div style={{ fontSize: '0.7rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                          <MapPin size={11} /> {c.territory}
+                        </div>
+                      )}
+                      {c.isMainBuyer && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedMainBuyerForConsolidated(c);
+                            setIsConsolidatedModalOpen(true);
+                          }}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: '#2563eb',
+                            fontSize: '0.72rem',
+                            fontWeight: 600,
+                            padding: 0,
+                            cursor: 'pointer',
+                            textDecoration: 'underline',
+                            marginTop: 3,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 2,
+                          }}
+                        >
+                          <Building2 size={12} /> View Consolidated Balance
+                        </button>
                       )}
                     </td>
 
@@ -593,6 +677,27 @@ export default function CustomersPage() {
                     {/* Actions */}
                     <td style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+                        {/* Consolidated Balance (For Main Buyers) */}
+                        {c.isMainBuyer && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => {
+                              setSelectedMainBuyerForConsolidated(c);
+                              setIsConsolidatedModalOpen(true);
+                            }}
+                            title="View Consolidated Balance & Sub-Buyers"
+                            style={{
+                              padding: '0.35rem',
+                              color: '#1d4ed8',
+                              backgroundColor: '#eff6ff',
+                              borderColor: '#bfdbfe',
+                            }}
+                          >
+                            <Building2 size={15} />
+                          </button>
+                        )}
+
                         {/* View Profile */}
                         <button
                           type="button"
@@ -692,6 +797,19 @@ export default function CustomersPage() {
             setSelectedCustomer(null);
           }}
           customer={selectedCustomer}
+        />
+      )}
+
+      {/* Main Buyer Consolidated Balance Modal */}
+      {isConsolidatedModalOpen && selectedMainBuyerForConsolidated && (
+        <ConsolidatedBalanceModal
+          isOpen={isConsolidatedModalOpen}
+          onClose={() => {
+            setIsConsolidatedModalOpen(false);
+            setSelectedMainBuyerForConsolidated(null);
+          }}
+          companyId={companyId}
+          mainBuyer={selectedMainBuyerForConsolidated}
         />
       )}
 

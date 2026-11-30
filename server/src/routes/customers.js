@@ -7,6 +7,9 @@ import {
   toggleCustomerStatus,
   deleteCustomer,
   getNextCode,
+  getBuyerHierarchy,
+  getSubBuyers,
+  getConsolidatedBalance,
 } from '../controllers/customerController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
@@ -30,6 +33,12 @@ router.get(
 );
 
 router.get(
+  '/buyer-hierarchy',
+  requirePermission('ledgers.read', 'companies.read'),
+  getBuyerHierarchy
+);
+
+router.get(
   '/',
   requirePermission('ledgers.read', 'companies.read'),
   listCustomers
@@ -39,6 +48,18 @@ router.post(
   '/',
   requirePermission('ledgers.create'),
   createCustomer
+);
+
+router.get(
+  '/:id/sub-buyers',
+  requirePermission('ledgers.read', 'companies.read'),
+  getSubBuyers
+);
+
+router.get(
+  '/:id/consolidated-balance',
+  requirePermission('ledgers.read', 'companies.read'),
+  getConsolidatedBalance
 );
 
 router.get(

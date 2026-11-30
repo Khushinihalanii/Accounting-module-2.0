@@ -10,6 +10,9 @@ export const customersApi = {
     if (params.status) query.append('status', params.status);
     if (params.customerType) query.append('customerType', params.customerType);
     if (params.branchId) query.append('branchId', params.branchId);
+    if (params.hierarchyFilter) query.append('hierarchyFilter', params.hierarchyFilter);
+    if (params.isMainBuyer !== undefined) query.append('isMainBuyer', params.isMainBuyer);
+    if (params.mainBuyerId) query.append('mainBuyerId', params.mainBuyerId);
     if (params.page) query.append('page', params.page);
     if (params.limit) query.append('limit', params.limit);
     if (params.sortField) query.append('sortField', params.sortField);
@@ -69,5 +72,26 @@ export const customersApi = {
     return apiRequest(`/companies/${companyId}/customers/${id}`, {
       method: 'DELETE',
     });
+  },
+
+  /**
+   * Get full buyer hierarchy (Main buyers with nested sub-buyers and standalone buyers)
+   */
+  getBuyerHierarchy: (companyId) => {
+    return apiRequest(`/companies/${companyId}/customers/buyer-hierarchy`);
+  },
+
+  /**
+   * Get all sub-buyers mapped under a main buyer with outstanding balances
+   */
+  getSubBuyers: (companyId, id) => {
+    return apiRequest(`/companies/${companyId}/customers/${id}/sub-buyers`);
+  },
+
+  /**
+   * Get consolidated balance for a main buyer + all its sub-buyers
+   */
+  getConsolidatedBalance: (companyId, id) => {
+    return apiRequest(`/companies/${companyId}/customers/${id}/consolidated-balance`);
   },
 };

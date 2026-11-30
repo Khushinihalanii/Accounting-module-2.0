@@ -3,6 +3,7 @@ import Customer from '../models/Customer.js';
 import Ledger from '../models/Ledger.js';
 import Branch from '../models/Branch.js';
 import MasterSequence from '../models/MasterSequence.js';
+import { getPartyOutstanding } from './outstandingService.js';
 
 // Regex constants for statutory and format validation
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -297,6 +298,43 @@ export async function validateCustomerData(companyId, data, currentCustomerId = 
       throw err;
     }
   }
+
+  // 10. Buyer Hierarchy Validation
+  if (data.isMainBuyer && data.mainBuyerId) {
+    const err = new Error('A customer marked as Main Buyer cannot be linked as a Sub-Buyer to another Main Buyer.');
+    err.statusCode = 400;
+    err.code = 'INVALID_HIERARCHY';
+    throw err;
+  }
+
+  if (data.mainBuyerId) {
+    if (!mongoose.Types.ObjectId.isValid(data.mainBuyerId)) {
+      const err = new Error('Invalid Main Buyer ID format.');
+      err.statusCode = 400;
+      err.code = 'INVALID_BUYER_ID';
+      throw err;
+    }
+
+    if (currentCustomerId && String(currentCustomerId) === String(data.mainBuyerId)) {
+      const err = new Error('A customer cannot be mapped as a Sub-Buyer to itself.');
+      err.statusCode = 400;
+      err.code = 'CIRCULAR_HIERARCHY';
+      throw err;
+    }
+
+    const parent = await Customer.findOne({ _id: data.mainBuyerId, companyId });
+    if (!parent) {
+      const err = new Error('The selected Main Buyer does not exist in this company.');
+      err.statusCode = 404;
+      err.code = 'BUYER_NOT_FOUND';
+      throw err;
+    }
+
+    if (!parent.isMainBuyer) {
+      // Auto-flag parent as Main Buyer if not already marked
+      await Customer.updateOne({ _id: parent._id }, { $set: { isMainBuyer: true } });
+    }
+  }
 }
 
 /**
@@ -363,6 +401,19 @@ export async function listCustomers(companyId, query = {}) {
     filter.branchId = query.branchId;
   }
 
+  // Hierarchy Filters
+  if (query.isMainBuyer !== undefined && query.isMainBuyer !== 'all') {
+    filter.isMainBuyer = query.isMainBuyer === 'true' || query.isMainBuyer === true;
+  }
+  if (query.mainBuyerId && query.mainBuyerId !== 'all') {
+    filter.mainBuyerId = new mongoose.Types.ObjectId(query.mainBuyerId);
+  }
+  if (query.hierarchyFilter === 'main_only') {
+    filter.isMainBuyer = true;
+  } else if (query.hierarchyFilter === 'sub_only') {
+    filter.mainBuyerId = { $ne: null };
+  }
+
   if (query.search && query.search.trim()) {
     const s = query.search.trim();
     filter.$or = [
@@ -390,6 +441,7 @@ export async function listCustomers(companyId, query = {}) {
     Customer.find(filter)
       .populate('linkedLedgerId', 'name code accountType group')
       .populate('branchId', 'name code')
+      .populate('mainBuyerId', 'customerName customerCode customerType territory')
       .sort(sort)
       .skip(skip)
       .limit(limit)
@@ -442,6 +494,7 @@ export async function getCustomerById(companyId, customerId) {
   const customer = await Customer.findOne({ _id: customerId, companyId })
     .populate('linkedLedgerId', 'name code accountType group openingBalance openingBalanceType')
     .populate('branchId', 'name code city state')
+    .populate('mainBuyerId', 'customerName customerCode customerType territory')
     .populate('createdBy', 'name email')
     .populate('updatedBy', 'name email')
     .lean();
@@ -526,10 +579,21 @@ export async function toggleCustomerStatus(companyId, customerId, userId = null)
 }
 
 /**
- * Delete a customer safely while preserving sequence numbering.
+ * Delete a customer safely while preserving sequence numbering and hierarchy integrity.
  */
 export async function deleteCustomer(companyId, customerId, userId = null) {
   const customer = await getCustomerById(companyId, customerId);
+
+  // Check if any Sub-Buyers are mapped to this Customer
+  const hasSubBuyers = await Customer.findOne({ companyId, mainBuyerId: customerId });
+  if (hasSubBuyers) {
+    const err = new Error(
+      `Cannot delete Main Buyer "${customer.customerName}" because one or more Sub-Buyers are linked to it. Please reassign or remove the sub-buyers first.`
+    );
+    err.statusCode = 400;
+    err.code = 'SUB_BUYERS_EXIST';
+    throw err;
+  }
 
   // Perform deletion
   await Customer.deleteOne({ _id: customerId, companyId });
@@ -538,5 +602,206 @@ export async function deleteCustomer(companyId, customerId, userId = null) {
     deleted: true,
     message: `Customer "${customer.customerName}" (${customer.customerCode}) has been successfully deleted.`,
     customerId,
+  };
+}
+
+/**
+ * Fetch all Sub-Buyers mapped to a specific Main Buyer, with live outstanding balances.
+ */
+export async function getSubBuyers(companyId, mainBuyerId) {
+  const cId = new mongoose.Types.ObjectId(companyId);
+  const mId = new mongoose.Types.ObjectId(mainBuyerId);
+
+  const mainBuyer = await Customer.findOne({ _id: mId, companyId: cId })
+    .populate('linkedLedgerId', 'name code openingBalance openingBalanceType')
+    .lean();
+
+  if (!mainBuyer) {
+    const err = new Error('Main Buyer not found.');
+    err.statusCode = 404;
+    err.code = 'BUYER_NOT_FOUND';
+    throw err;
+  }
+
+  const subBuyers = await Customer.find({ companyId: cId, mainBuyerId: mId })
+    .populate('linkedLedgerId', 'name code openingBalance openingBalanceType')
+    .populate('branchId', 'name code')
+    .sort({ customerName: 1 })
+    .lean();
+
+  // Attach live outstanding balances
+  const enrichedSubBuyers = await Promise.all(
+    subBuyers.map(async (sb) => {
+      let liveOutstanding = null;
+      if (sb.linkedLedgerId?._id) {
+        try {
+          const outData = await getPartyOutstanding(cId, sb.linkedLedgerId._id);
+          liveOutstanding = {
+            totalOutstanding: outData.totalOutstanding || 0,
+            totalAdvances: outData.totalAdvances || 0,
+            netOutstanding: outData.netOutstanding || 0,
+            closingBalance: outData.closingBalance || 0,
+            closingBalanceType: outData.closingBalanceType || 'Dr',
+            openBillsCount: (outData.openBills || []).length,
+          };
+        } catch (e) {
+          console.warn(`Could not fetch live outstanding for sub-buyer ${sb.customerCode}:`, e.message);
+        }
+      }
+      return {
+        ...sb,
+        liveOutstanding: liveOutstanding || {
+          totalOutstanding: sb.openingBalance || 0,
+          totalAdvances: 0,
+          netOutstanding: sb.openingBalance || 0,
+          closingBalance: sb.openingBalance || 0,
+          closingBalanceType: sb.openingBalanceType || 'Dr',
+          openBillsCount: 0,
+        },
+      };
+    })
+  );
+
+  return {
+    mainBuyer: {
+      _id: mainBuyer._id,
+      customerName: mainBuyer.customerName,
+      customerCode: mainBuyer.customerCode,
+      isMainBuyer: true,
+      territory: mainBuyer.territory || '',
+    },
+    subBuyers: enrichedSubBuyers,
+    totalCount: enrichedSubBuyers.length,
+  };
+}
+
+/**
+ * Compute consolidated balances across Main Buyer and all linked Sub-Buyers.
+ */
+export async function getConsolidatedBuyerBalance(companyId, mainBuyerId) {
+  const { mainBuyer, subBuyers } = await getSubBuyers(companyId, mainBuyerId);
+
+  // Compute Main Buyer's own live outstanding if it has a linked ledger
+  let mainBuyerOutstanding = {
+    totalOutstanding: 0,
+    totalAdvances: 0,
+    netOutstanding: 0,
+    closingBalance: 0,
+    closingBalanceType: 'Dr',
+    openBillsCount: 0,
+  };
+
+  const mainDoc = await Customer.findOne({ _id: mainBuyer._id, companyId })
+    .populate('linkedLedgerId')
+    .lean();
+
+  if (mainDoc?.linkedLedgerId?._id) {
+    try {
+      const outData = await getPartyOutstanding(companyId, mainDoc.linkedLedgerId._id);
+      mainBuyerOutstanding = {
+        totalOutstanding: outData.totalOutstanding || 0,
+        totalAdvances: outData.totalAdvances || 0,
+        netOutstanding: outData.netOutstanding || 0,
+        closingBalance: outData.closingBalance || 0,
+        closingBalanceType: outData.closingBalanceType || 'Dr',
+        openBillsCount: (outData.openBills || []).length,
+      };
+    } catch (e) {
+      mainBuyerOutstanding.netOutstanding = mainDoc.openingBalance || 0;
+    }
+  }
+
+  // Aggregate consolidated figures
+  let consolidatedTotalOutstanding = mainBuyerOutstanding.totalOutstanding;
+  let consolidatedTotalAdvances = mainBuyerOutstanding.totalAdvances;
+  let consolidatedNetOutstanding = mainBuyerOutstanding.netOutstanding;
+  let consolidatedOpenBillsCount = mainBuyerOutstanding.openBillsCount;
+
+  for (const sb of subBuyers) {
+    const lo = sb.liveOutstanding;
+    consolidatedTotalOutstanding += lo.totalOutstanding;
+    consolidatedTotalAdvances += lo.totalAdvances;
+    consolidatedNetOutstanding += lo.netOutstanding;
+    consolidatedOpenBillsCount += lo.openBillsCount;
+  }
+
+  return {
+    mainBuyer,
+    mainBuyerOwnBalance: mainBuyerOutstanding,
+    subBuyersCount: subBuyers.length,
+    subBuyersBalances: subBuyers.map((sb) => ({
+      _id: sb._id,
+      customerName: sb.customerName,
+      customerCode: sb.customerCode,
+      subBuyerType: sb.subBuyerType || 'Individual Trader',
+      territory: sb.territory || '',
+      linkedLedger: sb.linkedLedgerId?.name || null,
+      balance: sb.liveOutstanding,
+    })),
+    consolidated: {
+      totalOutstanding: Math.round(consolidatedTotalOutstanding * 100) / 100,
+      totalAdvances: Math.round(consolidatedTotalAdvances * 100) / 100,
+      netOutstanding: Math.round(consolidatedNetOutstanding * 100) / 100,
+      openBillsCount: consolidatedOpenBillsCount,
+    },
+  };
+}
+
+/**
+ * Retrieve the complete Buyer Hierarchy tree for a company.
+ */
+export async function getBuyerHierarchy(companyId) {
+  const cId = new mongoose.Types.ObjectId(companyId);
+
+  // 1. Fetch all Main Buyers
+  const mainBuyers = await Customer.find({ companyId: cId, isMainBuyer: true })
+    .populate('linkedLedgerId', 'name code')
+    .populate('branchId', 'name code')
+    .sort({ customerName: 1 })
+    .lean();
+
+  // 2. Fetch all Sub-Buyers
+  const subBuyers = await Customer.find({ companyId: cId, mainBuyerId: { $ne: null } })
+    .populate('linkedLedgerId', 'name code')
+    .populate('branchId', 'name code')
+    .sort({ customerName: 1 })
+    .lean();
+
+  // Group sub-buyers under their main buyers
+  const subBuyerMap = new Map();
+  for (const sb of subBuyers) {
+    const parentId = sb.mainBuyerId.toString();
+    if (!subBuyerMap.has(parentId)) {
+      subBuyerMap.set(parentId, []);
+    }
+    subBuyerMap.get(parentId).push(sb);
+  }
+
+  const hierarchy = mainBuyers.map((mb) => {
+    const children = subBuyerMap.get(mb._id.toString()) || [];
+    return {
+      ...mb,
+      subBuyers: children,
+      subBuyersCount: children.length,
+    };
+  });
+
+  // 3. Standalone buyers (neither main buyer nor sub-buyer)
+  const standaloneBuyers = await Customer.find({
+    companyId: cId,
+    isMainBuyer: false,
+    mainBuyerId: null,
+  })
+    .populate('linkedLedgerId', 'name code')
+    .populate('branchId', 'name code')
+    .sort({ customerName: 1 })
+    .lean();
+
+  return {
+    mainBuyers: hierarchy,
+    standaloneBuyers,
+    totalMainBuyers: mainBuyers.length,
+    totalSubBuyers: subBuyers.length,
+    totalStandaloneBuyers: standaloneBuyers.length,
   };
 }

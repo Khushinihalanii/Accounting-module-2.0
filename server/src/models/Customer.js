@@ -49,6 +49,38 @@ const customerSchema = new mongoose.Schema(
       default: 'Regular',
       index: true,
     },
+
+    // Buyer Hierarchy (Main Buyer & Sub-Buyer mapping)
+    isMainBuyer: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    mainBuyerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Customer',
+      default: null,
+      index: true,
+    },
+    subBuyerType: {
+      type: String,
+      enum: [
+        'None',
+        'Individual Trader',
+        'Unit / Plant',
+        'Retail Counter',
+        'Branch Counter',
+        'Wholesale Counter',
+        'Other',
+      ],
+      default: 'None',
+    },
+    territory: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [100, 'Territory cannot exceed 100 characters'],
+    },
     contactPerson: {
       type: String,
       trim: true,
@@ -266,6 +298,8 @@ customerSchema.index(
 );
 
 // Search indexes
+customerSchema.index({ companyId: 1, isMainBuyer: 1 });
+customerSchema.index({ companyId: 1, mainBuyerId: 1 });
 customerSchema.index({ companyId: 1, status: 1 });
 customerSchema.index({ companyId: 1, customerType: 1 });
 customerSchema.index({ companyId: 1, gstin: 1 });
