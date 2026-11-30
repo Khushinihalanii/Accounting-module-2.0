@@ -277,7 +277,9 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
               </div>
               <div>
                 <span style={{ color: '#64748b', fontSize: '0.75rem', display: 'block' }}>State:</span>
-                <span style={{ color: '#1e293b', fontWeight: 500 }}>{employee.state || '—'}</span>
+                <span style={{ color: '#1e293b', fontWeight: 500 }}>
+                  {typeof employee.state === 'object' ? employee.state?.name || employee.state?.code || '—' : employee.state || '—'}
+                </span>
               </div>
             </div>
           </div>

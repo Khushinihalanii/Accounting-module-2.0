@@ -37,7 +37,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_REGEX = /^[6-9]\d{9}$/;
 const UAN_REGEX = /^\d{12}$/;
 
-const INDIAN_STATES = Object.values(GST_STATE_MAP || {}).sort();
+const INDIAN_STATE_NAMES = GST_STATE_MAP.map((st) => st.name).sort();
 
 const DEPARTMENTS = [
   'Accounts & Finance',
@@ -212,7 +212,7 @@ export default function EmployeeFormModal({
             : activeEmployee.branchId || '',
         address: activeEmployee.address || '',
         city: activeEmployee.city || '',
-        state: activeEmployee.state || '',
+        state: typeof activeEmployee.state === 'object' ? activeEmployee.state?.name || '' : activeEmployee.state || '',
         pincode: activeEmployee.pincode || '',
         emergencyContactName: activeEmployee.emergencyContactName || '',
         emergencyContactNumber: activeEmployee.emergencyContactNumber || '',
@@ -373,7 +373,7 @@ export default function EmployeeFormModal({
         branchId: formData.branchId || null,
         address: formData.address.trim(),
         city: formData.city.trim(),
-        state: formData.state.trim(),
+        state: typeof formData.state === 'object' ? (formData.state?.name || '').trim() : formData.state.trim(),
         pincode: formData.pincode.trim(),
         emergencyContactName: formData.emergencyContactName.trim(),
         emergencyContactNumber: formData.emergencyContactNumber.trim(),
@@ -960,7 +960,7 @@ export default function EmployeeFormModal({
                 </label>
                 <select
                   name="state"
-                  value={formData.state}
+                  value={typeof formData.state === 'object' ? formData.state?.name || '' : formData.state}
                   onChange={handleChange}
                   style={{
                     width: '100%',
@@ -972,8 +972,10 @@ export default function EmployeeFormModal({
                   }}
                 >
                   <option value="">Select State</option>
-                  {INDIAN_STATES.map((st) => (
-                    <option key={st} value={st}>{st}</option>
+                  {GST_STATE_MAP.map((st) => (
+                    <option key={st.code} value={st.name}>
+                      {st.name} ({st.code})
+                    </option>
                   ))}
                 </select>
               </div>

@@ -211,8 +211,8 @@ export default function TransporterFormModal({
     if (upper.length >= 2) {
       const code = upper.substring(0, 2);
       setStateCode(code);
-      const matchedState = GST_STATE_MAP[code];
-      if (matchedState) setState(matchedState);
+      const matchedState = GST_STATE_MAP.find((s) => s.code === code);
+      if (matchedState) setState(matchedState.name);
     }
 
     if (upper.length >= 12) {

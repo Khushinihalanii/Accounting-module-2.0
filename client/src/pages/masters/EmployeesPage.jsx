@@ -186,7 +186,7 @@ export default function EmployeesPage() {
       `"${(e.branchId?.name || 'All Branches').replace(/"/g, '""')}"`,
       e.workLocation || '',
       `"${(e.city || '').replace(/"/g, '""')}"`,
-      `"${(e.state || '').replace(/"/g, '""')}"`,
+      `"${(typeof e.state === 'object' ? e.state?.name || e.state?.code || '' : e.state || '').replace(/"/g, '""')}"`,
       e.maskedPan || (e.pan ? `${e.pan.slice(0, 2)}••••••${e.pan.slice(8)}` : ''),
       e.financialProfileStatus || 'Pending',
     ]);
