@@ -167,8 +167,8 @@ export default function MasterManagementOverviewPage() {
     },
     {
       id: 'financial',
-      title: 'Financial & Supporting Masters',
-      description: 'Banking accounts, settlement payment terms, tax configurations, and statutory rules.',
+      title: 'Configurations & Financial Tools',
+      description: 'Tax configurations, settlement payment terms, bank records, and data migration tools.',
       icon: Landmark,
       badgeColor: '#fffbeb',
       badgeText: '#92400e',
