@@ -207,85 +207,69 @@ export default function GstConfigurationsPage() {
       {/* Header Bar */}
       <div
         style={{
+          backgroundColor: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: 12,
+          padding: '1.15rem 1.35rem',
+          marginBottom: '1.25rem',
+          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)',
           display: 'flex',
           justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          marginBottom: '1.5rem',
+          alignItems: 'center',
           flexWrap: 'wrap',
           gap: '1rem',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
           <div
             style={{
-              width: 42,
-              height: 42,
-              borderRadius: 10,
+              width: 46,
+              height: 46,
+              borderRadius: 12,
               backgroundColor: '#eff6ff',
+              border: '1px solid #bfdbfe',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               color: '#2563eb',
+              flexShrink: 0,
             }}
           >
             <BadgePercent size={24} />
           </div>
           <div>
-            <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+            <h1 style={{ fontSize: '1.4rem', fontWeight: 700, color: '#0f172a', margin: 0, lineHeight: 1.25 }}>
               GST / Tax Configuration Master
             </h1>
-            <p style={{ margin: '0.2rem 0 0 0', color: '#64748b', fontSize: '0.875rem' }}>
-              Statutory GST rate classifications, CGST/SGST/IGST tax splits, HSN/SAC codes, and ledger links.
+            <p style={{ margin: '0.25rem 0 0 0', color: '#64748b', fontSize: '0.86rem' }}>
+              Statutory GST rate classifications, CGST/SGST/IGST splits, HSN/SAC codes, and Duties &amp; Taxes ledger mappings.
             </p>
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <button
+            type="button"
             onClick={handleExportCSV}
             disabled={!configs.length}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              padding: '0.6rem 1rem',
-              borderRadius: 8,
-              border: '1px solid #cbd5e1',
-              backgroundColor: '#fff',
-              color: '#334155',
-              fontWeight: 500,
-              fontSize: '0.875rem',
-              cursor: configs.length ? 'pointer' : 'not-allowed',
-              opacity: configs.length ? 1 : 0.6,
-            }}
+            className="gst-btn gst-btn-secondary"
           >
             <Download size={16} />
-            Export CSV
+            <span>Export CSV</span>
           </button>
 
           {canCreate && (
             <button
+              type="button"
               onClick={() => {
                 setSelectedConfig(null);
                 setIsModalOpen(true);
               }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                padding: '0.6rem 1.25rem',
-                borderRadius: 8,
-                border: 'none',
-                backgroundColor: '#2563eb',
-                color: '#fff',
-                fontWeight: 600,
-                fontSize: '0.875rem',
-                cursor: 'pointer',
-                boxShadow: '0 2px 4px rgba(37,99,235,0.2)',
-              }}
+              className="gst-btn gst-btn-primary"
+              style={{ padding: '0.6rem 1.25rem' }}
             >
-              <Plus size={18} />
-              Add Tax Configuration
+              <Plus size={17} />
+              <span>Create GST Configuration</span>
             </button>
           )}
         </div>
@@ -295,48 +279,72 @@ export default function GstConfigurationsPage() {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
           gap: '1rem',
-          marginBottom: '1.5rem',
+          marginBottom: '1.25rem',
         }}
       >
-        <div style={{ backgroundColor: '#fff', borderRadius: 12, padding: '1.25rem', border: '1px solid #e2e8f0' }}>
-          <div style={{ fontSize: '0.8125rem', color: '#64748b', fontWeight: 500 }}>Total Configurations</div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#0f172a', marginTop: '0.35rem' }}>
+        <div style={{ backgroundColor: '#fff', borderRadius: 12, padding: '1.1rem 1.25rem', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '0.8rem', fontWeight: 600 }}>
+            <span>Total Configurations</span>
+            <Layers size={16} color="#64748b" />
+          </div>
+          <div style={{ fontSize: '1.7rem', fontWeight: 700, color: '#0f172a', marginTop: '0.4rem' }}>
             {stats.total || configs.length}
           </div>
+          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.15rem' }}>
+            {stats.inactive ?? configs.filter((c) => c.status !== 'Active').length} inactive slab(s)
+          </div>
         </div>
 
-        <div style={{ backgroundColor: '#fff', borderRadius: 12, padding: '1.25rem', border: '1px solid #e2e8f0' }}>
-          <div style={{ fontSize: '0.8125rem', color: '#64748b', fontWeight: 500 }}>Active Slabs</div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#059669', marginTop: '0.35rem' }}>
+        <div style={{ backgroundColor: '#fff', borderRadius: 12, padding: '1.1rem 1.25rem', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '0.8rem', fontWeight: 600 }}>
+            <span>Active GST Slabs</span>
+            <CheckCircle2 size={16} color="#059669" />
+          </div>
+          <div style={{ fontSize: '1.7rem', fontWeight: 700, color: '#059669', marginTop: '0.4rem' }}>
             {stats.active || configs.filter((c) => c.status === 'Active').length}
           </div>
-        </div>
-
-        <div style={{ backgroundColor: '#fff', borderRadius: 12, padding: '1.25rem', border: '1px solid #e2e8f0' }}>
-          <div style={{ fontSize: '0.8125rem', color: '#64748b', fontWeight: 500 }}>Reverse Charge (RCM)</div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#b45309', marginTop: '0.35rem' }}>
-            {configs.filter((c) => c.isRcmApplicable).length}
+          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.15rem' }}>
+            Available in AR/AP invoicing
           </div>
         </div>
 
-        <div style={{ backgroundColor: '#fff', borderRadius: 12, padding: '1.25rem', border: '1px solid #e2e8f0' }}>
-          <div style={{ fontSize: '0.8125rem', color: '#64748b', fontWeight: 500 }}>Standard GST Slabs</div>
-          <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#2563eb', marginTop: '0.45rem' }}>
+        <div style={{ backgroundColor: '#fff', borderRadius: 12, padding: '1.1rem 1.25rem', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '0.8rem', fontWeight: 600 }}>
+            <span>Reverse Charge (RCM)</span>
+            <ShieldCheck size={16} color="#b45309" />
+          </div>
+          <div style={{ fontSize: '1.7rem', fontWeight: 700, color: '#b45309', marginTop: '0.4rem' }}>
+            {configs.filter((c) => c.isRcmApplicable).length}
+          </div>
+          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.15rem' }}>
+            Self-assessed liability rules
+          </div>
+        </div>
+
+        <div style={{ backgroundColor: '#fff', borderRadius: 12, padding: '1.1rem 1.25rem', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '0.8rem', fontWeight: 600 }}>
+            <span>Standard Statutory Slabs</span>
+            <Percent size={16} color="#2563eb" />
+          </div>
+          <div style={{ fontSize: '1.2rem', fontWeight: 700, color: '#2563eb', marginTop: '0.5rem' }}>
             0%, 5%, 12%, 18%, 28%
+          </div>
+          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.2rem' }}>
+            GST Council Rate Schedule
           </div>
         </div>
       </div>
 
       {/* Filter and Search Bar */}
-      <div
+      <search
         style={{
           backgroundColor: '#fff',
           borderRadius: 12,
-          padding: '1rem',
+          padding: '0.9rem 1.1rem',
           border: '1px solid #e2e8f0',
-          marginBottom: '1rem',
+          marginBottom: '1.15rem',
           display: 'flex',
           flexWrap: 'wrap',
           gap: '0.75rem',
@@ -344,29 +352,26 @@ export default function GstConfigurationsPage() {
           justifyContent: 'space-between',
         }}
       >
-        <div style={{ display: 'flex', flex: 1, minWidth: 260, position: 'relative' }}>
-          <Search size={18} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+        <div style={{ display: 'flex', flex: 1, minWidth: 250, position: 'relative' }}>
+          <Search size={17} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
           <input
-            type="text"
+            type="search"
+            aria-label="Search GST configurations"
             placeholder="Search by Tax Name, Code, HSN/SAC..."
             value={search}
             onChange={(e) => setSearchTerm(e.target.value)}
-            style={{
-              width: '100%',
-              padding: '0.55rem 0.75rem 0.55rem 2.25rem',
-              borderRadius: 8,
-              border: '1px solid #cbd5e1',
-              fontSize: '0.875rem',
-              color: '#0f172a',
-            }}
+            className="gst-input"
+            style={{ paddingLeft: '2.25rem' }}
           />
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
           <select
+            aria-label="Filter by status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            style={{ padding: '0.55rem 0.75rem', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '0.875rem', backgroundColor: '#fff' }}
+            className="gst-select"
+            style={{ width: 'auto', minWidth: 145 }}
           >
             <option value="All">All Statuses</option>
             <option value="Active">Active</option>
@@ -374,42 +379,36 @@ export default function GstConfigurationsPage() {
           </select>
 
           <select
+            aria-label="Filter by territory"
             value={applicableFilter}
             onChange={(e) => setApplicableFilter(e.target.value)}
-            style={{ padding: '0.55rem 0.75rem', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: '0.875rem', backgroundColor: '#fff' }}
+            className="gst-select"
+            style={{ width: 'auto', minWidth: 165 }}
           >
             <option value="All">All Territories</option>
-            <option value="Intrastate">Intrastate</option>
-            <option value="Interstate">Interstate</option>
+            <option value="Both">Both (Intra &amp; Inter)</option>
+            <option value="Intrastate">Intrastate Only</option>
+            <option value="Interstate">Interstate Only</option>
           </select>
 
           {(search || statusFilter !== 'All' || typeFilter !== 'All' || applicableFilter !== 'All') && (
             <button
+              type="button"
               onClick={() => {
                 setSearchTerm('');
                 setStatusFilter('All');
                 setTypeFilter('All');
                 setApplicableFilter('All');
               }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.55rem 0.75rem',
-                borderRadius: 8,
-                border: '1px solid #e2e8f0',
-                backgroundColor: '#f8fafc',
-                color: '#64748b',
-                fontSize: '0.875rem',
-                cursor: 'pointer',
-              }}
+              className="gst-btn gst-btn-secondary"
+              style={{ padding: '0.45rem 0.85rem' }}
             >
               <RotateCcw size={14} />
-              Reset
+              <span>Reset</span>
             </button>
           )}
         </div>
-      </div>
+      </search>
 
       {/* Table */}
       <div style={{ backgroundColor: '#fff', borderRadius: 12, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
@@ -434,21 +433,16 @@ export default function GstConfigurationsPage() {
             </p>
             {canCreate && (
               <button
+                type="button"
                 onClick={() => {
                   setSelectedConfig(null);
                   setIsModalOpen(true);
                 }}
-                style={{
-                  padding: '0.6rem 1.25rem',
-                  borderRadius: 8,
-                  backgroundColor: '#2563eb',
-                  color: '#fff',
-                  fontWeight: 600,
-                  border: 'none',
-                  cursor: 'pointer',
-                }}
+                className="gst-btn gst-btn-primary"
+                style={{ padding: '0.6rem 1.3rem' }}
               >
-                Add Tax Configuration
+                <Plus size={17} />
+                <span>Create GST Configuration</span>
               </button>
             )}
           </div>
@@ -457,26 +451,30 @@ export default function GstConfigurationsPage() {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
               <thead>
                 <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 600 }}>
-                  <th style={{ padding: '0.75rem 1rem' }}>Code</th>
-                  <th style={{ padding: '0.75rem 1rem' }}>Tax Name</th>
-                  <th style={{ padding: '0.75rem 1rem' }}>GST Rate</th>
-                  <th style={{ padding: '0.75rem 1rem' }}>CGST / SGST / IGST</th>
-                  <th style={{ padding: '0.75rem 1rem' }}>HSN / SAC</th>
-                  <th style={{ padding: '0.75rem 1rem' }}>RCM</th>
-                  <th style={{ padding: '0.75rem 1rem' }}>Territory</th>
-                  <th style={{ padding: '0.75rem 1rem' }}>Status</th>
-                  <th style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>Actions</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>Code</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>Tax Name</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>GST Rate</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>CGST / SGST / IGST</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>HSN / SAC</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>Ledgers</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>RCM</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>Territory</th>
+                  <th style={{ padding: '0.85rem 1rem' }}>Status</th>
+                  <th style={{ padding: '0.85rem 1rem', textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {configs.map((c) => (
+                {configs.map((c) => {
+                  const outputMapped = [c.outputCgstLedgerId, c.outputSgstLedgerId, c.outputIgstLedgerId].filter(Boolean).length;
+                  const inputMapped = [c.inputCgstLedgerId, c.inputSgstLedgerId, c.inputIgstLedgerId].filter(Boolean).length;
+                  return (
                   <tr
                     key={c._id}
                     style={{ borderBottom: '1px solid #f1f5f9' }}
                     onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#fafafa')}
                     onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                   >
-                    <td style={{ padding: '0.875rem 1rem', fontWeight: 600 }}>
+                    <td style={{ padding: '0.9rem 1rem', fontWeight: 600 }}>
                       <span
                         style={{
                           padding: '0.2rem 0.5rem',
@@ -490,7 +488,7 @@ export default function GstConfigurationsPage() {
                         {c.taxCode}
                       </span>
                     </td>
-                    <td style={{ padding: '0.875rem 1rem' }}>
+                    <td style={{ padding: '0.9rem 1rem' }}>
                       <div style={{ fontWeight: 600, color: '#0f172a' }}>{c.taxName}</div>
                       {c.description && (
                         <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.15rem' }}>
@@ -498,18 +496,22 @@ export default function GstConfigurationsPage() {
                         </div>
                       )}
                     </td>
-                    <td style={{ padding: '0.875rem 1rem', fontWeight: 700, color: '#1e293b' }}>
+                    <td style={{ padding: '0.9rem 1rem', fontWeight: 700, color: '#1e293b' }}>
                       <span style={{ fontSize: '1rem', color: '#2563eb' }}>{c.gstRate}%</span>
                       {c.cessRate > 0 && <span style={{ fontSize: '0.75rem', color: '#dc2626', marginLeft: 4 }}>+{c.cessRate}% Cess</span>}
                     </td>
-                    <td style={{ padding: '0.875rem 1rem', fontSize: '0.8125rem', color: '#475569' }}>
+                    <td style={{ padding: '0.9rem 1rem', fontSize: '0.8125rem', color: '#475569' }}>
                       <div>CGST: {c.cgstRate}% | SGST: {c.sgstRate}%</div>
                       <div style={{ color: '#64748b', fontSize: '0.75rem' }}>IGST: {c.igstRate}%</div>
                     </td>
-                    <td style={{ padding: '0.875rem 1rem', fontFamily: 'monospace', fontSize: '0.8125rem' }}>
+                    <td style={{ padding: '0.9rem 1rem', fontFamily: 'monospace', fontSize: '0.8125rem' }}>
                       {c.hsnSacCode || '—'}
                     </td>
-                    <td style={{ padding: '0.875rem 1rem' }}>
+                    <td style={{ padding: '0.9rem 1rem', fontSize: '0.75rem', color: '#475569' }}>
+                      <div>Out: {outputMapped}/3</div>
+                      <div style={{ color: '#64748b' }}>ITC: {inputMapped}/3</div>
+                    </td>
+                    <td style={{ padding: '0.9rem 1rem' }}>
                       {c.isRcmApplicable ? (
                         <span style={{ padding: '0.15rem 0.45rem', backgroundColor: '#fef3c7', color: '#b45309', borderRadius: 4, fontSize: '0.7rem', fontWeight: 700 }}>
                           RCM
@@ -596,7 +598,8 @@ export default function GstConfigurationsPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
