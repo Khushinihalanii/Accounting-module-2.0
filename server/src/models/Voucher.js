@@ -401,6 +401,11 @@ const voucherSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    dueDate: {
+      type: Date,
+      default: null,
+      index: true,
+    },
     referenceType: {
       type: String,
       trim: true,

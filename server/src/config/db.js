@@ -2,8 +2,11 @@ import mongoose from 'mongoose';
 import { env } from './env.js';
 
 let connectionPromise = null;
+let reconnectTimer = null;
+let manualDisconnect = false;
 
 export async function connectDB(uri = env.mongodbUri) {
+  manualDisconnect = false;
   if (!uri) {
     throw new Error('MongoDB connection URI is not configured.');
   }
@@ -54,6 +57,11 @@ export async function connectDB(uri = env.mongodbUri) {
 }
 
 export async function disconnectDB() {
+  manualDisconnect = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
     console.log('[Database] MongoDB connection closed.');
@@ -103,10 +111,9 @@ mongoose.connection.on('error', (err) => {
   console.error('[Database] Mongoose event: Connection error:', err.message);
 });
 
-let reconnectTimer = null;
 mongoose.connection.on('disconnected', () => {
   console.warn('[Database] Mongoose event: Disconnected from cluster.');
-  if (!reconnectTimer && env.mongodbUri) {
+  if (!manualDisconnect && !reconnectTimer && env.mongodbUri) {
     reconnectTimer = setTimeout(async () => {
       reconnectTimer = null;
       if (mongoose.connection.readyState === 0) {

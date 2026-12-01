@@ -129,7 +129,7 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
 
         const creditDays = party.defaultCreditPeriod || 0;
         const refDate = v.referenceDate ? new Date(v.referenceDate) : vDate;
-        const dueDate = new Date(refDate.getTime() + creditDays * 86400000);
+        const dueDate = v.dueDate ? new Date(v.dueDate) : new Date(refDate.getTime() + creditDays * 86400000);
 
         openBills.push({
           id: `bill_${v._id}_${billRef}`,
