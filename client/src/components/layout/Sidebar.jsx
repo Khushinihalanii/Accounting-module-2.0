@@ -89,9 +89,11 @@ export default function Sidebar() {
     isMasterRecordsActive;
 
   const isVouchersActive = location.pathname.startsWith('/vouchers');
-  const isTransactionActive = location.pathname.startsWith('/transaction');
   const isArActive = location.pathname.startsWith('/transaction/accounts-receivable');
-  const isApActive = location.pathname.startsWith('/transaction/accounts-payable');
+  const isApActive =
+    location.pathname.startsWith('/transaction/accounts-payable') ||
+    location.pathname.startsWith('/accounting/service-order-records');
+  const isTransactionActive = location.pathname.startsWith('/transaction') || isArActive || isApActive;
   const isAccountingActive = location.pathname.startsWith('/accounting') || isVouchersActive || isTransactionActive;
   const isReportsActive = location.pathname.startsWith('/reports');
   const isAdminActive = ['/users', '/roles'].some((p) => location.pathname.startsWith(p));
@@ -286,12 +288,6 @@ export default function Sidebar() {
       label: 'Manual Bill Allocation & Hold',
       path: '/accounting/manual-bill-allocation',
       icon: Layers,
-      permission: ['vouchers.read', 'ledgers.read'],
-    },
-    {
-      label: 'Service Orders (SOR)',
-      path: '/accounting/service-order-records',
-      icon: FileSpreadsheet,
       permission: ['vouchers.read', 'ledgers.read'],
     },
     {

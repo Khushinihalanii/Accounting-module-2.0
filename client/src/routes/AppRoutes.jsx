@@ -428,18 +428,6 @@ export default function AppRoutes() {
             </ProtectedRoute>
           }
         />
-        <Route
-          path="transaction/service-order-records"
-          element={
-            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
-              <ServiceOrderRecordsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="service-order-records"
-          element={<Navigate to="/accounting/service-order-records" replace />}
-        />
         {/* Transaction Submodules - Accounts Receivable (Cash Receipt & Bank Receipt) */}
         <Route
           path="transaction/accounts-receivable/cash-receipt"
