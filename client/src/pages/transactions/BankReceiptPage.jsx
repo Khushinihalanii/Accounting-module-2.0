@@ -810,7 +810,7 @@ export default function BankReceiptPage() {
         </div>
       )}
 
-      {/* 2. Section A: General Info (FeatzSoft Style Header Layout) */}
+      {/* 2. Section A: General Info */}
       <div
         style={{
           background: '#ffffff',
@@ -833,7 +833,7 @@ export default function BankReceiptPage() {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.75rem 1rem' }}>
-          {/* Voucher (Bank Account Dropdown - FeatzSoft Style) */}
+          {/* Voucher (Bank Account Dropdown) */}
           <div>
             <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
               Voucher (Bank Account) <span style={{ color: '#ef4444' }}>*</span>
@@ -1007,7 +1007,7 @@ export default function BankReceiptPage() {
             />
           </div>
 
-          {/* Reference Dropdown (FeatzSoft Reference e.g. Credit Note for Debtor) */}
+          {/* Reference Dropdown (e.g. Credit Note for Debtor) */}
           <div>
             <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
               Reference Purpose
@@ -1401,7 +1401,7 @@ export default function BankReceiptPage() {
         />
       </div>
 
-      {/* 5. Section D: Footer Actions (FeatzSoft Reference Compliant) */}
+      {/* 5. Section D: Footer Actions */}
       <div
         style={{
           display: 'flex',

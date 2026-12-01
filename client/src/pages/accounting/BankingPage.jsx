@@ -935,7 +935,7 @@ export default function BankingPage() {
             </span>
           </div>
           <p style={{ margin: 0, fontSize: '0.875rem', color: '#64748b' }}>
-            TallyPrime-style BRS, cheque tracking, deposits in transit, CSV statement import & bank books.
+            Bank reconciliation (BRS), cheque tracking, deposits in transit, CSV statement import &amp; bank books.
           </p>
         </div>
 

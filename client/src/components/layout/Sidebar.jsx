@@ -202,7 +202,7 @@ export default function Sidebar() {
       : []),
   ];
 
-  // Transaction Submodules (FeatzSoft-aligned)
+  // Transaction Submodules
   const arNavItems = [
     {
       label: 'Cash Receipt',
@@ -896,7 +896,7 @@ export default function Sidebar() {
                   </div>
                 )}
 
-                {/* Transaction - Expandable Sub-group (FeatzSoft-aligned) */}
+                {/* Transaction - Expandable Sub-group */}
                 {visibleTransactionNav.length > 0 && (
                   <div style={{ marginBottom: '0.15rem' }}>
                     <button

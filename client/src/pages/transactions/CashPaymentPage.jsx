@@ -773,7 +773,7 @@ export default function CashPaymentPage() {
         </div>
       )}
 
-      {/* 2. Section A: General Info (FeatzSoft Style Header Layout) */}
+      {/* 2. Section A: General Info */}
       <div
         style={{
           background: '#ffffff',
@@ -796,7 +796,7 @@ export default function CashPaymentPage() {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.75rem 1rem' }}>
-          {/* Voucher (Cash in Hand Dropdown - FeatzSoft Style) */}
+          {/* Voucher (Cash in Hand Dropdown) */}
           <div>
             <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
               Voucher (Cash in Hand) <span style={{ color: '#ef4444' }}>*</span>
@@ -961,7 +961,7 @@ export default function CashPaymentPage() {
             />
           </div>
 
-          {/* Reference Dropdown (FeatzSoft Reference including CREDIT NOTE FOR DEBTOR) */}
+          {/* Reference Dropdown (including CREDIT NOTE FOR DEBTOR) */}
           <div>
             <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
               Reference

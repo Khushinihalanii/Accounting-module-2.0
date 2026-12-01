@@ -919,7 +919,7 @@ export default function CashReceiptPage() {
             )}
           </div>
 
-          {/* Reference Fields Row (FeatzSoft Reference Bar) */}
+          {/* Reference Fields Row */}
           <div
             style={{
               display: 'grid',
