@@ -758,7 +758,7 @@ export default function CreditNotePage() {
         </div>
       )}
 
-      {/* 2. Section A: General Info (FeatzSoft Style Header Layout) */}
+      {/* 2. Section A: General Info */}
       <div
         style={{
           background: '#ffffff',
@@ -945,7 +945,7 @@ export default function CreditNotePage() {
             />
           </div>
 
-          {/* Reference Dropdown (FeatzSoft Reference: default CREDITORS CREDIT NOTE) */}
+          {/* Reference Dropdown (default CREDITORS CREDIT NOTE) */}
           <div>
             <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
               Reference
@@ -1312,7 +1312,7 @@ export default function CreditNotePage() {
         </div>
       </div>
 
-      {/* 4. Section 5: Tax & Amount Summary Grid (FeatzSoft Style Summary) */}
+      {/* 4. Section 5: Tax & Amount Summary Grid */}
       <div
         style={{
           background: '#ffffff',

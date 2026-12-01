@@ -409,7 +409,7 @@ export default function InterestCalculationPage() {
             {currentFYInfo.display}
           </span>
         }
-        subtitle="TallyPrime-inspired bill-wise overdue interest calculation, grace period reconciliation & voucher posting"
+        subtitle="Bill-wise overdue interest calculation, grace period reconciliation & voucher posting"
         actions={
           <>
             {/* Post Voucher Button */}

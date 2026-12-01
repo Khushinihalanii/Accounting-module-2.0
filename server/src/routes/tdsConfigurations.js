@@ -8,6 +8,9 @@ import {
   updateRule,
   deleteRule,
   simulateCalculation,
+  calculateAdvancePaymentTds,
+  calculateFinalBillTds,
+  getPartyAdvancesWithTds,
 } from '../controllers/tdsConfigurationController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
@@ -34,6 +37,27 @@ router.post(
   '/simulate-calculation',
   requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read'),
   simulateCalculation
+);
+
+// TDS on Advance Payment (Gross-up & Normal modes)
+router.post(
+  '/calculate-advance-tds',
+  requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read', 'vouchers.read'),
+  calculateAdvancePaymentTds
+);
+
+// TDS Final Bill Adjustment (prevents double deduction on advances)
+router.post(
+  '/calculate-final-bill-tds',
+  requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read', 'vouchers.read'),
+  calculateFinalBillTds
+);
+
+// Party unadjusted advances with prior TDS info
+router.get(
+  '/parties/:partyId/advances',
+  requirePermission('companies.read', 'ledgers.read', 'vouchers.read'),
+  getPartyAdvancesWithTds
 );
 
 // Listing & Details

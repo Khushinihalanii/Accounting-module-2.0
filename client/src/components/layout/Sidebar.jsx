@@ -70,17 +70,12 @@ export default function Sidebar() {
     '/master-management/employee-financial-profile',
   ].some((p) => location.pathname.startsWith(p));
 
-  const isSupportingMastersActive = [
-    '/master-management/payment-terms',
-    '/master-management/locations',
-    '/master-management/batches',
-    '/inventory/masters',
-  ].some((p) => location.pathname.startsWith(p)) || location.search.includes('tab=accounts');
-
   const isConfigurationsActive = [
     '/master-records/tds-configuration',
     '/master-management/gst-tax-configuration',
     '/master-records/service-charges-others',
+    '/master-management/batches',
+    '/inventory/masters',
   ].some((p) => location.pathname.startsWith(p));
 
   const isMasterRecordsActive =
@@ -89,7 +84,6 @@ export default function Sidebar() {
     isAccountingMastersActive ||
     isPartyMastersActive ||
     isEmployeeMastersActive ||
-    isSupportingMastersActive ||
     isConfigurationsActive;
 
   const isCompanyActive =
@@ -97,9 +91,11 @@ export default function Sidebar() {
     isMasterRecordsActive;
 
   const isVouchersActive = location.pathname.startsWith('/vouchers');
-  const isTransactionActive = location.pathname.startsWith('/transaction');
   const isArActive = location.pathname.startsWith('/transaction/accounts-receivable');
-  const isApActive = location.pathname.startsWith('/transaction/accounts-payable');
+  const isApActive =
+    location.pathname.startsWith('/transaction/accounts-payable') ||
+    location.pathname.startsWith('/accounting/service-order-records');
+  const isTransactionActive = location.pathname.startsWith('/transaction') || isArActive || isApActive;
   const isAccountingActive = location.pathname.startsWith('/accounting') || isVouchersActive || isTransactionActive;
   const isReportsActive = location.pathname.startsWith('/reports');
   const isAdminActive = ['/users', '/roles'].some((p) => location.pathname.startsWith(p));
@@ -109,7 +105,6 @@ export default function Sidebar() {
   const [accountingMastersOpen, setAccountingMastersOpen] = useState(isAccountingMastersActive);
   const [partyMastersOpen, setPartyMastersOpen] = useState(isPartyMastersActive);
   const [employeeMastersOpen, setEmployeeMastersOpen] = useState(isEmployeeMastersActive);
-  const [supportingMastersOpen, setSupportingMastersOpen] = useState(isSupportingMastersActive);
   const [configurationsOpen, setConfigurationsOpen] = useState(isConfigurationsActive);
 
   const [vouchersOpen, setVouchersOpen] = useState(true);
@@ -128,7 +123,6 @@ export default function Sidebar() {
       if (isAccountingMastersActive) setAccountingMastersOpen(true);
       if (isPartyMastersActive) setPartyMastersOpen(true);
       if (isEmployeeMastersActive) setEmployeeMastersOpen(true);
-      if (isSupportingMastersActive) setSupportingMastersOpen(true);
       if (isConfigurationsActive) setConfigurationsOpen(true);
     }
     if (isCompanyActive) setCompanyOpen(true);
@@ -141,7 +135,6 @@ export default function Sidebar() {
     isAccountingMastersActive,
     isPartyMastersActive,
     isEmployeeMastersActive,
-    isSupportingMastersActive,
     isConfigurationsActive,
     isCompanyActive,
     isVouchersActive,
@@ -189,21 +182,13 @@ export default function Sidebar() {
     { label: 'Employee Financial Profile', path: '/master-management/employee-financial-profile', icon: CreditCard, permission: 'ledgers.read' },
   ];
 
-  // D. Supporting Masters
-  const supportingMastersNavItems = [
-    { label: 'Bank Master', path: '/accounting/banking?tab=accounts', icon: Landmark, permission: ['banking.read', 'ledgers.read'] },
-    { label: 'Payment Terms', path: '/master-management/payment-terms', icon: Clock, permission: 'companies.read' },
-    { label: 'Cost Centre', path: '/accounting/cost-centres', icon: Target, permission: 'cost_centres.read' },
-    { label: 'Location', path: '/master-management/locations', icon: MapPin, permission: 'companies.read' },
-    { label: 'Operational Batches', path: '/master-management/batches', icon: Layers, permission: ['companies.read', 'ledgers.read'] },
-    { label: 'Warehouse & Stock Masters', path: '/inventory/masters', icon: Boxes, permission: ['companies.read', 'vouchers.read', 'ledgers.read'] },
-  ];
-
-  // E. Configurations
+  // D. Configurations & Tools
   const configurationsNavItems = [
     { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: BadgePercent, permission: 'companies.read' },
     { label: 'GST / Tax Configuration', path: '/master-management/gst-tax-configuration', icon: BadgePercent, permission: 'companies.read' },
     { label: 'Service Charges – Others', path: '/master-records/service-charges-others', icon: FileSpreadsheet, permission: 'companies.read' },
+    { label: 'Operational Batches', path: '/master-management/batches', icon: Layers, permission: ['companies.read', 'ledgers.read'] },
+    { label: 'Warehouse & Stock Masters', path: '/inventory/masters', icon: Boxes, permission: ['companies.read', 'vouchers.read', 'ledgers.read'] },
   ];
 
   // Voucher Operations Submodules
@@ -221,7 +206,7 @@ export default function Sidebar() {
       : []),
   ];
 
-  // Transaction Submodules (FeatzSoft-aligned)
+  // Transaction Submodules
   const arNavItems = [
     {
       label: 'Cash Receipt',
@@ -240,6 +225,12 @@ export default function Sidebar() {
       path: '/transaction/accounts-receivable/credit-note',
       icon: FileMinus2,
       permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+    },
+    {
+      label: 'Manual Bill Allocation',
+      path: '/accounting/manual-bill-allocation',
+      icon: Layers,
+      permission: ['vouchers.read', 'ledgers.read'],
     },
     {
       label: 'Receivables Overview',
@@ -269,6 +260,12 @@ export default function Sidebar() {
       permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
     },
     {
+      label: 'Service Orders (SOR)',
+      path: '/accounting/service-order-records',
+      icon: FileSpreadsheet,
+      permission: ['vouchers.read', 'ledgers.read'],
+    },
+    {
       label: 'Payables Overview',
       path: '/transaction/accounts-payable',
       icon: ArrowUpRight,
@@ -290,6 +287,12 @@ export default function Sidebar() {
       path: '/accounting/outstanding',
       icon: CreditCard,
       permission: ['credit_limits.read', 'reports.read', 'ledgers.read'],
+    },
+    {
+      label: 'Manual Bill Allocation & Hold',
+      path: '/accounting/manual-bill-allocation',
+      icon: Layers,
+      permission: ['vouchers.read', 'ledgers.read'],
     },
     {
       label: 'Interest Calculation',
@@ -376,6 +379,12 @@ export default function Sidebar() {
       icon: Clock,
       permission: ['reports.read', 'ledgers.read', 'vouchers.read'],
     },
+    {
+      label: 'Cost Centre Reports',
+      path: '/reports/cost-centres',
+      icon: Target,
+      permission: ['cost_centres.read', 'reports.read', 'ledgers.read'],
+    },
   ];
 
   const adminNavItems = [
@@ -397,13 +406,11 @@ export default function Sidebar() {
   const visibleAccountingMastersNav = filterNav(accountingMastersNavItems);
   const visiblePartyMastersNav = filterNav(partyMastersNavItems);
   const visibleEmployeeMastersNav = filterNav(workforceNavItems);
-  const visibleSupportingMastersNav = filterNav(supportingMastersNavItems);
   const visibleConfigurationsNav = filterNav(configurationsNavItems);
   const hasMasterRecordsVisible =
     visibleAccountingMastersNav.length > 0 ||
     visiblePartyMastersNav.length > 0 ||
     visibleEmployeeMastersNav.length > 0 ||
-    visibleSupportingMastersNav.length > 0 ||
     visibleConfigurationsNav.length > 0;
 
   const visibleVoucherNav = filterNav(voucherNavItems);
@@ -724,70 +731,7 @@ export default function Sidebar() {
                           </div>
                         )}
 
-                        {/* D. Supporting Masters Sub-group */}
-                        {visibleSupportingMastersNav.length > 0 && (
-                          <div style={{ marginBottom: '0.1rem' }}>
-                            <button
-                              type="button"
-                              onClick={() => setSupportingMastersOpen((prev) => !prev)}
-                              className={`nav-item ${isSupportingMastersActive ? 'active' : ''}`}
-                              style={{
-                                width: '100%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                border: 'none',
-                                background: isSupportingMastersActive ? 'rgba(79, 70, 229, 0.08)' : 'transparent',
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                                padding: '0.34rem 0.55rem',
-                                fontSize: '0.79rem',
-                              }}
-                              title="Expand or collapse Supporting Masters"
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                                <Landmark size={14} style={{ color: isSupportingMastersActive ? '#4f46e5' : '#64748b' }} />
-                                <span style={{ fontWeight: 600 }}>Supporting Masters</span>
-                              </div>
-                              {supportingMastersOpen ? (
-                                <ChevronDown size={12} style={{ color: '#64748b' }} />
-                              ) : (
-                                <ChevronRight size={12} style={{ color: '#64748b' }} />
-                              )}
-                            </button>
-
-                            {supportingMastersOpen && (
-                              <div
-                                style={{
-                                  paddingLeft: '0.8rem',
-                                  marginTop: '0.1rem',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '0.1rem',
-                                  borderLeft: '1px solid rgba(255, 255, 255, 0.06)',
-                                  marginLeft: '0.65rem',
-                                }}
-                              >
-                                {visibleSupportingMastersNav.map((subItem) => {
-                                  const SubIcon = subItem.icon;
-                                  return (
-                                    <NavLink
-                                      key={subItem.path}
-                                      to={subItem.path}
-                                      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                                      style={{ fontSize: '0.78rem', padding: '0.3rem 0.5rem' }}
-                                    >
-                                      <SubIcon size={13} />
-                                      <span>{subItem.label}</span>
-                                    </NavLink>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* E. Configurations Sub-group */}
+                        {/* D. Configurations Sub-group */}
                         {visibleConfigurationsNav.length > 0 && (
                           <div style={{ marginBottom: '0.1rem' }}>
                             <button
@@ -956,7 +900,7 @@ export default function Sidebar() {
                   </div>
                 )}
 
-                {/* Transaction - Expandable Sub-group (FeatzSoft-aligned) */}
+                {/* Transaction - Expandable Sub-group */}
                 {visibleTransactionNav.length > 0 && (
                   <div style={{ marginBottom: '0.15rem' }}>
                     <button

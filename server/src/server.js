@@ -1,12 +1,5 @@
-import dns from 'node:dns';
 import http from 'node:http';
 import { execSync } from 'node:child_process';
-
-// Prefer IPv4 stack on Windows to prevent dual-stack IPv6 NAT64 handshake drops
-try {
-  dns.setDefaultResultOrder('ipv4first');
-  dns.setServers(['8.8.8.8', '1.1.1.1']);
-} catch {}
 
 import app from './app.js';
 import { env, validateEnv } from './config/env.js';
@@ -100,7 +93,14 @@ async function startServer() {
     // 2. Clear any stale zombie process holding port 5000 before binding
     killProcessOnPort(env.port);
 
-    // 3. Start HTTP server IMMEDIATELY so Vite proxy never gets 502 Bad Gateway
+    // 3. Connect to MongoDB (Atlas with seamless local fallback) before accepting HTTP traffic
+    try {
+      await connectDB();
+    } catch (dbErr) {
+      console.warn('[Database] Initial connection note:', dbErr.message);
+    }
+
+    // 4. Start HTTP server
     const server = await listenWithRetry(app, env.port);
 
     console.log(`====================================================`);
@@ -109,11 +109,6 @@ async function startServer() {
     console.log(` Health Check: http://localhost:${env.port}/api/health`);
     console.log(` Database Check: http://localhost:${env.port}/api/health/db`);
     console.log(`====================================================`);
-
-    // 4. Connect to MongoDB Atlas (with seamless local fallback)
-    connectDB().catch((dbErr) => {
-      console.warn('[Database] Initial connection note:', dbErr.message);
-    });
 
     // Handle graceful shutdown
     const handleShutdown = async (signal) => {

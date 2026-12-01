@@ -746,3 +746,229 @@ export async function getCostAllocationsReport(req, res, next) {
   }
 }
 
+/**
+ * Bidirectional Cost Centre Report:
+ * 1. Person-Wise (Cost Centre -> Expense Heads -> Vouchers -> Total)
+ * 2. Expense-Head-Wise (Expense Head -> Cost Centres -> Vouchers -> Total)
+ */
+export async function getBidirectionalCostReport(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const {
+      fromDate,
+      toDate,
+      branchId,
+      categoryId,
+      centreId,
+      ledgerId,
+      search = '',
+    } = req.query;
+
+    const query = {
+      company: companyId,
+      status: 'posted',
+      'entries.costCentreAllocations.0': { $exists: true },
+    };
+
+    if (branchId && branchId !== 'all' && mongoose.Types.ObjectId.isValid(branchId)) {
+      query.branch = new mongoose.Types.ObjectId(branchId);
+    }
+
+    if (fromDate || toDate) {
+      query.date = {};
+      if (fromDate) {
+        const start = new Date(fromDate);
+        start.setHours(0, 0, 0, 0);
+        query.date.$gte = start;
+      }
+      if (toDate) {
+        const end = new Date(toDate);
+        end.setHours(23, 59, 59, 999);
+        query.date.$lte = end;
+      }
+    }
+
+    const vouchers = await Voucher.find(query)
+      .populate('voucherType', 'name category code')
+      .populate('branch', 'name code')
+      .populate('entries.ledger', 'name code alias')
+      .populate('entries.costCentreAllocations.costCategory', 'name code')
+      .populate('entries.costCentreAllocations.costCentre', 'name code parent')
+      .sort({ date: -1, voucherNumber: -1 })
+      .lean();
+
+    const searchLower = (search || '').trim().toLowerCase();
+
+    const personMap = new Map();
+    const headMap = new Map();
+
+    let grandTotalAmount = 0;
+    const uniqueVouchers = new Set();
+
+    for (const v of vouchers) {
+      const vId = v._id.toString();
+      const vNumber = v.voucherNumber || '';
+      const vDate = v.date;
+      const vTypeName = v.voucherType?.name || 'Voucher';
+      const branchName = v.branch?.name || '';
+
+      for (const e of v.entries || []) {
+        const ledId = (e.ledger?._id || e.ledger)?.toString() || '';
+        const ledgerName = e.ledger?.name || 'Unknown Ledger';
+        const ledgerCode = e.ledger?.code || '';
+
+        // If filtering by specific ledger
+        if (ledgerId && ledgerId !== 'all' && ledId !== ledgerId.toString()) {
+          continue;
+        }
+
+        for (const a of e.costCentreAllocations || []) {
+          const cId = (a.costCentre?._id || a.costCentre)?.toString() || '';
+          const cName = a.costCentre?.name || 'Unassigned';
+          const cCode = a.costCentre?.code || '';
+
+          const catId = (a.costCategory?._id || a.costCategory)?.toString() || '';
+          const catName = a.costCategory?.name || 'General';
+
+          // Apply filters
+          if (centreId && centreId !== 'all' && cId !== centreId.toString()) {
+            continue;
+          }
+          if (categoryId && categoryId !== 'all' && catId !== categoryId.toString()) {
+            continue;
+          }
+
+          const allocAmt = parseFloat(a.amount) || 0;
+          if (allocAmt <= 0) continue;
+
+          const narration = a.narration || e.narration || v.narration || '';
+
+          if (searchLower) {
+            const matches =
+              cName.toLowerCase().includes(searchLower) ||
+              cCode.toLowerCase().includes(searchLower) ||
+              ledgerName.toLowerCase().includes(searchLower) ||
+              vNumber.toLowerCase().includes(searchLower) ||
+              narration.toLowerCase().includes(searchLower);
+            if (!matches) continue;
+          }
+
+          uniqueVouchers.add(vId);
+          grandTotalAmount += allocAmt;
+
+          const voucherEntry = {
+            voucherId: vId,
+            voucherNumber: vNumber,
+            date: vDate,
+            voucherType: vTypeName,
+            branchName,
+            allocatedAmount: allocAmt,
+            percentage: a.percentage || 0,
+            narration,
+          };
+
+          // 1. Group Person-Wise (Centre -> Expense Head -> Vouchers)
+          const pKey = cId || cName;
+          if (!personMap.has(pKey)) {
+            personMap.set(pKey, {
+              centreId: cId,
+              centreName: cName,
+              centreCode: cCode,
+              categoryName: catName,
+              totalAmount: 0,
+              expenseHeadsMap: new Map(),
+            });
+          }
+          const pObj = personMap.get(pKey);
+          pObj.totalAmount = Math.round((pObj.totalAmount + allocAmt) * 100) / 100;
+
+          const hSubKey = ledId || ledgerName;
+          if (!pObj.expenseHeadsMap.has(hSubKey)) {
+            pObj.expenseHeadsMap.set(hSubKey, {
+              ledgerId: ledId,
+              ledgerName,
+              ledgerCode,
+              headTotalAmount: 0,
+              vouchers: [],
+            });
+          }
+          const hSubObj = pObj.expenseHeadsMap.get(hSubKey);
+          hSubObj.headTotalAmount = Math.round((hSubObj.headTotalAmount + allocAmt) * 100) / 100;
+          hSubObj.vouchers.push(voucherEntry);
+
+          // 2. Group Expense-Head-Wise (Expense Head -> Centre -> Vouchers)
+          const hKey = ledId || ledgerName;
+          if (!headMap.has(hKey)) {
+            headMap.set(hKey, {
+              ledgerId: ledId,
+              ledgerName,
+              ledgerCode,
+              totalAmount: 0,
+              centresMap: new Map(),
+            });
+          }
+          const hObj = headMap.get(hKey);
+          hObj.totalAmount = Math.round((hObj.totalAmount + allocAmt) * 100) / 100;
+
+          const cSubKey = cId || cName;
+          if (!hObj.centresMap.has(cSubKey)) {
+            hObj.centresMap.set(cSubKey, {
+              centreId: cId,
+              centreName: cName,
+              centreCode: cCode,
+              categoryName: catName,
+              centreTotalAmount: 0,
+              vouchers: [],
+            });
+          }
+          const cSubObj = hObj.centresMap.get(cSubKey);
+          cSubObj.centreTotalAmount = Math.round((cSubObj.centreTotalAmount + allocAmt) * 100) / 100;
+          cSubObj.vouchers.push(voucherEntry);
+        }
+      }
+    }
+
+    const personWise = Array.from(personMap.values())
+      .map((p) => ({
+        centreId: p.centreId,
+        centreName: p.centreName,
+        centreCode: p.centreCode,
+        categoryName: p.categoryName,
+        totalAmount: p.totalAmount,
+        expenseHeads: Array.from(p.expenseHeadsMap.values())
+          .sort((a, b) => b.headTotalAmount - a.headTotalAmount),
+      }))
+      .sort((a, b) => b.totalAmount - a.totalAmount);
+
+    const expenseHeadWise = Array.from(headMap.values())
+      .map((h) => ({
+        ledgerId: h.ledgerId,
+        ledgerName: h.ledgerName,
+        ledgerCode: h.ledgerCode,
+        totalAmount: h.totalAmount,
+        costCentres: Array.from(h.centresMap.values())
+          .sort((a, b) => b.centreTotalAmount - a.centreTotalAmount),
+      }))
+      .sort((a, b) => b.totalAmount - a.totalAmount);
+
+    const summary = {
+      totalExpenditure: Math.round(grandTotalAmount * 100) / 100,
+      activeCentresCount: personWise.length,
+      activeExpenseHeadsCount: expenseHeadWise.length,
+      vouchersCount: uniqueVouchers.size,
+    };
+
+    return successResponse(res, {
+      summary,
+      personWise,
+      expenseHeadWise,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+

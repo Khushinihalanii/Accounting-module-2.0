@@ -149,7 +149,7 @@ export default function InterestParametersPage() {
             </h1>
           </div>
           <p style={{ margin: 0, fontSize: '0.875rem', color: '#64748b' }}>
-            Configure TallyPrime-inspired interest rules, overdue grace periods, and rates for receivables & payables.
+            Configure interest rules, overdue grace periods, and calculation rates for receivables &amp; payables.
           </p>
         </div>
 

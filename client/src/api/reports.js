@@ -121,7 +121,7 @@ export async function getGstReport(companyId, params = {}) {
 }
 
 /**
- * Fetch Featzsoft-Reference Ageing Report (Payable / Receivable)
+ * Fetch Consolidated & Detailed Ageing Report (Payable / Receivable)
  */
 export async function getAgeingReport(companyId, params = {}) {
   const query = new URLSearchParams();

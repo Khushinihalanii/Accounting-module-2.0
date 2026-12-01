@@ -472,7 +472,7 @@ export default function ServiceChargeOtherModal({
                 {isEditing ? 'Edit Service Charge Master' : 'Create Service Charge Master'}
               </h2>
               <p style={{ margin: '2px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
-                FIDS Service Charge Master (CM039) • Step {currentStep} of 4: {STEPS[currentStep - 1]?.title}
+                FIDS Service Charge Master • Step {currentStep} of 4: {STEPS[currentStep - 1]?.title}
               </p>
             </div>
           </div>
@@ -856,7 +856,7 @@ export default function ServiceChargeOtherModal({
                         onChange={handleChange}
                         style={{ width: 18, height: 18, accentColor: '#0d9488' }}
                       />
-                      <span>TDS Applicable (Featzsoft YES / NO)</span>
+                      <span>TDS Applicable</span>
                     </label>
                   </div>
 
@@ -1013,7 +1013,7 @@ export default function ServiceChargeOtherModal({
               </div>
             )}
 
-            {/* ================= STEP 3: EXTENDED FEATZSOFT SETTINGS ================= */}
+            {/* ================= STEP 3: EXTENDED SETTINGS ================= */}
             {currentStep === 3 && (
               <div style={{ animation: 'fadeIn 0.25s ease-out' }}>
                 <div
@@ -1030,7 +1030,7 @@ export default function ServiceChargeOtherModal({
                   }}
                 >
                   <Sparkles size={16} />
-                  Step 3: Extended Featzsoft Settings (CM039)
+                  Step 3: Extended Configuration
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1.25rem', marginBottom: '1.5rem' }}>
@@ -1310,7 +1310,7 @@ export default function ServiceChargeOtherModal({
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, fontSize: '0.85rem', color: '#1e293b' }}>
                         <Sparkles size={16} style={{ color: '#7c3aed' }} />
-                        <span>Extended Featzsoft Configuration (CM039)</span>
+                        <span>Extended Master Configuration</span>
                       </div>
                       <button
                         type="button"

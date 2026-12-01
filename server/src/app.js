@@ -3,6 +3,7 @@ import helmet from 'helmet';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
+import mongoose from 'mongoose';
 import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { errorResponse } from './utils/response.js';
@@ -36,8 +37,21 @@ import voucherLinkRoutes from './routes/voucherLinks.js';
 import branchVoucherNumberingRoutes from './routes/branchVoucherNumbering.js';
 import vendorRoutes from './routes/vendors.js';
 import branchGroupRoutes from './routes/branchGroups.js';
+import customerRoutes from './routes/customers.js';
+import contractorRoutes from './routes/contractors.js';
+import transporterRoutes from './routes/transporters.js';
+import agentRoutes from './routes/agents.js';
 import employeeRoutes from './routes/employees.js';
+import employeeFinancialProfileRoutes from './routes/employeeFinancialProfiles.js';
+import paymentTermRoutes from './routes/paymentTerms.js';
+import locationRoutes from './routes/locations.js';
+import departmentRoutes from './routes/departments.js';
+import gstConfigurationRoutes from './routes/gstConfigurations.js';
+import billAllocationRoutes from './routes/billAllocations.js';
+import serviceOrderRecordRoutes from './routes/serviceOrderRecords.js';
 import operationalBatchRoutes from './routes/operationalBatches.js';
+import receivableInvoiceRoutes from './routes/receivableInvoices.js';
+import vendorBillRoutes from './routes/vendorBills.js';
 
 const app = express();
 
@@ -68,8 +82,8 @@ app.use(
 );
 
 // Body parsers with safe size limits
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(express.json({ limit: '3mb' }));
+app.use(express.urlencoded({ extended: true, limit: '3mb' }));
 app.use(cookieParser(env.sessionSecret));
 
 // Basic global rate limiter
@@ -87,6 +101,28 @@ const apiLimiter = rateLimit({
   },
 });
 app.use('/api', apiLimiter);
+
+// Database connection guard for API routes to prevent buffering timeouts
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health' || req.path === '/health/db') {
+    return next();
+  }
+  if (mongoose.connection.readyState !== 1) {
+    try {
+      const { connectDB } = await import('./config/db.js');
+      await connectDB();
+    } catch {
+      return res.status(503).json({
+        success: false,
+        error: {
+          code: 'DATABASE_UNAVAILABLE',
+          message: 'Database connection is still establishing or temporarily unavailable. Please retry in a few moments.',
+        },
+      });
+    }
+  }
+  next();
+});
 
 // Mount modular API routes
 app.use('/api', healthRoutes);
@@ -120,8 +156,35 @@ app.use('/api/companies/:companyId/inventory-vouchers', inventoryVoucherRoutes);
 app.use('/api/companies/:companyId/voucher-links', voucherLinkRoutes);
 app.use('/api/companies/:companyId/vendors', vendorRoutes);
 app.use('/api/vendors', vendorRoutes);
+app.use('/api/companies/:companyId/customers', customerRoutes);
+app.use('/api/customers', customerRoutes);
+app.use('/api/companies/:companyId/contractors', contractorRoutes);
+app.use('/api/contractors', contractorRoutes);
+app.use('/api/companies/:companyId/transporters', transporterRoutes);
+app.use('/api/transporters', transporterRoutes);
+app.use('/api/companies/:companyId/agents', agentRoutes);
+app.use('/api/agents', agentRoutes);
 app.use('/api/companies/:companyId/employees', employeeRoutes);
+app.use('/api/employees', employeeRoutes);
+app.use('/api/companies/:companyId/employee-financial-profiles', employeeFinancialProfileRoutes);
+app.use('/api/employee-financial-profiles', employeeFinancialProfileRoutes);
+app.use('/api/companies/:companyId/payment-terms', paymentTermRoutes);
+app.use('/api/payment-terms', paymentTermRoutes);
+app.use('/api/companies/:companyId/locations', locationRoutes);
+app.use('/api/locations', locationRoutes);
+app.use('/api/companies/:companyId/departments', departmentRoutes);
+app.use('/api/departments', departmentRoutes);
+app.use('/api/companies/:companyId/gst-configurations', gstConfigurationRoutes);
+app.use('/api/gst-configurations', gstConfigurationRoutes);
+app.use('/api/companies/:companyId/bill-allocations', billAllocationRoutes);
+app.use('/api/bill-allocations', billAllocationRoutes);
+app.use('/api/companies/:companyId/service-order-records', serviceOrderRecordRoutes);
+app.use('/api/service-order-records', serviceOrderRecordRoutes);
 app.use('/api/companies/:companyId/operational-batches', operationalBatchRoutes);
+app.use('/api/companies/:companyId/receivable-invoices', receivableInvoiceRoutes);
+app.use('/api/receivable-invoices', receivableInvoiceRoutes);
+app.use('/api/companies/:companyId/vendor-bills', vendorBillRoutes);
+app.use('/api/vendor-bills', vendorBillRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {

@@ -831,7 +831,7 @@ export default function DebitNotePage() {
               )}
             </div>
             <p style={{ margin: '0.15rem 0 0', fontSize: '0.82rem', color: '#64748b' }}>
-              FeatzSoft-Aligned Creditors Debit Note & Purchase Return Voucher with Dynamic GST Calculation
+              Creditors Debit Note &amp; Purchase Return Voucher with Dynamic GST Calculation
             </p>
           </div>
         </div>
@@ -946,7 +946,7 @@ export default function DebitNotePage() {
           marginBottom: '1.5rem',
         }}
       >
-        {/* SECTION A: General Info (FeatzSoft-Aligned Form Layout) */}
+        {/* SECTION A: General Info */}
         <div style={{ padding: '1.25rem', borderBottom: '1px solid #f1f5f9' }}>
           <div
             style={{
@@ -1646,7 +1646,7 @@ export default function DebitNotePage() {
           </div>
         </div>
 
-        {/* SECTION E: Footer Actions (FeatzSoft-Aligned) */}
+        {/* SECTION E: Footer Actions */}
         <div
           style={{
             padding: '1rem 1.25rem',

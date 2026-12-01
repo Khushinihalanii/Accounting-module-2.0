@@ -49,11 +49,22 @@ import CashBookPage from '../pages/reports/CashBookPage.jsx';
 import CashFlowPage from '../pages/reports/CashFlowPage.jsx';
 import GstReportsPage from '../pages/reports/GstReportsPage.jsx';
 import MasterManagementOverviewPage from '../pages/masters/MasterManagementOverviewPage.jsx';
-import MasterPlaceholderPage from '../pages/masters/MasterPlaceholderPage.jsx';
 import VendorsPage from '../pages/masters/VendorsPage.jsx';
+import CustomersPage from '../pages/masters/CustomersPage.jsx';
+import ContractorsPage from '../pages/masters/ContractorsPage.jsx';
+import TransportersPage from '../pages/masters/TransportersPage.jsx';
+import AgentsPage from '../pages/masters/AgentsPage.jsx';
 import EmployeesPage from '../pages/masters/EmployeesPage.jsx';
+import EmployeeFinancialProfilesPage from '../pages/masters/EmployeeFinancialProfilesPage.jsx';
+import PaymentTermsPage from '../pages/masters/PaymentTermsPage.jsx';
+import LocationsPage from '../pages/masters/LocationsPage.jsx';
+import DepartmentsPage from '../pages/masters/DepartmentsPage.jsx';
+import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
 import OperationalBatchesPage from '../pages/masters/OperationalBatchesPage.jsx';
 import InventoryMastersPage from '../pages/inventory/InventoryMastersPage.jsx';
+import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
+import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
+import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -194,7 +205,7 @@ export default function AppRoutes() {
           path="master-management/customers"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <VendorsPage initialRoleFilter="Customer" />
+              <CustomersPage />
             </ProtectedRoute>
           }
         />
@@ -202,29 +213,7 @@ export default function AppRoutes() {
           path="master-management/contractors"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Contractor Master"
-                category="Party Masters"
-                entityName="Contractor"
-                icon={Briefcase}
-                description="Labour contractors, work contract partners, and Section 194C TDS compliance."
-                codePrefix="CON-"
-                defaultControlLedger="Sundry Creditors (Contractors)"
-                plannedFields={[
-                  'Contractor Firm Name & Proprietor/Director',
-                  'Contractor Code (CON-0001)',
-                  'PAN & TDS 194C Applicability (1% Indiv / 2% Co)',
-                  'GSTIN & SAC Service Accounting Code',
-                  'Labour License No. & PF/ESIC Registration',
-                  'Work Order Reference & Payment Schedule',
-                  'Bank Account & NEFT/RTGS Credentials',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Cash / Bank Payment', path: '/transaction/accounts-payable/bank-payment', icon: LandmarkIcon },
-                  { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: FileSpreadsheetIcon },
-                ]}
-              />
+              <ContractorsPage />
             </ProtectedRoute>
           }
         />
@@ -232,28 +221,7 @@ export default function AppRoutes() {
           path="master-management/transporters"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Transporter Master"
-                category="Party Masters"
-                entityName="Transporter"
-                icon={Truck}
-                description="Logistics providers, freight carriers, vehicle fleets, and E-Way Bill transporter IDs."
-                codePrefix="TRN-"
-                defaultControlLedger="Freight & Carriage / Sundry Creditors"
-                plannedFields={[
-                  'Transporter Business Name',
-                  'Transporter ID (TRANSIN / GSTIN for E-Way Bills)',
-                  'PAN & Declaration for Non-Deduction of TDS (194C)',
-                  'Fleet Classification (Goods Carriages)',
-                  'Freight Rate Matrix per Ton/Km',
-                  'Primary Booking Hub & Operating Regions',
-                  'Contact Helpline & Tracking Integration',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Bank Payment', path: '/transaction/accounts-payable/bank-payment', icon: LandmarkIcon },
-                ]}
-              />
+              <TransportersPage />
             </ProtectedRoute>
           }
         />
@@ -261,29 +229,7 @@ export default function AppRoutes() {
           path="master-management/agents"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Agent / Broker Master"
-                category="Party Masters"
-                entityName="Agent"
-                icon={Contact}
-                description="Commercial brokers, sales commission agents, and TDS Section 194H rules."
-                codePrefix="AGT-"
-                defaultControlLedger="Commission Payable / Brokerage"
-                plannedFields={[
-                  'Agent / Broker Full Name & Agency',
-                  'Agent Code (AGT-0001)',
-                  'PAN & TDS Section 194H Deductions (5%)',
-                  'GSTIN (if commission exceeds threshold)',
-                  'Commission Slab (%) or Fixed Fee Schedule',
-                  'Territory / Sales Zone Assignment',
-                  'Settlement Bank Account Details',
-                ]}
-                relatedLinks={[
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Accounts Receivable', path: '/transaction/accounts-receivable', icon: ArrowDownLeftIcon },
-                  { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: FileSpreadsheetIcon },
-                ]}
-              />
+              <AgentsPage />
             </ProtectedRoute>
           }
         />
@@ -307,28 +253,7 @@ export default function AppRoutes() {
           path="master-management/employee-financial-profile"
           element={
             <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
-              <MasterPlaceholderPage
-                title="Employee Financial Profile"
-                category="Employee & Workforce"
-                entityName="Financial Profile"
-                icon={CreditCardIcon}
-                description="Salary structures, staff advances, loan recovery ledgers, and reimbursement claims."
-                codePrefix="EFP-"
-                defaultControlLedger="Staff Advances / Employee Recoveries"
-                plannedFields={[
-                  'Employee Salary Structure & CTC Breakup',
-                  'Staff Loan & Advance Ledger Linking',
-                  'Monthly Recovery / EMI Schedules',
-                  'TDS on Salary (Section 192) Tax Regime (Old/New)',
-                  'Reimbursement Limits (Medical, Travel, Daily Allowance)',
-                  'Expense Claim Approver Hierarchy',
-                ]}
-                relatedLinks={[
-                  { label: 'Employee Master', path: '/master-management/employees', icon: UserCheck },
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                  { label: 'Bank Payment', path: '/transaction/accounts-payable/bank-payment', icon: LandmarkIcon },
-                ]}
-              />
+              <EmployeeFinancialProfilesPage />
             </ProtectedRoute>
           }
         />
@@ -336,28 +261,7 @@ export default function AppRoutes() {
           path="master-management/departments"
           element={
             <ProtectedRoute permission={['companies.read']}>
-              <MasterPlaceholderPage
-                title="Department Master"
-                category="Organizational Masters"
-                entityName="Department"
-                icon={Building}
-                description="Operational departments, divisional hierarchies, and expense centers."
-                codePrefix="DEPT-"
-                defaultControlLedger="Cost Centre Allocation"
-                plannedFields={[
-                  'Department Name & Short Code (DEPT-0001)',
-                  'Parent Department / Division Hierarchy',
-                  'Department Head (HOD) Assignment',
-                  'Associated Cost Centre / Cost Category',
-                  'Operating Budget Allocation Link',
-                  'Status (Active / Suspended)',
-                ]}
-                relatedLinks={[
-                  { label: 'Cost Centres & Categories', path: '/accounting/cost-centres', icon: TargetIcon },
-                  { label: 'Budget Management', path: '/accounting/budgets', icon: CalculatorIcon },
-                  { label: 'Branch Management', path: '/branches', icon: GitBranchIcon },
-                ]}
-              />
+              <DepartmentsPage />
             </ProtectedRoute>
           }
         />
@@ -365,27 +269,7 @@ export default function AppRoutes() {
           path="master-management/locations"
           element={
             <ProtectedRoute permission={['companies.read']}>
-              <MasterPlaceholderPage
-                title="Location Master"
-                category="Organizational Masters"
-                entityName="Location"
-                icon={MapPin}
-                description="Physical sites, operating plants, warehouses, dispatch hubs, and jurisdictions."
-                codePrefix="LOC-"
-                defaultControlLedger="Branch / Location Costing"
-                plannedFields={[
-                  'Location Name & Location Code (LOC-0001)',
-                  'Location Type (Factory, Warehouse, Office, Depot)',
-                  'Full Postal Address, State & PIN Code',
-                  'Associated Corporate Branch Link',
-                  'State Code & GST Jurisdiction',
-                  'Site Contact Person & Emergency Number',
-                ]}
-                relatedLinks={[
-                  { label: 'Branch Management', path: '/branches', icon: GitBranchIcon },
-                  { label: 'Cost Centres', path: '/accounting/cost-centres', icon: TargetIcon },
-                ]}
-              />
+              <LocationsPage />
             </ProtectedRoute>
           }
         />
@@ -393,28 +277,7 @@ export default function AppRoutes() {
           path="master-management/payment-terms"
           element={
             <ProtectedRoute permission={['companies.read']}>
-              <MasterPlaceholderPage
-                title="Payment Terms"
-                category="Financial & Supporting Masters"
-                entityName="Payment Term"
-                icon={ClockIcon}
-                description="Commercial credit days, due date calculation baselines, and early discount policies."
-                codePrefix="TERM-"
-                defaultControlLedger="Credit Period Configuration"
-                plannedFields={[
-                  'Terms Name (e.g. Net 30, Net 45, 2/10 Net 30)',
-                  'Credit Period Days from Invoice / Bill Date',
-                  'Cash Discount (%) & Eligibility Window (Days)',
-                  'Grace Period (Days) before Overdue Trigger',
-                  'Overdue Interest Charge Linking',
-                  'Default Applicability (Debtors / Creditors / General)',
-                ]}
-                relatedLinks={[
-                  { label: 'Interest Calculation', path: '/accounting/interest-parameters', icon: PercentIcon },
-                  { label: 'Credit Limits & Outstanding', path: '/accounting/outstanding', icon: CreditCardIcon },
-                  { label: 'Ageing Reports', path: '/reports/receivable-ageing', icon: ClockIcon },
-                ]}
-              />
+              <PaymentTermsPage />
             </ProtectedRoute>
           }
         />
@@ -422,28 +285,7 @@ export default function AppRoutes() {
           path="master-management/gst-tax-configuration"
           element={
             <ProtectedRoute permission={['companies.read']}>
-              <MasterPlaceholderPage
-                title="GST / Tax Configuration"
-                category="Financial & Supporting Masters"
-                entityName="Tax Configuration"
-                icon={BadgePercentIcon}
-                description="GST rate classifications, HSN/SAC codes, reverse charge (RCM), and statutory tax ledgers."
-                codePrefix="GST-"
-                defaultControlLedger="Duties & Taxes (CGST, SGST, IGST)"
-                plannedFields={[
-                  'Tax Rate Classification (0%, 5%, 12%, 18%, 28%)',
-                  'HSN / SAC Code Directory & Description',
-                  'CGST, SGST, IGST Output Ledgers',
-                  'CGST, SGST, IGST Input Tax Credit (ITC) Ledgers',
-                  'Reverse Charge Mechanism (RCM) Default Applicability',
-                  'E-Invoicing & E-Way Bill Category Rules',
-                ]}
-                relatedLinks={[
-                  { label: 'GST Reports', path: '/reports/gst', icon: BadgePercentIcon },
-                  { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: FileSpreadsheetIcon },
-                  { label: 'Accounts Master', path: '/master-records/accounts', icon: FolderTreeIcon },
-                ]}
-              />
+              <GstConfigurationsPage />
             </ProtectedRoute>
           }
         />
@@ -565,6 +407,42 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="vouchers.read">
               <VoucherLinkRegisterPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/manual-bill-allocation"
+          element={
+            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
+              <ManualBillAllocationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="transaction/accounts-receivable/manual-bill-allocation"
+          element={
+            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
+              <ManualBillAllocationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="transaction/accounts-payable/manual-bill-allocation"
+          element={
+            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
+              <ManualBillAllocationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="manual-bill-allocation"
+          element={<Navigate to="/accounting/manual-bill-allocation" replace />}
+        />
+        <Route
+          path="accounting/service-order-records"
+          element={
+            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
+              <ServiceOrderRecordsPage />
             </ProtectedRoute>
           }
         />
@@ -894,6 +772,22 @@ export default function AppRoutes() {
               <BankReconciliationReportPage />
             </ProtectedRoute>
           }
+        />
+        <Route
+          path="reports/cost-centres"
+          element={
+            <ProtectedRoute permission={['cost_centres.read', 'reports.read', 'ledgers.read']}>
+              <CostCentreReportsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="accounting/reports/cost-centres"
+          element={<Navigate to="/reports/cost-centres" replace />}
+        />
+        <Route
+          path="reports/cost-centre-allocations"
+          element={<Navigate to="/reports/cost-centres" replace />}
         />
         <Route
           path="reports/bank-book"

@@ -19,8 +19,8 @@ export const MASTER_CODE_CONFIG = {
     entityPrefix: 'EMP',
     unitScoped: true,
     padLength: 3,
-    companyField: 'company',
-    codeField: 'code',
+    companyField: 'companyId',
+    codeField: 'employeeCode',
   },
   Party: {
     entityType: 'Party',

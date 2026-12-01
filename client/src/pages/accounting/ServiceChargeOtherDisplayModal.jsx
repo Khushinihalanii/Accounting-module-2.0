@@ -295,7 +295,7 @@ export default function ServiceChargeOtherDisplayModal({
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.85rem' }}>
               <Sparkles size={18} style={{ color: '#7c3aed' }} />
               <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600, color: '#4c1d95' }}>
-                Extended Master Configuration (CM039)
+                Extended Master Configuration
               </h3>
             </div>
 
