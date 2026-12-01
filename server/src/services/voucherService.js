@@ -957,6 +957,7 @@ export async function createVoucher(companyId, data, userId = null) {
     date: voucherDate,
     referenceNumber: (referenceNumber || '').trim(),
     referenceDate: referenceDate ? new Date(referenceDate) : null,
+    dueDate: data.dueDate ? new Date(data.dueDate) : null,
     referenceType: (referenceType || '').trim(),
     docValue: typeof docValue === 'number' ? docValue : (parseFloat(docValue) || 0),
     instrumentNumber: (instrumentNumber || '').trim(),
@@ -1276,6 +1277,7 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   if (updateData.branch !== undefined) voucher.branch = updateData.branch || null;
   if (updateData.referenceNumber !== undefined) voucher.referenceNumber = updateData.referenceNumber.trim();
   if (updateData.referenceDate !== undefined) voucher.referenceDate = updateData.referenceDate ? new Date(updateData.referenceDate) : null;
+  if (updateData.dueDate !== undefined) voucher.dueDate = updateData.dueDate ? new Date(updateData.dueDate) : null;
   if (updateData.referenceType !== undefined) voucher.referenceType = (updateData.referenceType || '').trim();
   if (updateData.docValue !== undefined) voucher.docValue = parseFloat(updateData.docValue) || 0;
   if (updateData.instrumentNumber !== undefined) voucher.instrumentNumber = (updateData.instrumentNumber || '').trim();

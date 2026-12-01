@@ -1,29 +1,73 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId, useMemo, useRef } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { gstConfigurationsApi } from '../../api/gstConfigurations.js';
 import { listLedgers } from '../../api/ledgers.js';
-import { BadgePercent, Layers, AlertCircle, Calendar } from 'lucide-react';
+import {
+  BadgePercent,
+  Layers,
+  AlertCircle,
+  SlidersHorizontal,
+  FileText,
+  RotateCcw,
+  Loader2,
+  Sparkles,
+  Check,
+} from 'lucide-react';
 
 const COMMON_SLABS = [
-  { label: '0% (Nil / Exempt)', rate: 0 },
-  { label: '5% (Concessional)', rate: 5 },
-  { label: '12% (Standard 1)', rate: 12 },
-  { label: '18% (Standard 2)', rate: 18 },
-  { label: '28% (Luxury / De-merit)', rate: 28 },
+  { rate: 0, title: '0%', subtitle: 'Nil / Exempt' },
+  { rate: 5, title: '5%', subtitle: 'Concessional' },
+  { rate: 12, title: '12%', subtitle: 'Standard 1' },
+  { rate: 18, title: '18%', subtitle: 'Standard 2' },
+  { rate: 28, title: '28%', subtitle: 'Luxury / De-merit' },
 ];
 
-export default function GstConfigurationModal({
-  isOpen,
-  onClose,
-  companyId,
-  config = null,
-  onSuccess,
-}) {
-  const isEditing = Boolean(config?._id);
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
-  const [formData, setFormData] = useState({
+function computeSplitForTerritory(rateVal, territory = 'Both') {
+  const rate = Math.max(0, Math.min(100, round2(rateVal)));
+  const half = round2(rate / 2);
+
+  if (territory === 'Intrastate') {
+    return { gstRate: rate, cgstRate: half, sgstRate: half, igstRate: 0 };
+  }
+  if (territory === 'Interstate') {
+    return { gstRate: rate, cgstRate: 0, sgstRate: 0, igstRate: rate };
+  }
+  return { gstRate: rate, cgstRate: half, sgstRate: half, igstRate: rate };
+}
+
+function buildInitialFormState(config = null) {
+  if (config) {
+    return {
+      taxCode: config.taxCode || '',
+      taxName: config.taxName || '',
+      taxType: config.taxType || 'GST',
+      gstRate: config.gstRate ?? 18,
+      cgstRate: config.cgstRate ?? 9,
+      sgstRate: config.sgstRate ?? 9,
+      igstRate: config.igstRate ?? 18,
+      cessRate: config.cessRate ?? 0,
+      applicableFor: config.applicableFor || 'Both',
+      hsnSacCode: config.hsnSacCode || '',
+      isRcmApplicable: Boolean(config.isRcmApplicable),
+      outputCgstLedgerId: config.outputCgstLedgerId?._id || config.outputCgstLedgerId || '',
+      outputSgstLedgerId: config.outputSgstLedgerId?._id || config.outputSgstLedgerId || '',
+      outputIgstLedgerId: config.outputIgstLedgerId?._id || config.outputIgstLedgerId || '',
+      inputCgstLedgerId: config.inputCgstLedgerId?._id || config.inputCgstLedgerId || '',
+      inputSgstLedgerId: config.inputSgstLedgerId?._id || config.inputSgstLedgerId || '',
+      inputIgstLedgerId: config.inputIgstLedgerId?._id || config.inputIgstLedgerId || '',
+      effectiveDate: config.effectiveDate
+        ? new Date(config.effectiveDate).toISOString().slice(0, 10)
+        : new Date().toISOString().slice(0, 10),
+      status: config.status || 'Active',
+      description: config.description || '',
+    };
+  }
+
+  return {
     taxCode: '',
-    taxName: '',
+    taxName: 'GST 18%',
     taxType: 'GST',
     gstRate: 18,
     cgstRate: 9,
@@ -42,84 +86,197 @@ export default function GstConfigurationModal({
     effectiveDate: new Date().toISOString().slice(0, 10),
     status: 'Active',
     description: '',
-  });
+  };
+}
 
+export default function GstConfigurationModal({
+  isOpen,
+  onClose,
+  companyId,
+  config = null,
+  onSuccess,
+}) {
+  const isEditing = Boolean(config?._id);
+  const uid = useId();
+  const taxNameInputRef = useRef(null);
+
+  const [formData, setFormData] = useState(() => buildInitialFormState(config));
+  const [allocatedCode, setAllocatedCode] = useState('');
   const [ledgers, setLedgers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [touched, setTouched] = useState({});
 
   // Fetch Ledgers for Statutory Mapping
   useEffect(() => {
-    if (!companyId) return;
+    if (!companyId || !isOpen) return;
     listLedgers(companyId, { limit: 500 })
       .then((res) => {
-        const list = res?.data || res || [];
+        const list = res?.data?.ledgers || res?.data || res || [];
         setLedgers(Array.isArray(list) ? list : []);
       })
       .catch((err) => console.warn('Could not load ledgers:', err));
-  }, [companyId]);
+  }, [companyId, isOpen]);
 
+  // Synchronize form when opening for Create vs Edit
   useEffect(() => {
+    if (!isOpen) return;
+    setError(null);
+    setTouched({});
+
     if (config) {
-      setFormData({
-        taxCode: config.taxCode || '',
-        taxName: config.taxName || '',
-        taxType: config.taxType || 'GST',
-        gstRate: config.gstRate ?? 18,
-        cgstRate: config.cgstRate ?? 9,
-        sgstRate: config.sgstRate ?? 9,
-        igstRate: config.igstRate ?? 18,
-        cessRate: config.cessRate ?? 0,
-        applicableFor: config.applicableFor || 'Both',
-        hsnSacCode: config.hsnSacCode || '',
-        isRcmApplicable: Boolean(config.isRcmApplicable),
-        outputCgstLedgerId: config.outputCgstLedgerId?._id || config.outputCgstLedgerId || '',
-        outputSgstLedgerId: config.outputSgstLedgerId?._id || config.outputSgstLedgerId || '',
-        outputIgstLedgerId: config.outputIgstLedgerId?._id || config.outputIgstLedgerId || '',
-        inputCgstLedgerId: config.inputCgstLedgerId?._id || config.inputCgstLedgerId || '',
-        inputSgstLedgerId: config.inputSgstLedgerId?._id || config.inputSgstLedgerId || '',
-        inputIgstLedgerId: config.inputIgstLedgerId?._id || config.inputIgstLedgerId || '',
-        effectiveDate: config.effectiveDate
-          ? new Date(config.effectiveDate).toISOString().slice(0, 10)
-          : new Date().toISOString().slice(0, 10),
-        status: config.status || 'Active',
-        description: config.description || '',
-      });
-    } else if (isOpen && companyId) {
-      gstConfigurationsApi.getNextCode(companyId)
-        .then((res) => {
-          if (res?.success && res.data?.nextCode) {
-            setFormData((prev) => ({ ...prev, taxCode: res.data.nextCode }));
-          }
-        })
-        .catch((err) => console.warn('Could not allocate next tax code:', err));
+      setFormData(buildInitialFormState(config));
+    } else {
+      const initial = buildInitialFormState(null);
+      setFormData(initial);
+      if (companyId) {
+        gstConfigurationsApi
+          .getNextCode(companyId)
+          .then((res) => {
+            if (res?.success && res.data?.nextCode) {
+              setAllocatedCode(res.data.nextCode);
+              setFormData((prev) => ({
+                ...prev,
+                taxCode: prev.taxCode || res.data.nextCode,
+              }));
+            }
+          })
+          .catch((err) => console.warn('Could not allocate next tax code:', err));
+      }
     }
   }, [config, isOpen, companyId]);
 
-  const handleRateChange = (rateVal) => {
-    const rate = Number(rateVal) || 0;
-    setFormData((prev) => ({
-      ...prev,
-      gstRate: rate,
-      cgstRate: rate / 2,
-      sgstRate: rate / 2,
-      igstRate: rate,
-      taxName: prev.taxName && !prev.taxName.startsWith('GST ') ? prev.taxName : `GST ${rate}%`,
-    }));
+  // Prioritize Duties & Taxes / GST ledgers at top of dropdowns while retaining all ledgers
+  const sortedLedgers = useMemo(() => {
+    const score = (l) => {
+      const gName = (l.group?.name || '').toLowerCase();
+      const lName = (l.name || '').toLowerCase();
+      if (lName.includes('cgst') || lName.includes('sgst') || lName.includes('igst')) return 0;
+      if (gName.includes('duties') || gName.includes('tax')) return 1;
+      return 2;
+    };
+    return [...ledgers].sort((a, b) => {
+      const diff = score(a) - score(b);
+      if (diff !== 0) return diff;
+      return (a.name || '').localeCompare(b.name || '');
+    });
+  }, [ledgers]);
+
+  // Field-level validations
+  const validationErrors = useMemo(() => {
+    const errs = {};
+    if (!String(formData.taxName || '').trim()) {
+      errs.taxName = 'Tax configuration name is required (e.g. GST 18%).';
+    }
+    const checkPct = (val, label) => {
+      const num = Number(val);
+      if (val === '' || val === null || Number.isNaN(num)) return `${label} must be a valid number.`;
+      if (num < 0 || num > 100) return `${label} must be between 0% and 100%.`;
+      return null;
+    };
+    const gstErr = checkPct(formData.gstRate, 'GST Rate');
+    const cgstErr = checkPct(formData.cgstRate, 'CGST');
+    const sgstErr = checkPct(formData.sgstRate, 'SGST');
+    const igstErr = checkPct(formData.igstRate, 'IGST');
+    const cessErr = checkPct(formData.cessRate, 'Cess');
+    if (gstErr) errs.gstRate = gstErr;
+    if (cgstErr) errs.cgstRate = cgstErr;
+    if (sgstErr) errs.sgstRate = sgstErr;
+    if (igstErr) errs.igstRate = igstErr;
+    if (cessErr) errs.cessRate = cessErr;
+    return errs;
+  }, [formData]);
+
+  const isFormValid = Object.keys(validationErrors).length === 0;
+
+  const handleRateChange = (rateVal, territoryOverride = null) => {
+    const territory = territoryOverride || formData.applicableFor || 'Both';
+    const split = computeSplitForTerritory(rateVal, territory);
+
+    setFormData((prev) => {
+      const isDefaultAutoName =
+        !prev.taxName ||
+        /^GST\s*\d+(\.\d+)?%$/i.test(prev.taxName.trim());
+      return {
+        ...prev,
+        ...split,
+        taxName: isDefaultAutoName ? `GST ${split.gstRate}%` : prev.taxName,
+      };
+    });
+    setTouched((prev) => ({ ...prev, gstRate: true }));
   };
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
+
+    if (name === 'applicableFor') {
+      const split = computeSplitForTerritory(formData.gstRate, value);
+      setFormData((prev) => ({
+        ...prev,
+        applicableFor: value,
+        ...split,
+      }));
+      return;
+    }
+
     setFormData((prev) => ({
       ...prev,
       [name]: type === 'checkbox' ? checked : value,
     }));
   };
 
+  const handleBlur = (e) => {
+    const { name } = e.target;
+    setTouched((prev) => ({ ...prev, [name]: true }));
+  };
+
+  const handleAutoMapLedgers = () => {
+    const findLedger = (patterns) =>
+      ledgers.find((l) => {
+        const txt = `${l.name || ''} ${l.code || ''}`.toLowerCase();
+        return patterns.every((p) => txt.includes(p));
+      })?._id || '';
+
+    setFormData((prev) => ({
+      ...prev,
+      outputCgstLedgerId: prev.outputCgstLedgerId || findLedger(['output', 'cgst']),
+      outputSgstLedgerId: prev.outputSgstLedgerId || findLedger(['output', 'sgst']),
+      outputIgstLedgerId: prev.outputIgstLedgerId || findLedger(['output', 'igst']),
+      inputCgstLedgerId: prev.inputCgstLedgerId || findLedger(['input', 'cgst']),
+      inputSgstLedgerId: prev.inputSgstLedgerId || findLedger(['input', 'sgst']),
+      inputIgstLedgerId: prev.inputIgstLedgerId || findLedger(['input', 'igst']),
+    }));
+  };
+
+  const handleReset = () => {
+    setError(null);
+    setTouched({});
+    if (isEditing && config) {
+      setFormData(buildInitialFormState(config));
+    } else {
+      const fresh = buildInitialFormState(null);
+      fresh.taxCode = allocatedCode || '';
+      setFormData(fresh);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.taxName.trim()) {
-      setError('Tax name is required.');
+    setTouched({
+      taxName: true,
+      gstRate: true,
+      cgstRate: true,
+      sgstRate: true,
+      igstRate: true,
+      cessRate: true,
+    });
+
+    if (!isFormValid) {
+      const firstErr = Object.values(validationErrors)[0];
+      setError(firstErr);
+      if (validationErrors.taxName && taxNameInputRef.current) {
+        taxNameInputRef.current.focus();
+      }
       return;
     }
 
@@ -129,11 +286,13 @@ export default function GstConfigurationModal({
     try {
       const payload = {
         ...formData,
-        gstRate: Number(formData.gstRate) || 0,
-        cgstRate: Number(formData.cgstRate) || 0,
-        sgstRate: Number(formData.sgstRate) || 0,
-        igstRate: Number(formData.igstRate) || 0,
-        cessRate: Number(formData.cessRate) || 0,
+        taxCode: String(formData.taxCode || '').trim(),
+        taxName: String(formData.taxName || '').trim(),
+        gstRate: round2(formData.gstRate),
+        cgstRate: round2(formData.cgstRate),
+        sgstRate: round2(formData.sgstRate),
+        igstRate: round2(formData.igstRate),
+        cessRate: round2(formData.cessRate),
         outputCgstLedgerId: formData.outputCgstLedgerId || null,
         outputSgstLedgerId: formData.outputSgstLedgerId || null,
         outputIgstLedgerId: formData.outputIgstLedgerId || null,
@@ -142,12 +301,9 @@ export default function GstConfigurationModal({
         inputIgstLedgerId: formData.inputIgstLedgerId || null,
       };
 
-      let res;
-      if (isEditing) {
-        res = await gstConfigurationsApi.update(companyId, config._id, payload);
-      } else {
-        res = await gstConfigurationsApi.create(companyId, payload);
-      }
+      const res = isEditing
+        ? await gstConfigurationsApi.update(companyId, config._id, payload)
+        : await gstConfigurationsApi.create(companyId, payload);
 
       if (res?.success) {
         onSuccess(res.data);
@@ -161,417 +317,463 @@ export default function GstConfigurationModal({
     }
   };
 
+  const renderLedgerSelect = (idSuffix, name, label, value) => (
+    <div className="gst-field">
+      <label htmlFor={`${uid}-${idSuffix}`} className="gst-label">
+        {label}
+      </label>
+      <select
+        id={`${uid}-${idSuffix}`}
+        name={name}
+        value={value}
+        onChange={handleChange}
+        className="gst-select"
+      >
+        <option value="">Select Ledger</option>
+        {sortedLedgers.map((l) => (
+          <option key={l._id} value={l._id}>
+            {l.name} {l.code ? `(${l.code})` : ''}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
       title={isEditing ? `Edit GST Configuration: ${config.taxCode}` : 'Create GST / Tax Configuration'}
-      maxWidth="720px"
+      maxWidth="940px"
+      className="gst-modal-dialog"
     >
-      <form onSubmit={handleSubmit} style={{ padding: '0.5rem 0' }}>
-        {error && (
-          <div
-            style={{
-              padding: '0.75rem 1rem',
-              backgroundColor: '#fef2f2',
-              color: '#dc2626',
-              borderRadius: 8,
-              marginBottom: '1rem',
-              fontSize: '0.875rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-            }}
-          >
-            <AlertCircle size={16} />
-            <span>{error}</span>
-          </div>
-        )}
+      <form onSubmit={handleSubmit} noValidate>
+        <div className="modal-body gst-modal-body">
+          {error && (
+            <div
+              role="alert"
+              style={{
+                padding: '0.75rem 1rem',
+                backgroundColor: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#b91c1c',
+                borderRadius: 8,
+                fontSize: '0.86rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.55rem',
+                fontWeight: 500,
+              }}
+            >
+              <AlertCircle size={17} style={{ flexShrink: 0 }} />
+              <span>{error}</span>
+            </div>
+          )}
 
-        {/* Quick Slabs Selector */}
-        {!isEditing && (
-          <div style={{ marginBottom: '1rem' }}>
-            <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#64748b', marginBottom: 6 }}>
-              Quick Select Standard GST Slabs:
-            </label>
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-              {COMMON_SLABS.map((slab) => (
-                <button
-                  key={slab.rate}
-                  type="button"
-                  onClick={() => handleRateChange(slab.rate)}
-                  style={{
-                    padding: '0.35rem 0.65rem',
-                    borderRadius: 6,
-                    border: formData.gstRate === slab.rate ? '1px solid #2563eb' : '1px solid #cbd5e1',
-                    backgroundColor: formData.gstRate === slab.rate ? '#eff6ff' : '#fff',
-                    color: formData.gstRate === slab.rate ? '#2563eb' : '#475569',
-                    fontSize: '0.8125rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
+          {/* Section 1: Basic Configuration & Quick Slab Selection */}
+          <section className="gst-section-card" aria-labelledby={`${uid}-sec-basic`}>
+            <div className="gst-section-title">
+              <div className="gst-section-title-left">
+                <FileText size={16} color="#2563eb" />
+                <span id={`${uid}-sec-basic`}>Basic Configuration</span>
+              </div>
+              {!isEditing && (
+                <span className="gst-helper-text">
+                  Select a standard slab below or customize manually
+                </span>
+              )}
+            </div>
+
+            {!isEditing && (
+              <div style={{ marginBottom: '1rem' }}>
+                <div className="gst-label" style={{ marginBottom: '0.45rem' }}>
+                  Quick GST Slab Selection
+                </div>
+                <div className="gst-slab-grid">
+                  {COMMON_SLABS.map((slab) => {
+                    const isActive = Number(formData.gstRate) === slab.rate;
+                    return (
+                      <button
+                        key={slab.rate}
+                        type="button"
+                        onClick={() => handleRateChange(slab.rate)}
+                        className={`gst-slab-btn ${isActive ? 'active' : ''}`}
+                        aria-pressed={isActive}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                          <span className="gst-slab-rate">{slab.title}</span>
+                          {isActive && <Check size={14} color="#2563eb" />}
+                        </div>
+                        <span className="gst-slab-caption">{slab.subtitle}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="gst-grid-basic">
+              <div className="gst-field">
+                <label htmlFor={`${uid}-taxCode`} className="gst-label">
+                  Config Code
+                </label>
+                <input
+                  id={`${uid}-taxCode`}
+                  type="text"
+                  name="taxCode"
+                  value={formData.taxCode}
+                  onChange={handleChange}
+                  readOnly={isEditing}
+                  placeholder="Auto e.g. GST-0001"
+                  className="gst-input"
+                  style={{ fontFamily: 'monospace', fontWeight: 600 }}
+                />
+                <span className="gst-helper-text">
+                  {isEditing ? 'Code cannot be altered after creation.' : 'Auto-allocated if left blank.'}
+                </span>
+              </div>
+
+              <div className="gst-field">
+                <label htmlFor={`${uid}-taxName`} className="gst-label">
+                  Tax Configuration Name <span style={{ color: '#dc2626' }} aria-hidden="true">*</span>
+                </label>
+                <input
+                  ref={taxNameInputRef}
+                  id={`${uid}-taxName`}
+                  type="text"
+                  name="taxName"
+                  value={formData.taxName}
+                  onChange={handleChange}
+                  onBlur={handleBlur}
+                  placeholder="e.g. GST 18%, GST 5% Poultry Feed, GST 12% Services"
+                  required
+                  aria-invalid={touched.taxName && Boolean(validationErrors.taxName)}
+                  className={`gst-input ${touched.taxName && validationErrors.taxName ? 'gst-input-invalid' : ''}`}
+                />
+                {touched.taxName && validationErrors.taxName ? (
+                  <span className="gst-error-text">
+                    <AlertCircle size={13} />
+                    {validationErrors.taxName}
+                  </span>
+                ) : (
+                  <span className="gst-helper-text">
+                    Appears in Sales Invoices, Vendor Bills, and Tax Reports.
+                  </span>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* Section 2: Tax Breakdown */}
+          <section className="gst-section-card" aria-labelledby={`${uid}-sec-rates`}>
+            <div className="gst-section-title">
+              <div className="gst-section-title-left">
+                <BadgePercent size={16} color="#2563eb" />
+                <span id={`${uid}-sec-rates`}>Tax Breakdown (% Slabs)</span>
+              </div>
+              <span className="gst-helper-text">
+                Auto-split reflects selected territory ({formData.applicableFor})
+              </span>
+            </div>
+
+            <div className="gst-grid-rates">
+              <div className="gst-field">
+                <label htmlFor={`${uid}-gstRate`} className="gst-label">
+                  GST Rate (%)
+                </label>
+                <input
+                  id={`${uid}-gstRate`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  name="gstRate"
+                  value={formData.gstRate}
+                  onChange={(e) => handleRateChange(e.target.value)}
+                  onBlur={handleBlur}
+                  className={`gst-input ${touched.gstRate && validationErrors.gstRate ? 'gst-input-invalid' : ''}`}
+                  style={{ fontWeight: 700, borderColor: '#94a3b8' }}
+                />
+              </div>
+
+              <div className="gst-field">
+                <label htmlFor={`${uid}-cgstRate`} className="gst-label">
+                  CGST (%)
+                </label>
+                <input
+                  id={`${uid}-cgstRate`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  name="cgstRate"
+                  value={formData.cgstRate}
+                  onChange={handleChange}
+                  onBlur={handleBlur}
+                  className={`gst-input ${touched.cgstRate && validationErrors.cgstRate ? 'gst-input-invalid' : ''}`}
+                />
+              </div>
+
+              <div className="gst-field">
+                <label htmlFor={`${uid}-sgstRate`} className="gst-label">
+                  SGST (%)
+                </label>
+                <input
+                  id={`${uid}-sgstRate`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  name="sgstRate"
+                  value={formData.sgstRate}
+                  onChange={handleChange}
+                  onBlur={handleBlur}
+                  className={`gst-input ${touched.sgstRate && validationErrors.sgstRate ? 'gst-input-invalid' : ''}`}
+                />
+              </div>
+
+              <div className="gst-field">
+                <label htmlFor={`${uid}-igstRate`} className="gst-label">
+                  IGST (%)
+                </label>
+                <input
+                  id={`${uid}-igstRate`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  name="igstRate"
+                  value={formData.igstRate}
+                  onChange={handleChange}
+                  onBlur={handleBlur}
+                  className={`gst-input ${touched.igstRate && validationErrors.igstRate ? 'gst-input-invalid' : ''}`}
+                />
+              </div>
+
+              <div className="gst-field">
+                <label htmlFor={`${uid}-cessRate`} className="gst-label">
+                  Cess (%)
+                </label>
+                <input
+                  id={`${uid}-cessRate`}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  name="cessRate"
+                  value={formData.cessRate}
+                  onChange={handleChange}
+                  onBlur={handleBlur}
+                  className={`gst-input ${touched.cessRate && validationErrors.cessRate ? 'gst-input-invalid' : ''}`}
+                />
+              </div>
+            </div>
+            {(validationErrors.gstRate ||
+              validationErrors.cgstRate ||
+              validationErrors.sgstRate ||
+              validationErrors.igstRate ||
+              validationErrors.cessRate) && (
+              <div className="gst-error-text" style={{ marginTop: '0.5rem' }}>
+                <AlertCircle size={13} />
+                <span>All tax rates must be valid percentages between 0% and 100%.</span>
+              </div>
+            )}
+          </section>
+
+          {/* Section 3: Territory & Tax Rules */}
+          <section className="gst-section-card" aria-labelledby={`${uid}-sec-rules`}>
+            <div className="gst-section-title">
+              <div className="gst-section-title-left">
+                <SlidersHorizontal size={16} color="#2563eb" />
+                <span id={`${uid}-sec-rules`}>Territory &amp; Tax Rules</span>
+              </div>
+            </div>
+
+            <div className="gst-grid-rules">
+              <div className="gst-field">
+                <label htmlFor={`${uid}-applicableFor`} className="gst-label">
+                  Applicable Territory
+                </label>
+                <select
+                  id={`${uid}-applicableFor`}
+                  name="applicableFor"
+                  value={formData.applicableFor}
+                  onChange={handleChange}
+                  className="gst-select"
                 >
-                  {slab.label}
+                  <option value="Both">Both (Intrastate &amp; Interstate)</option>
+                  <option value="Intrastate">Intrastate Only (CGST+SGST)</option>
+                  <option value="Interstate">Interstate Only (IGST)</option>
+                </select>
+              </div>
+
+              <div className="gst-field">
+                <label htmlFor={`${uid}-hsnSacCode`} className="gst-label">
+                  HSN / SAC Code
+                </label>
+                <input
+                  id={`${uid}-hsnSacCode`}
+                  type="text"
+                  name="hsnSacCode"
+                  value={formData.hsnSacCode}
+                  onChange={handleChange}
+                  placeholder="e.g. 998311, 2309"
+                  className="gst-input"
+                  style={{ fontFamily: 'monospace' }}
+                />
+              </div>
+
+              <div className="gst-field">
+                <label htmlFor={`${uid}-effectiveDate`} className="gst-label">
+                  Effective Date
+                </label>
+                <input
+                  id={`${uid}-effectiveDate`}
+                  type="date"
+                  name="effectiveDate"
+                  value={formData.effectiveDate}
+                  onChange={handleChange}
+                  className="gst-input"
+                />
+              </div>
+
+              <div className="gst-field">
+                <label htmlFor={`${uid}-status`} className="gst-label">
+                  Status
+                </label>
+                <select
+                  id={`${uid}-status`}
+                  name="status"
+                  value={formData.status}
+                  onChange={handleChange}
+                  className="gst-select"
+                >
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              </div>
+            </div>
+
+            <label className="gst-rcm-toggle">
+              <input
+                type="checkbox"
+                name="isRcmApplicable"
+                checked={formData.isRcmApplicable}
+                onChange={handleChange}
+                style={{ width: 16, height: 16, accentColor: '#2563eb' }}
+              />
+              <span>Reverse Charge Mechanism (RCM) Applicable by Default</span>
+            </label>
+
+            <div className="gst-field" style={{ marginTop: '0.85rem' }}>
+              <label htmlFor={`${uid}-description`} className="gst-label">
+                Description / Statutory Notes
+              </label>
+              <textarea
+                id={`${uid}-description`}
+                name="description"
+                rows={2}
+                value={formData.description}
+                onChange={handleChange}
+                placeholder="Statutory notes, CBIC circular reference, exemption conditions..."
+                className="gst-textarea"
+                style={{ resize: 'vertical' }}
+              />
+            </div>
+          </section>
+
+          {/* Section 4: Accounting Ledger Mappings */}
+          <section className="gst-section-card" aria-labelledby={`${uid}-sec-ledgers`}>
+            <div className="gst-section-title">
+              <div className="gst-section-title-left">
+                <Layers size={16} color="#2563eb" />
+                <span id={`${uid}-sec-ledgers`}>Accounting Ledger Mappings (Duties &amp; Taxes)</span>
+              </div>
+              {ledgers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleAutoMapLedgers}
+                  className="gst-btn gst-btn-secondary"
+                  style={{ padding: '0.3rem 0.65rem', minHeight: '30px', fontSize: '0.76rem' }}
+                >
+                  <Sparkles size={13} color="#2563eb" />
+                  Auto-Map GST Ledgers
                 </button>
-              ))}
+              )}
             </div>
-          </div>
-        )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1rem', marginBottom: '1rem' }}>
-          <div>
-            <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-              Config Code
-            </label>
-            <input
-              type="text"
-              name="taxCode"
-              value={formData.taxCode}
-              onChange={handleChange}
-              readOnly={isEditing}
-              placeholder="e.g. GST-0001"
-              style={{
-                width: '100%',
-                padding: '0.5rem 0.75rem',
-                borderRadius: 6,
-                border: '1px solid #cbd5e1',
-                backgroundColor: isEditing ? '#f8fafc' : '#fff',
-                fontFamily: 'monospace',
-                fontWeight: 600,
-              }}
-            />
-          </div>
-          <div>
-            <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-              Tax Configuration Name <span style={{ color: '#dc2626' }}>*</span>
-            </label>
-            <input
-              type="text"
-              name="taxName"
-              value={formData.taxName}
-              onChange={handleChange}
-              placeholder="e.g. GST 18%, GST 12%, GST 5% Goods, GST 28% Luxury"
-              required
-              style={{
-                width: '100%',
-                padding: '0.5rem 0.75rem',
-                borderRadius: 6,
-                border: '1px solid #cbd5e1',
-              }}
-            />
-          </div>
+            <div className="gst-ledger-group">
+              <div className="gst-ledger-group-title" style={{ color: '#2563eb' }}>
+                Output Tax Ledgers (Sales / Liability)
+              </div>
+              <div className="gst-grid-ledgers">
+                {renderLedgerSelect('outputCgst', 'outputCgstLedgerId', 'Output CGST', formData.outputCgstLedgerId)}
+                {renderLedgerSelect('outputSgst', 'outputSgstLedgerId', 'Output SGST', formData.outputSgstLedgerId)}
+                {renderLedgerSelect('outputIgst', 'outputIgstLedgerId', 'Output IGST', formData.outputIgstLedgerId)}
+              </div>
+            </div>
+
+            <div className="gst-ledger-group">
+              <div className="gst-ledger-group-title" style={{ color: '#15803d' }}>
+                Input Tax Credit (ITC) Ledgers (Purchase / Asset)
+              </div>
+              <div className="gst-grid-ledgers">
+                {renderLedgerSelect('inputCgst', 'inputCgstLedgerId', 'Input CGST', formData.inputCgstLedgerId)}
+                {renderLedgerSelect('inputSgst', 'inputSgstLedgerId', 'Input SGST', formData.inputSgstLedgerId)}
+                {renderLedgerSelect('inputIgst', 'inputIgstLedgerId', 'Input IGST', formData.inputIgstLedgerId)}
+              </div>
+            </div>
+          </section>
         </div>
 
-        {/* Rates Breakdown */}
-        <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
-          <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#1e293b', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <BadgePercent size={15} color="#2563eb" />
-            <span>Statutory Tax Breakdown (% Slabs)</span>
+        {/* Sticky / Pinned Footer — always visible regardless of scroll depth */}
+        <div className="modal-footer gst-modal-footer">
+          <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
+            {!isFormValid ? (
+              <span style={{ color: '#dc2626', fontWeight: 500 }}>
+                Complete all required fields correctly to save.
+              </span>
+            ) : (
+              <span>
+                Effective {formData.effectiveDate} &middot; {formData.applicableFor}
+              </span>
+            )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '0.75rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#1e293b', marginBottom: 3 }}>
-                GST Rate (%)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                max="100"
-                name="gstRate"
-                value={formData.gstRate}
-                onChange={(e) => handleRateChange(e.target.value)}
-                style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: 6, border: '1px solid #94a3b8', fontWeight: 700 }}
-              />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                CGST (%)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                max="100"
-                name="cgstRate"
-                value={formData.cgstRate}
-                onChange={handleChange}
-                style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
-              />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                SGST (%)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                max="100"
-                name="sgstRate"
-                value={formData.sgstRate}
-                onChange={handleChange}
-                style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
-              />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                IGST (%)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                max="100"
-                name="igstRate"
-                value={formData.igstRate}
-                onChange={handleChange}
-                style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
-              />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                Cess (%)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                max="100"
-                name="cessRate"
-                value={formData.cessRate}
-                onChange={handleChange}
-                style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Applicability & HSN */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem', marginBottom: '1rem' }}>
-          <div>
-            <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-              Applicable Territory
-            </label>
-            <select
-              name="applicableFor"
-              value={formData.applicableFor}
-              onChange={handleChange}
-              style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1', backgroundColor: '#fff' }}
+          <div className="gst-modal-footer-actions">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={loading}
+              className="gst-btn gst-btn-secondary"
             >
-              <option value="Both">Both (Intrastate & Interstate)</option>
-              <option value="Intrastate">Intrastate Only (CGST+SGST)</option>
-              <option value="Interstate">Interstate Only (IGST)</option>
-            </select>
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-              HSN / SAC Code
-            </label>
-            <input
-              type="text"
-              name="hsnSacCode"
-              value={formData.hsnSacCode}
-              onChange={handleChange}
-              placeholder="e.g. 998311, 8708"
-              style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
-            />
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-              Effective Date
-            </label>
-            <input
-              type="date"
-              name="effectiveDate"
-              value={formData.effectiveDate}
-              onChange={handleChange}
-              style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
-            />
-          </div>
-
-          <div>
-            <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-              Status
-            </label>
-            <select
-              name="status"
-              value={formData.status}
-              onChange={handleChange}
-              style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1', backgroundColor: '#fff' }}
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleReset}
+              disabled={loading}
+              className="gst-btn gst-btn-secondary"
+              title="Reset form fields"
             >
-              <option value="Active">Active</option>
-              <option value="Inactive">Inactive</option>
-            </select>
+              <RotateCcw size={14} />
+              Reset
+            </button>
+            <button
+              type="submit"
+              disabled={loading || !isFormValid}
+              className="gst-btn gst-btn-primary"
+            >
+              {loading ? (
+                <>
+                  <Loader2 size={15} className="spin" />
+                  <span>{isEditing ? 'Updating...' : 'Creating...'}</span>
+                </>
+              ) : (
+                <span>{isEditing ? 'Update Configuration' : 'Create GST Configuration'}</span>
+              )}
+            </button>
           </div>
-        </div>
-
-        {/* Reverse Charge (RCM) */}
-        <div style={{ marginBottom: '1rem' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontSize: '0.875rem', color: '#1e293b' }}>
-            <input
-              type="checkbox"
-              name="isRcmApplicable"
-              checked={formData.isRcmApplicable}
-              onChange={handleChange}
-              style={{ width: 16, height: 16 }}
-            />
-            <span>Reverse Charge Mechanism (RCM) Applicable by Default</span>
-          </label>
-        </div>
-
-        {/* Accounting Ledger Mappings (Output & Input ITC) */}
-        <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
-          <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#1e293b', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Layers size={15} color="#2563eb" />
-            <span>Accounting Ledger Mappings (Duties & Taxes)</span>
-          </div>
-
-          {/* Output GST Ledgers */}
-          <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#2563eb', marginBottom: '0.35rem' }}>Output Tax Ledgers (Sales / Payable)</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem', marginBottom: '0.75rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: '#64748b', marginBottom: 2 }}>Output CGST</label>
-              <select
-                name="outputCgstLedgerId"
-                value={formData.outputCgstLedgerId}
-                onChange={handleChange}
-                style={{ width: '100%', padding: '0.4rem 0.5rem', borderRadius: 6, border: '1px solid #cbd5e1', backgroundColor: '#fff', fontSize: '0.8125rem' }}
-              >
-                <option value="">Select Ledger</option>
-                {ledgers.map((l) => (
-                  <option key={l._id} value={l._id}>{l.name} ({l.code || 'LED'})</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: '#64748b', marginBottom: 2 }}>Output SGST</label>
-              <select
-                name="outputSgstLedgerId"
-                value={formData.outputSgstLedgerId}
-                onChange={handleChange}
-                style={{ width: '100%', padding: '0.4rem 0.5rem', borderRadius: 6, border: '1px solid #cbd5e1', backgroundColor: '#fff', fontSize: '0.8125rem' }}
-              >
-                <option value="">Select Ledger</option>
-                {ledgers.map((l) => (
-                  <option key={l._id} value={l._id}>{l.name} ({l.code || 'LED'})</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: '#64748b', marginBottom: 2 }}>Output IGST</label>
-              <select
-                name="outputIgstLedgerId"
-                value={formData.outputIgstLedgerId}
-                onChange={handleChange}
-                style={{ width: '100%', padding: '0.4rem 0.5rem', borderRadius: 6, border: '1px solid #cbd5e1', backgroundColor: '#fff', fontSize: '0.8125rem' }}
-              >
-                <option value="">Select Ledger</option>
-                {ledgers.map((l) => (
-                  <option key={l._id} value={l._id}>{l.name} ({l.code || 'LED'})</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Input ITC Ledgers */}
-          <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#16a34a', marginBottom: '0.35rem' }}>Input Tax Credit (ITC) Ledgers (Purchase)</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: '#64748b', marginBottom: 2 }}>Input CGST</label>
-              <select
-                name="inputCgstLedgerId"
-                value={formData.inputCgstLedgerId}
-                onChange={handleChange}
-                style={{ width: '100%', padding: '0.4rem 0.5rem', borderRadius: 6, border: '1px solid #cbd5e1', backgroundColor: '#fff', fontSize: '0.8125rem' }}
-              >
-                <option value="">Select Ledger</option>
-                {ledgers.map((l) => (
-                  <option key={l._id} value={l._id}>{l.name} ({l.code || 'LED'})</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: '#64748b', marginBottom: 2 }}>Input SGST</label>
-              <select
-                name="inputSgstLedgerId"
-                value={formData.inputSgstLedgerId}
-                onChange={handleChange}
-                style={{ width: '100%', padding: '0.4rem 0.5rem', borderRadius: 6, border: '1px solid #cbd5e1', backgroundColor: '#fff', fontSize: '0.8125rem' }}
-              >
-                <option value="">Select Ledger</option>
-                {ledgers.map((l) => (
-                  <option key={l._id} value={l._id}>{l.name} ({l.code || 'LED'})</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: '#64748b', marginBottom: 2 }}>Input IGST</label>
-              <select
-                name="inputIgstLedgerId"
-                value={formData.inputIgstLedgerId}
-                onChange={handleChange}
-                style={{ width: '100%', padding: '0.4rem 0.5rem', borderRadius: 6, border: '1px solid #cbd5e1', backgroundColor: '#fff', fontSize: '0.8125rem' }}
-              >
-                <option value="">Select Ledger</option>
-                {ledgers.map((l) => (
-                  <option key={l._id} value={l._id}>{l.name} ({l.code || 'LED'})</option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <div style={{ marginBottom: '1.25rem' }}>
-          <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
-            Description
-          </label>
-          <textarea
-            name="description"
-            rows="2"
-            value={formData.description}
-            onChange={handleChange}
-            placeholder="Statutory notes, circular reference, exemption rules..."
-            style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
-          />
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', borderTop: '1px solid #e2e8f0', paddingTop: '1rem' }}>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={loading}
-            style={{
-              padding: '0.5rem 1rem',
-              borderRadius: 6,
-              border: '1px solid #cbd5e1',
-              backgroundColor: '#fff',
-              color: '#475569',
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              padding: '0.5rem 1.25rem',
-              borderRadius: 6,
-              border: 'none',
-              backgroundColor: '#2563eb',
-              color: '#fff',
-              fontWeight: 600,
-              cursor: loading ? 'not-allowed' : 'pointer',
-              opacity: loading ? 0.7 : 1,
-            }}
-          >
-            {loading ? 'Saving...' : isEditing ? 'Update Configuration' : 'Save Configuration'}
-          </button>
         </div>
       </form>
     </Modal>

@@ -37,7 +37,6 @@ import voucherLinkRoutes from './routes/voucherLinks.js';
 import branchVoucherNumberingRoutes from './routes/branchVoucherNumbering.js';
 import vendorRoutes from './routes/vendors.js';
 import branchGroupRoutes from './routes/branchGroups.js';
-import operationalBatchRoutes from './routes/operationalBatches.js';
 import customerRoutes from './routes/customers.js';
 import contractorRoutes from './routes/contractors.js';
 import transporterRoutes from './routes/transporters.js';
@@ -50,6 +49,9 @@ import departmentRoutes from './routes/departments.js';
 import gstConfigurationRoutes from './routes/gstConfigurations.js';
 import billAllocationRoutes from './routes/billAllocations.js';
 import serviceOrderRecordRoutes from './routes/serviceOrderRecords.js';
+import operationalBatchRoutes from './routes/operationalBatches.js';
+import receivableInvoiceRoutes from './routes/receivableInvoices.js';
+import vendorBillRoutes from './routes/vendorBills.js';
 
 const app = express();
 
@@ -80,8 +82,8 @@ app.use(
 );
 
 // Body parsers with safe size limits
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(express.json({ limit: '3mb' }));
+app.use(express.urlencoded({ extended: true, limit: '3mb' }));
 app.use(cookieParser(env.sessionSecret));
 
 // Basic global rate limiter
@@ -154,7 +156,6 @@ app.use('/api/companies/:companyId/inventory-vouchers', inventoryVoucherRoutes);
 app.use('/api/companies/:companyId/voucher-links', voucherLinkRoutes);
 app.use('/api/companies/:companyId/vendors', vendorRoutes);
 app.use('/api/vendors', vendorRoutes);
-app.use('/api/companies/:companyId/operational-batches', operationalBatchRoutes);
 app.use('/api/companies/:companyId/customers', customerRoutes);
 app.use('/api/customers', customerRoutes);
 app.use('/api/companies/:companyId/contractors', contractorRoutes);
@@ -179,6 +180,11 @@ app.use('/api/companies/:companyId/bill-allocations', billAllocationRoutes);
 app.use('/api/bill-allocations', billAllocationRoutes);
 app.use('/api/companies/:companyId/service-order-records', serviceOrderRecordRoutes);
 app.use('/api/service-order-records', serviceOrderRecordRoutes);
+app.use('/api/companies/:companyId/operational-batches', operationalBatchRoutes);
+app.use('/api/companies/:companyId/receivable-invoices', receivableInvoiceRoutes);
+app.use('/api/receivable-invoices', receivableInvoiceRoutes);
+app.use('/api/companies/:companyId/vendor-bills', vendorBillRoutes);
+app.use('/api/vendor-bills', vendorBillRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {

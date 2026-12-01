@@ -178,6 +178,11 @@ employeeSchema.index({
   designation: 'text',
 });
 
+// Alias virtual `code` for compatibility with unit-wise code helpers
+employeeSchema.virtual('code').get(function () {
+  return this.employeeCode || '';
+});
+
 // Helper virtual for masked sensitive identifiers
 employeeSchema.virtual('maskedPan').get(function () {
   if (!this.pan || this.pan.length !== 10) return this.pan || '';

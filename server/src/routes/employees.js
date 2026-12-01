@@ -1,13 +1,13 @@
 import { Router } from 'express';
 import {
-  getNextCode,
-  getReportingManagers,
   createEmployee,
   listEmployees,
   getEmployeeById,
   updateEmployee,
   toggleEmployeeStatus,
   deleteEmployee,
+  getNextCode,
+  getReportingManagers,
 } from '../controllers/employeeController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 

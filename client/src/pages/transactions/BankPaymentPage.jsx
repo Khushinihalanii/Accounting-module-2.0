@@ -866,7 +866,7 @@ export default function BankPaymentPage() {
               )}
             </div>
             <p style={{ margin: '0.15rem 0 0', fontSize: '0.82rem', color: '#64748b' }}>
-              FeatzSoft-Aligned Double-Entry Bank Disbursement Voucher with Instrument Tracking
+              Double-Entry Bank Disbursement Voucher with Instrument Tracking
             </p>
           </div>
         </div>
@@ -981,7 +981,7 @@ export default function BankPaymentPage() {
           marginBottom: '1.5rem',
         }}
       >
-        {/* SECTION A: General Info (FeatzSoft Form Grid) */}
+        {/* SECTION A: General Info */}
         <div style={{ padding: '1.25rem', borderBottom: '1px solid #f1f5f9' }}>
           <div
             style={{
@@ -1615,7 +1615,7 @@ export default function BankPaymentPage() {
           />
         </div>
 
-        {/* SECTION D: Footer Action Bar (FeatzSoft-Aligned) */}
+        {/* SECTION D: Footer Action Bar */}
         <div
           style={{
             padding: '1rem 1.25rem',

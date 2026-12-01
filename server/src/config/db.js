@@ -10,6 +10,7 @@ try {
 
 let connectionPromise = null;
 let explicitDisconnect = false;
+let reconnectTimer = null;
 
 function resolveSrvFallback(uri) {
   if (!uri || !uri.startsWith('mongodb+srv://')) return null;
@@ -174,7 +175,6 @@ mongoose.connection.on('error', (err) => {
   console.error('[Database] Mongoose event: Connection error:', err.message);
 });
 
-let reconnectTimer = null;
 mongoose.connection.on('disconnected', () => {
   console.warn('[Database] Mongoose event: Disconnected from cluster.');
   if (!explicitDisconnect && !reconnectTimer && env.mongodbUri) {

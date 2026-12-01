@@ -94,7 +94,7 @@ router.get(
   getLedgerReport
 );
 
-// Featzsoft-Reference Consolidated & Detailed Ageing Report (Payable & Receivable)
+// Consolidated & Detailed Ageing Report (Payable & Receivable)
 router.get(
   '/ageing',
   requirePermission('reports.read', 'ledgers.read', 'vouchers.read'),

@@ -425,7 +425,7 @@ export default function AccountingGroupsPage() {
             </span>
           </div>
           <p className="page-subtitle" style={{ marginTop: 2 }}>
-            Tally.ERP 9 28 Predefined Hierarchy & Custom Multi-Tier Groups for{' '}
+            Accounting Group Hierarchy &amp; Custom Multi-Tier Groups for{' '}
             <strong>{selectedCompany?.name || 'Company'}</strong>
           </p>
         </div>

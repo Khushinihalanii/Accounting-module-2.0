@@ -139,18 +139,16 @@ export async function createEmployee(companyId, data, userId = null) {
         createdBy: userId || null,
         updatedBy: userId || null,
       });
-
       return employee.save();
     },
     () =>
       allocateNextCode({
-        companyId,
+        companyId: cId,
         branchId: resolvedBranchId,
         ...MASTER_CODE_CONFIG.Employee,
         model: Employee,
       })
   );
-
   return getEmployeeById(companyId, saved._id);
 }
 
@@ -200,8 +198,9 @@ export async function listEmployees(companyId, query = {}) {
   }
 
   // Branch Filter
-  if (query.branchId && query.branchId !== 'All') {
-    filter.branchId = new mongoose.Types.ObjectId(query.branchId);
+  const branchQuery = query.branchId || query.branch;
+  if (branchQuery && branchQuery !== 'All' && branchQuery !== 'all') {
+    filter.branchId = new mongoose.Types.ObjectId(branchQuery);
   }
 
   // Employment Type Filter
@@ -309,7 +308,10 @@ export async function updateEmployee(companyId, id, updateData, userId = null) {
   }
 
   // IMMUTABILITY CHECK: Employee Code can never be changed after creation
-  assertCodeImmutable(employee.employeeCode, updateData.employeeCode, 'Employee');
+  const incomingCode = updateData.employeeCode !== undefined ? updateData.employeeCode : updateData.code;
+  if (incomingCode !== undefined) {
+    assertCodeImmutable(employee.employeeCode, incomingCode, 'Employee Code');
+  }
 
   // Validate Name if changing
   if (updateData.fullName !== undefined) {
@@ -380,8 +382,9 @@ export async function updateEmployee(companyId, id, updateData, userId = null) {
     }
   }
 
-  // Updatable fields
+  // Updatable fields (changing branch never mutates existing employeeCode)
   if (updateData.branchId !== undefined) employee.branchId = updateData.branchId || null;
+  else if (updateData.branch !== undefined) employee.branchId = updateData.branch || null;
   if (updateData.photoUrl !== undefined) employee.photoUrl = updateData.photoUrl ? updateData.photoUrl.trim() : '';
   if (updateData.gender !== undefined) employee.gender = updateData.gender || '';
   if (updateData.dateOfBirth !== undefined) employee.dateOfBirth = updateData.dateOfBirth ? new Date(updateData.dateOfBirth) : null;

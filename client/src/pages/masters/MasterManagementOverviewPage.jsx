@@ -729,7 +729,7 @@ export default function MasterManagementOverviewPage() {
                           color: '#2563eb',
                         }}
                       >
-                        <span>{item.isLive ? 'Open Module' : 'View Specification'}</span>
+                        <span>{item.isLive ? 'Open Module' : 'View Details'}</span>
                         {item.isLive ? <ExternalLink size={13} /> : <ArrowRight size={13} />}
                       </div>
                     </Link>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
@@ -69,6 +69,13 @@ function formatDate(dateStr) {
   }
 }
 
+const AGEING_PRESETS = {
+  standard: [7, 15, 30, 90, 180, 365, 700, 1095],
+  short_term: [7, 15, 22, 30, 45, 60, 90],
+  long_term: [30, 60, 90, 180, 365, 730, 1095],
+  quarterly: [90, 180, 270, 365],
+};
+
 export default function AgeingReportPage({ defaultType = null }) {
   const { selectedCompany } = useCompany();
   const { hasPermission, isSuperAdmin } = useAuth();
@@ -103,7 +110,8 @@ export default function AgeingReportPage({ defaultType = null }) {
   const [groupBy, setGroupBy] = useState('party');            // 'party' | 'control_account' | 'branch' | 'sub_ledger' | 'all'
   const [consolidateMainBuyer, setConsolidateMainBuyer] = useState(false);
 
-  // Configurable Ageing Slabs (Client MOM Standard 8–10 slabs default)
+  // Configurable Ageing Slabs (Default 8 ERP intervals)
+  const customIntervalInputRef = useRef(null);
   const [intervals, setIntervals] = useState([7, 15, 30, 90, 180, 365, 700, 1095]);
   const [customIntervalInput, setCustomIntervalInput] = useState('');
 
@@ -263,16 +271,23 @@ export default function AgeingReportPage({ defaultType = null }) {
     }
   };
 
+  const activePreset = useMemo(() => {
+    for (const [key, list] of Object.entries(AGEING_PRESETS)) {
+      if (list.length === intervals.length && list.every((v, idx) => intervals[idx] === v)) {
+        return key;
+      }
+    }
+    return 'custom';
+  }, [intervals]);
+
   // Preset Intervals Setter
   const applyPresetIntervals = (preset) => {
-    if (preset === 'mom_standard') {
-      setIntervals([7, 15, 30, 90, 180, 365, 700, 1095]);
-    } else if (preset === 'featzsoft') {
-      setIntervals([7, 15, 22, 30, 45, 60, 90]);
-    } else if (preset === 'statutory') {
-      setIntervals([30, 60, 90, 180, 365, 730, 1095]);
-    } else if (preset === 'quarterly') {
-      setIntervals([90, 180, 270, 365]);
+    if (preset === 'custom') {
+      customIntervalInputRef.current?.focus();
+      return;
+    }
+    if (AGEING_PRESETS[preset]) {
+      setIntervals([...AGEING_PRESETS[preset]]);
     }
   };
 
@@ -517,7 +532,7 @@ export default function AgeingReportPage({ defaultType = null }) {
                 {ageingType === 'receivable' ? 'Receivable Ageing Report' : 'Payable Ageing Report'}
               </h1>
               <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748b' }}>
-                Consolidated & Detailed Bill-Wise Multi-Bucket Ageing Register (Featzsoft & MOM Specification)
+                Consolidated &amp; Detailed Bill-Wise Ageing Analysis
               </p>
             </div>
           </div>
@@ -840,38 +855,34 @@ export default function AgeingReportPage({ defaultType = null }) {
               {/* Preset Buttons */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
                 <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 600 }}>Presets:</span>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => applyPresetIntervals('mom_standard')}
-                  style={{ padding: '0.2rem 0.55rem', fontSize: '0.74rem', fontWeight: 600, color: '#0369a1', borderColor: '#bae6fd' }}
-                >
-                  MOM Standard (8–10 Slabs)
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => applyPresetIntervals('featzsoft')}
-                  style={{ padding: '0.2rem 0.55rem', fontSize: '0.74rem' }}
-                >
-                  Featzsoft (7–90 Days)
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => applyPresetIntervals('statutory')}
-                  style={{ padding: '0.2rem 0.55rem', fontSize: '0.74rem' }}
-                >
-                  Statutory Audit (30–1095)
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => applyPresetIntervals('quarterly')}
-                  style={{ padding: '0.2rem 0.55rem', fontSize: '0.74rem' }}
-                >
-                  Quarterly
-                </button>
+                {[
+                  { key: 'standard', label: 'Standard' },
+                  { key: 'short_term', label: 'Short Term' },
+                  { key: 'long_term', label: 'Long Term' },
+                  { key: 'quarterly', label: 'Quarterly' },
+                  { key: 'custom', label: 'Custom' },
+                ].map((preset) => {
+                  const isSelected = activePreset === preset.key;
+                  return (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => applyPresetIntervals(preset.key)}
+                      aria-pressed={isSelected}
+                      style={{
+                        padding: '0.22rem 0.65rem',
+                        fontSize: '0.75rem',
+                        fontWeight: isSelected ? 700 : 500,
+                        color: isSelected ? '#0369a1' : '#475569',
+                        backgroundColor: isSelected ? '#eff6ff' : '#ffffff',
+                        borderColor: isSelected ? '#7dd3fc' : '#cbd5e1',
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -926,6 +937,7 @@ export default function AgeingReportPage({ defaultType = null }) {
             {/* Custom Interval Input */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', maxWidth: '340px' }}>
               <input
+                ref={customIntervalInputRef}
                 type="number"
                 className="form-control"
                 placeholder="Add custom day cutoff (e.g. 120)"

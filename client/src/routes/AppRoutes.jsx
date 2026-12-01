@@ -50,8 +50,6 @@ import CashFlowPage from '../pages/reports/CashFlowPage.jsx';
 import GstReportsPage from '../pages/reports/GstReportsPage.jsx';
 import MasterManagementOverviewPage from '../pages/masters/MasterManagementOverviewPage.jsx';
 import VendorsPage from '../pages/masters/VendorsPage.jsx';
-import OperationalBatchesPage from '../pages/masters/OperationalBatchesPage.jsx';
-import InventoryMastersPage from '../pages/inventory/InventoryMastersPage.jsx';
 import CustomersPage from '../pages/masters/CustomersPage.jsx';
 import ContractorsPage from '../pages/masters/ContractorsPage.jsx';
 import TransportersPage from '../pages/masters/TransportersPage.jsx';
@@ -62,6 +60,8 @@ import PaymentTermsPage from '../pages/masters/PaymentTermsPage.jsx';
 import LocationsPage from '../pages/masters/LocationsPage.jsx';
 import DepartmentsPage from '../pages/masters/DepartmentsPage.jsx';
 import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
+import OperationalBatchesPage from '../pages/masters/OperationalBatchesPage.jsx';
+import InventoryMastersPage from '../pages/inventory/InventoryMastersPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
@@ -445,18 +445,6 @@ export default function AppRoutes() {
               <ServiceOrderRecordsPage />
             </ProtectedRoute>
           }
-        />
-        <Route
-          path="transaction/service-order-records"
-          element={
-            <ProtectedRoute permission={['vouchers.read', 'ledgers.read']}>
-              <ServiceOrderRecordsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="service-order-records"
-          element={<Navigate to="/accounting/service-order-records" replace />}
         />
         {/* Transaction Submodules - Accounts Receivable (Cash Receipt & Bank Receipt) */}
         <Route

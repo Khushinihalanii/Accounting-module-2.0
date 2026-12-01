@@ -85,7 +85,7 @@ export async function getLedgerPartyNature(companyId, ledgerDoc) {
 
 /**
  * Build dynamic ageing bucket definitions from user-configured intervals.
- * Default intervals (Client MOM standard 8–10 slabs):
+ * Default intervals (8 standard cutoffs):
  * [7, 15, 30, 90, 180, 365, 700, 1095] days
  */
 export function buildAgeingBuckets(
@@ -155,7 +155,7 @@ export function buildAgeingBuckets(
 }
 
 /**
- * Core Featzsoft & MOM-Reference Ageing Calculation Service
+ * Core Ageing Calculation Service
  * Fully reconstructs historical outstanding balances strictly as of asOfDate across financial years.
  */
 export async function getAgeingReport(companyId, query = {}) {

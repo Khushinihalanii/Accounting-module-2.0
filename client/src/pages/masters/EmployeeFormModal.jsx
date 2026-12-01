@@ -278,6 +278,9 @@ export default function EmployeeFormModal({
       fetchNextCode(value);
     }
     setStepError(null);
+    if (name === 'branchId' && !isEditing) {
+      fetchNextCode(value || null);
+    }
   };
 
   // Step Validations

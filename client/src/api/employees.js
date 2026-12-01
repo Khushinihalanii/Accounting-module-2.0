@@ -28,7 +28,7 @@ export const employeesApi = {
   },
 
   /**
-   * Get next available sequential employee code (e.g. JAM-EMP-001 or EMP-001)
+   * Get next available sequential unit-wise employee code (e.g. JAM-EMP-001 or EMP-001)
    */
   getNextCode: (companyId, branchId = null) => {
     const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';

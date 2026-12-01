@@ -695,7 +695,7 @@ export default function AccountMasterModal({
             >
               <Shield size={16} style={{ flexShrink: 0, color: '#2563eb' }} />
               <div>
-                <strong>System Defined Ledger:</strong> Standard Tally ledger essential for statutory reporting. Core identity is protected.
+                <strong>System Defined Ledger:</strong> Predefined ledger essential for statutory reporting. Core identity is protected.
               </div>
             </div>
           )}
