@@ -10,6 +10,7 @@ import {
 } from "../data/indiaLocations.js";
 import { companiesApi } from "../api/companies.js";
 import { groupsApi } from "../api/groups.js";
+import { useAuth } from "../context/AuthContext.jsx";
 
 const STEP_TITLES = ["Company Details", "Financial & Currency", "Contact Information", "Review & Create"];
 const STEP_DESCRIPTIONS = [
@@ -20,6 +21,7 @@ const STEP_DESCRIPTIONS = [
 ];
 
 export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }) {
+  const { isSuperAdmin } = useAuth();
   const isEditing = !!company;
 
   const initialForm = {
@@ -229,6 +231,10 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
     setLoading(true);
     try {
+      if (isEditing && !isSuperAdmin) {
+        setError("Access denied. Only Super Admin can update existing company records.");
+        return;
+      }
       const payload = { ...form, group: form.group || null };
       const result = isEditing ? await companiesApi.update(company._id, payload) : await companiesApi.create(payload);
       onSuccess(result.company);
@@ -680,9 +686,31 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   );
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={isEditing ? `Alter Company — ${company.name}` : "Create New Company"} maxWidth="780px">
+    <Modal isOpen={isOpen} onClose={onClose} title={isEditing ? `Super Admin Edit — ${company.name}` : "Create New Company"} maxWidth="780px">
       <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown}>
         <div className="modal-body">
+          {isEditing && (
+            <div
+              style={{
+                backgroundColor: "#fffbeb",
+                border: "1px solid #fde68a",
+                padding: "0.6rem 0.85rem",
+                borderRadius: 6,
+                color: "#92400e",
+                fontSize: "0.8rem",
+                marginBottom: "0.9rem",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "0.5rem",
+              }}
+            >
+              <span>
+                <strong>Controlled Super Admin Edit:</strong> Updates preserve Company ID <code>{company._id}</code> and are recorded in the Audit Log.
+              </span>
+            </div>
+          )}
           {error && (
             <div
               style={{

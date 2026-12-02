@@ -10,6 +10,7 @@ import GroupsPage from '../pages/GroupsPage.jsx';
 import BranchesPage from '../pages/BranchesPage.jsx';
 import UsersPage from '../pages/UsersPage.jsx';
 import RolesPage from '../pages/RolesPage.jsx';
+import SystemSettingsPage from '../pages/SystemSettingsPage.jsx';
 import AccountingGroupsPage from '../pages/accounting/AccountingGroupsPage.jsx';
 import AccountsMasterPage from '../pages/accounting/AccountsMasterPage.jsx';
 import AccountBranchMappingPage from '../pages/accounting/AccountBranchMappingPage.jsx';
@@ -90,7 +91,7 @@ import {
 } from 'lucide-react';
 import { LoadingState } from '../components/common/Feedback.jsx';
 
-function ProtectedRoute({ children, permission }) {
+function ProtectedRoute({ children, permission, superAdminOnly = false }) {
   const { isAuthenticated, loading, isSuperAdmin, hasPermission } = useAuth();
 
   if (loading) {
@@ -99,6 +100,10 @@ function ProtectedRoute({ children, permission }) {
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
+  }
+
+  if (superAdminOnly && !isSuperAdmin) {
+    return <Navigate to="/" replace />;
   }
 
   if (permission && !isSuperAdmin) {
@@ -878,6 +883,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="roles.read">
               <RolesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="system-settings"
+          element={
+            <ProtectedRoute superAdminOnly>
+              <SystemSettingsPage />
             </ProtectedRoute>
           }
         />

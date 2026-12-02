@@ -139,10 +139,124 @@ export const PERMISSION_MODULES = [
       { id: 'roles.delete', name: 'Delete Custom Roles', action: 'Delete', description: 'Permanently remove unassigned custom roles' },
     ],
   },
+  {
+    id: 'inventory_management',
+    name: 'Inventory Management (Planned)',
+    description: 'Stock items, warehouses, batches, stock transfers, and valuation',
+    permissions: [
+      { id: 'inventory_management.read', name: 'View Inventory', action: 'View', description: 'Access Inventory Management module' },
+      { id: 'inventory_management.create', name: 'Create Inventory', action: 'Create', description: 'Create inventory entries' },
+      { id: 'inventory_management.update', name: 'Edit Inventory', action: 'Edit', description: 'Modify inventory items' },
+      { id: 'inventory_management.delete', name: 'Delete Inventory', action: 'Delete', description: 'Remove inventory entries' },
+      { id: 'inventory_management.approve', name: 'Approve / Reject', action: 'Approve', description: 'Approve or reject stock adjustments' },
+      { id: 'inventory_management.export', name: 'Export Inventory', action: 'Export', description: 'Export stock reports' },
+      { id: 'inventory_management.print', name: 'Print Inventory', action: 'Print', description: 'Print stock slips' },
+      { id: 'inventory_management.import', name: 'Import Inventory', action: 'Import', description: 'Import item masters' },
+    ],
+  },
+  {
+    id: 'purchasing',
+    name: 'Purchasing (Planned)',
+    description: 'Purchase requisitions, RFQs, POs, and GRNs',
+    permissions: [
+      { id: 'purchasing.read', name: 'View Purchasing', action: 'View', description: 'Access Purchasing module' },
+      { id: 'purchasing.create', name: 'Create Purchasing', action: 'Create', description: 'Create purchase orders' },
+      { id: 'purchasing.update', name: 'Edit Purchasing', action: 'Edit', description: 'Modify purchase orders' },
+      { id: 'purchasing.delete', name: 'Delete Purchasing', action: 'Delete', description: 'Delete draft POs' },
+      { id: 'purchasing.approve', name: 'Approve / Reject', action: 'Approve', description: 'Approve or reject POs' },
+      { id: 'purchasing.export', name: 'Export Purchasing', action: 'Export', description: 'Export purchase registers' },
+      { id: 'purchasing.print', name: 'Print Purchasing', action: 'Print', description: 'Print PO documents' },
+    ],
+  },
+  {
+    id: 'sales_distribution',
+    name: 'Sales And Distribution (Planned)',
+    description: 'Quotations, sales orders, dispatch notes, and delivery challans',
+    permissions: [
+      { id: 'sales_distribution.read', name: 'View Sales & Distribution', action: 'View', description: 'Access Sales And Distribution' },
+      { id: 'sales_distribution.create', name: 'Create Sales Orders', action: 'Create', description: 'Create sales quotes & orders' },
+      { id: 'sales_distribution.update', name: 'Edit Sales Orders', action: 'Edit', description: 'Edit pending orders' },
+      { id: 'sales_distribution.delete', name: 'Delete Sales Orders', action: 'Delete', description: 'Delete draft orders' },
+      { id: 'sales_distribution.approve', name: 'Approve / Reject', action: 'Approve', description: 'Approve or reject dispatches' },
+      { id: 'sales_distribution.export', name: 'Export Sales', action: 'Export', description: 'Export order registers' },
+      { id: 'sales_distribution.print', name: 'Print Sales Docs', action: 'Print', description: 'Print challans and quotes' },
+    ],
+  },
+  {
+    id: 'production_management',
+    name: 'Production Management (Planned)',
+    description: 'Bill of Materials, work orders, and production scheduling',
+    permissions: [
+      { id: 'production_management.read', name: 'View Production', action: 'View', description: 'Access Production Management' },
+      { id: 'production_management.create', name: 'Create Work Orders', action: 'Create', description: 'Create BOMs and work orders' },
+      { id: 'production_management.update', name: 'Edit Work Orders', action: 'Edit', description: 'Edit work orders' },
+      { id: 'production_management.delete', name: 'Delete Work Orders', action: 'Delete', description: 'Delete draft work orders' },
+      { id: 'production_management.approve', name: 'Approve / Reject', action: 'Approve', description: 'Approve production batches' },
+      { id: 'production_management.export', name: 'Export Production', action: 'Export', description: 'Export yield logs' },
+      { id: 'production_management.print', name: 'Print Job Cards', action: 'Print', description: 'Print job cards' },
+    ],
+  },
+  {
+    id: 'hr_payroll',
+    name: 'HR And Payroll (Planned)',
+    description: 'Attendance, leave management, payroll runs, and filings',
+    permissions: [
+      { id: 'hr_payroll.read', name: 'View HR & Payroll', action: 'View', description: 'Access HR And Payroll module' },
+      { id: 'hr_payroll.create', name: 'Create Payroll', action: 'Create', description: 'Create payroll batches' },
+      { id: 'hr_payroll.update', name: 'Edit Payroll', action: 'Edit', description: 'Update pay structures' },
+      { id: 'hr_payroll.delete', name: 'Delete Payroll', action: 'Delete', description: 'Delete draft payroll runs' },
+      { id: 'hr_payroll.approve', name: 'Approve / Reject', action: 'Approve', description: 'Approve payroll & leave' },
+      { id: 'hr_payroll.export', name: 'Export Payroll', action: 'Export', description: 'Export salary sheets' },
+      { id: 'hr_payroll.print', name: 'Print Payslips', action: 'Print', description: 'Print payslips' },
+      { id: 'hr_payroll.import', name: 'Import Attendance', action: 'Import', description: 'Import attendance sheets' },
+    ],
+  },
+  {
+    id: 'mis',
+    name: 'MIS (Planned)',
+    description: 'Management Information System workspace',
+    permissions: [
+      { id: 'mis.read', name: 'View MIS', action: 'View', description: 'Access MIS dashboard' },
+      { id: 'mis.export', name: 'Export MIS', action: 'Export', description: 'Export MIS briefs' },
+      { id: 'mis.print', name: 'Print MIS', action: 'Print', description: 'Print MIS summaries' },
+    ],
+  },
+  {
+    id: 'mis_reports',
+    name: 'MIS Reports (Planned)',
+    description: 'Executive MIS intelligence and management pack reports',
+    permissions: [
+      { id: 'mis_reports.read', name: 'View MIS Reports', action: 'View', description: 'Access MIS Reports' },
+      { id: 'mis_reports.export', name: 'Export MIS Reports', action: 'Export', description: 'Export MIS reports' },
+      { id: 'mis_reports.print', name: 'Print MIS Reports', action: 'Print', description: 'Print MIS reports' },
+    ],
+  },
+  {
+    id: 'crm',
+    name: 'CRM (Planned)',
+    description: 'Customer relationship pipeline configuration & leads',
+    permissions: [
+      { id: 'crm.read', name: 'View CRM', action: 'View', description: 'Access CRM pipeline' },
+      { id: 'crm.create', name: 'Create CRM Records', action: 'Create', description: 'Create CRM leads' },
+      { id: 'crm.update', name: 'Edit CRM Records', action: 'Edit', description: 'Update CRM records' },
+      { id: 'crm.delete', name: 'Delete CRM Records', action: 'Delete', description: 'Delete CRM entries' },
+      { id: 'crm.export', name: 'Export CRM', action: 'Export', description: 'Export CRM data' },
+      { id: 'crm.import', name: 'Import CRM', action: 'Import', description: 'Import CRM leads' },
+    ],
+  },
+  {
+    id: 'system_settings',
+    name: 'System Settings / ERP Configuration',
+    description: 'Global ERP branding, themes, layout, and company policies (Super Admin Only)',
+    permissions: [
+      { id: 'system_settings.read', name: 'View System Settings', action: 'View', description: 'View global ERP settings' },
+      { id: 'system_settings.update', name: 'Modify System Settings', action: 'Edit', description: 'Modify global ERP settings' },
+    ],
+  },
 ];
 
 // Sensitive administrative modules excluded from custom role permission selection
-export const CUSTOM_ROLE_EXCLUDED_MODULES = ['users', 'roles'];
+export const CUSTOM_ROLE_EXCLUDED_MODULES = ['system_settings'];
 
 // Helper to get total permission count in registry
 export const ALL_REGISTERED_PERMISSIONS = Array.from(

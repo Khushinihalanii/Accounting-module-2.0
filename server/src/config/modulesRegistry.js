@@ -291,25 +291,643 @@ export function expandEffectivePermissions(permissions = []) {
  * Sensitive administrative modules excluded from custom role permission selection.
  * These modules cannot be granted via custom roles to prevent unauthorized administrative escalation.
  */
-export const CUSTOM_ROLE_EXCLUDED_MODULES = ['users', 'roles'];
+export const CUSTOM_ROLE_EXCLUDED_MODULES = ['system_settings'];
+
+export const PLANNED_MODULE_IDS = [
+  'inventory_management',
+  'purchasing',
+  'sales_distribution',
+  'production_management',
+  'hr_payroll',
+  'mis',
+  'mis_reports',
+  'crm',
+];
+
+export const SUPER_ADMIN_ONLY_MODULES = ['system_settings', 'groups'];
+
+export const SUPER_ADMIN_ONLY_PERMISSIONS = [
+  'companies.create',
+  'companies.update',
+  'companies.archive',
+  'groups.manage',
+  'system_settings.read',
+  'system_settings.update',
+  'system_settings.manage',
+];
+
+export const FINANCIAL_ACCOUNTING_MODULE_IDS = [
+  'accounting_groups',
+  'ledgers',
+  'cost_categories',
+  'cost_centres',
+  'voucher_types',
+  'tds_configuration',
+  'service_charges_others',
+  'budgets',
+  'interest_calculation',
+  'credit_limits',
+  'banking',
+  'vouchers',
+  'transactions',
+  'reports',
+];
+
+export const PLANNED_AND_ADMIN_MODULES = [
+  {
+    id: 'inventory_management',
+    name: 'Inventory Management',
+    description: 'Stock items, warehouses, batches, stock valuation, and inventory movements (Coming Soon)',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actions: [
+      { key: 'read', name: 'View Inventory', description: 'View Inventory Management module and stock structure', actionType: 'view' },
+      { key: 'create', name: 'Create Stock Entries', description: 'Create items, bins, and stock entries', actionType: 'create' },
+      { key: 'update', name: 'Edit Inventory', description: 'Edit stock records and warehouse settings', actionType: 'edit' },
+      { key: 'delete', name: 'Delete Inventory', description: 'Delete draft stock entries or unused items', actionType: 'delete' },
+      { key: 'approve', name: 'Approve / Reject Stock', description: 'Approve or reject inventory adjustments and transfers', actionType: 'approve' },
+      { key: 'export', name: 'Export Inventory', description: 'Export stock registers and valuation summaries', actionType: 'export' },
+      { key: 'print', name: 'Print Inventory', description: 'Print stock reports and bin slips', actionType: 'print' },
+      { key: 'import', name: 'Import Inventory', description: 'Bulk import item masters and opening stock', actionType: 'import' },
+    ],
+  },
+  {
+    id: 'purchasing',
+    name: 'Purchasing',
+    description: 'Purchase requisitions, RFQs, purchase orders, GRN, and supplier procurement workflows (Coming Soon)',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actions: [
+      { key: 'read', name: 'View Purchasing', description: 'View Purchasing module and procurement records', actionType: 'view' },
+      { key: 'create', name: 'Create Purchase Orders', description: 'Create requisitions, POs, and GRNs', actionType: 'create' },
+      { key: 'update', name: 'Edit Purchase Orders', description: 'Modify draft purchase documents', actionType: 'edit' },
+      { key: 'delete', name: 'Delete Purchase Orders', description: 'Remove cancelled or draft purchase entries', actionType: 'delete' },
+      { key: 'approve', name: 'Approve / Reject PO', description: 'Approve or reject purchase requisitions and POs', actionType: 'approve' },
+      { key: 'export', name: 'Export Purchasing', description: 'Export procurement schedules and PO logs', actionType: 'export' },
+      { key: 'print', name: 'Print Purchase Docs', description: 'Print purchase orders and GRN slips', actionType: 'print' },
+    ],
+  },
+  {
+    id: 'sales_distribution',
+    name: 'Sales And Distribution',
+    description: 'Quotations, sales orders, dispatch notes, delivery challans, and distribution (Coming Soon)',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actions: [
+      { key: 'read', name: 'View Sales & Distribution', description: 'View Sales and Distribution module', actionType: 'view' },
+      { key: 'create', name: 'Create Sales Orders', description: 'Create quotations, sales orders, and dispatches', actionType: 'create' },
+      { key: 'update', name: 'Edit Sales Orders', description: 'Edit pending orders and dispatch plans', actionType: 'edit' },
+      { key: 'delete', name: 'Delete Sales Orders', description: 'Delete draft sales orders and quotes', actionType: 'delete' },
+      { key: 'approve', name: 'Approve / Reject Orders', description: 'Approve or reject sales quotes and dispatches', actionType: 'approve' },
+      { key: 'export', name: 'Export Sales Data', description: 'Export order registers and dispatch summaries', actionType: 'export' },
+      { key: 'print', name: 'Print Sales Docs', description: 'Print quotations and delivery challans', actionType: 'print' },
+    ],
+  },
+  {
+    id: 'production_management',
+    name: 'Production Management',
+    description: 'Bill of Materials, work orders, production schedules, and shop floor control (Coming Soon)',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actions: [
+      { key: 'read', name: 'View Production', description: 'View Production Management module', actionType: 'view' },
+      { key: 'create', name: 'Create Work Orders', description: 'Create BOMs and production work orders', actionType: 'create' },
+      { key: 'update', name: 'Edit Work Orders', description: 'Modify routing steps and work order status', actionType: 'edit' },
+      { key: 'delete', name: 'Delete Work Orders', description: 'Remove unstarted work orders', actionType: 'delete' },
+      { key: 'approve', name: 'Approve / Reject Production', description: 'Approve or reject production runs and QA holds', actionType: 'approve' },
+      { key: 'export', name: 'Export Production', description: 'Export production schedules and yield logs', actionType: 'export' },
+      { key: 'print', name: 'Print Job Cards', description: 'Print work orders and job cards', actionType: 'print' },
+    ],
+  },
+  {
+    id: 'hr_payroll',
+    name: 'HR And Payroll',
+    description: 'Employee attendance, leave management, payroll processing, and statutory compliance (Coming Soon)',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actions: [
+      { key: 'read', name: 'View HR & Payroll', description: 'View HR And Payroll module', actionType: 'view' },
+      { key: 'create', name: 'Create Payroll Runs', description: 'Create employee payroll and attendance batches', actionType: 'create' },
+      { key: 'update', name: 'Edit HR & Payroll', description: 'Update pay structures and attendance records', actionType: 'edit' },
+      { key: 'delete', name: 'Delete Payroll Drafts', description: 'Delete draft payroll batches', actionType: 'delete' },
+      { key: 'approve', name: 'Approve / Reject Payroll', description: 'Approve or reject leave requests and payroll runs', actionType: 'approve' },
+      { key: 'export', name: 'Export Payroll', description: 'Export salary sheets and compliance filings', actionType: 'export' },
+      { key: 'print', name: 'Print Payslips', description: 'Print payslips and HR registers', actionType: 'print' },
+      { key: 'import', name: 'Import Attendance', description: 'Import biometric attendance and salary inputs', actionType: 'import' },
+    ],
+  },
+  {
+    id: 'mis',
+    name: 'MIS',
+    description: 'Management Information System executive workspace (Coming Soon)',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actions: [
+      { key: 'read', name: 'View MIS', description: 'Access MIS navigation and KPI overview', actionType: 'view' },
+      { key: 'export', name: 'Export MIS Briefs', description: 'Export executive MIS summaries', actionType: 'export' },
+      { key: 'print', name: 'Print MIS Briefs', description: 'Print executive dashboards', actionType: 'print' },
+    ],
+  },
+  {
+    id: 'mis_reports',
+    name: 'MIS Reports',
+    description: 'Executive MIS intelligence, variance analytics, and board reports (Coming Soon)',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actions: [
+      { key: 'read', name: 'View MIS Reports', description: 'View MIS Reports under MIS module', actionType: 'view' },
+      { key: 'export', name: 'Export MIS Reports', description: 'Export MIS analytics to spreadsheets', actionType: 'export' },
+      { key: 'print', name: 'Print MIS Reports', description: 'Print management pack reports', actionType: 'print' },
+    ],
+  },
+  {
+    id: 'crm',
+    name: 'CRM',
+    description: 'Customer relationship pipeline configuration & lead stages (Coming Soon / Super Admin Config)',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actions: [
+      { key: 'read', name: 'View CRM', description: 'View CRM settings and pipeline overview', actionType: 'view' },
+      { key: 'create', name: 'Create CRM Leads', description: 'Create CRM pipeline entries', actionType: 'create' },
+      { key: 'update', name: 'Edit CRM Records', description: 'Update CRM pipeline stages and records', actionType: 'edit' },
+      { key: 'delete', name: 'Delete CRM Records', description: 'Delete CRM entries', actionType: 'delete' },
+      { key: 'export', name: 'Export CRM Data', description: 'Export pipeline data', actionType: 'export' },
+      { key: 'import', name: 'Import CRM Data', description: 'Import leads and contacts', actionType: 'import' },
+    ],
+  },
+  {
+    id: 'system_settings',
+    name: 'System Settings / ERP Configuration',
+    description: 'Super Admin ERP branding, themes, layout, CRM configuration, and security policies',
+    category: 'Administration',
+    superAdminOnly: true,
+    actions: [
+      { key: 'read', name: 'View System Settings', description: 'View global ERP configuration (Super Admin only)', actionType: 'view' },
+      { key: 'update', name: 'Modify System Settings', description: 'Configure ERP branding, themes, modules, and limits', actionType: 'edit' },
+    ],
+  },
+];
+
+for (const mod of PLANNED_AND_ADMIN_MODULES) {
+  if (!ERP_MODULES.some((existing) => existing.id === mod.id)) {
+    ERP_MODULES.push(mod);
+  }
+}
+
+/**
+ * Returns default permission list for the system Company Admin role.
+ * Excludes Super Admin-only permissions (company create/archive, groups, system_settings).
+ */
+export function getCompanyAdminDefaultPermissions() {
+  const perms = [];
+  for (const mod of ERP_MODULES) {
+    if (SUPER_ADMIN_ONLY_MODULES.includes(mod.id)) continue;
+    for (const act of mod.actions || []) {
+      const key = `${mod.id}.${act.key}`;
+      if (!SUPER_ADMIN_ONLY_PERMISSIONS.includes(key)) {
+        perms.push(key);
+      }
+    }
+  }
+  return Array.from(new Set(perms));
+}
+
+/**
+ * Check if a module is enabled globally and at the company level.
+ */
+export function isModuleEnabledForCompany(moduleId, company = null, systemSettings = null) {
+  const globalMap = systemSettings?.modules?.enabledModules;
+  if (globalMap) {
+    const val = typeof globalMap.get === 'function' ? globalMap.get(moduleId) : globalMap[moduleId];
+    if (val === false) return false;
+  }
+
+  if (PLANNED_MODULE_IDS.includes(moduleId) && systemSettings?.modules?.showComingSoonModules === false) {
+    return false;
+  }
+
+  if (company && Array.isArray(company.enabledModules)) {
+    // Handle umbrella financial_accounting check vs sub-module ids
+    if (FINANCIAL_ACCOUNTING_MODULE_IDS.includes(moduleId)) {
+      const hasAnyFinancial =
+        company.enabledModules.includes('financial_accounting') ||
+        company.enabledModules.includes(moduleId);
+      return hasAnyFinancial;
+    }
+    return company.enabledModules.includes(moduleId);
+  }
+
+  return true;
+}
+
+export const ADMIN_MODULE_IDS = ['companies', 'branches', 'users', 'roles'];
+
+/**
+ * High-Level ERP Modules for simplified Company-Admin & Enterprise Role Management UI.
+ * Groups all underlying granular permissions into the 11 main ERP modules cleanly.
+ */
+export const HIGH_LEVEL_ERP_MODULES = [
+  {
+    id: 'financial_accounting',
+    name: 'Financial Accounting',
+    description: 'Accounting masters, Chart of Accounts, ledgers, vouchers, banking, AR/AP & financial statements',
+    category: 'Core ERP',
+    comingSoon: false,
+    actionBuckets: {
+      view: [
+        'dashboard.read',
+        'accounting_groups.read',
+        'ledgers.read',
+        'cost_categories.read',
+        'cost_centres.read',
+        'voucher_types.read',
+        'tds_configuration.read',
+        'service_charges_others.read',
+        'budgets.read',
+        'interest_calculation.read',
+        'credit_limits.read',
+        'banking.read',
+        'vouchers.read',
+        'transactions.read',
+        'reports.read',
+      ],
+      create: [
+        'accounting_groups.create',
+        'ledgers.create',
+        'cost_categories.create',
+        'cost_centres.create',
+        'voucher_types.create',
+        'tds_configuration.create',
+        'service_charges_others.create',
+        'budgets.create',
+        'interest_calculation.calculate',
+        'interest_calculation.post',
+        'vouchers.create',
+        'transactions.create',
+      ],
+      edit: [
+        'accounting_groups.update',
+        'ledgers.update',
+        'cost_categories.update',
+        'cost_centres.update',
+        'voucher_types.update',
+        'tds_configuration.update',
+        'service_charges_others.update',
+        'budgets.update',
+        'interest_calculation.configure',
+        'credit_limits.manage',
+        'banking.reconcile',
+        'vouchers.update',
+        'transactions.update',
+      ],
+      delete: [
+        'accounting_groups.delete',
+        'ledgers.delete',
+        'cost_categories.delete',
+        'cost_centres.delete',
+        'voucher_types.delete',
+        'tds_configuration.delete',
+        'service_charges_others.delete',
+        'budgets.delete',
+        'vouchers.delete',
+      ],
+      approve: ['vouchers.approve', 'credit_limits.override', 'banking.unmatch'],
+      export_import_print: [
+        'ledgers.export',
+        'banking.import_statement',
+        'vouchers.print',
+        'reports.export',
+        'reports.print',
+      ],
+    },
+  },
+  {
+    id: 'inventory_management',
+    name: 'Inventory Management',
+    description: 'Stock items, warehouses, batches, stock valuation & inventory movements',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actionBuckets: {
+      view: ['inventory_management.read'],
+      create: ['inventory_management.create'],
+      edit: ['inventory_management.update'],
+      delete: ['inventory_management.delete'],
+      approve: ['inventory_management.approve'],
+      export_import_print: [
+        'inventory_management.import',
+        'inventory_management.export',
+        'inventory_management.print',
+      ],
+    },
+  },
+  {
+    id: 'purchasing',
+    name: 'Purchasing',
+    description: 'Purchase requisitions, RFQs, purchase orders, GRN & supplier procurement',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actionBuckets: {
+      view: ['purchasing.read'],
+      create: ['purchasing.create'],
+      edit: ['purchasing.update'],
+      delete: ['purchasing.delete'],
+      approve: ['purchasing.approve'],
+      export_import_print: ['purchasing.export', 'purchasing.print'],
+    },
+  },
+  {
+    id: 'sales_distribution',
+    name: 'Sales And Distribution',
+    description: 'Quotations, sales orders, dispatch notes, delivery challans & distribution',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actionBuckets: {
+      view: ['sales_distribution.read'],
+      create: ['sales_distribution.create'],
+      edit: ['sales_distribution.update'],
+      delete: ['sales_distribution.delete'],
+      approve: ['sales_distribution.approve'],
+      export_import_print: ['sales_distribution.export', 'sales_distribution.print'],
+    },
+  },
+  {
+    id: 'production_management',
+    name: 'Production Management',
+    description: 'Bill of Materials, work orders, production schedules & shop-floor tracking',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actionBuckets: {
+      view: ['production_management.read'],
+      create: ['production_management.create'],
+      edit: ['production_management.update'],
+      delete: ['production_management.delete'],
+      approve: ['production_management.approve'],
+      export_import_print: ['production_management.export', 'production_management.print'],
+    },
+  },
+  {
+    id: 'hr_payroll',
+    name: 'HR And Payroll',
+    description: 'Employee attendance, leave management, payroll processing & statutory filings',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actionBuckets: {
+      view: ['hr_payroll.read'],
+      create: ['hr_payroll.create'],
+      edit: ['hr_payroll.update'],
+      delete: ['hr_payroll.delete'],
+      approve: ['hr_payroll.approve'],
+      export_import_print: ['hr_payroll.import', 'hr_payroll.export', 'hr_payroll.print'],
+    },
+  },
+  {
+    id: 'mis_reports_group',
+    name: 'MIS & Reports',
+    description: 'Executive MIS workspace, KPI analytics & management pack reports',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actionBuckets: {
+      view: ['mis.read', 'mis_reports.read'],
+      create: [],
+      edit: [],
+      delete: [],
+      approve: [],
+      export_import_print: ['mis.export', 'mis.print', 'mis_reports.export', 'mis_reports.print'],
+    },
+  },
+  {
+    id: 'crm',
+    name: 'CRM',
+    description: 'Customer relationship pipeline, lead stages & opportunity tracking',
+    category: 'Planned Modules',
+    comingSoon: true,
+    actionBuckets: {
+      view: ['crm.read'],
+      create: ['crm.create'],
+      edit: ['crm.update'],
+      delete: ['crm.delete'],
+      approve: [],
+      export_import_print: ['crm.import', 'crm.export'],
+    },
+  },
+  {
+    id: 'company_branch_management',
+    name: 'Company & Branch Management',
+    description: 'Company profile settings and operational branch administration',
+    category: 'Administration',
+    comingSoon: false,
+    actionBuckets: {
+      view: ['companies.read', 'branches.read'],
+      create: ['branches.create'],
+      edit: ['companies.update', 'branches.update', 'branches.manage'],
+      delete: ['branches.delete'],
+      approve: [],
+      export_import_print: [],
+    },
+  },
+  {
+    id: 'users',
+    name: 'User Management',
+    description: 'User directory, credentials, status control & company branch access',
+    category: 'Administration',
+    comingSoon: false,
+    actionBuckets: {
+      view: ['users.read'],
+      create: ['users.create'],
+      edit: ['users.update'],
+      delete: ['users.disable'],
+      approve: [],
+      export_import_print: [],
+    },
+  },
+  {
+    id: 'roles',
+    name: 'Role & Permission Management',
+    description: 'Role creation, duplication & company-isolated module access control',
+    category: 'Administration',
+    comingSoon: false,
+    actionBuckets: {
+      view: ['roles.read'],
+      create: ['roles.create'],
+      edit: ['roles.update'],
+      delete: ['roles.delete'],
+      approve: [],
+      export_import_print: [],
+    },
+  },
+];
+
+/**
+ * Returns true if the high-level module is enabled for the company & global settings.
+ */
+export function isHighLevelModuleEnabled(highLevelId, company = null, systemSettings = null) {
+  if (highLevelId === 'mis_reports_group') {
+    return (
+      isModuleEnabledForCompany('mis', company, systemSettings) ||
+      isModuleEnabledForCompany('mis_reports', company, systemSettings)
+    );
+  }
+  if (highLevelId === 'company_branch_management' || highLevelId === 'users' || highLevelId === 'roles') {
+    const restricted = new Set(
+      systemSettings?.security?.companyAdminRestrictedModules || ['groups', 'system_settings']
+    );
+    if (highLevelId === 'users' && restricted.has('users')) return false;
+    if (highLevelId === 'roles' && restricted.has('roles')) return false;
+    return true;
+  }
+  return isModuleEnabledForCompany(highLevelId, company, systemSettings);
+}
+
+/**
+ * Returns the 11 high-level ERP modules filtered by company enabledModules, ceilings, and actor permissions.
+ */
+export function getHighLevelPermissionsRegistryPayload(context = null) {
+  const filterByContext = !!context;
+  const isSuperAdmin = !!context?.isSuperAdmin;
+  const userPermSet = new Set(context?.userPermissions || []);
+  const company = context?.company || null;
+  const systemSettings = context?.systemSettings || null;
+  const ceilingSet =
+    company && Array.isArray(company.permissionCeilings)
+      ? new Set(company.permissionCeilings)
+      : null;
+
+  const filterBucket = (rawPerms = []) => {
+    return rawPerms.filter((perm) => {
+      if (!filterByContext || isSuperAdmin) return true;
+      if (SUPER_ADMIN_ONLY_PERMISSIONS.includes(perm)) return false;
+      if (ceilingSet && !ceilingSet.has(perm)) return false;
+      if (userPermSet.size > 0 && !userPermSet.has(perm)) return false;
+      return true;
+    });
+  };
+
+  return HIGH_LEVEL_ERP_MODULES.reduce((acc, mod) => {
+    if (filterByContext && !isSuperAdmin) {
+      if (!isHighLevelModuleEnabled(mod.id, company, systemSettings)) {
+        return acc;
+      }
+    }
+
+    const actionBuckets = {};
+    const allModulePerms = [];
+
+    for (const [bucketKey, perms] of Object.entries(mod.actionBuckets)) {
+      const eligible = filterBucket(perms);
+      actionBuckets[bucketKey] = eligible;
+      eligible.forEach((p) => {
+        if (!allModulePerms.includes(p)) allModulePerms.push(p);
+      });
+    }
+
+    if (filterByContext && !isSuperAdmin && allModulePerms.length === 0) {
+      return acc;
+    }
+
+    acc.push({
+      id: mod.id,
+      name: mod.name,
+      description: mod.description,
+      category: mod.category,
+      comingSoon: Boolean(mod.comingSoon),
+      actionBuckets,
+      allPermissions: allModulePerms,
+    });
+    return acc;
+  }, []);
+}
+
+/**
+ * Expands high-level moduleAssignments array ([{ moduleId, mode, actions }]) into concrete backend permission keys,
+ * enforcing module enablement, permission ceilings, and actor permissions.
+ */
+export function resolveModuleAssignmentsToPermissions(moduleAssignments = [], context = null) {
+  const registry = getHighLevelPermissionsRegistryPayload(context);
+  const byId = new Map(registry.map((m) => [m.id, m]));
+  const result = new Set();
+
+  for (const item of moduleAssignments) {
+    if (!item || !item.moduleId) continue;
+    const mod = byId.get(item.moduleId);
+    if (!mod) continue;
+
+    const mode = item.mode || 'custom';
+    if (mode === 'none') continue;
+    if (mode === 'full') {
+      mod.allPermissions.forEach((p) => result.add(p));
+      continue;
+    }
+    if (mode === 'read_only') {
+      (mod.actionBuckets.view || []).forEach((p) => result.add(p));
+      continue;
+    }
+
+    const requestedActions = Array.isArray(item.actions) ? item.actions : [];
+    for (const bucketKey of requestedActions) {
+      (mod.actionBuckets[bucketKey] || []).forEach((p) => result.add(p));
+    }
+  }
+
+  return Array.from(result);
+}
 
 /**
  * Returns the module registry with full metadata, action keys, and combined manage action.
+ * Optionally filters modules & actions based on user role, company enabledModules, ceilings, and system security settings.
  */
-export function getPermissionsRegistryPayload() {
-  return ERP_MODULES.map((mod) => ({
-    id: mod.id,
-    name: mod.name,
-    description: mod.description,
-    category: mod.category,
-    managePermission: `${mod.id}.manage`,
-    excludeFromCustomRoles: CUSTOM_ROLE_EXCLUDED_MODULES.includes(mod.id),
-    actions: mod.actions.map((act) => ({
-      key: act.key,
-      actionType: act.actionType || act.key,
-      permissionKey: `${mod.id}.${act.key}`,
-      name: act.name,
-      description: act.description,
-    })),
-  }));
+export function getPermissionsRegistryPayload(context = null) {
+  const filterByContext = !!context;
+  const isSuperAdmin = !!context?.isSuperAdmin;
+  const userPermSet = new Set(context?.userPermissions || []);
+  const company = context?.company || null;
+  const systemSettings = context?.systemSettings || null;
+  const restrictedModules = new Set(
+    systemSettings?.security?.companyAdminRestrictedModules || ['groups', 'system_settings']
+  );
+
+  const ceilingSet =
+    company && Array.isArray(company.permissionCeilings)
+      ? new Set(company.permissionCeilings)
+      : null;
+
+  return ERP_MODULES.reduce((acc, mod) => {
+    if (filterByContext && !isSuperAdmin) {
+      if (SUPER_ADMIN_ONLY_MODULES.includes(mod.id)) return acc;
+      if (restrictedModules.has(mod.id) && mod.id !== 'companies') return acc;
+      if (!isModuleEnabledForCompany(mod.id, company, systemSettings)) return acc;
+    }
+
+    const mappedActions = (mod.actions || [])
+      .map((act) => ({
+        key: act.key,
+        actionType: act.actionType || act.key,
+        permissionKey: `${mod.id}.${act.key}`,
+        name: act.name,
+        description: act.description,
+      }))
+      .filter((act) => {
+        if (!filterByContext || isSuperAdmin) return true;
+        if (SUPER_ADMIN_ONLY_PERMISSIONS.includes(act.permissionKey)) return false;
+        if (ceilingSet && !ceilingSet.has(act.permissionKey)) return false;
+        if (userPermSet.size > 0 && !userPermSet.has(act.permissionKey)) return false;
+        return true;
+      });
+
+    if (filterByContext && !isSuperAdmin && mappedActions.length === 0) {
+      return acc;
+    }
+
+    acc.push({
+      id: mod.id,
+      name: mod.name,
+      description: mod.description,
+      category: mod.category,
+      comingSoon: Boolean(mod.comingSoon),
+      superAdminOnly: Boolean(mod.superAdminOnly || SUPER_ADMIN_ONLY_MODULES.includes(mod.id)),
+      managePermission: `${mod.id}.manage`,
+      excludeFromCustomRoles: CUSTOM_ROLE_EXCLUDED_MODULES.includes(mod.id),
+      actions: mappedActions,
+    });
+    return acc;
+  }, []);
 }

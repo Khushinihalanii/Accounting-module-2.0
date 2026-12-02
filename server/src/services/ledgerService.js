@@ -3,6 +3,8 @@ import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import Transaction from '../models/Transaction.js';
 import Voucher from '../models/Voucher.js';
+import ReceivableInvoice from '../models/ReceivableInvoice.js';
+import VendorBill from '../models/VendorBill.js';
 import Company from '../models/Company.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import {
@@ -259,21 +261,49 @@ export async function validateLedgerDeletion(companyId, ledgerId) {
   }
 
   if (ledger.isSystem) {
-    const err = new Error(`Cannot delete system-defined ledger "${ledger.name}". System accounts are required for accounting integrity.`);
+    const err = new Error(
+      `Cannot delete default account "${ledger.name}". It is required for core accounting and financial reporting integrity.`
+    );
     err.code = 'SYSTEM_LEDGER_PROTECTED';
     err.statusCode = 403;
     throw err;
   }
 
-  // Check if any transaction references this ledger
-  // Future-proofing: check Transaction schema for ledger references or line items
-  const referencingTransaction = await Transaction.findOne({
-    company: companyId,
-    $or: [{ ledger: ledgerId }, { 'entries.ledger': ledgerId }, { 'items.ledger': ledgerId }],
-  });
+  const [refTx, refVoucher, refInvoice, refBill] = await Promise.all([
+    Transaction.findOne({
+      company: companyId,
+      $or: [{ ledger: ledgerId }, { 'entries.ledger': ledgerId }, { 'items.ledger': ledgerId }],
+    }).select('_id').lean(),
+    Voucher.findOne({
+      company: companyId,
+      $or: [{ party: ledgerId }, { 'entries.ledger': ledgerId }],
+    }).select('_id').lean(),
+    ReceivableInvoice.findOne({
+      company: companyId,
+      $or: [
+        { customerLedger: ledgerId },
+        { salesLedger: ledgerId },
+        { otherChargesLedger: ledgerId },
+        { discountLedger: ledgerId },
+        { 'items.salesLedger': ledgerId },
+      ],
+    }).select('_id').lean(),
+    VendorBill.findOne({
+      company: companyId,
+      $or: [
+        { vendorLedger: ledgerId },
+        { purchaseLedger: ledgerId },
+        { otherChargesLedger: ledgerId },
+        { tdsPayableLedger: ledgerId },
+        { 'items.purchaseLedger': ledgerId },
+      ],
+    }).select('_id').lean(),
+  ]);
 
-  if (referencingTransaction || (await Voucher.findOne({ company: companyId, 'entries.ledger': ledgerId }))) {
-    const err = new Error(`Cannot delete ledger "${ledger.name}" because it is referenced in posted accounting transactions or vouchers.`);
+  if (refTx || refVoucher || refInvoice || refBill) {
+    const err = new Error(
+      `Cannot delete account "${ledger.name}" because it is referenced in existing vouchers, invoices, bills, or historical transactions.`
+    );
     err.code = 'LEDGER_REFERENCED_IN_TRANSACTIONS';
     err.statusCode = 400;
     throw err;

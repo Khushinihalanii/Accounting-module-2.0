@@ -8,6 +8,8 @@
   --color-primary-hover: #1d4ed8;
   --color-primary-light: #eff6ff;
   --color-primary-text: #1e40af;
+  --color-secondary: #38bdf8;
+  color-scheme: light dark;
 
   --sidebar-bg: #0f172a;
   --sidebar-border: #1e293b;
@@ -93,13 +95,41 @@ body {
 }
 
 .brand-badge {
-  background: linear-gradient(135deg, #2563eb, #38bdf8);
+  background: linear-gradient(135deg, var(--color-primary), var(--color-secondary, #38bdf8));
   color: white;
   font-weight: 700;
   font-size: 1rem;
   padding: 0.4rem 0.65rem;
   border-radius: var(--radius-sm);
   letter-spacing: 0.05em;
+}
+
+:root[data-sidebar='compact'] .sidebar {
+  width: 224px;
+}
+
+:root[data-density='compact'] .content-scrollable {
+  padding: 1.15rem;
+}
+
+:root[data-theme='dark'] .page-title,
+:root[data-theme='dark'] .stat-value {
+  color: var(--text-main);
+}
+
+:root[data-theme='dark'] table,
+:root[data-theme='dark'] .card,
+:root[data-theme='dark'] .modal-content {
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  border-color: var(--border-light);
+}
+
+:root[data-theme='dark'] .form-input,
+:root[data-theme='dark'] .form-select {
+  background-color: var(--bg-subtle);
+  color: var(--text-main);
+  border-color: var(--border-strong);
 }
 
 .brand-title {

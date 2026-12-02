@@ -5,6 +5,7 @@ import { rolesApi } from '../api/roles.js';
 import { branchesApi } from '../api/branches.js';
 import { useCompany } from '../context/CompanyContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useSystemSettings } from '../context/SystemSettingsContext.jsx';
 import {
   Shield,
   ShieldCheck,
@@ -20,8 +21,10 @@ import {
 
 export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
   const isEditing = !!user;
-  const { selectedCompany } = useCompany();
+  const { companies, selectedCompany } = useCompany();
   const { isSuperAdmin } = useAuth();
+  const { settings } = useSystemSettings();
+  const minPwdLen = settings?.security?.enforcePasswordMinLength || 8;
 
   // Form Fields
   const [name, setName] = useState('');
@@ -29,6 +32,7 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
   const [password, setPassword] = useState('');
   const [status, setStatus] = useState('active');
   const [selectedRoleId, setSelectedRoleId] = useState('');
+  const [targetCompanyId, setTargetCompanyId] = useState('');
 
   // Branch Access Fields
   const [allBranchesAccess, setAllBranchesAccess] = useState(false);
@@ -46,17 +50,31 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
   const [error, setError] = useState('');
   const [validationErrors, setValidationErrors] = useState({});
 
-  // Fetch active roles & branches when modal opens
+  // Initialize targetCompanyId when modal opens
+  useEffect(() => {
+    if (isOpen) {
+      const userFirstCompany =
+        user?.assignedCompanies?.[0]?._id || user?.assignedCompanies?.[0] || '';
+      const resolvedComp = isSuperAdmin
+        ? userFirstCompany || selectedCompany?._id || ''
+        : selectedCompany?._id || userFirstCompany || '';
+      setTargetCompanyId(resolvedComp ? String(resolvedComp) : '');
+    }
+  }, [isOpen, user, selectedCompany?._id, isSuperAdmin]);
+
+  // Fetch active roles & branches when modal opens or target company changes
   useEffect(() => {
     if (isOpen) {
       setLoadingRoles(true);
       setError('');
       setValidationErrors({});
 
+      const roleQuery = targetCompanyId ? { companyId: targetCompanyId } : {};
       rolesApi
-        .list()
+        .list(roleQuery)
         .then((res) => {
-          const list = res.roles || [];
+          const rawList = res.roles || [];
+          const list = isSuperAdmin ? rawList : rawList.filter((r) => r.key !== 'super_admin');
           setRoles(list);
 
           if (user) {
@@ -104,11 +122,11 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
           setLoadingRoles(false);
         });
 
-      // Load branches for current company
-      if (selectedCompany?._id) {
+      // Load branches for target company
+      if (targetCompanyId) {
         setLoadingBranches(true);
         branchesApi
-          .listByCompany(selectedCompany._id)
+          .listByCompany(targetCompanyId)
           .then((res) => {
             setAvailableBranches(res.branches || []);
           })
@@ -118,9 +136,11 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
           .finally(() => {
             setLoadingBranches(false);
           });
+      } else {
+        setAvailableBranches([]);
       }
     }
-  }, [isOpen, user, selectedCompany?._id]);
+  }, [isOpen, user, targetCompanyId, isSuperAdmin]);
 
   // Selected role metadata
   const selectedRole = useMemo(() => {
@@ -139,15 +159,20 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
     if (!isEditing) {
       if (!password) {
         errors.password = 'Password is required for new user.';
-      } else if (password.length < 8) {
-        errors.password = 'Password must be at least 8 characters long.';
+      } else if (password.length < minPwdLen) {
+        errors.password = `Password must be at least ${minPwdLen} characters long.`;
       }
-    } else if (password && password.length < 8) {
-      errors.password = 'Password must be at least 8 characters long.';
+    } else if (password && password.length < minPwdLen) {
+      errors.password = `Password must be at least ${minPwdLen} characters long.`;
     }
 
     if (!selectedRoleId) {
       errors.role = 'Please assign a role to the user.';
+    }
+
+    const pickedRole = roles.find((r) => r._id === selectedRoleId);
+    if (!targetCompanyId && pickedRole?.key !== 'super_admin') {
+      errors.company = 'Please assign a company for this user.';
     }
 
     setValidationErrors(errors);
@@ -162,12 +187,13 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
 
     setLoading(true);
     try {
+      const effectiveCompId = targetCompanyId || selectedCompany?._id || null;
       const payload = {
         name: name.trim(),
         email: email.trim().toLowerCase(),
         roles: selectedRoleId ? [selectedRoleId] : [],
         status,
-        assignedCompanies: selectedCompany ? [selectedCompany._id] : [],
+        assignedCompanies: effectiveCompId ? [effectiveCompId] : [],
         allBranchesAccess: Boolean(allBranchesAccess),
         assignedBranches: allBranchesAccess ? [] : assignedBranches,
         defaultBranch: defaultBranch || null,
@@ -542,26 +568,59 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
           </div>
 
           {/* Company Scope Context */}
-          {selectedCompany && (
-            <div
-              style={{
-                padding: '0.7rem 0.9rem',
-                backgroundColor: '#eff6ff',
-                border: '1px solid #bfdbfe',
-                borderRadius: '6px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                fontSize: '0.8rem',
-                color: '#1e40af',
-              }}
-            >
-              <Building2 size={15} />
-              <span>
-                Authorized Company Scope: <strong>{selectedCompany.name}</strong>
+          <div className="form-group" style={{ marginBottom: '1.1rem' }}>
+            <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <Building2 size={15} color="#2563eb" /> Assigned Company
+            </label>
+            {isSuperAdmin ? (
+              <select
+                className={`form-select ${validationErrors.company ? 'is-invalid' : ''}`}
+                value={targetCompanyId}
+                onChange={(e) => {
+                  setTargetCompanyId(e.target.value);
+                  setAssignedBranches([]);
+                  setDefaultBranch('');
+                  if (validationErrors.company) setValidationErrors((prev) => ({ ...prev, company: null }));
+                }}
+              >
+                <option value="">-- Global / No Specific Company (Super Admin only) --</option>
+                {companies.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div
+                style={{
+                  padding: '0.7rem 0.9rem',
+                  backgroundColor: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  borderRadius: '6px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  fontSize: '0.85rem',
+                  color: '#1e40af',
+                }}
+              >
+                <Building2 size={15} />
+                <span>
+                  Locked to Company:{' '}
+                  <strong>
+                    {companies.find((c) => c._id === targetCompanyId)?.name ||
+                      selectedCompany?.name ||
+                      'Assigned Company'}
+                  </strong>
+                </span>
+              </div>
+            )}
+            {validationErrors.company && (
+              <span style={{ color: '#dc2626', fontSize: '0.78rem', marginTop: '0.25rem', display: 'block' }}>
+                {validationErrors.company}
               </span>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         <div

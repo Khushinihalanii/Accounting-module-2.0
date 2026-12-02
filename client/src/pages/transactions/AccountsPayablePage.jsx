@@ -83,7 +83,7 @@ export default function AccountsPayablePage() {
     try {
       const res = await vendorBillsApi.list(companyId, {
         search: searchTerm.trim(),
-        branch: selectedBranch,
+        ...(/^[a-fA-F0-9]{24}$/.test(selectedBranch) ? { branch: selectedBranch } : {}),
         status: selectedStatus,
         tab: activeTab === 'AGING' ? 'ALL' : activeTab,
         fromDate: dateRange.start,

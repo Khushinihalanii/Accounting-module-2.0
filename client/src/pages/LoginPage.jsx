@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { Lock, Mail, ShieldAlert, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useSystemSettings } from '../context/SystemSettingsContext.jsx';
 
 export default function LoginPage() {
   const { login, setupRequired } = useAuth();
+  const { settings } = useSystemSettings();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
@@ -49,23 +51,36 @@ export default function LoginPage() {
         }}
       >
         <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              padding: '0.65rem 1rem',
-              backgroundColor: '#2563eb',
-              color: 'white',
-              fontWeight: 800,
-              fontSize: '1.25rem',
-              borderRadius: '8px',
-              letterSpacing: '0.05em',
-              marginBottom: '1rem',
-            }}
-          >
-            FIDS
-          </div>
+          {settings?.branding?.logoUrl ? (
+            <img
+              src={settings.branding.logoUrl}
+              alt={settings.branding.erpName || 'ERP'}
+              style={{
+                height: '52px',
+                maxWidth: '180px',
+                objectFit: 'contain',
+                marginBottom: '0.85rem',
+              }}
+            />
+          ) : (
+            <div
+              style={{
+                display: 'inline-flex',
+                padding: '0.65rem 1rem',
+                backgroundColor: settings?.theme?.primaryColor || '#2563eb',
+                color: 'white',
+                fontWeight: 800,
+                fontSize: '1.25rem',
+                borderRadius: '8px',
+                letterSpacing: '0.05em',
+                marginBottom: '1rem',
+              }}
+            >
+              {settings?.branding?.erpName || 'FIDS'}
+            </div>
+          )}
           <h2 style={{ fontSize: '1.5rem', fontWeight: 700, color: '#0f172a', margin: '0 0 0.35rem' }}>
-            Accounting ERP
+            {settings?.branding?.erpSubtitle || 'Accounting ERP'}
           </h2>
           <p style={{ fontSize: '0.85rem', color: '#64748b' }}>
             Sign in to access your enterprise accounts

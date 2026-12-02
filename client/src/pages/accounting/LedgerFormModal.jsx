@@ -1152,15 +1152,9 @@ export default function LedgerFormModal({
                       setMailingName(e.target.value);
                     }
                   }}
-                  disabled={isEditing && ledger?.isSystem}
                   required
                   autoFocus
                 />
-                {isEditing && ledger?.isSystem && (
-                  <div style={{ fontSize: '0.75rem', color: '#1d4ed8', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Shield size={12} /> Standard Predefined Ledger (Name cannot be altered)
-                  </div>
-                )}
               </div>
 
               {/* Alias */}
@@ -1196,7 +1190,7 @@ export default function LedgerFormModal({
                   onChange={handleGroupChange}
                   placeholder={loadingGroups ? 'Loading groups...' : 'Select or search accounting group...'}
                   searchPlaceholder="Search group by name, nature..."
-                  disabled={loadingGroups || (isEditing && ledger?.isSystem)}
+                  disabled={loadingGroups}
                 />
                 {selectedGroupDoc && (
                   <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', flexWrap: 'wrap' }}>

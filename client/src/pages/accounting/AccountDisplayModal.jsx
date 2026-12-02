@@ -39,7 +39,6 @@ export default function AccountDisplayModal({
 
   if (!account) return null;
 
-  const isSystem = Boolean(account.isSystem);
   const isActive = account.isActive !== false;
 
   const formatCurrency = (amount) => {
@@ -57,21 +56,6 @@ export default function AccountDisplayModal({
       title={
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span>{account.name}</span>
-          {isSystem && (
-            <span
-              style={{
-                fontSize: '0.72rem',
-                backgroundColor: '#eff6ff',
-                color: '#2563eb',
-                border: '1px solid #bfdbfe',
-                padding: '2px 8px',
-                borderRadius: 4,
-                fontWeight: 600,
-              }}
-            >
-              System
-            </span>
-          )}
           <span
             style={{
               fontSize: '0.72rem',

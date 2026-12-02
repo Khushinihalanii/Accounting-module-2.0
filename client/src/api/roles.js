@@ -24,6 +24,12 @@ export const rolesApi = {
   },
   getUsers: (id) => apiRequest(`/roles/${id}/users`),
   assignUsers: (id, userIds) => apiRequest(`/roles/${id}/assign-users`, { method: 'POST', body: { userIds } }),
-  getPermissionsRegistry: () => apiRequest('/roles/permissions-registry'),
-  getTemplates: () => apiRequest('/roles/templates'),
+  getPermissionsRegistry: (companyId) => {
+    const qs = companyId ? `?companyId=${encodeURIComponent(companyId)}` : '';
+    return apiRequest(`/roles/permissions-registry${qs}`);
+  },
+  getTemplates: (companyId) => {
+    const qs = companyId ? `?companyId=${encodeURIComponent(companyId)}` : '';
+    return apiRequest(`/roles/templates${qs}`);
+  },
 };

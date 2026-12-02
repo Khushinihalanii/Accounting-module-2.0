@@ -973,24 +973,6 @@ function AccountTreeNode({
                       </span>
                     )}
 
-                    {ledger.isSystem && (
-                      <span
-                        style={{
-                          fontSize: '0.65rem',
-                          backgroundColor: '#dbeafe',
-                          color: '#1e40af',
-                          padding: '1px 6px',
-                          borderRadius: 8,
-                          fontWeight: 600,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 2,
-                        }}
-                      >
-                        <Shield size={10} /> Predefined
-                      </span>
-                    )}
-
                     {!ledger.isActive && (
                       <span style={{ fontSize: '0.65rem', color: '#b91c1c', fontWeight: 600 }}>
                         • Inactive
@@ -1273,20 +1255,6 @@ function FlatLedgersTable({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <BookOpen size={14} style={{ color: '#2563eb' }} />
                       <span>{l.name}</span>
-                      {l.isSystem && (
-                        <span
-                          style={{
-                            fontSize: '0.65rem',
-                            backgroundColor: '#dbeafe',
-                            color: '#1e40af',
-                            padding: '1px 6px',
-                            borderRadius: 6,
-                            fontWeight: 600,
-                          }}
-                        >
-                          Predefined
-                        </span>
-                      )}
                     </div>
                   </td>
                   <td style={{ padding: '0.65rem 1rem', color: '#475569' }}>

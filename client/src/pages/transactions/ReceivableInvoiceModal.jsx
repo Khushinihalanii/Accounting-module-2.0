@@ -28,6 +28,9 @@ import {
   Unlock,
   ShieldAlert,
   Building2,
+  Download,
+  Printer,
+  Eye,
 } from 'lucide-react';
 
 const STEPS = [
@@ -41,6 +44,7 @@ const UNITS = ['NOS', 'KG', 'TON', 'LTR', 'PCS', 'BOX', 'BAG', 'JOB', 'HRS', 'MO
 
 const createDefaultItem = () => ({
   id: Date.now() + Math.random(),
+  itemName: '',
   description: '',
   hsnSacCode: '',
   quantity: 1,
@@ -51,6 +55,29 @@ const createDefaultItem = () => ({
   gstRate: 0,
 });
 
+function formatDefaultPartyAddress(master, ledger) {
+  if (master) {
+    const parts = [
+      master.address,
+      master.addressLine2,
+      [master.city, master.state, master.pinCode].filter(Boolean).join(', '),
+      master.country && master.country !== 'India' ? master.country : '',
+    ].filter((x) => x && String(x).trim());
+    if (parts.length > 0) return parts.join(', ');
+  }
+  const md = ledger?.mailingDetails;
+  if (md) {
+    const parts = [
+      md.address,
+      md.addressLine2,
+      [md.city, md.state, md.pincode].filter(Boolean).join(', '),
+      md.country && md.country !== 'India' ? md.country : '',
+    ].filter((x) => x && String(x).trim());
+    if (parts.length > 0) return parts.join(', ');
+  }
+  return '';
+}
+
 export default function ReceivableInvoiceModal({
   isOpen,
   onClose,
@@ -59,6 +86,7 @@ export default function ReceivableInvoiceModal({
   selectedBranchId = '',
   editingInvoice = null,
   onSaved,
+  onViewPostedInvoice,
 }) {
   const isEditing = Boolean(editingInvoice?._id);
   const draftStorageKey = companyId ? `fids_ar_invoice_form_${companyId}` : '';
@@ -89,6 +117,11 @@ export default function ReceivableInvoiceModal({
   const [referenceNumber, setReferenceNumber] = useState('');
   const [customerLedger, setCustomerLedger] = useState('');
   const [supplyTypeOverride, setSupplyTypeOverride] = useState(''); // '' = auto
+  const [billingAddress, setBillingAddress] = useState('');
+  const [shippingAddress, setShippingAddress] = useState('');
+  const [postedResult, setPostedResult] = useState(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState('');
 
   // Step 2: Sales Ledger & Items
   const [salesLedger, setSalesLedger] = useState('');
@@ -327,6 +360,8 @@ export default function ReceivableInvoiceModal({
           ledList.find((l) => (l.group?.nature || '').toLowerCase() === 'income');
 
         if (editingInvoice) {
+          setPostedResult(null);
+          setPdfError('');
           setBranch(editingInvoice.branch?._id || editingInvoice.branch || '');
           setInvoiceNumber(editingInvoice.invoiceNumber || '');
           setInvoiceDate(editingInvoice.invoiceDate ? new Date(editingInvoice.invoiceDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
@@ -334,6 +369,8 @@ export default function ReceivableInvoiceModal({
           setBillingType(editingInvoice.billingType || 'Bill-to-Bill');
           setReferenceNumber(editingInvoice.referenceNumber || '');
           setCustomerLedger(editingInvoice.customerLedger?._id || editingInvoice.customerLedger || '');
+          setBillingAddress(editingInvoice.billingAddress || '');
+          setShippingAddress(editingInvoice.shippingAddress || '');
           setSalesLedger(editingInvoice.salesLedger?._id || editingInvoice.salesLedger || defaultSales?._id || '');
           setSupplyTypeOverride(editingInvoice.supplyType || '');
           setGstConfiguration(editingInvoice.gstConfiguration?._id || editingInvoice.gstConfiguration || '');
@@ -348,6 +385,7 @@ export default function ReceivableInvoiceModal({
             Array.isArray(editingInvoice.items) && editingInvoice.items.length > 0
               ? editingInvoice.items.map((it, idx) => ({
                   id: it._id || idx + 1,
+                  itemName: it.itemName || '',
                   description: it.description || '',
                   hsnSacCode: it.hsnSacCode || '',
                   quantity: it.quantity || 1,
@@ -360,6 +398,8 @@ export default function ReceivableInvoiceModal({
               : [createDefaultItem()]
           );
         } else {
+          setPostedResult(null);
+          setPdfError('');
           // Check localStorage for unsaved form recovery on refresh
           let restored = false;
           if (draftStorageKey) {
@@ -367,13 +407,15 @@ export default function ReceivableInvoiceModal({
               const savedRaw = localStorage.getItem(draftStorageKey);
               if (savedRaw) {
                 const parsed = JSON.parse(savedRaw);
-                if (parsed && (parsed.customerLedger || parsed.items?.some((i) => i.description || Number(i.rate) > 0))) {
+                if (parsed && (parsed.customerLedger || parsed.items?.some((i) => i.itemName || i.description || Number(i.rate) > 0))) {
                   setBranch(parsed.branch ?? (selectedBranchId || ''));
                   setInvoiceDate(parsed.invoiceDate || new Date().toISOString().slice(0, 10));
                   setDueDate(parsed.dueDate || new Date().toISOString().slice(0, 10));
                   setBillingType(parsed.billingType || 'Bill-to-Bill');
                   setReferenceNumber(parsed.referenceNumber || '');
                   setCustomerLedger(parsed.customerLedger || '');
+                  setBillingAddress(parsed.billingAddress || '');
+                  setShippingAddress(parsed.shippingAddress || '');
                   setSalesLedger(parsed.salesLedger || defaultSales?._id || '');
                   setSupplyTypeOverride(parsed.supplyTypeOverride || '');
                   setGstConfiguration(parsed.gstConfiguration || '');
@@ -430,6 +472,8 @@ export default function ReceivableInvoiceModal({
         billingType,
         referenceNumber,
         customerLedger,
+        billingAddress,
+        shippingAddress,
         salesLedger,
         supplyTypeOverride,
         gstConfiguration,
@@ -453,6 +497,8 @@ export default function ReceivableInvoiceModal({
     billingType,
     referenceNumber,
     customerLedger,
+    billingAddress,
+    shippingAddress,
     salesLedger,
     supplyTypeOverride,
     gstConfiguration,
@@ -465,16 +511,23 @@ export default function ReceivableInvoiceModal({
     narration,
   ]);
 
-  // Auto-adjust dueDate from customer's credit period when customer changes (new invoice)
+  // Auto-adjust dueDate & billing/shipping addresses when customer changes (new invoice)
   const handleCustomerChange = (val) => {
     setCustomerLedger(val);
-    if (!isEditing) {
-      const opt = customerLedgerOptions.find((o) => o.value === val);
-      const creditDays = opt?.master?.creditPeriod ?? opt?.ledger?.defaultCreditPeriod ?? 30;
-      const base = new Date(invoiceDate || Date.now());
-      if (!isNaN(base.getTime())) {
-        base.setDate(base.getDate() + (Number(creditDays) || 0));
-        setDueDate(base.toISOString().slice(0, 10));
+    const opt = customerLedgerOptions.find((o) => o.value === val);
+    if (opt) {
+      const addr = formatDefaultPartyAddress(opt.master, opt.ledger);
+      if (addr) {
+        setBillingAddress(addr);
+        setShippingAddress(addr);
+      }
+      if (!isEditing) {
+        const creditDays = opt?.master?.creditPeriod ?? opt?.ledger?.defaultCreditPeriod ?? 30;
+        const base = new Date(invoiceDate || Date.now());
+        if (!isNaN(base.getTime())) {
+          base.setDate(base.getDate() + (Number(creditDays) || 0));
+          setDueDate(base.toISOString().slice(0, 10));
+        }
       }
     }
   };
@@ -506,6 +559,8 @@ export default function ReceivableInvoiceModal({
     clearSavedFormDraft();
     setCurrentStep(1);
     setCustomerLedger('');
+    setBillingAddress('');
+    setShippingAddress('');
     setReferenceNumber('');
     setItems([createDefaultItem()]);
     setOtherCharges(0);
@@ -514,6 +569,8 @@ export default function ReceivableInvoiceModal({
     setIsGstExempt(false);
     setNarration('');
     setAttachment(null);
+    setPostedResult(null);
+    setPdfError('');
     setError('');
   };
 
@@ -549,8 +606,8 @@ export default function ReceivableInvoiceModal({
       if (!salesLedger) return setError('Please select a Sales / Income Ledger.'), false;
       if (!items.length) return setError('At least one line item is required.'), false;
       for (let i = 0; i < items.length; i++) {
-        if (!String(items[i].description || '').trim()) {
-          return setError(`Line #${i + 1}: Item/Service description is required.`), false;
+        if (!String(items[i].itemName || '').trim() && !String(items[i].description || '').trim()) {
+          return setError(`Line #${i + 1}: Item/Service name or description is required.`), false;
         }
         if (!(Number(items[i].quantity) > 0)) {
           return setError(`Line #${i + 1}: Quantity must be greater than zero.`), false;
@@ -591,13 +648,16 @@ export default function ReceivableInvoiceModal({
       billingType,
       referenceNumber: referenceNumber.trim(),
       customerLedger,
+      billingAddress: billingAddress.trim(),
+      shippingAddress: shippingAddress.trim(),
       salesLedger,
       supplyType: supplyDetails.supplyType,
       placeOfSupplyState: supplyDetails.placeOfSupplyState,
       gstConfiguration: gstConfiguration || null,
       isGstExempt,
       items: items.map((r) => ({
-        description: r.description.trim(),
+        itemName: String(r.itemName || r.description || '').trim(),
+        description: String(r.description || r.itemName || '').trim(),
         hsnSacCode: String(r.hsnSacCode || '').trim(),
         quantity: Number(r.quantity),
         unit: r.unit || 'NOS',
@@ -628,14 +688,42 @@ export default function ReceivableInvoiceModal({
         res = await receivableInvoicesApi.create(companyId, payload);
       }
 
+      const savedInv = res?.data?.invoice || res?.invoice || res;
       clearSavedFormDraft();
       setIdempotencyKey(`inv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
-      onSaved?.(res?.data?.invoice || res?.invoice || res);
-      onClose();
+      onSaved?.(savedInv);
+
+      if (targetStatus === 'posted' && savedInv?._id) {
+        setPostedResult(savedInv);
+      } else {
+        onClose();
+      }
     } catch (err) {
       setError(err?.message || 'Failed to save Receivable Invoice.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handlePostedPdfAction = async (mode) => {
+    if (!postedResult?._id) return;
+    setPdfError('');
+    setPdfBusy(true);
+    try {
+      if (mode === 'preview') {
+        await receivableInvoicesApi.previewPdf(companyId, postedResult._id);
+      } else if (mode === 'download') {
+        await receivableInvoicesApi.downloadPdf(companyId, postedResult._id, postedResult.invoiceNumber);
+      } else if (mode === 'print') {
+        await receivableInvoicesApi.printPdf(companyId, postedResult._id);
+      }
+    } catch (err) {
+      setPdfError(
+        err?.message ||
+          'Your invoice was posted safely, but generating the invoice PDF failed. You can retry or download later from Accounts Receivable.'
+      );
+    } finally {
+      setPdfBusy(false);
     }
   };
 
@@ -776,6 +864,92 @@ export default function ReceivableInvoiceModal({
 
         {loadingInit ? (
           <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b' }}>Loading company masters...</div>
+        ) : postedResult ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '0.5rem 0' }}>
+            <div style={{ backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '10px', padding: '1.15rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <CheckCircle2 size={28} color="#059669" />
+                <div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#065f46' }}>
+                    Invoice {postedResult.invoiceNumber} Posted Successfully
+                  </div>
+                  <div style={{ fontSize: '0.82rem', color: '#047857', marginTop: '0.15rem' }}>
+                    Customer: <strong>{postedResult.customerName}</strong> • Grand Total: <strong>{formatINR(postedResult.totalAmount)}</strong>
+                    {postedResult.voucherNumber ? ` • Sales Voucher #${postedResult.voucherNumber}` : ''}
+                  </div>
+                </div>
+              </div>
+              <span style={{ padding: '0.25rem 0.7rem', borderRadius: '999px', backgroundColor: '#d1fae5', color: '#065f46', fontSize: '0.75rem', fontWeight: 700 }}>
+                POSTED TO LEDGER
+              </span>
+            </div>
+
+            {pdfError && (
+              <div style={{ padding: '0.7rem 0.9rem', backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', color: '#92400e', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <AlertCircle size={16} />
+                <span>{pdfError}</span>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.55rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={pdfBusy}
+                  onClick={() => handlePostedPdfAction('preview')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                >
+                  <Eye size={15} /> Preview PDF
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={pdfBusy}
+                  onClick={() => handlePostedPdfAction('download')}
+                  style={{ backgroundColor: '#2563eb', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                >
+                  <Download size={15} /> Download PDF
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={pdfBusy}
+                  onClick={() => handlePostedPdfAction('print')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                >
+                  <Printer size={15} /> Print Invoice
+                </button>
+                {onViewPostedInvoice && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      const inv = postedResult;
+                      setPostedResult(null);
+                      onClose();
+                      onViewPostedInvoice(inv);
+                    }}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                  >
+                    <FileText size={15} /> View Invoice & Voucher Impact
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setPostedResult(null);
+                  onClose();
+                }}
+                style={{ backgroundColor: '#0f172a', borderColor: '#0f172a' }}
+              >
+                Done
+              </button>
+            </div>
+          </div>
         ) : (
           <>
             {/* STEP 1 */}
@@ -911,6 +1085,29 @@ export default function ReceivableInvoiceModal({
                       <span><strong>Credit Limit:</strong> {selectedCustomerObj.ledger.creditLimit > 0 ? formatINR(selectedCustomerObj.ledger.creditLimit) : 'No Limit'}</span>
                     </div>
                   )}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem', marginTop: '0.85rem' }}>
+                    <div>
+                      <label style={labelStyle}>Billing Address</label>
+                      <textarea
+                        rows={2}
+                        value={billingAddress}
+                        onChange={(e) => setBillingAddress(e.target.value)}
+                        placeholder="Customer billing street, city, state, PIN..."
+                        style={{ ...inputStyle, resize: 'vertical', fontFamily: 'inherit' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={labelStyle}>Shipping Address (if applicable)</label>
+                      <textarea
+                        rows={2}
+                        value={shippingAddress}
+                        onChange={(e) => setShippingAddress(e.target.value)}
+                        placeholder="Delivery / consignee address (defaults to billing address)..."
+                        style={{ ...inputStyle, resize: 'vertical', fontFamily: 'inherit' }}
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
@@ -962,17 +1159,19 @@ export default function ReceivableInvoiceModal({
                   </div>
 
                   <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', overflowX: 'auto' }}>
-                    <table className="erp-table" style={{ fontSize: '0.8rem', minWidth: '760px' }}>
+                    <table className="erp-table" style={{ fontSize: '0.78rem', minWidth: '880px' }}>
                       <thead>
                         <tr>
-                          <th style={{ width: '28%' }}>Item / Service Description *</th>
-                          <th style={{ width: '11%' }}>HSN/SAC</th>
-                          <th style={{ width: '9%' }}>Qty *</th>
-                          <th style={{ width: '10%' }}>Unit</th>
-                          <th style={{ width: '12%' }}>Rate (₹) *</th>
-                          <th style={{ width: '9%' }}>Disc %</th>
-                          <th style={{ width: '14%', textAlign: 'right' }}>Taxable (₹)</th>
-                          <th style={{ width: '7%' }}></th>
+                          <th style={{ width: '18%' }}>Item / Service Name *</th>
+                          <th style={{ width: '18%' }}>Description</th>
+                          <th style={{ width: '10%' }}>HSN/SAC</th>
+                          <th style={{ width: '8%' }}>Qty *</th>
+                          <th style={{ width: '9%' }}>Unit</th>
+                          <th style={{ width: '10%' }}>Rate (₹) *</th>
+                          <th style={{ width: '7%' }}>Disc %</th>
+                          <th style={{ width: '10%', textAlign: 'right' }}>Taxable (₹)</th>
+                          <th style={{ width: '10%', textAlign: 'right' }}>Total (₹)</th>
+                          <th style={{ width: '4%' }}></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -983,12 +1182,23 @@ export default function ReceivableInvoiceModal({
                               <td>
                                 <input
                                   type="text"
+                                  value={row.itemName || ''}
+                                  onChange={(e) =>
+                                    setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, itemName: e.target.value } : it)))
+                                  }
+                                  placeholder="Item or service title"
+                                  style={{ ...inputStyle, padding: '0.32rem 0.5rem', fontSize: '0.78rem' }}
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  type="text"
                                   value={row.description}
                                   onChange={(e) =>
                                     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, description: e.target.value } : it)))
                                   }
-                                  placeholder="Goods or service particulars"
-                                  style={{ ...inputStyle, padding: '0.32rem 0.5rem', fontSize: '0.8rem' }}
+                                  placeholder="Particulars / specs"
+                                  style={{ ...inputStyle, padding: '0.32rem 0.5rem', fontSize: '0.78rem' }}
                                 />
                               </td>
                               <td>
@@ -999,7 +1209,7 @@ export default function ReceivableInvoiceModal({
                                     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, hsnSacCode: e.target.value } : it)))
                                   }
                                   placeholder={selectedGstConfig?.hsnSacCode || 'HSN'}
-                                  style={{ ...inputStyle, padding: '0.32rem 0.45rem', fontSize: '0.78rem', fontFamily: 'monospace' }}
+                                  style={{ ...inputStyle, padding: '0.32rem 0.45rem', fontSize: '0.76rem', fontFamily: 'monospace' }}
                                 />
                               </td>
                               <td>
@@ -1011,7 +1221,7 @@ export default function ReceivableInvoiceModal({
                                   onChange={(e) =>
                                     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: e.target.value } : it)))
                                   }
-                                  style={{ ...inputStyle, padding: '0.32rem 0.45rem', fontSize: '0.8rem' }}
+                                  style={{ ...inputStyle, padding: '0.32rem 0.45rem', fontSize: '0.78rem' }}
                                 />
                               </td>
                               <td>
@@ -1020,7 +1230,7 @@ export default function ReceivableInvoiceModal({
                                   onChange={(e) =>
                                     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, unit: e.target.value } : it)))
                                   }
-                                  style={{ ...inputStyle, padding: '0.32rem 0.35rem', fontSize: '0.78rem' }}
+                                  style={{ ...inputStyle, padding: '0.32rem 0.35rem', fontSize: '0.76rem' }}
                                 >
                                   {UNITS.map((u) => (
                                     <option key={u} value={u}>{u}</option>
@@ -1036,7 +1246,7 @@ export default function ReceivableInvoiceModal({
                                   onChange={(e) =>
                                     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, rate: e.target.value } : it)))
                                   }
-                                  style={{ ...inputStyle, padding: '0.32rem 0.45rem', fontSize: '0.8rem', fontFamily: 'monospace' }}
+                                  style={{ ...inputStyle, padding: '0.32rem 0.45rem', fontSize: '0.78rem', fontFamily: 'monospace' }}
                                 />
                               </td>
                               <td>
@@ -1049,11 +1259,17 @@ export default function ReceivableInvoiceModal({
                                   onChange={(e) =>
                                     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, discountPercent: e.target.value } : it)))
                                   }
-                                  style={{ ...inputStyle, padding: '0.32rem 0.45rem', fontSize: '0.8rem' }}
+                                  style={{ ...inputStyle, padding: '0.32rem 0.45rem', fontSize: '0.78rem' }}
                                 />
                               </td>
-                              <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 700 }}>
+                              <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 600 }}>
                                 {formatINR(comp?.taxable || 0)}
+                              </td>
+                              <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 700, color: '#1d4ed8' }}>
+                                {formatINR(comp?.lineTotal || 0)}
+                                <div style={{ fontSize: '0.68rem', fontWeight: 500, color: '#64748b' }}>
+                                  {comp?.gstRate || 0}% GST
+                                </div>
                               </td>
                               <td style={{ textAlign: 'center' }}>
                                 {items.length > 1 && (
@@ -1173,14 +1389,20 @@ export default function ReceivableInvoiceModal({
                       <div style={{ fontSize: '0.95rem', fontWeight: 700, fontFamily: 'monospace' }}>{formatINR(totals.taxableTotal)}</div>
                     </div>
                     <div>
-                      <div style={{ fontSize: '0.72rem', color: '#64748b' }}>CGST + SGST</div>
-                      <div style={{ fontSize: '0.95rem', fontWeight: 700, fontFamily: 'monospace' }}>
+                      <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                        CGST + SGST {supplyDetails.supplyType === 'Interstate' ? '(N/A)' : '(Intrastate)'}
+                      </div>
+                      <div style={{ fontSize: '0.95rem', fontWeight: 700, fontFamily: 'monospace', opacity: supplyDetails.supplyType === 'Interstate' ? 0.45 : 1 }}>
                         {formatINR(totals.cgstTotal)} + {formatINR(totals.sgstTotal)}
                       </div>
                     </div>
                     <div>
-                      <div style={{ fontSize: '0.72rem', color: '#64748b' }}>IGST</div>
-                      <div style={{ fontSize: '0.95rem', fontWeight: 700, fontFamily: 'monospace' }}>{formatINR(totals.igstTotal)}</div>
+                      <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                        IGST {supplyDetails.supplyType === 'Intrastate' ? '(N/A)' : '(Interstate)'}
+                      </div>
+                      <div style={{ fontSize: '0.95rem', fontWeight: 700, fontFamily: 'monospace', opacity: supplyDetails.supplyType === 'Intrastate' ? 0.45 : 1 }}>
+                        {formatINR(totals.igstTotal)}
+                      </div>
                     </div>
                     <div>
                       <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Total Invoice Amount</div>
@@ -1334,10 +1556,30 @@ export default function ReceivableInvoiceModal({
                           <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>{formatINR(totals.igstTotal)}</td>
                         </tr>
                       )}
+                      {Math.abs(totals.roundOff) >= 0.01 && (
+                        <tr>
+                          <td>Round-Off Adjustment</td>
+                          <td>
+                            <span style={{ color: totals.roundOff > 0 ? '#059669' : '#2563eb', fontWeight: 700 }}>
+                              {totals.roundOff > 0 ? 'Cr' : 'Dr'}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>
+                            {totals.roundOff < 0 ? formatINR(Math.abs(totals.roundOff)) : '—'}
+                          </td>
+                          <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>
+                            {totals.roundOff > 0 ? formatINR(totals.roundOff) : '—'}
+                          </td>
+                        </tr>
+                      )}
                       <tr style={{ backgroundColor: '#f8fafc', fontWeight: 700 }}>
                         <td colSpan={2}>Total Balanced Impact</td>
-                        <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>{formatINR(totals.totalAmount)}</td>
-                        <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>{formatINR(totals.totalAmount)}</td>
+                        <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>
+                          {formatINR(totals.totalAmount + (totals.roundOff < 0 ? Math.abs(totals.roundOff) : 0))}
+                        </td>
+                        <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>
+                          {formatINR(totals.totalAmount + (totals.roundOff < 0 ? Math.abs(totals.roundOff) : 0))}
+                        </td>
                       </tr>
                     </tbody>
                   </table>

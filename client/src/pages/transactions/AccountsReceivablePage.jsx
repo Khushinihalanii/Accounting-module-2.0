@@ -28,12 +28,16 @@ import {
   Edit2,
   Trash2,
   Send,
+  BookOpen,
+  FileText,
 } from 'lucide-react';
+
+const isObjectIdString = (v) => Boolean(v && /^[a-fA-F0-9]{24}$/.test(String(v)));
 
 export default function AccountsReceivablePage() {
   const navigate = useNavigate();
   const { selectedCompany } = useCompany();
-  const { selectedBranch: activeBranchContext } = useBranch() || {};
+  const { selectedBranch: activeBranchContext, canAccessAllBranches = true, authorizedBranches = [] } = useBranch() || {};
   const { hasPermission, isSuperAdmin } = useAuth();
 
   const canCreate = isSuperAdmin || hasPermission('vouchers.create') || hasPermission('transactions.create');
@@ -42,7 +46,11 @@ export default function AccountsReceivablePage() {
 
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedBranch, setSelectedBranch] = useState('ALL');
+  const [selectedBranch, setSelectedBranch] = useState(() =>
+    !canAccessAllBranches && activeBranchContext?._id ? activeBranchContext._id : 'ALL'
+  );
+  const [selectedFinancialYear, setSelectedFinancialYear] = useState('ALL');
+  const [availableFinancialYears, setAvailableFinancialYears] = useState([]);
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [dateRange, setDateRange] = useState({ start: '', end: '' });
   const [branches, setBranches] = useState([]);
@@ -65,6 +73,8 @@ export default function AccountsReceivablePage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingInvoice, setEditingInvoice] = useState(null);
   const [viewingInvoice, setViewingInvoice] = useState(null);
+  const [viewingInitialTab, setViewingInitialTab] = useState('overview');
+  const [downloadingId, setDownloadingId] = useState('');
 
   const companyId = selectedCompany?._id;
 
@@ -73,18 +83,28 @@ export default function AccountsReceivablePage() {
     try {
       const res = await listBranches(companyId);
       const branchList = Array.isArray(res) ? res : res?.branches || res?.data || [];
-      setBranches(branchList);
-    } catch {}
-  }, [companyId]);
+      setBranches(branchList.length > 0 ? branchList : authorizedBranches);
+    } catch {
+      if (authorizedBranches?.length > 0) setBranches(authorizedBranches);
+    }
+  }, [companyId, authorizedBranches]);
+
+  useEffect(() => {
+    if (!canAccessAllBranches && activeBranchContext?._id && !isObjectIdString(selectedBranch)) {
+      setSelectedBranch(activeBranchContext._id);
+    }
+  }, [canAccessAllBranches, activeBranchContext?._id, selectedBranch]);
 
   const loadInvoicesAndSummary = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError('');
     try {
+      const validBranchId = isObjectIdString(selectedBranch) ? selectedBranch : '';
       const res = await receivableInvoicesApi.list(companyId, {
         search: searchTerm.trim(),
-        branch: selectedBranch,
+        ...(validBranchId ? { branch: validBranchId } : {}),
+        ...(selectedFinancialYear !== 'ALL' ? { financialYear: selectedFinancialYear } : {}),
         status: selectedStatus,
         tab: activeTab === 'AGING' ? 'ALL' : activeTab,
         fromDate: dateRange.start,
@@ -96,9 +116,15 @@ export default function AccountsReceivablePage() {
       setInvoices(data?.invoices || []);
       if (data?.tabCounts) setTabCounts(data.tabCounts);
       if (data?.summary) setArSummary(data.summary);
+      if (Array.isArray(data?.availableFinancialYears)) {
+        setAvailableFinancialYears(data.availableFinancialYears);
+      }
 
       if (activeTab === 'AGING') {
-        const ageRes = await outstandingApi.getAgeingAnalysis(companyId, { type: 'receivable' });
+        const ageRes = await outstandingApi.getAgeingAnalysis(companyId, {
+          type: 'receivable',
+          ...(validBranchId ? { branch: validBranchId } : {}),
+        });
         setAgeingData(ageRes?.data || ageRes || null);
       }
     } catch (err) {
@@ -106,7 +132,7 @@ export default function AccountsReceivablePage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, searchTerm, selectedBranch, selectedStatus, activeTab, dateRange]);
+  }, [companyId, searchTerm, selectedBranch, selectedFinancialYear, selectedStatus, activeTab, dateRange]);
 
   useEffect(() => {
     loadBranches();
@@ -122,12 +148,37 @@ export default function AccountsReceivablePage() {
     return () => clearTimeout(t);
   }, [successMsg]);
 
-  const handleOpenView = async (inv) => {
+  const handleOpenView = async (inv, initialTab = 'overview') => {
+    setViewingInitialTab(initialTab);
     try {
       const res = await receivableInvoicesApi.get(companyId, inv._id);
       setViewingInvoice(res?.data?.invoice || res?.invoice || inv);
     } catch {
       setViewingInvoice(inv);
+    }
+  };
+
+  const handleViewPdf = async (inv) => {
+    try {
+      setDownloadingId(inv._id);
+      setError('');
+      await receivableInvoicesApi.previewPdf(companyId, inv._id);
+    } catch (err) {
+      setError(err?.message || `Failed to view PDF for ${inv.invoiceNumber}.`);
+    } finally {
+      setDownloadingId('');
+    }
+  };
+
+  const handleDownloadPdf = async (inv) => {
+    try {
+      setDownloadingId(inv._id);
+      setError('');
+      await receivableInvoicesApi.downloadPdf(companyId, inv._id, inv.invoiceNumber);
+    } catch (err) {
+      setError(err?.message || `Failed to download PDF for ${inv.invoiceNumber}.`);
+    } finally {
+      setDownloadingId('');
     }
   };
 
@@ -446,7 +497,7 @@ export default function AccountsReceivablePage() {
 
               {branches.length > 0 && (
                 <select className="form-select" value={selectedBranch} onChange={(e) => setSelectedBranch(e.target.value)} style={{ height: '36px', fontSize: '0.83rem', width: '170px' }}>
-                  <option value="ALL">All Branches</option>
+                  {canAccessAllBranches && <option value="ALL">All Branches</option>}
                   {branches.map((b) => (
                     <option key={b._id} value={b._id}>
                       {b.name} ({b.code})
@@ -454,6 +505,15 @@ export default function AccountsReceivablePage() {
                   ))}
                 </select>
               )}
+
+              <select className="form-select" value={selectedFinancialYear} onChange={(e) => setSelectedFinancialYear(e.target.value)} style={{ height: '36px', fontSize: '0.83rem', width: '135px' }} aria-label="Filter by Financial Year">
+                <option value="ALL">All FYs</option>
+                {availableFinancialYears.map((fy) => (
+                  <option key={fy} value={fy}>
+                    FY {fy}
+                  </option>
+                ))}
+              </select>
 
               <select className="form-select" value={selectedStatus} onChange={(e) => setSelectedStatus(e.target.value)} style={{ height: '36px', fontSize: '0.83rem', width: '150px' }}>
                 <option value="ALL">All Statuses</option>
@@ -531,13 +591,28 @@ export default function AccountsReceivablePage() {
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <span style={{ display: 'inline-block', padding: '0.2rem 0.55rem', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: badge.bg, color: badge.color }}>
-                            {inv.paymentStatus || inv.status}
+                            {inv.paymentStatus === 'Pending'
+                              ? 'Posted'
+                              : inv.paymentStatus === 'Partial'
+                              ? 'Partially Paid'
+                              : inv.paymentStatus || inv.status}
                           </span>
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
-                            <button type="button" className="btn btn-secondary" style={{ padding: '0.25rem 0.45rem' }} title="View Details" onClick={() => handleOpenView(inv)}>
+                            <button type="button" className="btn btn-secondary" style={{ padding: '0.25rem 0.45rem' }} title="View Details" aria-label={`View details for ${inv.invoiceNumber}`} onClick={() => handleOpenView(inv, 'overview')}>
                               <Eye size={14} />
+                            </button>
+                            {inv.status === 'posted' && (
+                              <button type="button" className="btn btn-secondary" style={{ padding: '0.25rem 0.45rem', color: '#1d4ed8' }} title="View Accounting Impact" aria-label={`View accounting impact for ${inv.invoiceNumber}`} onClick={() => handleOpenView(inv, 'accounting')}>
+                                <BookOpen size={14} />
+                              </button>
+                            )}
+                            <button type="button" className="btn btn-secondary" disabled={downloadingId === inv._id} style={{ padding: '0.25rem 0.45rem' }} title="View PDF" aria-label={`View PDF for ${inv.invoiceNumber}`} onClick={() => handleViewPdf(inv)}>
+                              <FileText size={14} />
+                            </button>
+                            <button type="button" className="btn btn-secondary" disabled={downloadingId === inv._id} style={{ padding: '0.25rem 0.45rem' }} title="Download PDF" aria-label={`Download PDF for ${inv.invoiceNumber}`} onClick={() => handleDownloadPdf(inv)}>
+                              <Download size={14} />
                             </button>
                             {inv.status === 'draft' && canUpdate && (
                               <>
@@ -653,14 +728,19 @@ export default function AccountsReceivablePage() {
           setSuccessMsg(`Receivable Invoice ${saved?.invoiceNumber || ''} saved successfully.`);
           loadInvoicesAndSummary();
         }}
+        onViewPostedInvoice={(saved) => handleOpenView(saved, 'overview')}
       />
 
       <ReceivableInvoiceDisplayModal
         isOpen={Boolean(viewingInvoice)}
         onClose={() => setViewingInvoice(null)}
         invoice={viewingInvoice}
+        initialTab={viewingInitialTab}
+        companyId={companyId}
+        selectedCompany={selectedCompany}
         onPostDraft={handlePostDraft}
         onCancelInvoice={handleCancelInvoice}
+        onRecordReceipt={() => navigate('/transaction/accounts-receivable/cash-receipt')}
         canPost={canUpdate}
         canCancel={canDelete}
       />

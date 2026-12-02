@@ -79,23 +79,6 @@ export default function LedgerDisplayModal({ isOpen, onClose, ledger, companyId,
               <h3 style={{ margin: 0, fontSize: '1.2rem', color: '#0f172a', fontWeight: 700 }}>
                 {activeLedger.name}
               </h3>
-              {activeLedger.isSystem && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    fontSize: '0.72rem',
-                    backgroundColor: '#dbeafe',
-                    color: '#1e40af',
-                    padding: '2px 8px',
-                    borderRadius: 12,
-                    fontWeight: 600,
-                  }}
-                >
-                  <Shield size={12} /> Standard Predefined
-                </span>
-              )}
               <span
                 style={{
                   fontSize: '0.72rem',

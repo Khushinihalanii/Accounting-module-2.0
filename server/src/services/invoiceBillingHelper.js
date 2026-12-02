@@ -149,6 +149,11 @@ export function getFinancialYearBounds(targetDate = new Date(), financialYearFro
   return { start, end, fyStartYear: start.getFullYear() };
 }
 
+export function getFinancialYearLabel(targetDate = new Date(), financialYearFrom = null) {
+  const { fyStartYear } = getFinancialYearBounds(targetDate, financialYearFrom);
+  return `${fyStartYear}-${String(fyStartYear + 1).slice(-2)}`;
+}
+
 /**
  * Validate company, optional branch, and booksBeginningFrom / financial year boundary.
  */
@@ -330,9 +335,11 @@ export async function computeLineItemsAndTaxes({
   for (let i = 0; i < items.length; i++) {
     const row = items[i];
     const rowNum = i + 1;
-    const desc = String(row.description || '').trim();
+    const itemName = String(row.itemName || '').trim();
+    const rawDesc = String(row.description || '').trim();
+    const desc = rawDesc || itemName;
     if (!desc) {
-      const err = new Error(`Line #${rowNum}: Item/Service description is required.`);
+      const err = new Error(`Line #${rowNum}: Item/Service name or description is required.`);
       err.code = 'VALIDATION_ERROR';
       err.statusCode = 400;
       throw err;
@@ -405,6 +412,7 @@ export async function computeLineItemsAndTaxes({
     igstTotal = round2(igstTotal + igstAmount);
 
     processedItems.push({
+      itemName: itemName || desc,
       description: desc,
       hsnSacCode: String(row.hsnSacCode || itemConfig?.hsnSacCode || '').trim(),
       quantity: qty,

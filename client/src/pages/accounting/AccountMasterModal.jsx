@@ -74,7 +74,6 @@ export default function AccountMasterModal({
   const companyId = propCompanyId || selectedCompany?._id;
 
   const isEditing = !!account;
-  const isSystem = Boolean(account?.isSystem);
 
   const [activeTab, setActiveTab] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -678,28 +677,6 @@ export default function AccountMasterModal({
             </div>
           )}
 
-          {isSystem && (
-            <div
-              style={{
-                backgroundColor: '#eff6ff',
-                border: '1px solid #bfdbfe',
-                padding: '0.65rem 0.85rem',
-                borderRadius: 6,
-                color: '#1e40af',
-                fontSize: '0.825rem',
-                marginBottom: '1rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <Shield size={16} style={{ flexShrink: 0, color: '#2563eb' }} />
-              <div>
-                <strong>System Defined Ledger:</strong> Predefined ledger essential for statutory reporting. Core identity is protected.
-              </div>
-            </div>
-          )}
-
           {/* ---------------------------------------------------- */}
           {/* TAB 1: GENERAL INFORMATION */}
           {/* ---------------------------------------------------- */}
@@ -724,7 +701,6 @@ export default function AccountMasterModal({
                     placeholder="e.g. Acme Corporation Pvt Ltd"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    disabled={isSystem}
                     autoFocus
                   />
                 </div>

@@ -3,6 +3,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { CompanyProvider } from './context/CompanyContext.jsx';
 import { BranchProvider } from './context/BranchContext.jsx';
+import { SystemSettingsProvider } from './context/SystemSettingsContext.jsx';
 import ErrorBoundary from './components/common/ErrorBoundary.jsx';
 import AppRoutes from './routes/AppRoutes.jsx';
 import './styles/index.css';
@@ -13,9 +14,11 @@ export default function App() {
       <BrowserRouter>
         <AuthProvider>
           <CompanyProvider>
-            <BranchProvider>
-              <AppRoutes />
-            </BranchProvider>
+            <SystemSettingsProvider>
+              <BranchProvider>
+                <AppRoutes />
+              </BranchProvider>
+            </SystemSettingsProvider>
           </CompanyProvider>
         </AuthProvider>
       </BrowserRouter>
