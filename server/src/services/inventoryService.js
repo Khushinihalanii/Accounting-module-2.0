@@ -25,7 +25,7 @@ import {
  * - Purchase & Sales Trading Ledgers
  * - Initial Stock Items with opening stock for immediate testing
  */
-export async function seedCompanyInventoryMasters(companyId) {
+export async function seedCompanyInventoryMasters(companyId, { seedDemoItems = true } = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
 
   // 1. Ensure GST ledgers exist
@@ -203,13 +203,15 @@ export async function seedCompanyInventoryMasters(companyId) {
     },
   ];
 
-  for (const itm of defaultItems) {
-    const existing = await StockItem.findOne({ company: compId, code: itm.code });
-    if (!existing) {
-      await StockItem.create({
-        company: compId,
-        ...itm,
-      });
+  if (seedDemoItems) {
+    for (const itm of defaultItems) {
+      const existing = await StockItem.findOne({ company: compId, code: itm.code });
+      if (!existing) {
+        await StockItem.create({
+          company: compId,
+          ...itm,
+        });
+      }
     }
   }
 
@@ -223,8 +225,8 @@ export async function seedCompanyInventoryMasters(companyId) {
 export async function getInventoryMasters(companyId, branchId = null) {
   const compId = new mongoose.Types.ObjectId(companyId);
 
-  // Auto-seed masters if not yet initialized
-  await seedCompanyInventoryMasters(companyId);
+  // Auto-seed structural masters (UOMs, categories, warehouses, trading ledgers) without re-seeding demo stock items
+  await seedCompanyInventoryMasters(companyId, { seedDemoItems: false });
 
   const [items, categories, uoms, warehouses, parties, accounts] = await Promise.all([
     StockItem.find({ company: compId, status: 'active' })

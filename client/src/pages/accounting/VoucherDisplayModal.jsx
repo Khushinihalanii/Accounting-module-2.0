@@ -301,7 +301,9 @@ export default function VoucherDisplayModal({
             >
               <Scale size={16} color="#2563eb" />
               <span style={{ fontWeight: 700, fontSize: '0.88rem', color: '#1e293b' }}>
-                Section B: Accounting Ledger Postings
+                {Array.isArray(voucher.inventoryItems) && voucher.inventoryItems.length > 0
+                  ? 'Section B: Accounting Ledger Postings'
+                  : 'Accounting Ledger Postings'}
               </span>
             </div>
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>

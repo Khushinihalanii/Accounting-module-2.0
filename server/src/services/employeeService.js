@@ -18,7 +18,8 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const UAN_REGEX = /^\d{12}$/;
 
 /**
- * Preview next unit-wise sequential employee code (without consuming sequence).
+ * Previews the next unit-wise or organization-level sequential employee code.
+ * Format: {UNITPREFIX}-EMP-001 (or EMP-001 when central/unassigned).
  */
 export async function getNextEmployeeCode(companyId, branchId = null) {
   if (!companyId) {
@@ -34,19 +35,19 @@ export async function getNextEmployeeCode(companyId, branchId = null) {
 }
 
 /**
- * Atomically allocates the next unit-wise sequential employee code.
+ * Atomically allocates the next unit-wise sequential employee code for a company.
  */
 export async function allocateNextEmployeeCode(companyId, branchId = null) {
   if (!companyId) {
     throw new Error('Company ID is required to allocate employee code.');
   }
-  const allocated = await allocateNextCode({
+  const result = await allocateNextCode({
     companyId,
     branchId: branchId || null,
     ...MASTER_CODE_CONFIG.Employee,
     model: Employee,
   });
-  return allocated.code;
+  return result.code;
 }
 
 /**
@@ -148,7 +149,6 @@ export async function createEmployee(companyId, data, userId = null) {
         model: Employee,
       })
   );
-
   return getEmployeeById(companyId, saved._id);
 }
 

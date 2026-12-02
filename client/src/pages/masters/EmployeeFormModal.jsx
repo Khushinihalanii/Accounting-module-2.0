@@ -130,12 +130,12 @@ export default function EmployeeFormModal({
   const [loadingCode, setLoadingCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Fetch Next Code for new employee (unit-scoped when branchId is selected)
-  const fetchNextCode = async (targetBranchId = null) => {
+  // Fetch Next Code for new employee (unit-wise when branchId is selected)
+  const fetchNextCode = async (targetBranchId = formData.branchId) => {
     if (!effectiveCompanyId || isEditing) return;
     setLoadingCode(true);
     try {
-      const res = await employeesApi.getNextCode(effectiveCompanyId, targetBranchId);
+      const res = await employeesApi.getNextCode(effectiveCompanyId, targetBranchId || null);
       if (res?.success && res?.data?.nextCode) {
         setFormData((prev) => ({ ...prev, employeeCode: res.data.nextCode }));
       }
@@ -164,7 +164,8 @@ export default function EmployeeFormModal({
         if (!mounted) return;
 
         if (branchRes.status === 'fulfilled' && branchRes.value?.success) {
-          setBranches(branchRes.value.data || []);
+          const bData = branchRes.value.data;
+          setBranches(Array.isArray(bData) ? bData : (bData?.branches || []));
         }
         if (ledgerRes.status === 'fulfilled' && ledgerRes.value?.success) {
           setLedgers(ledgerRes.value.data || []);
@@ -259,7 +260,7 @@ export default function EmployeeFormModal({
         costCentreId: '',
         financialProfileStatus: 'Pending',
       });
-      fetchNextCode();
+      fetchNextCode('');
     }
 
     setCurrentStep(1);
@@ -273,6 +274,9 @@ export default function EmployeeFormModal({
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
+    if (name === 'branchId' && !isEditing) {
+      fetchNextCode(value);
+    }
     setStepError(null);
     if (name === 'branchId' && !isEditing) {
       fetchNextCode(value || null);
@@ -548,7 +552,7 @@ export default function EmployeeFormModal({
                   {!isEditing && (
                     <button
                       type="button"
-                      onClick={fetchNextCode}
+                      onClick={() => fetchNextCode(formData.branchId)}
                       disabled={loadingCode}
                       title="Refresh next sequential code"
                       style={{

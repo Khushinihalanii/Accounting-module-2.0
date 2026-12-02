@@ -134,7 +134,63 @@ export const MASTER_CODE_CONFIG = {
     companyField: 'company',
     codeField: 'code',
   },
+  Branch: {
+    entityType: 'Branch',
+    entityPrefix: 'BR',
+    unitScoped: false,
+    padLength: 3,
+    companyField: 'company',
+    codeField: 'code',
+  },
 };
+
+const BRANCH_NOISE_WORDS = new Set([
+  'BRANCH',
+  'UNIT',
+  'PLANT',
+  'DIVISION',
+  'DIV',
+  'OUTLET',
+  'SHOP',
+  'STORE',
+  'CENTER',
+  'CENTRE',
+  'OFFICE',
+  'REGIONAL',
+  'ZONE',
+  'DEPOT',
+  'GODOWN',
+]);
+
+/**
+ * Derives a short, deterministic uppercase prefix (2-3 alphanumeric chars) from a branch/unit name.
+ * Strips organizational noise words when meaningful location/unit words are present.
+ */
+export function deriveBranchPrefix(name) {
+  const tokens = String(name || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (tokens.length === 0) return 'BR';
+
+  const meaningful = tokens.filter((t) => !BRANCH_NOISE_WORDS.has(t));
+  const source = meaningful.join('').length >= 2 ? meaningful : tokens;
+
+  const first = source[0] || '';
+  if (first.length >= 3) {
+    return first.slice(0, 3);
+  }
+
+  const combined = source.join('');
+  if (combined.length >= 2) {
+    return combined.slice(0, 3);
+  }
+
+  return (combined || 'BR').padEnd(2, 'X');
+}
 
 /**
  * Ensures the MasterSequence collection has the unit-aware compound unique index
@@ -176,21 +232,6 @@ export async function ensureMasterSequenceIndexes(force = false) {
       }
     } catch {}
 
-    // Drop legacy Employee unique index on (companyId, employeeCode) if present from an older schema
-    try {
-      const empCol = mongoose.connection.collection('employees');
-      const empIndexes = await empCol.indexes().catch(() => []);
-      const legacyEmpIdx = empIndexes.find(
-        (idx) =>
-          idx.name === 'companyId_1_employeeCode_1' ||
-          (idx.key && idx.key.companyId === 1 && idx.key.employeeCode === 1)
-      );
-      if (legacyEmpIdx) {
-        await empCol.dropIndex(legacyEmpIdx.name);
-        console.log(`[Index Migration] Dropped legacy Employee index '${legacyEmpIdx.name}'.`);
-      }
-    } catch {}
-
     verifiedConnectionSignature = sig;
   } catch (err) {
     console.warn('[Index Migration] MasterSequence index check note:', err.message);
@@ -224,17 +265,21 @@ export async function resolveUnitPrefix(companyId, branchId) {
     throw err;
   }
 
-  let unitPrefix = (branch.code || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '');
+  const rawCode = (branch.code || '').trim().toUpperCase();
+  const autoMatch = rawCode.match(/^([A-Z0-9]{2,6})-(\d{3,})$/);
+  let unitPrefix = '';
+  if (autoMatch) {
+    const basePrefix = autoMatch[1];
+    const seqNum = parseInt(autoMatch[2], 10);
+    // First branch with this prefix uses BASE (e.g. JAM-001 -> JAM-EMP-001);
+    // colliding branches use BASE{SEQ} (e.g. JAM-002 -> JAM002-EMP-001) to stay collision-free.
+    unitPrefix = seqNum === 1 ? basePrefix : `${basePrefix}${autoMatch[2]}`;
+  } else {
+    unitPrefix = rawCode.replace(/[^A-Z0-9]/g, '');
+  }
 
   if (!unitPrefix) {
-    unitPrefix = (branch.name || 'UNT')
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '')
-      .slice(0, 3);
+    unitPrefix = deriveBranchPrefix(branch.name);
   }
 
   if (!unitPrefix) {
@@ -558,15 +603,11 @@ export async function saveWithCodeRetry(createFn, allocateFn, maxAttempts = 4) {
       const isCodeDup =
         err.code === 11000 &&
         err.keyPattern &&
-        (err.keyPattern.code || err.keyPattern.vendorCode || err.keyPattern.serviceCode || err.keyPattern.documentNumber);
-      const isLegacyEmpIdx =
-        err.code === 11000 &&
-        err.keyPattern &&
-        err.keyPattern.employeeCode;
-      if (isLegacyEmpIdx && attempts < maxAttempts) {
-        await ensureMasterSequenceIndexes(true);
-        continue;
-      }
+        (err.keyPattern.code ||
+          err.keyPattern.employeeCode ||
+          err.keyPattern.vendorCode ||
+          err.keyPattern.serviceCode ||
+          err.keyPattern.documentNumber);
       if (isCodeDup && attempts < maxAttempts) {
         continue;
       }

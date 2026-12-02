@@ -8,6 +8,7 @@ import {
   getLastEntryDate,
 } from '../controllers/companyController.js';
 import {
+  getNextBranchCode,
   listBranches,
   createBranch,
 } from '../controllers/branchController.js';
@@ -33,6 +34,11 @@ router.patch('/:id/status', requireSuperAdmin, updateCompanyStatus);
 router.get('/:id/last-entry', requirePermission('companies.read'), getLastEntryDate);
 
 // Sub-resource: Branches under a company
+router.get(
+  '/:companyId/branches/next-code',
+  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
+  getNextBranchCode
+);
 router.get(
   '/:companyId/branches',
   requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),

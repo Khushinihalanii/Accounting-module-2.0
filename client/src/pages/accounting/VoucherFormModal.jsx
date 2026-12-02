@@ -46,6 +46,9 @@ import {
 import { applySmartAutoBalance, getBalancingRowDefaults, parseAmount, calculateVoucherTotals } from '../../utils/voucherBalancing.js';
 import { getInventoryMasters, calculateInventoryAccountingEntries } from '../../api/inventory.js';
 
+// Inventory integration inside accounting vouchers is temporarily on hold; set true to re-enable Section A.
+const INVENTORY_MODULE_ENABLED = false;
+
 const VOUCHER_SHORTCUTS = [
   { key: 'F4', label: 'Contra', category: 'Contra', color: '#1d4ed8' },
   { key: 'F5', label: 'Payment', category: 'Payment', color: '#b91c1c' },
@@ -142,15 +145,25 @@ export default function VoucherFormModal({
       branchesApi.listByCompany(companyId).catch(() => ({ branches: [] })),
       costCategoriesApi.list(companyId, { status: 'active' }).catch(() => ({ categories: [] })),
       costCentresApi.list(companyId, { status: 'active' }).catch(() => ({ centres: [] })),
-      getInventoryMasters(companyId).catch(() => ({
-        items: [],
-        categories: [],
-        uoms: [],
-        warehouses: [],
-        parties: [],
-        defaultSalesLedgerId: null,
-        defaultPurchaseLedgerId: null,
-      })),
+      INVENTORY_MODULE_ENABLED
+        ? getInventoryMasters(companyId).catch(() => ({
+            items: [],
+            categories: [],
+            uoms: [],
+            warehouses: [],
+            parties: [],
+            defaultSalesLedgerId: null,
+            defaultPurchaseLedgerId: null,
+          }))
+        : Promise.resolve({
+            items: [],
+            categories: [],
+            uoms: [],
+            warehouses: [],
+            parties: [],
+            defaultSalesLedgerId: null,
+            defaultPurchaseLedgerId: null,
+          }),
     ])
       .then(([vtRes, lRes, gRes, bRes, catRes, centreRes, invRes]) => {
         if (!isMounted) return;
@@ -223,7 +236,7 @@ export default function VoucherFormModal({
                 narration: item.narration || '',
               }))
             );
-            setShowInventorySection(true);
+            setShowInventorySection(INVENTORY_MODULE_ENABLED);
           }
 
           if (Array.isArray(initialVoucher.entries) && initialVoucher.entries.length > 0) {
@@ -1747,8 +1760,10 @@ export default function VoucherFormModal({
       }
     }
 
-    const validInventoryItems = inventoryItems.filter((i) => i.stockItem);
-    if (isTradeVoucher && targetStatus === 'posted') {
+    const validInventoryItems = INVENTORY_MODULE_ENABLED
+      ? inventoryItems.filter((i) => i.stockItem)
+      : [];
+    if (INVENTORY_MODULE_ENABLED && isTradeVoucher && targetStatus === 'posted') {
       if (validInventoryItems.length === 0) {
         setError('Section A: Please add at least one stock item in Inventory Details for this trade voucher.');
         return;
@@ -1759,22 +1774,24 @@ export default function VoucherFormModal({
       }
     }
 
-    for (let idx = 0; idx < validInventoryItems.length; idx++) {
-      const itm = validInventoryItems[idx];
-      const rowNum = idx + 1;
-      const q = parseFloat(itm.quantity) || 0;
-      if (q <= 0) {
-        setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Quantity must be greater than zero.`);
-        return;
-      }
-      const r = parseFloat(itm.rate) || 0;
-      if (r < 0) {
-        setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Rate cannot be negative.`);
-        return;
-      }
-      if (!itm.warehouse) {
-        setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Warehouse / Godown selection is required.`);
-        return;
+    if (INVENTORY_MODULE_ENABLED) {
+      for (let idx = 0; idx < validInventoryItems.length; idx++) {
+        const itm = validInventoryItems[idx];
+        const rowNum = idx + 1;
+        const q = parseFloat(itm.quantity) || 0;
+        if (q <= 0) {
+          setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Quantity must be greater than zero.`);
+          return;
+        }
+        const r = parseFloat(itm.rate) || 0;
+        if (r < 0) {
+          setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Rate cannot be negative.`);
+          return;
+        }
+        if (!itm.warehouse) {
+          setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Warehouse / Godown selection is required.`);
+          return;
+        }
       }
     }
 
@@ -1931,28 +1948,34 @@ export default function VoucherFormModal({
         branch: branchId || null,
         narration: narration.trim(),
         status: targetStatus,
-        party: partyLedgerId || null,
-        isInterstate: gstSupplyType === 'inter',
-        inventoryItems: validInventoryItems.map((i) => ({
-          stockItem: i.stockItem,
-          itemCode: i.itemCode || '',
-          itemName: i.itemName || '',
-          itemCategory: i.itemCategory || null,
-          warehouse: i.warehouse || null,
-          quantity: Number(i.quantity || 0),
-          uom: i.uom || 'PCS',
-          rate: Number(i.rate || 0),
-          discount: Number(i.discount || 0),
-          discountType: i.discountType || 'percent',
-          taxableAmount: Number(i.taxableAmount || 0),
-          gstRate: Number(i.gstRate || 0),
-          gstAmount: Number(i.gstAmount || 0),
-          cgstAmount: Number(i.cgstAmount || 0),
-          sgstAmount: Number(i.sgstAmount || 0),
-          igstAmount: Number(i.igstAmount || 0),
-          totalAmount: Number(i.totalAmount || 0),
-          narration: i.narration || '',
-        })),
+        party: partyLedgerId || (isGstApplicableVoucher ? partyLedgerDoc?._id : null) || null,
+        isInterstate: effectiveSupplyType === 'inter',
+        ...(INVENTORY_MODULE_ENABLED
+          ? {
+              inventoryItems: validInventoryItems.map((i) => ({
+                stockItem: i.stockItem,
+                itemCode: i.itemCode || '',
+                itemName: i.itemName || '',
+                itemCategory: i.itemCategory || null,
+                warehouse: i.warehouse || null,
+                quantity: Number(i.quantity || 0),
+                uom: i.uom || 'PCS',
+                rate: Number(i.rate || 0),
+                discount: Number(i.discount || 0),
+                discountType: i.discountType || 'percent',
+                taxableAmount: Number(i.taxableAmount || 0),
+                gstRate: Number(i.gstRate || 0),
+                gstAmount: Number(i.gstAmount || 0),
+                cgstAmount: Number(i.cgstAmount || 0),
+                sgstAmount: Number(i.sgstAmount || 0),
+                igstAmount: Number(i.igstAmount || 0),
+                totalAmount: Number(i.totalAmount || 0),
+                narration: i.narration || '',
+              })),
+            }
+          : !initialVoucher
+          ? { inventoryItems: [] }
+          : {}),
         entries: cleanedEntries.filter((e) => e.ledger),
       };
 
@@ -2467,8 +2490,8 @@ export default function VoucherFormModal({
               </div>
             )}
 
-            {/* Party / Supplier / Customer */}
-            {(isTradeVoucher || inventoryMasters.parties?.length > 0) && (
+            {/* Party / Supplier / Customer (Inventory integration mode only) */}
+            {INVENTORY_MODULE_ENABLED && (isTradeVoucher || inventoryMasters.parties?.length > 0) && (
               <div>
                 <label className="voucher-field-label">
                   Party / Supplier / Customer {isTradeVoucher && <span style={{ color: '#ef4444' }}>*</span>}
@@ -2512,29 +2535,32 @@ export default function VoucherFormModal({
             )}
 
             {/* GST Supply Jurisdiction */}
-            <div>
-              <label className="voucher-field-label">GST Supply Jurisdiction</label>
-              <select
-                className="voucher-input-styled"
-                value={gstSupplyType}
-                onChange={(e) => {
-                  const supply = e.target.value;
-                  setGstSupplyType(supply);
-                  if (!isAccountingManuallyEdited && inventoryItems.some((i) => i.stockItem)) {
-                    syncInventoryToAccounting(partyLedgerId, supply);
-                  }
-                }}
-                disabled={submitting}
-              >
-                <option value="intra">Intra-State (CGST + SGST)</option>
-                <option value="inter">Inter-State (IGST)</option>
-              </select>
-            </div>
+            {(INVENTORY_MODULE_ENABLED || isGstApplicableVoucher) && (
+              <div>
+                <label className="voucher-field-label">GST Supply Jurisdiction</label>
+                <select
+                  className="voucher-input-styled"
+                  value={gstSupplyType}
+                  onChange={(e) => {
+                    const supply = e.target.value;
+                    setGstSupplyType(supply);
+                    if (INVENTORY_MODULE_ENABLED && !isAccountingManuallyEdited && inventoryItems.some((i) => i.stockItem)) {
+                      syncInventoryToAccounting(partyLedgerId, supply);
+                    }
+                  }}
+                  disabled={submitting}
+                >
+                  <option value="auto">Auto-detect from Party</option>
+                  <option value="intra">Intra-State (CGST + SGST)</option>
+                  <option value="inter">Inter-State (IGST)</option>
+                </select>
+              </div>
+            )}
           </div>
         </div>
 
         {/* Section A: Inventory Details */}
-        {(isTradeVoucher || showInventorySection || inventoryItems.length > 0) && (
+        {INVENTORY_MODULE_ENABLED && (isTradeVoucher || showInventorySection || inventoryItems.length > 0) && (
           <div className="voucher-card-section" style={{ borderLeft: '4px solid #0f766e' }}>
             <div className="voucher-card-title-bar">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
@@ -3007,7 +3033,7 @@ export default function VoucherFormModal({
               </div>
               <div>
                 <div className="voucher-card-title" style={{ color: '#1e293b', fontSize: '1rem' }}>
-                  Section B: Accounting Details
+                  {INVENTORY_MODULE_ENABLED ? 'Section B: Accounting Details' : 'Accounting Details'}
                 </div>
                 <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                   Double-entry Dr / Cr ledger accounts, amounts, cost centres and narrations

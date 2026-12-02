@@ -1,6 +1,5 @@
 import {
   getNextEmployeeCode,
-  allocateNextEmployeeCode,
   createEmployee as serviceCreateEmployee,
   getEmployeeById as serviceGetEmployeeById,
   listEmployees as serviceListEmployees,

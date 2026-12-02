@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Modal from '../components/common/Modal.jsx';
+import AutoCodeField from '../components/common/AutoCodeField.jsx';
 import { branchesApi } from '../api/branches.js';
 import { GST_STATE_MAP, normalizeIndianState } from '../utils/gstUtils.js';
 import { INDIAN_STATES } from '../data/indiaLocations.js';
@@ -36,6 +37,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
   };
 
   const [form, setForm] = useState(initialForm);
+  const [codeLoading, setCodeLoading] = useState(false);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
@@ -61,6 +63,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
             ? new Date(branch.gstRegistrationDate).toISOString().slice(0, 10)
             : '',
         });
+        setCodeLoading(false);
       } else {
         setForm(initialForm);
       }
@@ -68,6 +71,32 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
       setFieldErrors({});
     }
   }, [isOpen, branch]);
+
+  // Fetch auto-generated Branch Code preview when creating a new branch or updating its name
+  useEffect(() => {
+    if (!isOpen || isEditing || !companyId) return;
+    let active = true;
+    const trimmedName = form.name.trim();
+    const timer = setTimeout(() => {
+      setCodeLoading(true);
+      branchesApi
+        .getNextCode(companyId, trimmedName)
+        .then((res) => {
+          if (active && res?.nextCode) {
+            setForm((prev) => ({ ...prev, code: res.nextCode }));
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setCodeLoading(false);
+        });
+    }, trimmedName ? 200 : 0);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [isOpen, isEditing, companyId, form.name]);
 
   // Synchronize state and stateCode
   const handleStateChange = (selectedState) => {
@@ -204,7 +233,6 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
   const validateForm = () => {
     const errors = {};
     if (!form.name.trim()) errors.name = 'Branch name is required.';
-    if (!form.code.trim()) errors.code = 'Branch code is required.';
 
     if (form.gstin) {
       if (!GSTIN_REGEX.test(form.gstin)) {
@@ -238,9 +266,11 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
     setLoading(true);
 
     try {
+      const { code: _omitCode, ...restForm } = form;
       const payload = {
-        ...form,
+        ...restForm,
         gstRegistrationDate: form.gstRegistrationDate ? form.gstRegistrationDate : null,
+        ...(isEditing ? {} : { autoGenerateCode: true }),
       };
 
       if (isEditing) {
@@ -328,25 +358,18 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
                 )}
               </div>
 
-              <div className="form-group">
-                <label className="form-label required">Branch Code</label>
-                <input
-                  type="text"
-                  required
-                  name="code"
-                  className="form-input"
-                  placeholder="e.g. BLR01"
-                  value={form.code}
-                  onChange={handleChange}
-                />
-                {fieldErrors.code ? (
-                  <span style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
-                    {fieldErrors.code}
-                  </span>
-                ) : (
-                  <span className="form-hint">Unique branch identifier</span>
-                )}
-              </div>
+              <AutoCodeField
+                label="Branch Code"
+                value={form.code}
+                loading={codeLoading}
+                isEditing={isEditing}
+                required={!isEditing}
+                hint={
+                  isEditing
+                    ? 'Permanently locked; editing branch name will not regenerate code.'
+                    : 'Auto-generated from branch name (e.g. JAM-001)'
+                }
+              />
             </div>
 
             <div className="form-group" style={{ marginTop: '0.5rem' }}>
