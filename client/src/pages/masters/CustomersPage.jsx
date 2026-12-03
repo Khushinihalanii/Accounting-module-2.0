@@ -31,6 +31,8 @@ import { customersApi } from '../../api/customers.js';
 import CustomerFormModal from './CustomerFormModal.jsx';
 import CustomerDisplayModal from './CustomerDisplayModal.jsx';
 import ConsolidatedBalanceModal from './ConsolidatedBalanceModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function CustomersPage() {
   const { selectedCompany } = useCompany();
@@ -46,7 +48,11 @@ export default function CustomersPage() {
   const [stats, setStats] = useState({ total: 0, active: 0, inactive: 0, totalOpeningBalance: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Customers Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');

@@ -6,6 +6,7 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { createLedger, updateLedger, getNextLedgerCode } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { branchesApi } from '../../api/branches.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   FileText,
   FolderTree,
@@ -80,6 +81,8 @@ export default function AccountMasterModal({
   const [loading, setLoading] = useState(false);
   const [loadingCode, setLoadingCode] = useState(false);
   const [error, setError] = useState('');
+
+  useSyncNotification(error, 'error', 'Account Master Validation');
 
   // Dropdown lists
   const [groups, setGroups] = useState([]);

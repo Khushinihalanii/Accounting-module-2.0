@@ -18,6 +18,7 @@ import { branchesApi } from '../../api/branches.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { costCentresApi } from '../../api/costCentres.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 
 export const SAC_PRESETS = [
   { code: '998311', label: 'Management consulting and management services' },
@@ -59,6 +60,8 @@ export default function ServiceOrderRecordModal({
   const [costCategories, setCostCategories] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useSyncNotification(error, 'error', 'Service Order Validation');
 
   // Form State
   const [branch, setBranch] = useState(selectedBranchId || '');

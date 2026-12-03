@@ -22,6 +22,8 @@ import serviceChargesOthersApi from '../../api/serviceChargesOthers.js';
 import { branchesApi } from '../../api/branches.js';
 import ServiceChargeOtherModal, { SERVICE_TYPE_PRESETS } from './ServiceChargeOtherModal.jsx';
 import ServiceChargeOtherDisplayModal from './ServiceChargeOtherDisplayModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function ServiceChargesOthersPage() {
   const { selectedCompany } = useCompany();
@@ -38,6 +40,9 @@ export default function ServiceChargesOthersPage() {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
+
+  useSyncNotification(error, 'error', 'Service Charges Error');
 
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState('');
@@ -58,6 +63,21 @@ export default function ServiceChargesOthersPage() {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [chargeToDelete, setChargeToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+
+  const showSuccessBanner = useCallback((msg) => {
+    setSuccessMessage(msg);
+    if (msg) notify.success(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!successMessage) return undefined;
+    const timer = setTimeout(() => setSuccessMessage(''), 4000);
+    return () => clearTimeout(timer);
+  }, [successMessage]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [companyId]);
 
   // Load branches for filter dropdown
   useEffect(() => {
@@ -82,7 +102,7 @@ export default function ServiceChargesOthersPage() {
       const res = await serviceChargesOthersApi.listCharges(companyId, {
         search: searchTerm,
         serviceType: selectedType,
-        branch: selectedBranch,
+        branchId: selectedBranch,
         status: selectedStatus,
         tdsApplicable: selectedTdsApplicable,
         page,
@@ -92,7 +112,14 @@ export default function ServiceChargesOthersPage() {
       });
 
       if (res) {
-        setItems(res.items || []);
+        const list = Array.isArray(res.items)
+          ? res.items
+          : Array.isArray(res.services)
+            ? res.services
+            : Array.isArray(res)
+              ? res
+              : [];
+        setItems(list);
         if (res.stats) setStats(res.stats);
         if (res.pagination) setPagination(res.pagination);
       }
@@ -127,12 +154,23 @@ export default function ServiceChargesOthersPage() {
       await serviceChargesOthersApi.deleteCharge(companyId, chargeToDelete._id);
       setIsDeleteModalOpen(false);
       setChargeToDelete(null);
+      showSuccessBanner('Service charge master deleted successfully.');
       fetchCharges();
     } catch (err) {
       setError(err.message || 'Failed to delete service charge master.');
     } finally {
       setDeleting(false);
     }
+  };
+
+  const handleSort = (field) => {
+    if (sortBy === field) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortOrder('asc');
+    }
+    setPage(1);
   };
 
   const handleResetFilters = () => {
@@ -424,7 +462,10 @@ export default function ServiceChargesOthersPage() {
               type="text"
               placeholder="Search by code, service name, remarks..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setPage(1);
+              }}
               style={{
                 width: '100%',
                 padding: '8px 12px 8px 36px',
@@ -438,7 +479,10 @@ export default function ServiceChargesOthersPage() {
           {/* Service Type Filter */}
           <select
             value={selectedType}
-            onChange={(e) => setSelectedType(e.target.value)}
+            onChange={(e) => {
+              setSelectedType(e.target.value);
+              setPage(1);
+            }}
             style={{
               padding: '8px 12px',
               borderRadius: '6px',
@@ -459,7 +503,10 @@ export default function ServiceChargesOthersPage() {
           {/* Branch Filter */}
           <select
             value={selectedBranch}
-            onChange={(e) => setSelectedBranch(e.target.value)}
+            onChange={(e) => {
+              setSelectedBranch(e.target.value);
+              setPage(1);
+            }}
             style={{
               padding: '8px 12px',
               borderRadius: '6px',
@@ -470,6 +517,7 @@ export default function ServiceChargesOthersPage() {
             }}
           >
             <option value="">All Branches</option>
+            <option value="global">All Branches / Global Masters</option>
             {branches.map((b) => (
               <option key={b._id} value={b._id}>
                 {b.name} {b.code ? `(${b.code})` : ''}
@@ -480,7 +528,10 @@ export default function ServiceChargesOthersPage() {
           {/* Status Filter */}
           <select
             value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value)}
+            onChange={(e) => {
+              setSelectedStatus(e.target.value);
+              setPage(1);
+            }}
             style={{
               padding: '8px 12px',
               borderRadius: '6px',
@@ -498,7 +549,10 @@ export default function ServiceChargesOthersPage() {
           {/* TDS Applicable Filter */}
           <select
             value={selectedTdsApplicable}
-            onChange={(e) => setSelectedTdsApplicable(e.target.value)}
+            onChange={(e) => {
+              setSelectedTdsApplicable(e.target.value);
+              setPage(1);
+            }}
             style={{
               padding: '8px 12px',
               borderRadius: '6px',
@@ -533,6 +587,37 @@ export default function ServiceChargesOthersPage() {
           </button>
         )}
       </div>
+
+      {/* Success feedback alert */}
+      {successMessage && (
+        <div
+          style={{
+            padding: '0.85rem 1.25rem',
+            borderRadius: '8px',
+            backgroundColor: '#ecfdf5',
+            border: '1px solid #a7f3d0',
+            color: '#065f46',
+            fontSize: '0.875rem',
+            marginBottom: '1.25rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <CheckCircle size={18} />
+            <span>{successMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage('')}
+            style={{ background: 'transparent', border: 'none', color: '#065f46', cursor: 'pointer', fontWeight: 600 }}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* Error alert */}
       {error && (
@@ -569,14 +654,39 @@ export default function ServiceChargesOthersPage() {
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
             <thead>
               <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Service Code</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Service Name</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Service Type</th>
+                <th
+                  onClick={() => handleSort('serviceCode')}
+                  style={{ padding: '12px 16px', fontWeight: 600, color: '#475569', cursor: 'pointer', userSelect: 'none' }}
+                >
+                  Service Code {sortBy === 'serviceCode' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
+                </th>
+                <th
+                  onClick={() => handleSort('serviceName')}
+                  style={{ padding: '12px 16px', fontWeight: 600, color: '#475569', cursor: 'pointer', userSelect: 'none' }}
+                >
+                  Service Name {sortBy === 'serviceName' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
+                </th>
+                <th
+                  onClick={() => handleSort('serviceType')}
+                  style={{ padding: '12px 16px', fontWeight: 600, color: '#475569', cursor: 'pointer', userSelect: 'none' }}
+                >
+                  Service Type {sortBy === 'serviceType' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
+                </th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Expense Account</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>TDS Applicable</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>TDS Nature / %</th>
+                <th
+                  onClick={() => handleSort('tdsPercentage')}
+                  style={{ padding: '12px 16px', fontWeight: 600, color: '#475569', cursor: 'pointer', userSelect: 'none' }}
+                >
+                  TDS Nature / % {sortBy === 'tdsPercentage' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
+                </th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Branch</th>
-                <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Status</th>
+                <th
+                  onClick={() => handleSort('status')}
+                  style={{ padding: '12px 16px', fontWeight: 600, color: '#475569', cursor: 'pointer', userSelect: 'none' }}
+                >
+                  Status {sortBy === 'status' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
+                </th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569', textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
@@ -865,7 +975,10 @@ export default function ServiceChargesOthersPage() {
         }}
         companyId={companyId}
         serviceCharge={editingCharge}
-        onSaved={fetchCharges}
+        onSaved={(message) => {
+          showSuccessBanner(message || 'Service charge master saved successfully.');
+          fetchCharges();
+        }}
       />
 
       {/* View Display Modal */}

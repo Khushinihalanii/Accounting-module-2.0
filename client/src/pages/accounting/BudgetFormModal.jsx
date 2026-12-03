@@ -7,6 +7,7 @@ import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
 import { costCentresApi } from '../../api/costCentres.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Plus,
   Trash2,
@@ -66,6 +67,8 @@ export default function BudgetFormModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+
+  useSyncNotification(error, 'error', 'Budget Validation');
 
   // Load master data for dropdown targets
   useEffect(() => {

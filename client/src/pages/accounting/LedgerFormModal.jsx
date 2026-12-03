@@ -4,6 +4,8 @@ import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import { createLedger, updateLedger, getNextLedgerCode } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 import { INDIAN_STATES, getCitiesForState } from '../../data/indiaLocations.js';
 import {
   Shield,
@@ -307,6 +309,8 @@ export default function LedgerFormModal({
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+
+  useSyncNotification(error, 'error', 'Ledger Validation');
 
   const prevGroupIdRef = useRef(null);
   const isSubmittingRef = useRef(false);
@@ -752,6 +756,10 @@ export default function LedgerFormModal({
         savedLedger = res.data?.ledger || res.ledger;
       }
 
+      notify.success(
+        `Ledger "${savedLedger?.name || name.trim()}" ${isEditing ? 'updated' : 'created'} successfully.`,
+        { title: isEditing ? 'Ledger Updated' : 'Ledger Created' }
+      );
       if (onSaved) onSaved(savedLedger);
       onClose();
     } catch (err) {

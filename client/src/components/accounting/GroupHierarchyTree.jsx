@@ -192,35 +192,50 @@ function TreeNode({
 
         {/* Action Buttons */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ padding: '0.25rem 0.45rem', fontSize: '0.75rem' }}
-            title="Display Group Details"
-            onClick={() => onDisplay(node)}
-          >
-            <Eye size={13} />
-          </button>
+          {onDisplay && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '0.25rem 0.45rem', fontSize: '0.75rem' }}
+              title="Display Group Details"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDisplay(node);
+              }}
+            >
+              <Eye size={13} />
+            </button>
+          )}
 
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ padding: '0.25rem 0.45rem', fontSize: '0.75rem' }}
-            title="Alter Group"
-            onClick={() => onAlter(node)}
-          >
-            <Edit2 size={13} />
-          </button>
+          {onAlter && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '0.25rem 0.45rem', fontSize: '0.75rem' }}
+              title="Alter Group"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAlter(node);
+              }}
+            >
+              <Edit2 size={13} />
+            </button>
+          )}
 
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ padding: '0.25rem 0.45rem', fontSize: '0.75rem', color: '#2563eb' }}
-            title={`Add Subgroup under ${node.name}`}
-            onClick={() => onAddSubgroup(node)}
-          >
-            <Plus size={13} />
-          </button>
+          {onAddSubgroup && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '0.25rem 0.45rem', fontSize: '0.75rem', color: '#2563eb' }}
+              title={`Add Subgroup under ${node.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onAddSubgroup(node);
+              }}
+            >
+              <Plus size={13} />
+            </button>
+          )}
         </div>
       </div>
 

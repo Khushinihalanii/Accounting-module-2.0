@@ -4,6 +4,7 @@ import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import { interestApi } from '../../api/interest.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Calendar,
   Layers,
@@ -50,6 +51,8 @@ export default function InterestRuleModal({
   const [loadingMasters, setLoadingMasters] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+
+  useSyncNotification(error, 'error', 'Interest Rule Validation');
 
   // Load candidate ledgers and groups
   useEffect(() => {

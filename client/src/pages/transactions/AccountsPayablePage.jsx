@@ -9,6 +9,7 @@ import { outstandingApi } from '../../api/outstanding.js';
 import { formatINR } from '../../utils/currency.js';
 import VendorBillModal from './VendorBillModal.jsx';
 import VendorBillDisplayModal from './VendorBillDisplayModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   ArrowUpRight,
   Plus,
@@ -59,6 +60,9 @@ export default function AccountsPayablePage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+
+  useSyncNotification(error, 'error', 'Accounts Payable Error');
+  useSyncNotification(successMsg, 'success');
 
   // Modal States
   const [formOpen, setFormOpen] = useState(false);

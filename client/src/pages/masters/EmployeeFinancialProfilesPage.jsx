@@ -27,6 +27,8 @@ import { employeeFinancialProfilesApi } from '../../api/employeeFinancialProfile
 import { listBranches } from '../../api/branches.js';
 import EmployeeFinancialProfileFormModal from './EmployeeFinancialProfileFormModal.jsx';
 import EmployeeFinancialProfileDisplayModal from './EmployeeFinancialProfileDisplayModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function EmployeeFinancialProfilesPage() {
   const { selectedCompany } = useCompany();
@@ -45,7 +47,11 @@ export default function EmployeeFinancialProfilesPage() {
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Financial Profiles Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { paymentTermsApi } from '../../api/paymentTerms.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { Clock, ShieldCheck, AlertCircle, Building, Percent } from 'lucide-react';
 
 export default function PaymentTermModal({
@@ -32,6 +33,8 @@ export default function PaymentTermModal({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  useSyncNotification(error, 'error', 'Payment Term Validation');
 
   // Initialize or fetch next code
   useEffect(() => {

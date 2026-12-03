@@ -3,6 +3,8 @@ import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 import {
   Shield,
   Trash2,
@@ -68,6 +70,8 @@ export default function GroupFormModal({
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  useSyncNotification(error, 'error', 'Accounting Group Validation');
 
   // Fetch next available code
   const fetchNextCode = async () => {
@@ -250,8 +254,10 @@ export default function GroupFormModal({
       let result;
       if (isEditing) {
         result = await accountingGroupsApi.update(companyId, group._id, payload);
+        notify.success(`Group "${result.group?.name || name.trim()}" updated successfully.`);
       } else {
         result = await accountingGroupsApi.create(companyId, payload);
+        notify.success(`Group "${result.group?.name || name.trim()}" created successfully.`);
       }
 
       onSuccess(result.group);

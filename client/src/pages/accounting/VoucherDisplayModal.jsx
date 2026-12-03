@@ -21,6 +21,7 @@ import {
   Link2,
 } from 'lucide-react';
 import { postVoucher, cancelVoucher } from '../../api/vouchers.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 
 export default function VoucherDisplayModal({
   isOpen,
@@ -39,6 +40,8 @@ export default function VoucherDisplayModal({
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState(null);
+
+  useSyncNotification(actionError, 'error', 'Voucher Action Error');
 
   if (!voucher) return null;
 

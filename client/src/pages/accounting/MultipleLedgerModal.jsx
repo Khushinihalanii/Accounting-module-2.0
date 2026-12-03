@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { createMultipleLedgers } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { Plus, Trash2, AlertCircle, Layers } from 'lucide-react';
 
 export default function MultipleLedgerModal({ isOpen, onClose, companyId, onCreated }) {
@@ -14,6 +15,8 @@ export default function MultipleLedgerModal({ isOpen, onClose, companyId, onCrea
   ]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  useSyncNotification(error, 'error', 'Bulk Ledger Validation');
 
   useEffect(() => {
     if (!isOpen || !companyId) return;

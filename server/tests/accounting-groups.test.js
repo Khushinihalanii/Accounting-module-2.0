@@ -301,6 +301,59 @@ describe('Accounting Groups Module (Tally.ERP 9 Phase 1)', () => {
     assert.equal(createB.status, 201);
   });
 
+  test('9. View (GET by id), Edit (PATCH), and Subgroup Creation preserve ID and auto-generated code', async () => {
+    // 1. View custom group by ID
+    const viewRes = await request(app)
+      .get(`/api/companies/${companyAId}/accounting-groups/${customGroupId}`)
+      .set('Authorization', `Bearer ${superAdminToken}`);
+
+    assert.equal(viewRes.status, 200);
+    assert.equal(viewRes.body.data.group._id, customGroupId);
+    assert.equal(viewRes.body.data.group.name, 'South Region Debtors');
+    assert.equal(viewRes.body.data.group.parent.name, 'Current Assets');
+    assert.ok(viewRes.body.data.group.code, 'Auto-generated group code must be present');
+
+    const originalCode = viewRes.body.data.group.code;
+
+    // 2. Alter custom group details via PATCH and verify code remains immutable
+    const editRes = await request(app)
+      .patch(`/api/companies/${companyAId}/accounting-groups/${customGroupId}`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        name: 'South Territory Debtors',
+        alias: 'STD',
+        scheduleRequired: true,
+        scheduleNumber: 'Sch-12',
+        isSubLedger: true,
+        nettBalance: false,
+        description: 'Updated description',
+        status: 'active',
+      });
+
+    assert.equal(editRes.status, 200);
+    assert.equal(editRes.body.data.group._id, customGroupId);
+    assert.equal(editRes.body.data.group.name, 'South Territory Debtors');
+    assert.equal(editRes.body.data.group.alias, 'STD');
+    assert.equal(editRes.body.data.group.scheduleNumber, 'Sch-12');
+    assert.equal(editRes.body.data.group.nettBalance, false);
+    assert.equal(editRes.body.data.group.code, originalCode, 'Group code must not regenerate on edit');
+
+    // 3. Create subgroup under the edited group
+    const subRes = await request(app)
+      .post(`/api/companies/${companyAId}/accounting-groups`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        name: 'Chennai Wholesale Debtors',
+        parent: customGroupId,
+        isSubLedger: true,
+      });
+
+    assert.equal(subRes.status, 201);
+    assert.equal(subRes.body.data.group.parent._id, customGroupId);
+    assert.equal(subRes.body.data.group.nature, 'Assets');
+    assert.ok(subRes.body.data.group.code && subRes.body.data.group.code !== originalCode);
+  });
+
   after(async () => {
     try {
       if (mongoose.connection.readyState === 1) {

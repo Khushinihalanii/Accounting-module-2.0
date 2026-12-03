@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import { notify } from '../../utils/notificationStore.js';
 
 export function LoadingState({ message = 'Loading data...' }) {
   return (
@@ -24,37 +25,94 @@ export function EmptyState({ icon: Icon, title, description, action }) {
   );
 }
 
-export function ErrorBanner({ error, onDismiss }) {
-  if (!error) return null;
-  const message = typeof error === 'string' ? error : error.message || 'An unexpected error occurred.';
+const BANNER_THEME = {
+  error: { bg: '#fef2f2', border: '#fecaca', color: '#b91c1c', label: 'Error' },
+  warning: { bg: '#fffbeb', border: '#fde68a', color: '#92400e', label: 'Warning' },
+  success: { bg: '#ecfdf5', border: '#a7f3d0', color: '#065f46', label: 'Success' },
+  info: { bg: '#eff6ff', border: '#bfdbfe', color: '#1e40af', label: 'Info' },
+};
+
+export function AlertBanner({
+  error,
+  message: messageProp,
+  variant = 'error',
+  title,
+  onDismiss,
+  showToast = true,
+  scrollIntoViewOnShow = true,
+}) {
+  const raw = error || messageProp;
+  const resolvedMessage =
+    typeof raw === 'string' ? raw.trim() : raw ? raw.message || 'An unexpected error occurred.' : '';
+
+  const bannerRef = useRef(null);
+  const lastEmittedRef = useRef('');
+
+  useEffect(() => {
+    if (!resolvedMessage) {
+      lastEmittedRef.current = '';
+      return;
+    }
+
+    if (showToast && lastEmittedRef.current !== `${variant}:${resolvedMessage}`) {
+      lastEmittedRef.current = `${variant}:${resolvedMessage}`;
+      if (variant === 'success') notify.success(resolvedMessage, title ? { title } : {});
+      else if (variant === 'warning') notify.warning(resolvedMessage, title ? { title } : {});
+      else if (variant === 'info') notify.info(resolvedMessage, title ? { title } : {});
+      else notify.error(resolvedMessage, title ? { title } : {});
+    }
+
+    if (scrollIntoViewOnShow && bannerRef.current && typeof bannerRef.current.scrollIntoView === 'function') {
+      bannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [resolvedMessage, variant, title, showToast, scrollIntoViewOnShow]);
+
+  if (!resolvedMessage) return null;
+
+  const palette = BANNER_THEME[variant] || BANNER_THEME.error;
 
   return (
     <div
+      ref={bannerRef}
+      role={variant === 'error' || variant === 'warning' ? 'alert' : 'status'}
       style={{
-        backgroundColor: '#fef2f2',
-        border: '1px solid #fecaca',
+        backgroundColor: palette.bg,
+        border: `1px solid ${palette.border}`,
         borderRadius: '8px',
         padding: '0.85rem 1rem',
         marginBottom: '1.25rem',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        color: '#b91c1c',
+        color: palette.color,
         fontSize: '0.875rem',
       }}
     >
       <div>
-        <strong>Error: </strong> {message}
+        <strong>{title || palette.label}: </strong> {resolvedMessage}
       </div>
       {onDismiss && (
         <button
           type="button"
           onClick={onDismiss}
-          style={{ background: 'none', border: 'none', color: '#b91c1c', cursor: 'pointer', fontWeight: 700, marginLeft: '1rem' }}
+          style={{ background: 'none', border: 'none', color: palette.color, cursor: 'pointer', fontWeight: 700, marginLeft: '1rem' }}
+          aria-label="Dismiss alert"
         >
           &times;
         </button>
       )}
     </div>
   );
+}
+
+export function ErrorBanner({ error, message, onDismiss, ...rest }) {
+  return <AlertBanner error={error} message={message} variant="error" onDismiss={onDismiss} {...rest} />;
+}
+
+export function WarningBanner({ message, error, onDismiss, ...rest }) {
+  return <AlertBanner error={error} message={message} variant="warning" onDismiss={onDismiss} {...rest} />;
+}
+
+export function SuccessBanner({ message, onDismiss, ...rest }) {
+  return <AlertBanner message={message} variant="success" onDismiss={onDismiss} {...rest} />;
 }

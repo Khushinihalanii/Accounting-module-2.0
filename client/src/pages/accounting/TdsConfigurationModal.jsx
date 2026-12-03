@@ -15,6 +15,7 @@ import {
 import tdsConfigurationsApi from '../../api/tdsConfigurations.js';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { listLedgers } from '../../api/ledgers.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 
 export const TDS_NATURE_OPTIONS = [
   { value: '194Q', label: '194Q - Purchase of Goods exceeding ₹50 Lakhs', defaultRate: 0.1, defaultThreshold: 5000000, type: 'Purchase' },
@@ -97,6 +98,8 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
   // State management
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useSyncNotification(error, 'error', 'TDS Configuration Validation');
 
   // Fetch Ledgers and auto-generated Document Number
   useEffect(() => {

@@ -7,6 +7,7 @@ import { costCategoriesApi } from '../../api/costCategories.js';
 import { branchesApi } from '../../api/branches.js';
 import { useBranch } from '../../context/BranchContext.jsx';
 import CostCategoryFormModal from './CostCategoryFormModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 
 export default function CostCentreFormModal({
   isOpen,
@@ -37,6 +38,8 @@ export default function CostCentreFormModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [errors, setErrors] = useState({});
+
+  useSyncNotification(error, 'error', 'Cost Centre Validation');
 
   // Quick category creation modal from inside cost centre modal
   const [quickCategoryOpen, setQuickCategoryOpen] = useState(false);

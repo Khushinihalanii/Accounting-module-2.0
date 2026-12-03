@@ -580,6 +580,17 @@ body {
   }
 }
 
+@keyframes notifSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 /* States */
 .empty-state {
   text-align: center;
@@ -804,6 +815,12 @@ body {
   border: 1px solid var(--border-light);
   border-radius: var(--radius-sm);
   background: #ffffff;
+}
+
+@media (min-width: 960px) {
+  .voucher-entries-table-wrapper {
+    overflow: visible;
+  }
 }
 
 .voucher-entries-table {

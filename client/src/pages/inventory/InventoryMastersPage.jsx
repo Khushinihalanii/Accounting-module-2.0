@@ -6,6 +6,8 @@ import { inventoryMastersApi } from '../../api/inventory.js';
 import { branchesApi } from '../../api/branches.js';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function InventoryMastersPage() {
   const { selectedCompany } = useCompany();
@@ -20,7 +22,11 @@ export default function InventoryMastersPage() {
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [toast, setToast] = useState('');
+  const [toast] = useState('');
+  const setToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Inventory Masters Error');
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);

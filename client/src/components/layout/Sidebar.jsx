@@ -187,8 +187,6 @@ export default function Sidebar() {
     { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: BadgePercent, permission: 'companies.read' },
     { label: 'GST / Tax Configuration', path: '/master-management/gst-tax-configuration', icon: BadgePercent, permission: 'companies.read' },
     { label: 'Service Charges – Others', path: '/master-records/service-charges-others', icon: FileSpreadsheet, permission: 'companies.read' },
-    { label: 'Operational Batches', path: '/master-management/batches', icon: Layers, permission: ['companies.read', 'ledgers.read'] },
-    { label: 'Warehouse & Stock Masters', path: '/inventory/masters', icon: Boxes, permission: ['companies.read', 'vouchers.read', 'ledgers.read'] },
   ];
 
   // Voucher Operations Submodules

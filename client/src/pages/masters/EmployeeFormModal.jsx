@@ -6,6 +6,7 @@ import { listLedgers } from '../../api/ledgers.js';
 import { listBranches } from '../../api/branches.js';
 import { costCentresApi } from '../../api/costCentres.js';
 import { GST_STATE_MAP } from '../../utils/gstUtils.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   UserCheck,
   Building,
@@ -85,6 +86,8 @@ export default function EmployeeFormModal({
   // Stepper State
   const [currentStep, setCurrentStep] = useState(1);
   const [stepError, setStepError] = useState(null);
+
+  useSyncNotification(stepError, 'error', 'Employee Validation');
 
   // Form Data State
   const [formData, setFormData] = useState({
@@ -419,7 +422,7 @@ export default function EmployeeFormModal({
       isOpen={isOpen}
       onClose={onClose}
       title={isEditing ? `Edit Employee: ${activeEmployee?.fullName} (${activeEmployee?.employeeCode})` : 'Add New Employee'}
-      maxWidth="840px"
+      maxWidth="900px"
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -454,45 +457,48 @@ export default function EmployeeFormModal({
                       setCurrentStep(s.id);
                     }
                   }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    padding: '0.25rem 0.5rem',
-                    borderRadius: 6,
-                    backgroundColor: isCurrent ? '#f5f3ff' : 'transparent',
-                  }}
-                >
-                  <div
                     style={{
-                      width: 32,
-                      height: 32,
-                      borderRadius: '50%',
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '0.8rem',
-                      fontWeight: 600,
-                      backgroundColor: isCompleted ? '#10b981' : isCurrent ? '#7c3aed' : '#f1f5f9',
-                      color: isCompleted || isCurrent ? '#fff' : '#64748b',
+                      gap: '0.5rem',
+                      background: 'none',
+                      border: isCurrent ? '1px solid #bfdbfe' : '1px solid transparent',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      padding: '0.35rem 0.6rem',
+                      borderRadius: 'var(--radius-md)',
+                      backgroundColor: isCurrent ? 'var(--color-primary-light)' : 'transparent',
+                      transition: 'all 0.15s ease',
                     }}
                   >
-                    {isCompleted ? <Check size={16} /> : s.id}
-                  </div>
-                  <div style={{ display: 'none', md: 'block' }}>
-                    <div style={{ fontSize: '0.8rem', fontWeight: isCurrent ? 700 : 500, color: isCurrent ? '#7c3aed' : '#334155' }}>
-                      {s.label}
+                    <div
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: '50%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        backgroundColor: isCompleted ? 'var(--color-primary-light)' : isCurrent ? 'var(--color-primary)' : '#f1f5f9',
+                        border: isCompleted || isCurrent ? '1.5px solid var(--color-primary)' : '1.5px solid #cbd5e1',
+                        color: isCurrent ? '#fff' : isCompleted ? 'var(--color-primary)' : '#64748b',
+                        boxShadow: isCurrent ? '0 0 0 3px rgba(37, 99, 235, 0.15)' : 'none',
+                      }}
+                    >
+                      {isCompleted ? <Check size={16} /> : s.id}
                     </div>
-                    <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>{s.subtitle}</div>
-                  </div>
-                </button>
-                {idx < STEPS.length - 1 && (
-                  <div style={{ flex: 1, height: 2, backgroundColor: currentStep > idx + 1 ? '#10b981' : '#e2e8f0', margin: '0 0.5rem' }} />
-                )}
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: isCurrent ? 700 : 500, color: isCurrent ? 'var(--color-primary-text)' : isCompleted ? 'var(--color-primary)' : '#334155', whiteSpace: 'nowrap' }}>
+                        {s.label}
+                      </div>
+                      <div style={{ fontSize: '0.66rem', color: '#94a3b8', whiteSpace: 'nowrap' }}>{s.subtitle}</div>
+                    </div>
+                  </button>
+                  {idx < STEPS.length - 1 && (
+                    <div style={{ flex: 1, minWidth: 12, height: 2, backgroundColor: currentStep > idx + 1 ? 'var(--color-primary)' : '#e2e8f0', margin: '0 0.3rem' }} />
+                  )}
               </React.Fragment>
             );
           })}
@@ -522,14 +528,14 @@ export default function EmployeeFormModal({
         {currentStep === 1 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <h4 style={{ margin: 0, fontSize: '0.95rem', color: '#1e293b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <UserCheck size={18} color="#7c3aed" /> Basic Identity & Personal Details
+              <UserCheck size={18} color="var(--color-primary)" /> Basic Identity & Personal Details
             </h4>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               {/* Employee Code (Auto-generated & Locked) */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
-                  Employee Code <Lock size={12} style={{ display: 'inline', color: '#64748b' }} />
+                <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  Employee Code <Lock size={12} style={{ color: '#64748b' }} />
                 </label>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <input
@@ -537,11 +543,9 @@ export default function EmployeeFormModal({
                     value={formData.employeeCode}
                     readOnly
                     disabled
+                    className="form-input"
                     style={{
                       flex: 1,
-                      padding: '0.45rem 0.75rem',
-                      borderRadius: 6,
-                      border: '1px solid #cbd5e1',
                       backgroundColor: '#f1f5f9',
                       color: '#475569',
                       fontFamily: 'monospace',
@@ -555,27 +559,22 @@ export default function EmployeeFormModal({
                       onClick={() => fetchNextCode(formData.branchId)}
                       disabled={loadingCode}
                       title="Refresh next sequential code"
-                      style={{
-                        padding: '0.45rem 0.65rem',
-                        borderRadius: 6,
-                        border: '1px solid #cbd5e1',
-                        backgroundColor: '#fff',
-                        cursor: 'pointer',
-                      }}
+                      className="btn btn-secondary"
+                      style={{ padding: '0.45rem 0.65rem' }}
                     >
                       <RefreshCw size={14} className={loadingCode ? 'spinner' : ''} />
                     </button>
                   )}
                 </div>
-                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                <span className="form-hint" style={{ display: 'block' }}>
                   Auto-sequenced permanently locked identifier.
                 </span>
               </div>
 
               {/* Full Name */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
-                  Employee Full Name <span style={{ color: '#ef4444' }}>*</span>
+                <label className="form-label required">
+                  Employee Full Name
                 </label>
                 <input
                   type="text"
@@ -584,19 +583,13 @@ export default function EmployeeFormModal({
                   value={formData.fullName}
                   onChange={handleChange}
                   required
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
 
               {/* Official Email */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Official Email
                 </label>
                 <input
@@ -605,19 +598,13 @@ export default function EmployeeFormModal({
                   placeholder="rahul.sharma@company.com"
                   value={formData.officialEmail}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
 
               {/* Mobile Number */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Mobile Number
                 </label>
                 <input
@@ -627,33 +614,20 @@ export default function EmployeeFormModal({
                   maxLength={10}
                   value={formData.mobile}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
 
               {/* Gender */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Gender
                 </label>
                 <select
                   name="gender"
                   value={formData.gender}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#fff',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-select"
                 >
                   <option value="">Select Gender (Optional)</option>
                   {GENDERS.map((g) => (
@@ -664,7 +638,7 @@ export default function EmployeeFormModal({
 
               {/* Date of Birth */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Date of Birth
                 </label>
                 <input
@@ -672,19 +646,13 @@ export default function EmployeeFormModal({
                   name="dateOfBirth"
                   value={formData.dateOfBirth}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
 
               {/* Photo URL */}
               <div style={{ gridColumn: '1 / -1' }}>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Profile Photo URL (Optional)
                 </label>
                 <input
@@ -693,13 +661,7 @@ export default function EmployeeFormModal({
                   placeholder="https://example.com/photos/employee.jpg"
                   value={formData.photoUrl}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
             </div>
@@ -710,14 +672,14 @@ export default function EmployeeFormModal({
         {currentStep === 2 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <h4 style={{ margin: 0, fontSize: '0.95rem', color: '#1e293b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Briefcase size={18} color="#2563eb" /> Employment & Organizational Placement
+              <Briefcase size={18} color="var(--color-primary)" /> Employment & Organizational Placement
             </h4>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               {/* Department */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
-                  Department <span style={{ color: '#ef4444' }}>*</span>
+                <label className="form-label required">
+                  Department
                 </label>
                 <input
                   list="departments-list"
@@ -726,13 +688,7 @@ export default function EmployeeFormModal({
                   value={formData.department}
                   onChange={handleChange}
                   required
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
                 <datalist id="departments-list">
                   {DEPARTMENTS.map((dept) => (
@@ -743,8 +699,8 @@ export default function EmployeeFormModal({
 
               {/* Designation */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
-                  Designation <span style={{ color: '#ef4444' }}>*</span>
+                <label className="form-label required">
+                  Designation
                 </label>
                 <input
                   type="text"
@@ -753,20 +709,14 @@ export default function EmployeeFormModal({
                   value={formData.designation}
                   onChange={handleChange}
                   required
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
 
               {/* Date of Joining */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
-                  Date of Joining <span style={{ color: '#ef4444' }}>*</span>
+                <label className="form-label required">
+                  Date of Joining
                 </label>
                 <input
                   type="date"
@@ -774,33 +724,20 @@ export default function EmployeeFormModal({
                   value={formData.joiningDate}
                   onChange={handleChange}
                   required
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
 
               {/* Employment Type */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Employment Type
                 </label>
                 <select
                   name="employmentType"
                   value={formData.employmentType}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#fff',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-select"
                 >
                   {EMPLOYMENT_TYPES.map((t) => (
                     <option key={t} value={t}>{t}</option>
@@ -810,21 +747,14 @@ export default function EmployeeFormModal({
 
               {/* Employment Status */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Employment Status
                 </label>
                 <select
                   name="employmentStatus"
                   value={formData.employmentStatus}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#fff',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-select"
                 >
                   {EMPLOYMENT_STATUSES.map((s) => (
                     <option key={s} value={s}>{s}</option>
@@ -834,21 +764,14 @@ export default function EmployeeFormModal({
 
               {/* Work Location */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Work Location
                 </label>
                 <select
                   name="workLocation"
                   value={formData.workLocation}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#fff',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-select"
                 >
                   {WORK_LOCATIONS.map((loc) => (
                     <option key={loc} value={loc}>{loc}</option>
@@ -858,21 +781,14 @@ export default function EmployeeFormModal({
 
               {/* Operating Branch */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Branch
                 </label>
                 <select
                   name="branchId"
                   value={formData.branchId}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#fff',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-select"
                 >
                   <option value="">All Branches / Head Office</option>
                   {branches.map((b) => (
@@ -885,21 +801,14 @@ export default function EmployeeFormModal({
 
               {/* Reporting Manager */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Reporting Manager
                 </label>
                 <select
                   name="reportingManagerId"
                   value={formData.reportingManagerId}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#fff',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-select"
                 >
                   <option value="">None / Direct Executive</option>
                   {managers.map((m) => (
@@ -917,12 +826,12 @@ export default function EmployeeFormModal({
         {currentStep === 3 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <h4 style={{ margin: 0, fontSize: '0.95rem', color: '#1e293b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <MapPin size={18} color="#059669" /> Address & Emergency Contact
+              <MapPin size={18} color="var(--color-primary)" /> Address & Emergency Contact
             </h4>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               <div style={{ gridColumn: '1 / -1' }}>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Residential Address
                 </label>
                 <textarea
@@ -931,18 +840,12 @@ export default function EmployeeFormModal({
                   placeholder="Street, building, apartment number"
                   value={formData.address}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-textarea"
                 />
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   City
                 </label>
                 <input
@@ -951,32 +854,19 @@ export default function EmployeeFormModal({
                   placeholder="e.g. Mumbai"
                   value={formData.city}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   State
                 </label>
                 <select
                   name="state"
                   value={typeof formData.state === 'object' ? formData.state?.name || '' : formData.state}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#fff',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-select"
                 >
                   <option value="">Select State</option>
                   {GST_STATE_MAP.map((st) => (
@@ -988,7 +878,7 @@ export default function EmployeeFormModal({
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   PIN Code
                 </label>
                 <input
@@ -998,18 +888,12 @@ export default function EmployeeFormModal({
                   maxLength={6}
                   value={formData.pincode}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Emergency Contact Name
                 </label>
                 <input
@@ -1018,18 +902,12 @@ export default function EmployeeFormModal({
                   placeholder="e.g. Sunita Sharma (Spouse / Parent)"
                   value={formData.emergencyContactName}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Emergency Contact Phone
                 </label>
                 <input
@@ -1039,13 +917,7 @@ export default function EmployeeFormModal({
                   maxLength={10}
                   value={formData.emergencyContactNumber}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-input"
                 />
               </div>
             </div>
@@ -1056,17 +928,17 @@ export default function EmployeeFormModal({
         {currentStep === 4 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <h4 style={{ margin: 0, fontSize: '0.95rem', color: '#1e293b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <ShieldCheck size={18} color="#ea580c" /> Statutory Identification & Compliance
+              <ShieldCheck size={18} color="var(--color-primary)" /> Statutory Identification & Compliance
             </h4>
 
             <div
               style={{
-                backgroundColor: '#eff6ff',
+                backgroundColor: 'var(--color-primary-light)',
                 border: '1px solid #bfdbfe',
                 borderRadius: 6,
                 padding: '0.75rem',
                 fontSize: '0.8rem',
-                color: '#1e40af',
+                color: 'var(--color-primary-text)',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '0.5rem',
@@ -1081,7 +953,7 @@ export default function EmployeeFormModal({
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               {/* PAN */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Permanent Account Number (PAN)
                 </label>
                 <div style={{ position: 'relative' }}>
@@ -1094,13 +966,10 @@ export default function EmployeeFormModal({
                     onChange={(e) =>
                       setFormData((prev) => ({ ...prev, pan: e.target.value.toUpperCase() }))
                     }
+                    className="form-input"
                     style={{
-                      width: '100%',
-                      padding: '0.45rem 2.2rem 0.45rem 0.75rem',
-                      borderRadius: 6,
-                      border: '1px solid #cbd5e1',
+                      paddingRight: '2.2rem',
                       fontFamily: 'monospace',
-                      fontSize: '0.85rem',
                     }}
                   />
                   <button
@@ -1120,14 +989,14 @@ export default function EmployeeFormModal({
                     {showPan ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
-                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                <span className="form-hint" style={{ display: 'block' }}>
                   10-character alphanumeric PAN for TDS Section 192 compliance.
                 </span>
               </div>
 
               {/* UAN */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Universal Account Number (UAN)
                 </label>
                 <div style={{ position: 'relative' }}>
@@ -1138,13 +1007,10 @@ export default function EmployeeFormModal({
                     maxLength={12}
                     value={formData.uan}
                     onChange={handleChange}
+                    className="form-input"
                     style={{
-                      width: '100%',
-                      padding: '0.45rem 2.2rem 0.45rem 0.75rem',
-                      borderRadius: 6,
-                      border: '1px solid #cbd5e1',
+                      paddingRight: '2.2rem',
                       fontFamily: 'monospace',
-                      fontSize: '0.85rem',
                     }}
                   />
                   <button
@@ -1164,14 +1030,14 @@ export default function EmployeeFormModal({
                     {showUan ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
-                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                <span className="form-hint" style={{ display: 'block' }}>
                   12-digit Provident Fund Universal Account Number.
                 </span>
               </div>
 
               {/* PF Account Number */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   PF Account Number
                 </label>
                 <div style={{ position: 'relative' }}>
@@ -1183,13 +1049,10 @@ export default function EmployeeFormModal({
                     onChange={(e) =>
                       setFormData((prev) => ({ ...prev, pfNumber: e.target.value.toUpperCase() }))
                     }
+                    className="form-input"
                     style={{
-                      width: '100%',
-                      padding: '0.45rem 2.2rem 0.45rem 0.75rem',
-                      borderRadius: 6,
-                      border: '1px solid #cbd5e1',
+                      paddingRight: '2.2rem',
                       fontFamily: 'monospace',
-                      fontSize: '0.85rem',
                     }}
                   />
                   <button
@@ -1209,7 +1072,7 @@ export default function EmployeeFormModal({
                     {showPf ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
-                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                <span className="form-hint" style={{ display: 'block' }}>
                   Regional Provident Fund Office member ID.
                 </span>
               </div>
@@ -1221,27 +1084,20 @@ export default function EmployeeFormModal({
         {currentStep === 5 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
             <h4 style={{ margin: 0, fontSize: '0.95rem', color: '#1e293b', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Landmark size={18} color="#0891b2" /> Accounting Mapping & Financial Profile
+              <Landmark size={18} color="var(--color-primary)" /> Accounting Mapping & Financial Profile
             </h4>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               {/* Salary Payable Ledger */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Salary Payable Ledger
                 </label>
                 <select
                   name="salaryPayableLedgerId"
                   value={formData.salaryPayableLedgerId}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#fff',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-select"
                 >
                   <option value="">Select Ledger (Default: Salary Payable)</option>
                   {ledgers.map((l) => (
@@ -1250,28 +1106,21 @@ export default function EmployeeFormModal({
                     </option>
                   ))}
                 </select>
-                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                <span className="form-hint" style={{ display: 'block' }}>
                   Control ledger for salary accruals and disbursements.
                 </span>
               </div>
 
               {/* Cost Centre Mapping */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Cost Centre Mapping
                 </label>
                 <select
                   name="costCentreId"
                   value={formData.costCentreId}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#fff',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-select"
                 >
                   <option value="">None / Corporate General</option>
                   {costCentres.map((cc) => (
@@ -1280,44 +1129,37 @@ export default function EmployeeFormModal({
                     </option>
                   ))}
                 </select>
-                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                <span className="form-hint" style={{ display: 'block' }}>
                   Cost allocation unit for staff payroll expenses.
                 </span>
               </div>
 
               {/* Financial Profile Status */}
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '0.25rem' }}>
+                <label className="form-label">
                   Financial Profile Status
                 </label>
                 <select
                   name="financialProfileStatus"
                   value={formData.financialProfileStatus}
                   onChange={handleChange}
-                  style={{
-                    width: '100%',
-                    padding: '0.45rem 0.75rem',
-                    borderRadius: 6,
-                    border: '1px solid #cbd5e1',
-                    backgroundColor: '#fff',
-                    fontSize: '0.85rem',
-                  }}
+                  className="form-select"
                 >
                   <option value="Pending">Pending Setup</option>
                   <option value="Configured">Configured</option>
                   <option value="Not Applicable">Not Applicable</option>
                 </select>
-                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                <span className="form-hint" style={{ display: 'block' }}>
                   Bank account & CTC structure handled in Financial Profile.
                 </span>
               </div>
             </div>
 
             {/* Grouped Review Summary */}
-            <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', backgroundColor: '#f8fafc' }}>
-              <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.85rem', color: '#334155', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ border: '1px solid #bfdbfe', borderRadius: 8, padding: '1rem', backgroundColor: 'var(--color-primary-light)' }}>
+              <h5 style={{ margin: '0 0 0.75rem', fontSize: '0.85rem', color: 'var(--color-primary-text)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <span>Summary Review Before Saving</span>
-                <span style={{ fontSize: '0.75rem', color: '#7c3aed', fontWeight: 600 }}>Review All Steps</span>
+                <span style={{ fontSize: '0.75rem', color: 'var(--color-primary)', fontWeight: 600 }}>Review All Steps</span>
               </h5>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem', fontSize: '0.8rem' }}>
@@ -1327,7 +1169,7 @@ export default function EmployeeFormModal({
                 </div>
                 <div>
                   <span style={{ color: '#64748b', display: 'block' }}>Code:</span>
-                  <strong style={{ fontFamily: 'monospace', color: '#7c3aed' }}>{formData.employeeCode || '—'}</strong>
+                  <strong style={{ fontFamily: 'monospace', color: 'var(--color-primary-text)' }}>{formData.employeeCode || '—'}</strong>
                 </div>
                 <div>
                   <span style={{ color: '#64748b', display: 'block' }}>Role:</span>
@@ -1371,25 +1213,14 @@ export default function EmployeeFormModal({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          backgroundColor: '#fff',
+          backgroundColor: '#f8fafc',
         }}
       >
         <button
           type="button"
           onClick={currentStep === 1 ? onClose : handleBack}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            padding: '0.5rem 1rem',
-            borderRadius: 6,
-            border: '1px solid #cbd5e1',
-            backgroundColor: '#f8fafc',
-            color: '#475569',
-            fontSize: '0.85rem',
-            fontWeight: 500,
-            cursor: 'pointer',
-          }}
+          className="btn btn-secondary"
+          style={{ fontSize: '0.85rem' }}
         >
           {currentStep === 1 ? 'Cancel' : <><ChevronLeft size={16} /> Back</>}
         </button>
@@ -1399,19 +1230,8 @@ export default function EmployeeFormModal({
             <button
               type="button"
               onClick={handleNext}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.5rem 1.25rem',
-                borderRadius: 6,
-                border: 'none',
-                backgroundColor: '#7c3aed',
-                color: '#fff',
-                fontSize: '0.85rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
+              className="btn btn-primary"
+              style={{ fontSize: '0.85rem', padding: '0.5rem 1.25rem' }}
             >
               Next <ChevronRight size={16} />
             </button>
@@ -1420,20 +1240,8 @@ export default function EmployeeFormModal({
               type="button"
               onClick={handleSubmit}
               disabled={submitting}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.5rem 1.5rem',
-                borderRadius: 6,
-                border: 'none',
-                backgroundColor: '#10b981',
-                color: '#fff',
-                fontSize: '0.85rem',
-                fontWeight: 600,
-                cursor: submitting ? 'not-allowed' : 'pointer',
-                boxShadow: '0 1px 3px rgba(16, 185, 129, 0.3)',
-              }}
+              className="btn btn-primary"
+              style={{ fontSize: '0.85rem', padding: '0.5rem 1.5rem' }}
             >
               {submitting ? 'Saving...' : isEditing ? 'Update Employee' : 'Confirm & Create Employee'}
             </button>

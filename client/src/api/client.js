@@ -1,3 +1,5 @@
+import { notify } from '../utils/notificationStore.js';
+
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 export class ApiError extends Error {
@@ -39,6 +41,9 @@ export async function apiRequest(endpoint, options = {}) {
     config.body = JSON.stringify(config.body);
   }
 
+  const method = String(config.method || 'GET').toUpperCase();
+  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
+
   let response;
   try {
     response = await fetch(url, config);
@@ -48,11 +53,11 @@ export async function apiRequest(endpoint, options = {}) {
       await new Promise((resolve) => setTimeout(resolve, delay));
       return apiRequest(endpoint, { ...options, _retryCount: retryCount + 1 });
     }
-    throw new ApiError(
-      'Network error: Failed to connect to FIDS ERP server. Please ensure the backend is running.',
-      'NETWORK_ERROR',
-      0
-    );
+    const netMessage = 'Network error: Failed to connect to FIDS ERP server. Please ensure the backend is running.';
+    if (isMutation && !options.silent) {
+      notify.error(netMessage, { title: 'Connection Error' });
+    }
+    throw new ApiError(netMessage, 'NETWORK_ERROR', 0);
   }
 
   // If Vite proxy returns 502/503/504 because backend is momentarily restarting or busy, automatically retry
@@ -87,6 +92,16 @@ export async function apiRequest(endpoint, options = {}) {
 
     if (response.status === 401 || code === 'ACCOUNT_DISABLED') {
       window.dispatchEvent(new CustomEvent('auth:unauthorized', { detail: { code, message } }));
+    } else if (isMutation && !options.silent) {
+      notify.error(message, {
+        statusCode: response.status,
+        title:
+          response.status === 409
+            ? 'Duplicate / Conflict'
+            : response.status >= 500
+              ? 'Server Error'
+              : 'Request Failed',
+      });
     }
 
     throw new ApiError(message, code, response.status, details);

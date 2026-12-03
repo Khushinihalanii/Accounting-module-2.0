@@ -20,6 +20,8 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { gstConfigurationsApi } from '../../api/gstConfigurations.js';
 import GstConfigurationModal from './GstConfigurationModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function GstConfigurationsPage() {
   const { selectedCompany } = useCompany();
@@ -34,7 +36,11 @@ export default function GstConfigurationsPage() {
   const [stats, setStats] = useState({ total: 0, active: 0, inactive: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'GST Configurations Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');

@@ -23,6 +23,8 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { transportersApi } from '../../api/transporters.js';
 import TransporterFormModal from './TransporterFormModal.jsx';
 import TransporterDisplayModal from './TransporterDisplayModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function TransportersPage() {
   const { selectedCompany } = useCompany();
@@ -38,7 +40,11 @@ export default function TransportersPage() {
   const [stats, setStats] = useState({ total: 0, active: 0, inactive: 0, roadCount: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Transporters Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');

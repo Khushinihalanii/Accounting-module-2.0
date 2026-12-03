@@ -2,6 +2,7 @@ import React, { useState, useEffect, useId, useMemo, useRef } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { gstConfigurationsApi } from '../../api/gstConfigurations.js';
 import { listLedgers } from '../../api/ledgers.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   BadgePercent,
   Layers,
@@ -106,6 +107,8 @@ export default function GstConfigurationModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [touched, setTouched] = useState({});
+
+  useSyncNotification(error, 'error', 'GST Configuration Validation');
 
   // Fetch Ledgers for Statutory Mapping
   useEffect(() => {

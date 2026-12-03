@@ -10,6 +10,7 @@ import { listBranches } from '../../api/branches.js';
 import { outstandingApi } from '../../api/outstanding.js';
 import { normalizeIndianState } from '../../utils/gstUtils.js';
 import { formatINR } from '../../utils/currency.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   FileText,
   Users,
@@ -68,6 +69,8 @@ export default function ReceivableInvoiceModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [restoredDraftNotice, setRestoredDraftNotice] = useState(false);
+
+  useSyncNotification(error, 'error', 'Receivable Invoice Validation');
 
   // Reference Data
   const [branches, setBranches] = useState([]);

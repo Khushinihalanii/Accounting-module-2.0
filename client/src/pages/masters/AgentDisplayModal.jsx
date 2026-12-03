@@ -81,11 +81,11 @@ export default function AgentDisplayModal({ isOpen, onClose, agent }) {
                 width: 48,
                 height: 48,
                 borderRadius: 8,
-                backgroundColor: '#f5f3ff',
+                backgroundColor: 'var(--color-primary-light)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#7c3aed',
+                color: 'var(--color-primary)',
                 flexShrink: 0,
               }}
             >
@@ -161,7 +161,7 @@ export default function AgentDisplayModal({ isOpen, onClose, agent }) {
           {/* Card 2: Location & Address */}
           <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', backgroundColor: '#fff' }}>
             <h4 style={{ margin: '0 0 0.75rem', fontSize: '0.9rem', color: '#334155', display: 'flex', alignItems: 'center', gap: '0.5rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem' }}>
-              <MapPin size={16} color="#059669" /> Address & Location
+              <MapPin size={16} color="var(--color-primary)" /> Address & Location
             </h4>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem' }}>
               <div>
@@ -188,7 +188,7 @@ export default function AgentDisplayModal({ isOpen, onClose, agent }) {
           {/* Card 3: Commission Schedule */}
           <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', backgroundColor: '#fff' }}>
             <h4 style={{ margin: '0 0 0.75rem', fontSize: '0.9rem', color: '#334155', display: 'flex', alignItems: 'center', gap: '0.5rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem' }}>
-              <TrendingUp size={16} color="#7c3aed" /> Commission Configuration
+              <TrendingUp size={16} color="var(--color-primary)" /> Commission Configuration
             </h4>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -300,7 +300,7 @@ export default function AgentDisplayModal({ isOpen, onClose, agent }) {
         {/* Accounting Configuration Card */}
         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', backgroundColor: '#fff' }}>
           <h4 style={{ margin: '0 0 0.75rem', fontSize: '0.9rem', color: '#334155', display: 'flex', alignItems: 'center', gap: '0.5rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem' }}>
-            <Landmark size={16} color="#0891b2" /> Accounting & Branch Configuration
+            <Landmark size={16} color="var(--color-primary)" /> Accounting & Branch Configuration
           </h4>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem', fontSize: '0.85rem' }}>
             <div style={{ backgroundColor: '#f8fafc', padding: '0.75rem', borderRadius: 6 }}>
@@ -378,16 +378,8 @@ export default function AgentDisplayModal({ isOpen, onClose, agent }) {
         <button
           type="button"
           onClick={onClose}
-          style={{
-            padding: '0.5rem 1.25rem',
-            borderRadius: 6,
-            border: '1px solid #cbd5e1',
-            backgroundColor: '#f8fafc',
-            color: '#475569',
-            fontSize: '0.85rem',
-            fontWeight: 500,
-            cursor: 'pointer',
-          }}
+          className="btn btn-secondary"
+          style={{ fontSize: '0.85rem' }}
         >
           Close
         </button>
