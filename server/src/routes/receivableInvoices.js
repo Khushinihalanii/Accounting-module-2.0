@@ -8,6 +8,7 @@ import {
   postInvoice,
   cancel,
   remove,
+  downloadPdf,
 } from '../controllers/receivableInvoiceController.js';
 import { authenticate, requirePermission, requireCompanyAccess, requireBranchAccess } from '../middleware/auth.js';
 
@@ -35,6 +36,12 @@ router.get(
   requirePermission('vouchers.read', 'transactions.read', 'ledgers.read'),
   requireBranchAccess({ required: false, allowConsolidated: true }),
   list
+);
+
+router.get(
+  '/:id/pdf',
+  requirePermission('vouchers.read', 'transactions.read', 'ledgers.read'),
+  downloadPdf
 );
 
 router.get(

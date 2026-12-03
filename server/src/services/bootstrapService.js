@@ -2,6 +2,7 @@ import Role, { SYSTEM_PERMISSIONS } from '../models/Role.js';
 import User from '../models/User.js';
 import DeletedRole from '../models/DeletedRole.js';
 import { env } from '../config/env.js';
+import { getCompanyAdminDefaultPermissions } from '../config/modulesRegistry.js';
 
 export const DEFAULT_ROLES = [
   {
@@ -14,34 +15,8 @@ export const DEFAULT_ROLES = [
   {
     name: 'Company Admin',
     key: 'company_admin',
-    description: 'Administrative access for assigned companies and branches',
-    permissions: [
-      'companies.read',
-      'companies.create',
-      'companies.update',
-      'groups.manage',
-      'branches.manage',
-      'transactions.read',
-      'transactions.create',
-      'transactions.update',
-      'reports.read',
-      'accounting_groups.read',
-      'accounting_groups.create',
-      'accounting_groups.update',
-      'accounting_groups.delete',
-      'ledgers.read',
-      'ledgers.create',
-      'ledgers.update',
-      'ledgers.delete',
-      'voucher_types.read',
-      'voucher_types.create',
-      'voucher_types.update',
-      'voucher_types.delete',
-      'vouchers.read',
-      'vouchers.create',
-      'vouchers.update',
-      'vouchers.delete',
-    ],
+    description: 'Administrative access for assigned companies, branches, company users, and custom roles',
+    permissions: getCompanyAdminDefaultPermissions(),
     isSystem: true,
   },
   {

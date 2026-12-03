@@ -236,25 +236,34 @@ async function _checkBranchAccess(req, res, next, options = {}) {
       req.body?.company ||
       req.headers['x-company-id'];
 
-    // 2. Resolve Branch ID from header, query, body, or params
-    let branchId =
-      req.headers['x-branch-id'] ||
-      req.query.branchId ||
-      req.query.branch ||
-      req.body?.branchId ||
-      req.body?.branch ||
-      req.params.branchId;
+    // 2. Resolve Branch ID: explicit params/query/body take precedence over ambient header fallback
+    const explicitBranch =
+      req.params.branchId ??
+      req.query.branchId ??
+      req.query.branch ??
+      req.body?.branchId ??
+      req.body?.branch;
 
-    // Cleanse empty strings, 'all', 'null', 'consolidated'
-    if (
-      branchId === 'null' ||
-      branchId === 'all' ||
-      branchId === 'consolidated' ||
-      branchId === '' ||
-      branchId === 'undefined' ||
-      branchId === undefined
-    ) {
+    let branchId = explicitBranch !== undefined ? explicitBranch : req.headers['x-branch-id'];
+
+    // Normalize empty or consolidated-scope sentinel values cleanly (case-insensitive)
+    if (branchId === null || branchId === undefined) {
       branchId = null;
+    } else {
+      const normalized = String(branchId).trim();
+      const lower = normalized.toLowerCase();
+      if (
+        !normalized ||
+        lower === 'null' ||
+        lower === 'undefined' ||
+        lower === 'all' ||
+        lower === 'all branches' ||
+        lower === 'consolidated'
+      ) {
+        branchId = null;
+      } else {
+        branchId = normalized;
+      }
     }
 
     const isSuper = !!req.isSuperAdmin;

@@ -751,7 +751,6 @@ export default function AccountsMasterPage() {
               ) : (
                 paginatedLedgers.map((acc) => {
                   const typeBadge = getAccountTypeBadgeStyle(acc.accountType || 'General Ledger');
-                  const isSystem = Boolean(acc.isSystem);
                   const isActive = acc.isActive !== false;
 
                   return (
@@ -775,20 +774,6 @@ export default function AccountsMasterPage() {
                           <span style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a' }}>
                             {acc.name}
                           </span>
-                          {isSystem && (
-                            <span
-                              style={{
-                                fontSize: '0.65rem',
-                                backgroundColor: '#eff6ff',
-                                color: '#2563eb',
-                                padding: '1px 6px',
-                                borderRadius: 4,
-                                fontWeight: 700,
-                              }}
-                            >
-                              System
-                            </span>
-                          )}
                         </div>
                         {acc.alias && (
                           <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>
@@ -853,12 +838,12 @@ export default function AccountsMasterPage() {
                         <button
                           type="button"
                           onClick={() => handleToggleStatus(acc)}
-                          disabled={!canUpdate || isSystem}
-                          title={canUpdate && !isSystem ? 'Click to toggle status' : undefined}
+                          disabled={!canUpdate}
+                          title={canUpdate ? 'Click to toggle status' : undefined}
                           style={{
                             background: 'none',
                             border: 'none',
-                            cursor: canUpdate && !isSystem ? 'pointer' : 'default',
+                            cursor: canUpdate ? 'pointer' : 'default',
                             padding: 0,
                           }}
                         >
@@ -929,7 +914,7 @@ export default function AccountsMasterPage() {
                           )}
 
                           {/* Delete */}
-                          {canDelete && !isSystem && (
+                          {canDelete && (
                             <button
                               type="button"
                               onClick={() => {

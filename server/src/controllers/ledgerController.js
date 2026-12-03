@@ -286,6 +286,18 @@ export async function createLedger(req, res, next) {
     if (shouldAutoGenerate) {
       finalCode = await allocateNextLedgerCode(companyId, normalizedAccountType);
     } else {
+      const existingCode = await Ledger.findOne({ company: companyId, code: finalCode })
+        .collation({ locale: 'en', strength: 2 })
+        .select('_id name')
+        .lean();
+      if (existingCode) {
+        return errorResponse(
+          res,
+          `Account code "${finalCode}" already exists in this company.`,
+          'DUPLICATE_LEDGER_CODE',
+          400
+        );
+      }
       await syncSequenceFloor({
         companyId,
         branchId: null,
@@ -378,10 +390,16 @@ export async function createLedger(req, res, next) {
       .populate('groupMapping.consolidationCreditGroup', 'name code');
 
     return successResponse(res, { ledger: populated }, 201);
-
-    return successResponse(res, { ledger: populated }, 201);
   } catch (error) {
     if (error.code === 11000) {
+      if (error.keyPattern?.code || String(error.message || '').includes('code_1')) {
+        return errorResponse(
+          res,
+          `Account code "${req.body.code || ''}" already exists in this company.`,
+          'DUPLICATE_LEDGER_CODE',
+          400
+        );
+      }
       return errorResponse(
         res,
         `A ledger named "${req.body.name}" already exists in this company.`,
@@ -519,13 +537,31 @@ export async function updateLedger(req, res, next) {
       return errorResponse(res, 'Ledger not found.', 'NOT_FOUND', 404);
     }
 
-    // System ledger protection: cannot rename Cash or Profit & Loss A/c
+    // Critical default account protection: preserve core name, accounting group, and active availability
     if (ledger.isSystem && name && name.trim().toLowerCase() !== ledger.name.toLowerCase()) {
       return errorResponse(
         res,
-        `Cannot rename system-defined ledger "${ledger.name}".`,
+        `Cannot rename default account "${ledger.name}". Core default accounts are required for statutory accounting integrity.`,
         'CANNOT_RENAME_SYSTEM_LEDGER',
         403
+      );
+    }
+
+    if (ledger.isSystem && groupId && groupId.toString() !== ledger.group.toString()) {
+      return errorResponse(
+        res,
+        `Cannot change the accounting group of default account "${ledger.name}".`,
+        'CANNOT_CHANGE_DEFAULT_GROUP',
+        403
+      );
+    }
+
+    if (ledger.isSystem && typeof isActive !== 'undefined' && !Boolean(isActive)) {
+      return errorResponse(
+        res,
+        `Default account "${ledger.name}" cannot be deactivated.`,
+        'CANNOT_DEACTIVATE_DEFAULT_LEDGER',
+        400
       );
     }
 
@@ -554,7 +590,24 @@ export async function updateLedger(req, res, next) {
       if (ledger.code) {
         assertCodeImmutable(ledger.code, code, 'Ledger');
       } else if (code.trim()) {
-        ledger.code = code.trim().toUpperCase();
+        const cleanCode = code.trim().toUpperCase();
+        const existingCode = await Ledger.findOne({
+          company: companyId,
+          _id: { $ne: ledger._id },
+          code: cleanCode,
+        })
+          .collation({ locale: 'en', strength: 2 })
+          .select('_id')
+          .lean();
+        if (existingCode) {
+          return errorResponse(
+            res,
+            `Account code "${cleanCode}" already exists in this company.`,
+            'DUPLICATE_LEDGER_CODE',
+            400
+          );
+        }
+        ledger.code = cleanCode;
       }
     }
     if (typeof description !== 'undefined') ledger.description = description.trim();
@@ -690,6 +743,14 @@ export async function updateLedger(req, res, next) {
     return successResponse(res, { ledger: updated });
   } catch (error) {
     if (error.code === 11000) {
+      if (error.keyPattern?.code || String(error.message || '').includes('code_1')) {
+        return errorResponse(
+          res,
+          `Account code "${req.body.code || ''}" already exists in this company.`,
+          'DUPLICATE_LEDGER_CODE',
+          400
+        );
+      }
       return errorResponse(
         res,
         `A ledger named "${req.body.name}" already exists in this company.`,

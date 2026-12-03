@@ -21,13 +21,14 @@ export async function apiRequest(endpoint, options = {}) {
   const token = localStorage.getItem('fids_token');
   const activeCompanyId = localStorage.getItem('fids_active_company_id');
   const activeBranchId = localStorage.getItem('fids_active_branch_id');
+  const isValidBranchId = Boolean(activeBranchId && /^[a-fA-F0-9]{24}$/.test(activeBranchId));
   const retryCount = options._retryCount || 0;
 
   const headers = {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(activeCompanyId ? { 'X-Company-Id': activeCompanyId } : {}),
-    ...(activeBranchId && activeBranchId !== 'all' ? { 'X-Branch-Id': activeBranchId } : {}),
+    ...(isValidBranchId ? { 'X-Branch-Id': activeBranchId } : {}),
     ...(options.headers || {}),
   };
 

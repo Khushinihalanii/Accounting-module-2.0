@@ -2,6 +2,7 @@ import Company from '../models/Company.js';
 import Branch from '../models/Branch.js';
 import Transaction from '../models/Transaction.js';
 import Group from '../models/Group.js';
+import AuditLog from '../models/AuditLog.js';
 import { seedCompanyPredefinedGroups } from '../services/accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from '../services/ledgerService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
@@ -259,6 +260,17 @@ export async function getCompany(req, res, next) {
     compObj.branchCount = branchCount;
     compObj.lastEntryDate = lastTx ? lastTx.date : null;
 
+    if (req.isSuperAdmin) {
+      compObj.auditLogs = await AuditLog.find({
+        action: { $in: ['COMPANY_UPDATED', 'COMPANY_STATUS_CHANGED'] },
+        targetId: company._id,
+      })
+        .populate('performedBy', 'name email')
+        .sort({ createdAt: -1 })
+        .limit(15)
+        .lean();
+    }
+
     return successResponse(res, { company: compObj });
   } catch (err) {
     next(err);
@@ -267,6 +279,16 @@ export async function getCompany(req, res, next) {
 
 export async function updateCompany(req, res, next) {
   try {
+    // Strictly Super Admin only — normal company editing is locked
+    if (!req.isSuperAdmin) {
+      return errorResponse(
+        res,
+        'Access denied. Company records cannot be edited after creation except via controlled Super Admin action.',
+        'FORBIDDEN',
+        403
+      );
+    }
+
     const { id } = req.params;
     const company = await Company.findById(id);
 
@@ -274,12 +296,35 @@ export async function updateCompany(req, res, next) {
       return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
     }
 
-    // Access authorization check
-    if (!req.isSuperAdmin) {
-      const assigned = (req.user.assignedCompanies || []).map((cid) => cid.toString());
-      if (!assigned.includes(company._id.toString())) {
-        return errorResponse(res, 'Access denied. You cannot edit this company.', 'FORBIDDEN', 403);
-      }
+    // Snapshot previous values for audit log diff
+    const trackedFields = [
+      'name',
+      'mailingName',
+      'legalName',
+      'pan',
+      'gstRegistrationType',
+      'gstin',
+      'address',
+      'country',
+      'state',
+      'city',
+      'pinCode',
+      'phone',
+      'mobile',
+      'fax',
+      'email',
+      'website',
+      'whatsapp',
+      'financialYearFrom',
+      'booksBeginningFrom',
+      'currencyCode',
+      'currencySymbol',
+      'group',
+    ];
+    const previousSnapshot = {};
+    for (const f of trackedFields) {
+      const val = company[f];
+      previousSnapshot[f] = val instanceof Date ? val.toISOString().split('T')[0] : val ? String(val) : '';
     }
 
     const {
@@ -306,6 +351,10 @@ export async function updateCompany(req, res, next) {
       gstRegistrationType,
       gstin,
     } = req.body;
+
+    if (name !== undefined && !String(name).trim()) {
+      return errorResponse(res, 'Company name cannot be empty.', 'VALIDATION_ERROR', 400);
+    }
 
     // Statutory and Tax validations
     let targetPan = pan !== undefined ? pan.trim().toUpperCase() : (company.pan || '');
@@ -402,8 +451,37 @@ export async function updateCompany(req, res, next) {
     company.updatedBy = req.user._id;
     await company.save();
 
+    // Compute changed fields & persist AuditLog
+    const changes = [];
+    for (const f of trackedFields) {
+      const rawNew = company[f];
+      const normalizedNew =
+        rawNew instanceof Date ? rawNew.toISOString().split('T')[0] : rawNew ? String(rawNew) : '';
+      if (previousSnapshot[f] !== normalizedNew) {
+        changes.push({
+          field: f,
+          previousValue: previousSnapshot[f],
+          newValue: normalizedNew,
+        });
+      }
+    }
+
+    await AuditLog.create({
+      action: 'COMPANY_UPDATED',
+      targetType: 'Company',
+      targetId: company._id,
+      targetName: company.name,
+      company: company._id,
+      performedBy: req.user._id,
+      details: {
+        changesCount: changes.length,
+        changes,
+        editedAt: new Date().toISOString(),
+      },
+    });
+
     const populated = await Company.findById(company._id).populate('group', 'name');
-    return successResponse(res, { company: populated });
+    return successResponse(res, { company: populated, changes });
   } catch (err) {
     next(err);
   }
@@ -411,6 +489,15 @@ export async function updateCompany(req, res, next) {
 
 export async function updateCompanyStatus(req, res, next) {
   try {
+    if (!req.isSuperAdmin) {
+      return errorResponse(
+        res,
+        'Access denied. Only Super Admin can archive or restore companies.',
+        'FORBIDDEN',
+        403
+      );
+    }
+
     const { id } = req.params;
     const { status } = req.body;
 
@@ -423,16 +510,20 @@ export async function updateCompanyStatus(req, res, next) {
       return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
     }
 
-    if (!req.isSuperAdmin) {
-      const assigned = (req.user.assignedCompanies || []).map((cid) => cid.toString());
-      if (!assigned.includes(company._id.toString())) {
-        return errorResponse(res, 'Access denied.', 'FORBIDDEN', 403);
-      }
-    }
-
+    const previousStatus = company.status;
     company.status = status;
     company.updatedBy = req.user._id;
     await company.save();
+
+    await AuditLog.create({
+      action: 'COMPANY_STATUS_CHANGED',
+      targetType: 'Company',
+      targetId: company._id,
+      targetName: company.name,
+      company: company._id,
+      performedBy: req.user._id,
+      details: { previousStatus, newStatus: status },
+    });
 
     return successResponse(res, {
       message: `Company status changed to ${status}.`,

@@ -2,6 +2,12 @@ import mongoose from 'mongoose';
 
 const invoiceLineItemSchema = new mongoose.Schema(
   {
+    itemName: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [150, 'Item or service name cannot exceed 150 characters'],
+    },
     description: {
       type: String,
       required: [true, 'Item or service description is required'],
@@ -119,6 +125,12 @@ const receivableInvoiceSchema = new mongoose.Schema(
       required: [true, 'Invoice date is required'],
       index: true,
     },
+    financialYear: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
     dueDate: {
       type: Date,
       required: [true, 'Due date is required'],
@@ -166,6 +178,18 @@ const receivableInvoiceSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
+    },
+    billingAddress: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Billing address cannot exceed 500 characters'],
+    },
+    shippingAddress: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Shipping address cannot exceed 500 characters'],
     },
     salesLedger: {
       type: mongoose.Schema.Types.ObjectId,
@@ -275,6 +299,12 @@ const receivableInvoiceSchema = new mongoose.Schema(
       default: '',
     },
     postedAt: { type: Date, default: null },
+    postedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    postingLock: { type: Boolean, default: false },
     cancelledAt: { type: Date, default: null },
     cancelledBy: {
       type: mongoose.Schema.Types.ObjectId,

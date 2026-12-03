@@ -3,13 +3,21 @@ import Modal from '../components/common/Modal.jsx';
 import Badge from '../components/common/Badge.jsx';
 import { ShieldCheck, Shield, Key, Users, Calendar, UserCheck, Copy, Edit2, Lock } from 'lucide-react';
 import { rolesApi } from '../api/roles.js';
-import { PERMISSION_MODULES } from '../data/permissionRegistry.js';
 import { LoadingState } from '../components/common/Feedback.jsx';
+
+const ACTION_BUCKET_META = [
+  { key: 'view', label: 'View' },
+  { key: 'create', label: 'Create' },
+  { key: 'edit', label: 'Edit' },
+  { key: 'delete', label: 'Delete' },
+  { key: 'approve', label: 'Approve / Reject' },
+  { key: 'export_import_print', label: 'Import / Export / Print' },
+];
 
 export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDuplicate }) {
   const [role, setRole] = useState(null);
   const [assignedUsers, setAssignedUsers] = useState([]);
-  const [dynamicModules, setDynamicModules] = useState(PERMISSION_MODULES);
+  const [highLevelModules, setHighLevelModules] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [activeTab, setActiveTab] = useState('permissions'); // 'permissions' | 'users'
@@ -20,27 +28,12 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
       setError(null);
       Promise.all([
         rolesApi.get(roleId),
-        rolesApi.getPermissionsRegistry().catch(() => ({ modules: [] })),
+        rolesApi.getPermissionsRegistry().catch(() => ({ highLevelModules: [] })),
       ])
         .then(([roleRes, regRes]) => {
           setRole(roleRes.role);
           setAssignedUsers(roleRes.assignedUsers || []);
-
-          if (regRes && Array.isArray(regRes.modules) && regRes.modules.length > 0) {
-            const mapped = regRes.modules.map((m) => ({
-              id: m.id,
-              name: m.name,
-              description: m.description,
-              managePermission: m.managePermission || `${m.id}.manage`,
-              permissions: m.actions.map((act) => ({
-                id: act.permissionKey,
-                name: act.name,
-                action: act.key.charAt(0).toUpperCase() + act.key.slice(1),
-                description: act.description,
-              })),
-            }));
-            setDynamicModules(mapped);
-          }
+          setHighLevelModules(regRes?.highLevelModules || []);
         })
         .catch((err) => {
           setError(err.message || 'Failed to load role details.');
@@ -207,13 +200,23 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
               </button>
             </div>
 
-            {/* Tab 1: Permissions Breakdown */}
+            {/* Tab 1: High-Level ERP Module Permissions */}
             {activeTab === 'permissions' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {dynamicModules.map((module) => {
-                  const hasManage = permissions.includes(module.managePermission || `${module.id}.manage`);
-                  const grantedInModule = module.permissions.filter((p) => hasManage || permissions.includes(p.id));
-                  if (!hasManage && grantedInModule.length === 0) return null;
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                {highLevelModules.map((module) => {
+                  const grantedBuckets = ACTION_BUCKET_META.filter((b) =>
+                    (module.actionBuckets?.[b.key] || []).some(
+                      (p) => permissions.includes('*') || permissions.includes(p)
+                    )
+                  );
+                  if (grantedBuckets.length === 0) return null;
+
+                  const totalAvailableBuckets = ACTION_BUCKET_META.filter(
+                    (b) => (module.actionBuckets?.[b.key] || []).length > 0
+                  ).length;
+                  const isFull = grantedBuckets.length === totalAvailableBuckets;
+                  const isReadOnly =
+                    grantedBuckets.length === 1 && grantedBuckets[0].key === 'view';
 
                   return (
                     <div
@@ -223,62 +226,51 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
                         borderRadius: '6px',
                         padding: '0.85rem 1rem',
                         backgroundColor: '#ffffff',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '0.75rem',
                       }}
                     >
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          marginBottom: '0.65rem',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <span style={{ fontWeight: 700, fontSize: '0.875rem', color: '#1e293b' }}>
-                            {module.name}
-                          </span>
-                          {hasManage ? (
-                            <span
-                              style={{
-                                fontSize: '0.7rem',
-                                padding: '0.12rem 0.45rem',
-                                borderRadius: '4px',
-                                backgroundColor: '#dcfce7',
-                                color: '#15803d',
-                                fontWeight: 700,
-                              }}
-                            >
-                              ✓ Full Manage Access
-                            </span>
-                          ) : (
-                            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                              ({grantedInModule.length} of {module.permissions.length} granted)
-                            </span>
-                          )}
-                        </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <span style={{ fontWeight: 700, fontSize: '0.875rem', color: '#1e293b' }}>
+                          {module.name}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '0.7rem',
+                            padding: '0.12rem 0.48rem',
+                            borderRadius: '9999px',
+                            backgroundColor: isFull ? '#dcfce7' : isReadOnly ? '#e0f2fe' : '#fef3c7',
+                            color: isFull ? '#15803d' : isReadOnly ? '#0369a1' : '#b45309',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {isFull ? 'Full Access' : isReadOnly ? 'Read Only' : 'Custom Access'}
+                        </span>
                       </div>
 
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '0.4rem' }}>
-                        {grantedInModule.map((p) => (
-                          <div
-                            key={p.id}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                        {grantedBuckets.map((b) => (
+                          <span
+                            key={b.key}
                             style={{
-                              display: 'flex',
+                              display: 'inline-flex',
                               alignItems: 'center',
-                              gap: '0.45rem',
-                              padding: '0.35rem 0.55rem',
-                              backgroundColor: '#f1f5f9',
-                              border: '1px solid #e2e8f0',
+                              gap: '0.3rem',
+                              padding: '0.2rem 0.55rem',
+                              backgroundColor: '#eff6ff',
+                              border: '1px solid #bfdbfe',
                               borderRadius: '4px',
-                              fontSize: '0.78rem',
+                              fontSize: '0.74rem',
+                              fontWeight: 600,
+                              color: '#1d4ed8',
                             }}
                           >
-                            <Lock size={12} color="#2563eb" />
-                            <div>
-                              <div style={{ fontWeight: 600, color: '#334155' }}>{p.name}</div>
-                              <code style={{ fontSize: '0.7rem', color: '#64748b' }}>{p.id}</code>
-                            </div>
-                          </div>
+                            <Lock size={11} color="#2563eb" />
+                            {b.label}
+                          </span>
                         ))}
                       </div>
                     </div>

@@ -83,6 +83,7 @@ export function AuthProvider({ children }) {
         token,
         isAuthenticated: !!user,
         isSuperAdmin: !!user?.isSuperAdmin,
+        isCompanyAdmin: !!user?.isCompanyAdmin,
         loading,
         setupRequired,
         setSetupRequired,

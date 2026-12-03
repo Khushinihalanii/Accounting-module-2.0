@@ -8,6 +8,16 @@ import { generateToken } from '../utils/token.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { bootstrapSuperAdmin, hasSuperAdmin } from '../services/bootstrapService.js';
 import { env } from '../config/env.js';
+import { getOrCreateGlobalSettings } from '../models/SystemSettings.js';
+import Company from '../models/Company.js';
+import {
+  isUserDocCompanyAdmin,
+  enforceEffectivePermissionsCeiling,
+  buildNavigationModuleAccess,
+  resolveAssignedCompanyIds,
+  getRequestedCompanyId,
+} from '../utils/tenantScope.js';
+import { serializePublicSettings } from '../services/systemSettingsService.js';
 
 function maskEmail(str) {
   if (!str || typeof str !== 'string') return 'unknown';
@@ -187,12 +197,32 @@ export async function login(req, res, next) {
       }
     });
 
-    const permissions = expandEffectivePermissions(rawPermissions).filter((p) => !revokedPermissions.has(p));
+    const rawExpanded = expandEffectivePermissions(rawPermissions).filter((p) => !revokedPermissions.has(p));
+    const systemSettings = await getOrCreateGlobalSettings();
+    const assignedCompanyIds = resolveAssignedCompanyIds(user);
+    const activeCompanyId = getRequestedCompanyId(req) || assignedCompanyIds[0] || null;
+    const activeCompany = activeCompanyId
+      ? await Company.findById(activeCompanyId).select('name enabledModules permissionCeilings').lean()
+      : null;
+
+    const permissions = enforceEffectivePermissionsCeiling({
+      permissions: rawExpanded,
+      isSuperAdmin,
+      company: activeCompany,
+      systemSettings,
+    });
+    const isCompanyAdmin = isUserDocCompanyAdmin(user, permissions);
     const canAccessAllBranches = isSuperAdmin || (user.allBranchesAccess === true) || (
       user.allBranchesAccess !== false && (
         permissions.includes('companies.manage') || permissions.includes('branches.manage')
       )
     );
+    const moduleAccess = buildNavigationModuleAccess({
+      isSuperAdmin,
+      userPermissions: permissions,
+      company: activeCompany,
+      systemSettings,
+    });
 
     return successResponse(res, {
       token,
@@ -202,6 +232,7 @@ export async function login(req, res, next) {
         email: user.email,
         status: user.status,
         isSuperAdmin,
+        isCompanyAdmin,
         roles: user.roles,
         permissions,
         assignedCompanies: user.assignedCompanies || [],
@@ -209,8 +240,10 @@ export async function login(req, res, next) {
         defaultBranch: user.defaultBranch || null,
         allBranchesAccess: Boolean(user.allBranchesAccess),
         canAccessAllBranches: Boolean(canAccessAllBranches),
+        moduleAccess,
         lastLoginAt: user.lastLoginAt,
       },
+      systemSettings: serializePublicSettings(systemSettings),
     });
   } catch (err) {
     next(err);
@@ -222,22 +255,54 @@ export async function logout(req, res) {
   return successResponse(res, { message: 'Logged out successfully.' });
 }
 
-export async function getCurrentUser(req, res) {
-  return successResponse(res, {
-    user: {
-      id: req.user._id,
-      name: req.user.name,
-      email: req.user.email,
-      status: req.user.status,
+export async function getCurrentUser(req, res, next) {
+  try {
+    const systemSettings = await getOrCreateGlobalSettings();
+    const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
+    const requestedCompanyId = getRequestedCompanyId(req);
+    const activeCompanyId =
+      requestedCompanyId && (req.isSuperAdmin || assignedCompanyIds.includes(requestedCompanyId))
+        ? requestedCompanyId
+        : assignedCompanyIds[0] || null;
+    const activeCompany = activeCompanyId
+      ? await Company.findById(activeCompanyId).select('name enabledModules permissionCeilings').lean()
+      : null;
+
+    const permissions = enforceEffectivePermissionsCeiling({
+      permissions: req.userPermissions || [],
       isSuperAdmin: req.isSuperAdmin,
-      roles: req.user.roles,
-      permissions: req.userPermissions,
-      assignedCompanies: req.user.assignedCompanies || [],
-      assignedBranches: req.user.assignedBranches || [],
-      defaultBranch: req.user.defaultBranch || null,
-      allBranchesAccess: Boolean(req.user.allBranchesAccess),
-      canAccessAllBranches: Boolean(req.canAccessAllBranches),
-      lastLoginAt: req.user.lastLoginAt,
-    },
-  });
+      company: activeCompany,
+      systemSettings,
+    });
+    const isCompanyAdmin = isUserDocCompanyAdmin(req.user, permissions);
+    const moduleAccess = buildNavigationModuleAccess({
+      isSuperAdmin: req.isSuperAdmin,
+      userPermissions: permissions,
+      company: activeCompany,
+      systemSettings,
+    });
+
+    return successResponse(res, {
+      user: {
+        id: req.user._id,
+        name: req.user.name,
+        email: req.user.email,
+        status: req.user.status,
+        isSuperAdmin: req.isSuperAdmin,
+        isCompanyAdmin,
+        roles: req.user.roles,
+        permissions,
+        assignedCompanies: req.user.assignedCompanies || [],
+        assignedBranches: req.user.assignedBranches || [],
+        defaultBranch: req.user.defaultBranch || null,
+        allBranchesAccess: Boolean(req.user.allBranchesAccess),
+        canAccessAllBranches: Boolean(req.canAccessAllBranches),
+        moduleAccess,
+        lastLoginAt: req.user.lastLoginAt,
+      },
+      systemSettings: serializePublicSettings(systemSettings),
+    });
+  } catch (err) {
+    next(err);
+  }
 }

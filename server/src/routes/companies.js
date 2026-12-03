@@ -17,7 +17,7 @@ import {
   listBranchGroups,
   createBranchGroup,
 } from '../controllers/branchGroupController.js';
-import { authenticate, requirePermission, requireBranchAccess } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireSuperAdmin, requireBranchAccess } from '../middleware/auth.js';
 import { successResponse } from '../utils/response.js';
 
 const router = Router();
@@ -26,11 +26,11 @@ router.use(authenticate);
 
 // Company routes
 router.get('/', requirePermission('companies.read'), listCompanies);
-router.post('/', requirePermission('companies.create'), createCompany);
+router.post('/', requireSuperAdmin, createCompany);
 router.get('/:id', requirePermission('companies.read'), getCompany);
-router.patch('/:id', requirePermission('companies.update'), updateCompany);
-router.put('/:id', requirePermission('companies.update'), updateCompany);
-router.patch('/:id/status', requirePermission('companies.archive'), updateCompanyStatus);
+router.patch('/:id', requireSuperAdmin, updateCompany);
+router.put('/:id', requireSuperAdmin, updateCompany);
+router.patch('/:id/status', requireSuperAdmin, updateCompanyStatus);
 router.get('/:id/last-entry', requirePermission('companies.read'), getLastEntryDate);
 
 // Sub-resource: Branches under a company

@@ -132,6 +132,16 @@ const companySchema = new mongoose.Schema(
       enum: ['active', 'archived'],
       default: 'active',
     },
+    // Multi-tenant module & permission ceiling configuration (configured exclusively by Super Admin).
+    // null preserves backward compatibility (all standard non-restricted modules enabled).
+    enabledModules: {
+      type: [String],
+      default: null,
+    },
+    permissionCeilings: {
+      type: [String],
+      default: null,
+    },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

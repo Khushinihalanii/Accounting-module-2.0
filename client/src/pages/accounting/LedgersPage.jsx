@@ -50,7 +50,6 @@ export default function LedgersPage() {
   // Filters & Search
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedNature, setSelectedNature] = useState('ALL');
-  const [selectedType, setSelectedType] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
 
   // Modals state
@@ -86,11 +85,6 @@ export default function LedgersPage() {
   }, [selectedCompany?._id]);
 
   const handleDelete = async (ledger) => {
-    if (ledger.isSystem) {
-      alert(`Cannot delete system-defined ledger "${ledger.name}".`);
-      return;
-    }
-
     const confirmMessage = `Are you sure you want to delete ledger "${ledger.name}"?\n\nThis action cannot be undone.`;
     if (!window.confirm(confirmMessage)) return;
 
@@ -150,17 +144,13 @@ export default function LedgersPage() {
         }
       }
 
-      // Type filter
-      if (selectedType === 'SYSTEM' && !l.isSystem) return false;
-      if (selectedType === 'CUSTOM' && l.isSystem) return false;
-
       // Status filter
       if (selectedStatus === 'ACTIVE' && !l.isActive) return false;
       if (selectedStatus === 'INACTIVE' && l.isActive) return false;
 
       return true;
     });
-  }, [ledgers, searchTerm, selectedNature, selectedType, selectedStatus]);
+  }, [ledgers, searchTerm, selectedNature, selectedStatus]);
 
   if (!selectedCompany) {
     return (
@@ -266,7 +256,7 @@ export default function LedgersPage() {
           </div>
           <div style={{ fontSize: '1.35rem', fontWeight: 700, color: '#0f172a' }}>{stats.total}</div>
           <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-            {stats.system} Predefined • {stats.custom} Custom
+            {stats.active} Active accounts
           </div>
         </div>
 
@@ -375,21 +365,6 @@ export default function LedgersPage() {
             </select>
           </div>
 
-          {/* Type filter */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Type:</span>
-            <select
-              className="form-select"
-              style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem', width: 'auto' }}
-              value={selectedType}
-              onChange={(e) => setSelectedType(e.target.value)}
-            >
-              <option value="ALL">All Ledgers</option>
-              <option value="SYSTEM">Predefined Ledgers ({stats.system})</option>
-              <option value="CUSTOM">User Custom ({stats.custom})</option>
-            </select>
-          </div>
-
           {/* Status filter */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Status:</span>
@@ -446,11 +421,6 @@ export default function LedgersPage() {
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span style={{ fontWeight: 600, color: '#0f172a' }}>{l.name}</span>
-                          {l.isSystem && (
-                            <span title="Predefined System Ledger">
-                              <Shield size={13} style={{ color: '#2563eb' }} />
-                            </span>
-                          )}
                         </div>
                         {(l.alias || l.code) && (
                           <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
@@ -627,7 +597,7 @@ export default function LedgersPage() {
                             </button>
                           )}
 
-                          {canDelete && !l.isSystem && (
+                          {canDelete && (
                             <button
                               type="button"
                               title="Delete Ledger"

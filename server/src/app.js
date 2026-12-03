@@ -52,6 +52,7 @@ import serviceOrderRecordRoutes from './routes/serviceOrderRecords.js';
 import operationalBatchRoutes from './routes/operationalBatches.js';
 import receivableInvoiceRoutes from './routes/receivableInvoices.js';
 import vendorBillRoutes from './routes/vendorBills.js';
+import systemSettingsRoutes from './routes/systemSettings.js';
 
 const app = express();
 
@@ -185,6 +186,7 @@ app.use('/api/companies/:companyId/receivable-invoices', receivableInvoiceRoutes
 app.use('/api/receivable-invoices', receivableInvoiceRoutes);
 app.use('/api/companies/:companyId/vendor-bills', vendorBillRoutes);
 app.use('/api/vendor-bills', vendorBillRoutes);
+app.use('/api/system-settings', systemSettingsRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {

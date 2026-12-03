@@ -1,22 +1,36 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Users, Plus, Search, Edit2, ShieldAlert, Power } from 'lucide-react';
+import { Users, Plus, Search, Edit2, Power, KeyRound } from 'lucide-react';
 import { usersApi } from '../api/users.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useCompany } from '../context/CompanyContext.jsx';
+import { useSystemSettings } from '../context/SystemSettingsContext.jsx';
 import Badge from '../components/common/Badge.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../components/common/Feedback.jsx';
 import UserFormModal from './UserFormModal.jsx';
 
 export default function UsersPage() {
   const { user: currentUser, isSuperAdmin, hasPermission } = useAuth();
+  const { selectedCompany } = useCompany();
+  const { settings } = useSystemSettings();
 
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [successMessage, setSuccessMessage] = useState(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [companyScope, setCompanyScope] = useState('selected'); // 'selected' | 'all' (Super Admin only)
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
+
+  const [resetTarget, setResetTarget] = useState(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [resetSaving, setResetSaving] = useState(false);
+
+  const canCreateUsers =
+    isSuperAdmin ||
+    (hasPermission('users.create') && settings?.security?.allowCompanyAdminCreateUsers !== false);
 
   const fetchUsers = useCallback(async () => {
     try {
@@ -25,6 +39,13 @@ export default function UsersPage() {
       const params = {};
       if (search) params.search = search;
       if (statusFilter) params.status = statusFilter;
+      if (!isSuperAdmin && selectedCompany?._id) {
+        params.companyId = selectedCompany._id;
+      } else if (isSuperAdmin && companyScope === 'selected' && selectedCompany?._id) {
+        params.companyId = selectedCompany._id;
+      } else if (isSuperAdmin && companyScope === 'all') {
+        params.companyId = 'all';
+      }
 
       const res = await usersApi.list(params);
       setUsers(res.users || []);
@@ -33,7 +54,7 @@ export default function UsersPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter]);
+  }, [search, statusFilter, isSuperAdmin, companyScope, selectedCompany?._id]);
 
   useEffect(() => {
     fetchUsers();
@@ -70,17 +91,36 @@ export default function UsersPage() {
     }
   };
 
+  const handleConfirmResetPassword = async (e) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setResetSaving(true);
+    setError(null);
+    try {
+      const res = await usersApi.resetPassword(resetTarget._id, newPassword);
+      setSuccessMessage(res.message || `Password reset for ${resetTarget.name}.`);
+      setResetTarget(null);
+      setNewPassword('');
+    } catch (err) {
+      setError(err.message || 'Failed to reset password.');
+    } finally {
+      setResetSaving(false);
+    }
+  };
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">User Management</h1>
           <p className="page-subtitle">
-            Administer user access, roles, and explicit company permissions.
+            {isSuperAdmin
+              ? 'Administer global & company-isolated user accounts, role assignments, and branch access.'
+              : `Manage users isolated within ${selectedCompany?.name || 'your assigned company'}.`}
           </p>
         </div>
 
-        {hasPermission('users.create') && (
+        {canCreateUsers && (
           <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
             <Plus size={16} /> Create User
           </button>
@@ -88,6 +128,31 @@ export default function UsersPage() {
       </div>
 
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
+
+      {successMessage && (
+        <div
+          style={{
+            backgroundColor: '#f0fdf4',
+            border: '1px solid #bbf7d0',
+            color: '#166534',
+            padding: '0.75rem 1rem',
+            borderRadius: '6px',
+            fontSize: '0.875rem',
+            marginBottom: '1rem',
+            display: 'flex',
+            justifyContent: 'space-between',
+          }}
+        >
+          <span>{successMessage}</span>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage(null)}
+            style={{ background: 'none', border: 'none', color: '#166534', cursor: 'pointer' }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Filter bar */}
       <div
@@ -117,6 +182,21 @@ export default function UsersPage() {
             style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }}
           />
         </div>
+
+        {isSuperAdmin && (
+          <select
+            className="form-select"
+            style={{ width: '210px' }}
+            value={companyScope}
+            onChange={(e) => setCompanyScope(e.target.value)}
+            aria-label="User Company Directory Filter"
+          >
+            <option value="selected">
+              Company: {selectedCompany?.name || 'Active Company'}
+            </option>
+            <option value="all">All Companies & Global Users</option>
+          </select>
+        )}
 
         <select
           className="form-select"
@@ -264,19 +344,34 @@ export default function UsersPage() {
 
                     <td style={{ textAlign: 'right' }}>
                       <div style={{ display: 'inline-flex', gap: '0.45rem', alignItems: 'center' }}>
-                        {hasPermission('users.update') && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            style={{ padding: '0.35rem 0.55rem' }}
-                            title="Edit User"
-                            onClick={() => handleOpenEdit(u)}
-                          >
-                            <Edit2 size={14} />
-                          </button>
+                        {hasPermission('users.update') && (!isSuperAdminUser || isSuperAdmin) && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{ padding: '0.35rem 0.55rem' }}
+                              title="Edit User"
+                              onClick={() => handleOpenEdit(u)}
+                            >
+                              <Edit2 size={14} />
+                            </button>
+
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{ padding: '0.35rem 0.55rem', color: '#2563eb' }}
+                              title="Reset Password"
+                              onClick={() => {
+                                setResetTarget(u);
+                                setNewPassword('');
+                              }}
+                            >
+                              <KeyRound size={14} />
+                            </button>
+                          </>
                         )}
 
-                        {hasPermission('users.disable') && !isSelf && (
+                        {hasPermission('users.disable') && !isSelf && (!isSuperAdminUser || isSuperAdmin) && (
                           <button
                             type="button"
                             className="btn btn-secondary"
@@ -307,6 +402,60 @@ export default function UsersPage() {
         user={editingUser}
         onSuccess={fetchUsers}
       />
+
+      {/* Reset Password Dialog */}
+      {resetTarget && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+            padding: '1rem',
+          }}
+          onClick={() => setResetTarget(null)}
+        >
+          <form
+            onSubmit={handleConfirmResetPassword}
+            onClick={(e) => e.stopPropagation()}
+            className="card"
+            style={{ width: '100%', maxWidth: '420px', padding: '1.5rem' }}
+          >
+            <h3 style={{ margin: '0 0 0.5rem', fontSize: '1.05rem', fontWeight: 700 }}>
+              Reset Password — {resetTarget.name}
+            </h3>
+            <p style={{ fontSize: '0.82rem', color: '#64748b', marginBottom: '1rem' }}>
+              Enter a new password (minimum {settings?.security?.enforcePasswordMinLength || 8} characters) for {resetTarget.email}.
+            </p>
+            <input
+              type="password"
+              className="form-input"
+              placeholder="New password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              minLength={settings?.security?.enforcePasswordMinLength || 8}
+              required
+              autoFocus
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', marginTop: '1.25rem' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setResetTarget(null)}
+                disabled={resetSaving}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={resetSaving}>
+                {resetSaving ? 'Resetting...' : 'Reset Password'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import { rolesApi } from '../api/roles.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useCompany } from '../context/CompanyContext.jsx';
+import { useSystemSettings } from '../context/SystemSettingsContext.jsx';
 import Badge from '../components/common/Badge.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../components/common/Feedback.jsx';
 import RoleFormModal from './RoleFormModal.jsx';
@@ -33,8 +35,11 @@ import RoleDetailsModal from './RoleDetailsModal.jsx';
 
 export default function RolesPage() {
   const { user: currentUser, isSuperAdmin, hasPermission } = useAuth();
+  const { selectedCompany } = useCompany();
+  const { settings } = useSystemSettings();
 
   const [roles, setRoles] = useState([]);
+  const [highLevelModules, setHighLevelModules] = useState([]);
   const [availablePermissions, setAvailablePermissions] = useState([]);
   const [stats, setStats] = useState({
     totalRoles: 0,
@@ -72,9 +77,11 @@ export default function RolesPage() {
       if (search) params.search = search;
       if (statusFilter) params.status = statusFilter;
       if (roleTypeFilter) params.roleType = roleTypeFilter;
+      if (selectedCompany?._id) params.companyId = selectedCompany._id;
 
       const res = await rolesApi.list(params);
       setRoles(res.roles || []);
+      setHighLevelModules(res.highLevelModules || []);
       setAvailablePermissions(res.availablePermissions || []);
       if (res.stats) {
         setStats(res.stats);
@@ -85,7 +92,7 @@ export default function RolesPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, roleTypeFilter]);
+  }, [search, statusFilter, roleTypeFilter, selectedCompany?._id]);
 
   useEffect(() => {
     fetchRoles();
@@ -193,7 +200,12 @@ export default function RolesPage() {
     }
   };
 
-  const canCreateRole = isSuperAdmin || hasPermission('roles.create');
+  const canCreateRole =
+    isSuperAdmin ||
+    (hasPermission('roles.create') && settings?.security?.allowCompanyAdminCreateRoles !== false);
+  const canCloneRole =
+    isSuperAdmin ||
+    (hasPermission('roles.create') && settings?.security?.allowCompanyAdminCloneRoles !== false);
   const canUpdateRole = isSuperAdmin || hasPermission('roles.update');
   const canDeleteRole = isSuperAdmin || hasPermission('roles.delete') || hasPermission('roles.update');
 
@@ -487,22 +499,31 @@ export default function RolesPage() {
                         </div>
                       </td>
 
-                      {/* Role Type */}
+                      {/* Role Type & Company Scope */}
                       <td>
-                        <span
-                          style={{
-                            backgroundColor: isSystem ? '#eff6ff' : '#f5f3ff',
-                            color: isSystem ? '#1d4ed8' : '#6d28d9',
-                            fontSize: '0.7rem',
-                            fontWeight: 700,
-                            padding: '0.2rem 0.5rem',
-                            borderRadius: '4px',
-                            border: `1px solid ${isSystem ? '#bfdbfe' : '#ddd6fe'}`,
-                            display: 'inline-block',
-                          }}
-                        >
-                          {isSystem ? 'SYSTEM' : 'CUSTOM'}
-                        </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', alignItems: 'flex-start' }}>
+                          <span
+                            style={{
+                              backgroundColor: isSystem ? '#eff6ff' : '#f5f3ff',
+                              color: isSystem ? '#1d4ed8' : '#6d28d9',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              padding: '0.2rem 0.5rem',
+                              borderRadius: '4px',
+                              border: `1px solid ${isSystem ? '#bfdbfe' : '#ddd6fe'}`,
+                              display: 'inline-block',
+                            }}
+                          >
+                            {role.key === 'super_admin'
+                              ? 'SUPER ADMIN'
+                              : isSystem
+                              ? 'SYSTEM'
+                              : 'CUSTOM'}
+                          </span>
+                          <span style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                            {role.company?.name || 'Global Template'}
+                          </span>
+                        </div>
                       </td>
 
                       {/* Permissions */}
@@ -572,7 +593,7 @@ export default function RolesPage() {
                             <Eye size={14} />
                           </button>
 
-                          {canCreateRole && (
+                          {canCloneRole && (isSuperAdmin || role.key !== 'super_admin') && (
                             <button
                               type="button"
                               className="btn btn-secondary"
@@ -584,7 +605,7 @@ export default function RolesPage() {
                             </button>
                           )}
 
-                          {!isSystem && canUpdateRole && (
+                          {(!isSystem || isSuperAdmin) && role.key !== 'super_admin' && canUpdateRole && (
                             <>
                               <button
                                 type="button"
@@ -596,23 +617,25 @@ export default function RolesPage() {
                                 <Edit2 size={14} />
                               </button>
 
-                              <button
-                                type="button"
-                                className="btn btn-secondary"
-                                style={{
-                                  padding: '0.3rem 0.5rem',
-                                  fontSize: '0.78rem',
-                                  color: isInactive ? '#16a34a' : '#d97706',
-                                }}
-                                onClick={() => handleToggleStatus(role)}
-                                title={isInactive ? 'Activate Role' : 'Deactivate Role'}
-                              >
-                                <Power size={14} />
-                              </button>
+                              {!isSystem && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  style={{
+                                    padding: '0.3rem 0.5rem',
+                                    fontSize: '0.78rem',
+                                    color: isInactive ? '#16a34a' : '#d97706',
+                                  }}
+                                  onClick={() => handleToggleStatus(role)}
+                                  title={isInactive ? 'Activate Role' : 'Deactivate Role'}
+                                >
+                                  <Power size={14} />
+                                </button>
+                              )}
                             </>
                           )}
 
-                          {canDeleteRole && (
+                          {canDeleteRole && (!isSystem || isSuperAdmin) && role.key !== 'super_admin' && (
                             <button
                               type="button"
                               className="btn btn-secondary"
@@ -705,7 +728,7 @@ export default function RolesPage() {
         </div>
       )}
 
-      {/* Permission Catalog Reference (Preserved exactly from original page) */}
+      {/* High-Level ERP Modules Reference */}
       <div className="card" style={{ marginTop: '2.5rem' }}>
         <h3
           style={{
@@ -717,30 +740,33 @@ export default function RolesPage() {
             gap: '0.4rem',
           }}
         >
-          <Key size={18} color="#2563eb" /> Extensible Security Permission Registry
+          <Key size={18} color="#2563eb" /> Authorized ERP Modules for This Company ({highLevelModules.length})
         </h3>
         <p style={{ fontSize: '0.825rem', color: '#64748b', marginBottom: '1rem' }}>
-          All active endpoint protections evaluate these granular permissions on the backend:
+          Module-level permissions granted to roles are strictly enforced across API endpoints within company boundaries:
         </p>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '0.5rem' }}>
-          {availablePermissions.map((perm) => (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.65rem' }}>
+          {highLevelModules.map((mod) => (
             <div
-              key={perm}
+              key={mod.id}
               style={{
                 display: 'flex',
-                alignItems: 'center',
-                gap: '0.45rem',
-                padding: '0.45rem 0.65rem',
-                backgroundColor: '#f8fafc',
-                border: '1px solid #e2e8f0',
+                flexDirection: 'column',
+                gap: '0.25rem',
+                padding: '0.65rem 0.85rem',
+                backgroundColor: 'var(--bg-subtle, #f8fafc)',
+                border: '1px solid var(--border-light, #e2e8f0)',
                 borderRadius: '6px',
-                fontSize: '0.78rem',
-                fontFamily: 'monospace',
               }}
             >
-              <Lock size={12} color="#64748b" />
-              <span>{perm}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 600, fontSize: '0.84rem' }}>
+                <Lock size={13} color="#2563eb" />
+                <span>{mod.name}</span>
+              </div>
+              <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                {mod.description}
+              </div>
             </div>
           ))}
         </div>

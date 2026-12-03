@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -43,11 +43,16 @@ import {
   UserCheck,
   Building,
   MapPin,
+  Settings,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
+import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
+import EnterpriseModulesMenu from './EnterpriseModulesMenu.jsx';
 
 export default function Sidebar() {
   const { user, isSuperAdmin, hasPermission, logout } = useAuth();
+  const { settings } = useSystemSettings();
   const location = useLocation();
 
   // Collapsible sections state
@@ -86,9 +91,9 @@ export default function Sidebar() {
     isEmployeeMastersActive ||
     isConfigurationsActive;
 
-  const isCompanyActive =
-    ['/companies', '/groups', '/branches'].some((p) => location.pathname.startsWith(p)) ||
-    isMasterRecordsActive;
+  const isCompanyActive = ['/companies', '/groups', '/branches'].some((p) =>
+    location.pathname.startsWith(p)
+  );
 
   const isVouchersActive = location.pathname.startsWith('/vouchers');
   const isArActive = location.pathname.startsWith('/transaction/accounts-receivable');
@@ -96,52 +101,49 @@ export default function Sidebar() {
     location.pathname.startsWith('/transaction/accounts-payable') ||
     location.pathname.startsWith('/accounting/service-order-records');
   const isTransactionActive = location.pathname.startsWith('/transaction') || isArActive || isApActive;
-  const isAccountingActive = location.pathname.startsWith('/accounting') || isVouchersActive || isTransactionActive;
+  const isAccountingActive =
+    location.pathname.startsWith('/accounting') ||
+    isVouchersActive ||
+    isTransactionActive ||
+    isMasterRecordsActive;
   const isReportsActive = location.pathname.startsWith('/reports');
-  const isAdminActive = ['/users', '/roles'].some((p) => location.pathname.startsWith(p));
+  const isAdminActive = ['/users', '/roles', '/system-settings'].some((p) =>
+    location.pathname.startsWith(p)
+  );
 
-  const [companyOpen, setCompanyOpen] = useState(true);
-  const [masterRecordsOpen, setMasterRecordsOpen] = useState(isMasterRecordsActive);
-  const [accountingMastersOpen, setAccountingMastersOpen] = useState(isAccountingMastersActive);
-  const [partyMastersOpen, setPartyMastersOpen] = useState(isPartyMastersActive);
-  const [employeeMastersOpen, setEmployeeMastersOpen] = useState(isEmployeeMastersActive);
-  const [configurationsOpen, setConfigurationsOpen] = useState(isConfigurationsActive);
+  // Global collapsed-by-default accordion state across all ERP sections and nested submenus
+  const accordion = useSidebarAccordion();
+  const { isOpen, toggle, expandMany } = accordion;
+  const hasMountedRef = useRef(false);
 
-  const [vouchersOpen, setVouchersOpen] = useState(true);
-  const [transactionOpen, setTransactionOpen] = useState(true);
-  const [arOpen, setArOpen] = useState(true);
-  const [apOpen, setApOpen] = useState(true);
-  const [accountingOpen, setAccountingOpen] = useState(true);
-  const [reportsOpen, setReportsOpen] = useState(true);
-  const [adminOpen, setAdminOpen] = useState(true);
-
-  // Auto-expand sections when navigating to a child page
+  // Preserve collapsed-by-default state on fresh load; expand parent chain only on in-app route navigation
   useEffect(() => {
-    if (isMasterRecordsActive) {
-      setCompanyOpen(true);
-      setMasterRecordsOpen(true);
-      if (isAccountingMastersActive) setAccountingMastersOpen(true);
-      if (isPartyMastersActive) setPartyMastersOpen(true);
-      if (isEmployeeMastersActive) setEmployeeMastersOpen(true);
-      if (isConfigurationsActive) setConfigurationsOpen(true);
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
     }
-    if (isCompanyActive) setCompanyOpen(true);
-    if (isVouchersActive) setVouchersOpen(true);
-    if (isTransactionActive) setTransactionOpen(true);
-    if (isArActive) setArOpen(true);
-    if (isApActive) setApOpen(true);
-  }, [
-    isMasterRecordsActive,
-    isAccountingMastersActive,
-    isPartyMastersActive,
-    isEmployeeMastersActive,
-    isConfigurationsActive,
-    isCompanyActive,
-    isVouchersActive,
-    isTransactionActive,
-    isArActive,
-    isApActive,
-  ]);
+
+    const keysToExpand = [];
+    if (isMasterRecordsActive) {
+      keysToExpand.push('financial_accounting', 'master_records');
+      if (isAccountingMastersActive) keysToExpand.push('accounting_masters');
+      if (isPartyMastersActive) keysToExpand.push('party_masters');
+      if (isEmployeeMastersActive) keysToExpand.push('employee_masters');
+      if (isConfigurationsActive) keysToExpand.push('configurations');
+    }
+    if (isCompanyActive) keysToExpand.push('company_management');
+    if (isAccountingActive) keysToExpand.push('financial_accounting');
+    if (isVouchersActive) keysToExpand.push('financial_accounting', 'voucher_operations');
+    if (isTransactionActive) keysToExpand.push('financial_accounting', 'transactions');
+    if (isArActive) keysToExpand.push('financial_accounting', 'transactions', 'accounts_receivable');
+    if (isApActive) keysToExpand.push('financial_accounting', 'transactions', 'accounts_payable');
+    if (isReportsActive) keysToExpand.push('reports_statements');
+    if (isAdminActive) keysToExpand.push('administration');
+
+    if (keysToExpand.length > 0) {
+      expandMany(keysToExpand);
+    }
+  }, [location.pathname]);
 
   const generalNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -388,10 +390,12 @@ export default function Sidebar() {
   const adminNavItems = [
     { label: 'User Management', path: '/users', icon: Users, permission: 'users.read' },
     { label: 'Role & Permissions', path: '/roles', icon: ShieldCheck, permission: 'roles.read' },
+    { label: 'System Settings', path: '/system-settings', icon: Settings, superAdminOnly: true },
   ];
 
   const filterNav = (items) =>
     items.filter((item) => {
+      if (item.superAdminOnly) return isSuperAdmin;
       if (!item.permission) return true;
       if (Array.isArray(item.permission)) {
         return isSuperAdmin || item.permission.some((p) => hasPermission(p));
@@ -422,9 +426,29 @@ export default function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sidebar-header" style={{ padding: '0.9rem 1.15rem' }}>
-        <div className="brand-badge">FIDS</div>
-        <div>
-          <div className="brand-title">Accounting ERP</div>
+        {settings?.branding?.logoUrl ? (
+          <img
+            src={settings.branding.logoUrl}
+            alt={settings.branding.erpName || 'ERP Logo'}
+            style={{
+              width: '36px',
+              height: '36px',
+              objectFit: 'contain',
+              borderRadius: '6px',
+              backgroundColor: 'rgba(255,255,255,0.08)',
+              padding: '2px',
+              flexShrink: 0,
+            }}
+          />
+        ) : (
+          <div className="brand-badge">{settings?.branding?.erpName || 'FIDS'}</div>
+        )}
+        <div style={{ minWidth: 0 }}>
+          <div className="brand-title" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {settings?.branding?.logoUrl
+              ? `${settings?.branding?.erpName || 'FIDS'} ${settings?.branding?.erpSubtitle || ''}`.trim()
+              : settings?.branding?.erpSubtitle || 'Accounting ERP'}
+          </div>
           <div className="brand-subtitle">Enterprise Edition</div>
         </div>
       </div>
@@ -446,12 +470,13 @@ export default function Sidebar() {
           );
         })}
 
-        {/* Company Management Section - Centralized Company, Org & Master Records */}
-        {(visibleCompanyNav.length > 0 || hasMasterRecordsVisible) && (
+        {/* Company Management Section */}
+        {visibleCompanyNav.length > 0 && (
           <div style={{ marginTop: '0.4rem' }}>
             <button
               type="button"
-              onClick={() => setCompanyOpen((prev) => !prev)}
+              aria-expanded={isOpen('company_management')}
+              onClick={() => toggle('company_management')}
               className="nav-section-header-btn"
               style={{
                 width: '100%',
@@ -468,14 +493,14 @@ export default function Sidebar() {
               <span className="nav-section-title" style={{ padding: 0 }}>
                 Company Management
               </span>
-              {companyOpen ? (
+              {isOpen('company_management') ? (
                 <ChevronDown size={13} style={{ color: '#64748b' }} />
               ) : (
                 <ChevronRight size={13} style={{ color: '#64748b' }} />
               )}
             </button>
 
-            {companyOpen && (
+            {isOpen('company_management') && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
                 {/* 1. Company Profile, Group Management, Branch Management */}
                 {visibleCompanyNav.map((item) => {
@@ -492,13 +517,51 @@ export default function Sidebar() {
                     </NavLink>
                   );
                 })}
+              </div>
+            )}
+          </div>
+        )}
 
-                {/* 2. Centralized Master Records Section */}
+        {/* Financial Accounting Section */}
+        {(visibleAccountingNav.length > 0 || hasMasterRecordsVisible || visibleVoucherNav.length > 0 || visibleTransactionNav.length > 0) && (
+          <div style={{ marginTop: '0.5rem' }}>
+            <button
+              type="button"
+              aria-expanded={isOpen('financial_accounting')}
+              onClick={() => toggle('financial_accounting')}
+              className="nav-section-header-btn"
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: 'transparent',
+                border: 'none',
+                cursor: 'pointer',
+                padding: '0.35rem 0.65rem',
+              }}
+              title="Expand or collapse Financial Accounting"
+            >
+              <span className="nav-section-title" style={{ padding: 0 }}>
+                Financial Accounting
+              </span>
+              {isOpen('financial_accounting') ? (
+                <ChevronDown size={13} style={{ color: '#64748b' }} />
+              ) : (
+                <ChevronRight size={13} style={{ color: '#64748b' }} />
+              )}
+            </button>
+
+            {isOpen('financial_accounting') && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
+
+                {/* 1. Master Records Sub-group (First submenu under Financial Accounting) */}
                 {hasMasterRecordsVisible && (
-                  <div style={{ marginTop: '0.2rem', marginBottom: '0.15rem' }}>
+                  <div style={{ marginBottom: '0.15rem' }}>
                     <button
                       type="button"
-                      onClick={() => setMasterRecordsOpen((prev) => !prev)}
+                      aria-expanded={isOpen('master_records')}
+                      onClick={() => toggle('master_records')}
                       className={`nav-item ${isMasterRecordsActive ? 'active' : ''}`}
                       style={{
                         width: '100%',
@@ -521,14 +584,14 @@ export default function Sidebar() {
                         />
                         <span style={{ fontWeight: 600 }}>Master Records</span>
                       </div>
-                      {masterRecordsOpen ? (
+                      {isOpen('master_records') ? (
                         <ChevronDown size={13} style={{ color: '#64748b' }} />
                       ) : (
                         <ChevronRight size={13} style={{ color: '#64748b' }} />
                       )}
                     </button>
 
-                    {masterRecordsOpen && (
+                    {isOpen('master_records') && (
                       <div
                         style={{
                           paddingLeft: '0.85rem',
@@ -545,7 +608,8 @@ export default function Sidebar() {
                           <div style={{ marginBottom: '0.1rem' }}>
                             <button
                               type="button"
-                              onClick={() => setAccountingMastersOpen((prev) => !prev)}
+                              aria-expanded={isOpen('accounting_masters')}
+                              onClick={() => toggle('accounting_masters')}
                               className={`nav-item ${isAccountingMastersActive ? 'active' : ''}`}
                               style={{
                                 width: '100%',
@@ -565,14 +629,14 @@ export default function Sidebar() {
                                 <Layers size={14} style={{ color: isAccountingMastersActive ? '#4f46e5' : '#64748b' }} />
                                 <span style={{ fontWeight: 600 }}>Accounting Masters</span>
                               </div>
-                              {accountingMastersOpen ? (
+                              {isOpen('accounting_masters') ? (
                                 <ChevronDown size={12} style={{ color: '#64748b' }} />
                               ) : (
                                 <ChevronRight size={12} style={{ color: '#64748b' }} />
                               )}
                             </button>
 
-                            {accountingMastersOpen && (
+                            {isOpen('accounting_masters') && (
                               <div
                                 style={{
                                   paddingLeft: '0.8rem',
@@ -608,7 +672,8 @@ export default function Sidebar() {
                           <div style={{ marginBottom: '0.1rem' }}>
                             <button
                               type="button"
-                              onClick={() => setPartyMastersOpen((prev) => !prev)}
+                              aria-expanded={isOpen('party_masters')}
+                              onClick={() => toggle('party_masters')}
                               className={`nav-item ${isPartyMastersActive ? 'active' : ''}`}
                               style={{
                                 width: '100%',
@@ -628,14 +693,14 @@ export default function Sidebar() {
                                 <Users size={14} style={{ color: isPartyMastersActive ? '#4f46e5' : '#64748b' }} />
                                 <span style={{ fontWeight: 600 }}>Party Masters</span>
                               </div>
-                              {partyMastersOpen ? (
+                              {isOpen('party_masters') ? (
                                 <ChevronDown size={12} style={{ color: '#64748b' }} />
                               ) : (
                                 <ChevronRight size={12} style={{ color: '#64748b' }} />
                               )}
                             </button>
 
-                            {partyMastersOpen && (
+                            {isOpen('party_masters') && (
                               <div
                                 style={{
                                   paddingLeft: '0.8rem',
@@ -671,7 +736,8 @@ export default function Sidebar() {
                           <div style={{ marginBottom: '0.1rem' }}>
                             <button
                               type="button"
-                              onClick={() => setEmployeeMastersOpen((prev) => !prev)}
+                              aria-expanded={isOpen('employee_masters')}
+                              onClick={() => toggle('employee_masters')}
                               className={`nav-item ${isEmployeeMastersActive ? 'active' : ''}`}
                               style={{
                                 width: '100%',
@@ -691,14 +757,14 @@ export default function Sidebar() {
                                 <UserCheck size={14} style={{ color: isEmployeeMastersActive ? '#4f46e5' : '#64748b' }} />
                                 <span style={{ fontWeight: 600 }}>Employee Masters</span>
                               </div>
-                              {employeeMastersOpen ? (
+                              {isOpen('employee_masters') ? (
                                 <ChevronDown size={12} style={{ color: '#64748b' }} />
                               ) : (
                                 <ChevronRight size={12} style={{ color: '#64748b' }} />
                               )}
                             </button>
 
-                            {employeeMastersOpen && (
+                            {isOpen('employee_masters') && (
                               <div
                                 style={{
                                   paddingLeft: '0.8rem',
@@ -734,7 +800,8 @@ export default function Sidebar() {
                           <div style={{ marginBottom: '0.1rem' }}>
                             <button
                               type="button"
-                              onClick={() => setConfigurationsOpen((prev) => !prev)}
+                              aria-expanded={isOpen('configurations')}
+                              onClick={() => toggle('configurations')}
                               className={`nav-item ${isConfigurationsActive ? 'active' : ''}`}
                               style={{
                                 width: '100%',
@@ -754,14 +821,14 @@ export default function Sidebar() {
                                 <BadgePercent size={14} style={{ color: isConfigurationsActive ? '#4f46e5' : '#64748b' }} />
                                 <span style={{ fontWeight: 600 }}>Configurations</span>
                               </div>
-                              {configurationsOpen ? (
+                              {isOpen('configurations') ? (
                                 <ChevronDown size={12} style={{ color: '#64748b' }} />
                               ) : (
                                 <ChevronRight size={12} style={{ color: '#64748b' }} />
                               )}
                             </button>
 
-                            {configurationsOpen && (
+                            {isOpen('configurations') && (
                               <div
                                 style={{
                                   paddingLeft: '0.8rem',
@@ -795,49 +862,14 @@ export default function Sidebar() {
                     )}
                   </div>
                 )}
-              </div>
-            )}
-          </div>
-        )}
 
-        {/* Financial Accounting Section */}
-        {visibleAccountingNav.length > 0 && (
-          <div style={{ marginTop: '0.5rem' }}>
-            <button
-              type="button"
-              onClick={() => setAccountingOpen((prev) => !prev)}
-              className="nav-section-header-btn"
-              style={{
-                width: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                padding: '0.35rem 0.65rem',
-              }}
-              title="Expand or collapse Financial Accounting"
-            >
-              <span className="nav-section-title" style={{ padding: 0 }}>
-                Financial Accounting
-              </span>
-              {accountingOpen ? (
-                <ChevronDown size={13} style={{ color: '#64748b' }} />
-              ) : (
-                <ChevronRight size={13} style={{ color: '#64748b' }} />
-              )}
-            </button>
-
-            {accountingOpen && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
-
-                {/* Voucher Operations - Expandable Sub-group (Shifted below Master Records) */}
+                {/* 2. Voucher Operations - Expandable Sub-group */}
                 {visibleVoucherNav.length > 0 && (
                   <div style={{ marginBottom: '0.15rem' }}>
                     <button
                       type="button"
-                      onClick={() => setVouchersOpen((prev) => !prev)}
+                      aria-expanded={isOpen('voucher_operations')}
+                      onClick={() => toggle('voucher_operations')}
                       className={`nav-item ${isVouchersActive ? 'active' : ''}`}
                       style={{
                         width: '100%',
@@ -860,14 +892,14 @@ export default function Sidebar() {
                         />
                         <span style={{ fontWeight: 600 }}>Voucher Operations</span>
                       </div>
-                      {vouchersOpen ? (
+                      {isOpen('voucher_operations') ? (
                         <ChevronDown size={13} style={{ color: '#64748b' }} />
                       ) : (
                         <ChevronRight size={13} style={{ color: '#64748b' }} />
                       )}
                     </button>
 
-                    {vouchersOpen && (
+                    {isOpen('voucher_operations') && (
                       <div
                         style={{
                           paddingLeft: '1rem',
@@ -903,7 +935,8 @@ export default function Sidebar() {
                   <div style={{ marginBottom: '0.15rem' }}>
                     <button
                       type="button"
-                      onClick={() => setTransactionOpen((prev) => !prev)}
+                      aria-expanded={isOpen('transactions')}
+                      onClick={() => toggle('transactions')}
                       className={`nav-item ${isTransactionActive ? 'active' : ''}`}
                       style={{
                         width: '100%',
@@ -926,14 +959,14 @@ export default function Sidebar() {
                         />
                         <span style={{ fontWeight: 600 }}>Transaction</span>
                       </div>
-                      {transactionOpen ? (
+                      {isOpen('transactions') ? (
                         <ChevronDown size={13} style={{ color: '#64748b' }} />
                       ) : (
                         <ChevronRight size={13} style={{ color: '#64748b' }} />
                       )}
                     </button>
 
-                    {transactionOpen && (
+                    {isOpen('transactions') && (
                       <div
                         style={{
                           paddingLeft: '1rem',
@@ -949,7 +982,8 @@ export default function Sidebar() {
                         <div style={{ marginBottom: '0.1rem' }}>
                           <button
                             type="button"
-                            onClick={() => setArOpen((prev) => !prev)}
+                            aria-expanded={isOpen('accounts_receivable')}
+                            onClick={() => toggle('accounts_receivable')}
                             className={`nav-item ${isArActive ? 'active' : ''}`}
                             style={{
                               width: '100%',
@@ -972,14 +1006,14 @@ export default function Sidebar() {
                               />
                               <span style={{ fontWeight: 500 }}>Accounts Receivable</span>
                             </div>
-                            {arOpen ? (
+                            {isOpen('accounts_receivable') ? (
                               <ChevronDown size={12} style={{ color: '#64748b' }} />
                             ) : (
                               <ChevronRight size={12} style={{ color: '#64748b' }} />
                             )}
                           </button>
 
-                          {arOpen && (
+                          {isOpen('accounts_receivable') && (
                             <div
                               style={{
                                 paddingLeft: '0.85rem',
@@ -1015,7 +1049,8 @@ export default function Sidebar() {
                           <div style={{ marginBottom: '0.1rem', marginTop: '0.15rem' }}>
                             <button
                               type="button"
-                              onClick={() => setApOpen((prev) => !prev)}
+                              aria-expanded={isOpen('accounts_payable')}
+                              onClick={() => toggle('accounts_payable')}
                               className={`nav-item ${isApActive ? 'active' : ''}`}
                               style={{
                                 width: '100%',
@@ -1038,14 +1073,14 @@ export default function Sidebar() {
                                 />
                                 <span style={{ fontWeight: 500 }}>Accounts Payable</span>
                               </div>
-                              {apOpen ? (
+                              {isOpen('accounts_payable') ? (
                                 <ChevronDown size={12} style={{ color: '#64748b' }} />
                               ) : (
                                 <ChevronRight size={12} style={{ color: '#64748b' }} />
                               )}
                             </button>
 
-                            {apOpen && (
+                            {isOpen('accounts_payable') && (
                               <div
                                 style={{
                                   paddingLeft: '0.85rem',
@@ -1106,7 +1141,8 @@ export default function Sidebar() {
           <div style={{ marginTop: '0.5rem' }}>
             <button
               type="button"
-              onClick={() => setReportsOpen((prev) => !prev)}
+              aria-expanded={isOpen('reports_statements')}
+              onClick={() => toggle('reports_statements')}
               className="nav-section-header-btn"
               style={{
                 width: '100%',
@@ -1123,14 +1159,14 @@ export default function Sidebar() {
               <span className="nav-section-title" style={{ padding: 0 }}>
                 Reports & Statements
               </span>
-              {reportsOpen ? (
+              {isOpen('reports_statements') ? (
                 <ChevronDown size={13} style={{ color: '#64748b' }} />
               ) : (
                 <ChevronRight size={13} style={{ color: '#64748b' }} />
               )}
             </button>
 
-            {reportsOpen && (
+            {isOpen('reports_statements') && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
                 {visibleReportNav.map((item) => {
                   const Icon = item.icon;
@@ -1151,12 +1187,16 @@ export default function Sidebar() {
           </div>
         )}
 
+        {/* Planned ERP Modules (below Accounting Reports) */}
+        <EnterpriseModulesMenu accordion={accordion} />
+
         {/* Administration Section */}
         {visibleAdminNav.length > 0 && (
           <div style={{ marginTop: '0.5rem' }}>
             <button
               type="button"
-              onClick={() => setAdminOpen((prev) => !prev)}
+              aria-expanded={isOpen('administration')}
+              onClick={() => toggle('administration')}
               className="nav-section-header-btn"
               style={{
                 width: '100%',
@@ -1173,14 +1213,14 @@ export default function Sidebar() {
               <span className="nav-section-title" style={{ padding: 0 }}>
                 Administration
               </span>
-              {adminOpen ? (
+              {isOpen('administration') ? (
                 <ChevronDown size={13} style={{ color: '#64748b' }} />
               ) : (
                 <ChevronRight size={13} style={{ color: '#64748b' }} />
               )}
             </button>
 
-            {adminOpen && (
+            {isOpen('administration') && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
                 {visibleAdminNav.map((item) => {
                   const Icon = item.icon;

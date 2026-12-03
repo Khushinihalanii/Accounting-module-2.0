@@ -158,6 +158,7 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
           reference: pRef,
           voucherNumber: v.voucherNumber,
           voucherId: v._id,
+          voucherType: v.voucherType?.name || 'Voucher',
           billAllocations: v.billAllocations || [],
           isOpening: false,
         });
@@ -185,7 +186,14 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
           const allocAmt = Math.min(unapplied, Math.min(alloc.allocatedAmount || unapplied, match.remainingAmount));
           match.settledAmount += allocAmt;
           match.remainingAmount -= allocAmt;
-          match.settlementRecords.push({ date: p.date, amount: allocAmt, voucherNumber: p.voucherNumber });
+          match.settlementRecords.push({
+            date: p.date,
+            amount: allocAmt,
+            voucherNumber: p.voucherNumber,
+            voucherId: p.voucherId || null,
+            voucherType: p.voucherType || '',
+            reference: p.reference || '',
+          });
           unapplied -= allocAmt;
         }
       }
@@ -200,7 +208,14 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
         const alloc = Math.min(unapplied, match.remainingAmount);
         match.settledAmount += alloc;
         match.remainingAmount -= alloc;
-        match.settlementRecords.push({ date: p.date, amount: alloc, voucherNumber: p.voucherNumber });
+        match.settlementRecords.push({
+          date: p.date,
+          amount: alloc,
+          voucherNumber: p.voucherNumber,
+          voucherId: p.voucherId || null,
+          voucherType: p.voucherType || '',
+          reference: p.reference || '',
+        });
         unapplied -= alloc;
       }
     }
@@ -213,7 +228,14 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
           const alloc = Math.min(unapplied, bill.remainingAmount);
           bill.settledAmount += alloc;
           bill.remainingAmount -= alloc;
-          bill.settlementRecords.push({ date: p.date, amount: alloc, voucherNumber: p.voucherNumber });
+          bill.settlementRecords.push({
+            date: p.date,
+            amount: alloc,
+            voucherNumber: p.voucherNumber,
+            voucherId: p.voucherId || null,
+            voucherType: p.voucherType || '',
+            reference: p.reference || '',
+          });
           unapplied -= alloc;
         }
       }

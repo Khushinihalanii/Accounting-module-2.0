@@ -3,7 +3,7 @@ import {
   Building2,
   Plus,
   Search,
-  Edit2,
+  Eye,
   Archive,
   RotateCcw,
   CheckCircle,
@@ -15,19 +15,22 @@ import { useCompany } from '../context/CompanyContext.jsx';
 import Badge from '../components/common/Badge.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../components/common/Feedback.jsx';
 import CompanyFormModal from './CompanyFormModal.jsx';
+import CompanyDetailsModal from './CompanyDetailsModal.jsx';
 
 export default function CompaniesPage() {
-  const { hasPermission } = useAuth();
+  const { isSuperAdmin } = useAuth();
   const { selectedCompany, setSelectedCompany, refreshCompanies } = useCompany();
 
   const [companies, setCompanies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [successMessage, setSuccessMessage] = useState(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCompany, setEditingCompany] = useState(null);
+  const [detailsCompanyId, setDetailsCompanyId] = useState(null);
 
   const fetchCompanies = useCallback(async () => {
     try {
@@ -56,6 +59,7 @@ export default function CompaniesPage() {
   };
 
   const handleOpenEdit = (comp) => {
+    if (!isSuperAdmin) return;
     setEditingCompany(comp);
     setModalOpen(true);
   };
@@ -76,7 +80,13 @@ export default function CompaniesPage() {
     }
   };
 
-  const handleFormSuccess = async () => {
+  const handleFormSuccess = async (savedCompany) => {
+    const label = editingCompany ? 'updated via controlled Super Admin edit' : 'created';
+    setSuccessMessage(
+      savedCompany?.name
+        ? `Company "${savedCompany.name}" was ${label} successfully.`
+        : `Company ${label} successfully.`
+    );
     await fetchCompanies();
     await refreshCompanies();
   };
@@ -87,11 +97,13 @@ export default function CompaniesPage() {
         <div>
           <h1 className="page-title">Company Management</h1>
           <p className="page-subtitle">
-            Configure enterprise companies, financial years, branches, and multi-company structures.
+            {isSuperAdmin
+              ? 'Create legal accounting entities and inspect verified company profiles (controlled edits audited via Details).'
+              : 'View your assigned company profile, financial years, branches, and statutory details (read-only).'}
           </p>
         </div>
 
-        {hasPermission('companies.create') && (
+        {isSuperAdmin && (
           <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
             <Plus size={16} /> Create Company
           </button>
@@ -99,6 +111,32 @@ export default function CompaniesPage() {
       </div>
 
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
+
+      {successMessage && (
+        <div
+          style={{
+            backgroundColor: '#f0fdf4',
+            border: '1px solid #bbf7d0',
+            color: '#166534',
+            padding: '0.75rem 1rem',
+            borderRadius: '6px',
+            fontSize: '0.875rem',
+            marginBottom: '1.25rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <span>{successMessage}</span>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage(null)}
+            style={{ background: 'none', border: 'none', color: '#166534', cursor: 'pointer' }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Filter and Search Bar */}
       <div
@@ -155,7 +193,7 @@ export default function CompaniesPage() {
               : 'No accounting companies have been created yet.'
           }
           action={
-            hasPermission('companies.create') && (
+            isSuperAdmin && (
               <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
                 <Plus size={16} /> Create First Company
               </button>
@@ -200,7 +238,13 @@ export default function CompaniesPage() {
                   <tr key={comp._id} style={{ backgroundColor: isSelected ? '#f8fafc' : undefined }}>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <span style={{ fontWeight: 600, color: '#0f172a' }}>{comp.name}</span>
+                        <span
+                          onClick={() => setDetailsCompanyId(comp._id)}
+                          style={{ fontWeight: 600, color: '#0f172a', cursor: 'pointer' }}
+                          title="View company details"
+                        >
+                          {comp.name}
+                        </span>
                         {isSelected && (
                           <span
                             title="Currently active company in workspace"
@@ -297,19 +341,18 @@ export default function CompaniesPage() {
                           </button>
                         )}
 
-                        {hasPermission('companies.update') && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            style={{ padding: '0.35rem 0.55rem' }}
-                            title="Alter Company"
-                            onClick={() => handleOpenEdit(comp)}
-                          >
-                            <Edit2 size={14} />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ padding: '0.35rem 0.6rem', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                          title="View Company Details"
+                          onClick={() => setDetailsCompanyId(comp._id)}
+                        >
+                          <Eye size={14} />
+                          <span>View Details</span>
+                        </button>
 
-                        {hasPermission('companies.archive') && (
+                        {isSuperAdmin && (
                           <button
                             type="button"
                             className="btn btn-secondary"
@@ -333,10 +376,21 @@ export default function CompaniesPage() {
         </div>
       )}
 
-      {/* Alter / Create Company Modal */}
+      {/* Read-Only Company Details & Super Admin Controlled Edit Entry */}
+      <CompanyDetailsModal
+        isOpen={!!detailsCompanyId}
+        onClose={() => setDetailsCompanyId(null)}
+        companyId={detailsCompanyId}
+        onSuperAdminEdit={(comp) => handleOpenEdit(comp)}
+      />
+
+      {/* Create / Controlled Super Admin Edit Company Modal */}
       <CompanyFormModal
         isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingCompany(null);
+        }}
         company={editingCompany}
         onSuccess={handleFormSuccess}
       />
