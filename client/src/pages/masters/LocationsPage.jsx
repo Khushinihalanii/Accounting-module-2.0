@@ -21,6 +21,8 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { locationsApi } from '../../api/locations.js';
 import { listBranches } from '../../api/branches.js';
 import LocationModal from './LocationModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function LocationsPage() {
   const { selectedCompany } = useCompany();
@@ -36,7 +38,11 @@ export default function LocationsPage() {
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Locations Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');

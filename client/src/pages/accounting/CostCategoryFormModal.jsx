@@ -3,6 +3,7 @@ import { Tag, AlertCircle, Save, Plus, CheckCircle2 } from 'lucide-react';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { costCategoriesApi } from '../../api/costCategories.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 
 export default function CostCategoryFormModal({
   isOpen,
@@ -24,6 +25,8 @@ export default function CostCategoryFormModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [errors, setErrors] = useState({});
+
+  useSyncNotification(error, 'error', 'Cost Category Validation');
 
   useEffect(() => {
     let active = true;

@@ -97,11 +97,14 @@ describe('Category-Based Cascading Dropdown (Account Group -> Ledger) Tests', ()
 
   after(async () => {
     if (testCompanyId) {
+      await mongoose.model('Voucher').deleteMany({ company: testCompanyId });
+      await mongoose.model('Transaction').deleteMany({ company: testCompanyId });
       await Company.findByIdAndDelete(testCompanyId);
       await Ledger.deleteMany({ company: testCompanyId });
       await AccountingGroup.deleteMany({ company: testCompanyId });
       await VoucherType.deleteMany({ company: testCompanyId });
     }
+    await disconnectDB();
   });
 
   test('1. Group hierarchy: isDescendantOrSelf verifies parent-child and self groups', async () => {
@@ -256,5 +259,94 @@ describe('Category-Based Cascading Dropdown (Account Group -> Ledger) Tests', ()
     assert.strictEqual(foundElectricity, true, 'Electricity ledger should be present under Indirect Expenses');
     const hasCash = ledgersList.some((l) => l.name.toLowerCase() === 'cash');
     assert.strictEqual(hasCash, false, 'Cash should NOT be present under Indirect Expenses');
+  });
+
+  test('7. API: Draft voucher saves and returns group & ledger lineage for Edit pre-fill and subgroup update', async () => {
+    // Create a subgroup under Indirect Expenses with a new ledger
+    const utilitySubgroup = await AccountingGroup.create({
+      company: testCompanyId,
+      name: `Utilities Subgroup ${Date.now()}`,
+      parent: indirectExpensesGroup._id,
+      nature: 'Expenses',
+      status: 'active',
+    });
+
+    const waterLedger = await Ledger.create({
+      company: testCompanyId,
+      name: `Water Bill Charges ${Date.now()}`,
+      code: `WTR-${Date.now()}`,
+      group: utilitySubgroup._id,
+      accountType: 'General Ledger',
+      isActive: true,
+    });
+
+    // Save draft voucher using parent group Indirect Expenses for subgroup ledger Water Bill
+    const draftRes = await request(app)
+      .post(`/api/companies/${testCompanyId}/vouchers`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        voucherType: paymentVoucherType._id.toString(),
+        date: '2026-05-18',
+        status: 'draft',
+        narration: 'Draft utility payment',
+        entries: [
+          {
+            group: indirectExpensesGroup._id.toString(),
+            ledger: waterLedger._id.toString(),
+            type: 'Dr',
+            amount: 850,
+          },
+          {
+            group: cashLedger.group.toString(),
+            ledger: cashLedger._id.toString(),
+            type: 'Cr',
+            amount: 850,
+          },
+        ],
+      });
+
+    assert.strictEqual(draftRes.status, 201);
+    const createdDraft = draftRes.body.data?.voucher || draftRes.body.voucher;
+    assert.strictEqual(createdDraft.status, 'draft');
+
+    // Retrieve draft voucher for editing and verify entries preserve group + populated ledger.group
+    const getRes = await request(app)
+      .get(`/api/companies/${testCompanyId}/vouchers/${createdDraft._id}`)
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    assert.strictEqual(getRes.status, 200);
+    const fetchedDraft = getRes.body.data?.voucher || getRes.body.voucher;
+    assert.strictEqual(String(fetchedDraft.entries[0].group), String(indirectExpensesGroup._id));
+    assert.strictEqual(String(fetchedDraft.entries[0].ledger._id), String(waterLedger._id));
+    assert.strictEqual(String(fetchedDraft.entries[0].ledger.group._id), String(utilitySubgroup._id));
+
+    // Edit draft voucher: narrow group to subgroup directly and post
+    const updRes = await request(app)
+      .put(`/api/companies/${testCompanyId}/vouchers/${createdDraft._id}`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        voucherType: paymentVoucherType._id.toString(),
+        date: '2026-05-18',
+        status: 'posted',
+        entries: [
+          {
+            group: utilitySubgroup._id.toString(),
+            ledger: waterLedger._id.toString(),
+            type: 'Dr',
+            amount: 900,
+          },
+          {
+            group: cashLedger.group.toString(),
+            ledger: cashLedger._id.toString(),
+            type: 'Cr',
+            amount: 900,
+          },
+        ],
+      });
+
+    assert.strictEqual(updRes.status, 200);
+    const updatedVoucher = updRes.body.data?.voucher || updRes.body.voucher;
+    assert.strictEqual(updatedVoucher.status, 'posted');
+    assert.strictEqual(updatedVoucher.totalDebit, 900);
+    assert.strictEqual(String(updatedVoucher.entries[0].group), String(utilitySubgroup._id));
   });
 });

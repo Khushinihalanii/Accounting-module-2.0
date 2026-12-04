@@ -2,6 +2,23 @@ import mongoose from 'mongoose';
 import GstConfiguration from '../models/GstConfiguration.js';
 import MasterSequence from '../models/MasterSequence.js';
 
+const GST_LEDGER_FIELDS = [
+  'outputCgstLedgerId',
+  'outputSgstLedgerId',
+  'outputIgstLedgerId',
+  'inputCgstLedgerId',
+  'inputSgstLedgerId',
+  'inputIgstLedgerId',
+];
+
+function applyGstLedgerPopulate(query) {
+  let q = query;
+  for (const field of GST_LEDGER_FIELDS) {
+    q = q.populate(field, 'name code');
+  }
+  return q;
+}
+
 /**
  * Atomically allocates next tax code (e.g. GST-0001)
  */
@@ -87,13 +104,7 @@ export async function listGstConfigurations(companyId, query = {}) {
   const skip = (page - 1) * limit;
 
   const [configs, totalCount] = await Promise.all([
-    GstConfiguration.find(filter)
-      .populate('outputCgstLedgerId', 'name code')
-      .populate('outputSgstLedgerId', 'name code')
-      .populate('outputIgstLedgerId', 'name code')
-      .populate('inputCgstLedgerId', 'name code')
-      .populate('inputSgstLedgerId', 'name code')
-      .populate('inputIgstLedgerId', 'name code')
+    applyGstLedgerPopulate(GstConfiguration.find(filter))
       .sort({ gstRate: 1, createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -125,13 +136,9 @@ export async function listGstConfigurations(companyId, query = {}) {
  */
 export async function getGstConfigurationById(companyId, id) {
   const cId = new mongoose.Types.ObjectId(companyId);
-  const config = await GstConfiguration.findOne({ _id: id, companyId: cId })
-    .populate('outputCgstLedgerId', 'name code')
-    .populate('outputSgstLedgerId', 'name code')
-    .populate('outputIgstLedgerId', 'name code')
-    .populate('inputCgstLedgerId', 'name code')
-    .populate('inputSgstLedgerId', 'name code')
-    .populate('inputIgstLedgerId', 'name code')
+  const config = await applyGstLedgerPopulate(
+    GstConfiguration.findOne({ _id: id, companyId: cId })
+  )
     .populate('createdBy', 'name email')
     .populate('updatedBy', 'name email');
 
@@ -207,7 +214,7 @@ export async function createGstConfiguration(companyId, data, userId = null) {
   });
 
   await newConfig.save();
-  return newConfig;
+  return applyGstLedgerPopulate(GstConfiguration.findById(newConfig._id)).lean();
 }
 
 /**
@@ -258,7 +265,7 @@ export async function updateGstConfiguration(companyId, id, updateData, userId =
 
   config.updatedBy = userId;
   await config.save();
-  return config;
+  return applyGstLedgerPopulate(GstConfiguration.findById(config._id)).lean();
 }
 
 /**
@@ -272,7 +279,7 @@ export async function toggleGstConfigurationStatus(companyId, id, newStatus = nu
   config.status = newStatus || (config.status === 'Active' ? 'Inactive' : 'Active');
   config.updatedBy = userId;
   await config.save();
-  return config;
+  return applyGstLedgerPopulate(GstConfiguration.findById(config._id)).lean();
 }
 
 /**

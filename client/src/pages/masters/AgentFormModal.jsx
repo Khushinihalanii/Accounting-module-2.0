@@ -7,6 +7,7 @@ import { listBranches } from '../../api/branches.js';
 import { costCentresApi } from '../../api/costCentres.js';
 import { tdsConfigurationsApi } from '../../api/tdsConfigurations.js';
 import { GST_STATE_MAP, normalizeIndianState } from '../../utils/gstUtils.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Contact,
   Building,
@@ -111,6 +112,9 @@ export default function AgentFormModal({
   const [loadingMasters, setLoadingMasters] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState(null);
+
+  useSyncNotification(stepError, 'error', 'Agent Validation');
+  useSyncNotification(apiError, 'error', 'Agent Error');
 
   // Load masters for dropdowns
   useEffect(() => {
@@ -478,13 +482,11 @@ export default function AgentFormModal({
                         width: 38,
                         height: 38,
                         borderRadius: '50%',
-                        backgroundColor: isCompleted ? '#10b981' : isCurrent ? '#2563eb' : '#ffffff',
-                        border: isCompleted
-                          ? '2px solid #10b981'
-                          : isCurrent
-                          ? '2px solid #2563eb'
+                        backgroundColor: isCompleted ? 'var(--color-primary-light)' : isCurrent ? 'var(--color-primary)' : '#ffffff',
+                        border: isCompleted || isCurrent
+                          ? '2px solid var(--color-primary)'
                           : '2px solid #cbd5e1',
-                        color: isCompleted || isCurrent ? '#ffffff' : '#64748b',
+                        color: isCurrent ? '#ffffff' : isCompleted ? 'var(--color-primary)' : '#64748b',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -501,7 +503,7 @@ export default function AgentFormModal({
                         style={{
                           fontSize: '0.78rem',
                           fontWeight: isCurrent ? 700 : 600,
-                          color: isCurrent ? '#1e293b' : isCompleted ? '#059669' : '#64748b',
+                          color: isCurrent ? '#1e293b' : isCompleted ? 'var(--color-primary-text)' : '#64748b',
                         }}
                       >
                         {step.label}
@@ -515,7 +517,7 @@ export default function AgentFormModal({
                       style={{
                         flex: 1,
                         height: 2,
-                        backgroundColor: isCompleted ? '#10b981' : '#e2e8f0',
+                        backgroundColor: isCompleted ? 'var(--color-primary)' : '#e2e8f0',
                         margin: '0 8px',
                         marginBottom: 20,
                         zIndex: 1,
@@ -997,7 +999,7 @@ export default function AgentFormModal({
                       type="checkbox"
                       checked={tdsApplicable}
                       onChange={(e) => setTdsApplicable(e.target.checked)}
-                      style={{ width: 16, height: 16, cursor: 'pointer' }}
+                      style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--color-primary)' }}
                     />
                     TDS Applicable
                   </label>
@@ -1212,14 +1214,14 @@ export default function AgentFormModal({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div
                 style={{
-                  backgroundColor: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
+                  backgroundColor: 'var(--color-primary-light)',
+                  border: '1px solid #bfdbfe',
                   borderRadius: 6,
                   padding: '0.85rem 1rem',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.75rem',
-                  color: '#166534',
+                  color: 'var(--color-primary-text)',
                   fontSize: '0.85rem',
                 }}
               >
@@ -1474,8 +1476,6 @@ export default function AgentFormModal({
                   alignItems: 'center',
                   gap: 6,
                   fontSize: '0.85rem',
-                  backgroundColor: '#10b981',
-                  borderColor: '#10b981',
                 }}
               >
                 {submitting ? (

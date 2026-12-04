@@ -5,6 +5,7 @@ import { employeesApi } from '../../api/employees.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { listBranches } from '../../api/branches.js';
 import { costCentresApi } from '../../api/costCentres.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   CreditCard,
   UserCheck,
@@ -57,6 +58,8 @@ export default function EmployeeFinancialProfileFormModal({
   // Stepper State
   const [currentStep, setCurrentStep] = useState(1);
   const [stepError, setStepError] = useState(null);
+
+  useSyncNotification(stepError, 'error', 'Financial Profile Validation');
 
   // Form State
   const [formData, setFormData] = useState({

@@ -22,6 +22,8 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { paymentTermsApi } from '../../api/paymentTerms.js';
 import { listBranches } from '../../api/branches.js';
 import PaymentTermModal from './PaymentTermModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function PaymentTermsPage() {
   const { selectedCompany } = useCompany();
@@ -37,7 +39,11 @@ export default function PaymentTermsPage() {
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Payment Terms Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');

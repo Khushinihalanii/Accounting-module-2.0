@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   X,
   FileSpreadsheet,
@@ -23,19 +23,25 @@ import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { branchesApi } from '../../api/branches.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
-import GroupLedgerCascadingSelect from '../../components/common/GroupLedgerCascadingSelect.jsx';
+import GroupLedgerCascadingSelect, { getDescendantGroupIds } from '../../components/common/GroupLedgerCascadingSelect.jsx';
 import tdsConfigurationsApi from '../../api/tdsConfigurations.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export const SERVICE_TYPE_PRESETS = [
-  { code: 'MSC', label: 'Maintenance Services', category: 'Maintenance & Repairs' },
-  { code: 'ITS', label: 'IT & Technical Services', category: 'Technology' },
-  { code: 'PRF', label: 'Professional & Consulting Charges', category: 'Professional' },
-  { code: 'SEC', label: 'Security & Surveillance Services', category: 'Administration' },
-  { code: 'HKP', label: 'Housekeeping & Sanitation', category: 'Facility' },
-  { code: 'LOG', label: 'Freight & Logistics Charges', category: 'Logistics' },
-  { code: 'ADV', label: 'Advertising & Marketing Services', category: 'Marketing' },
-  { code: 'OTH', label: 'Other Service Charges', category: 'General' },
+  { code: 'MSC', label: 'Maintenance Services', category: 'Maintenance & Repairs', defaultNature: '194C', defaultTdsPct: 2 },
+  { code: 'SEC', label: 'Security & Surveillance Services', category: 'Administration', defaultNature: '194C', defaultTdsPct: 2 },
+  { code: 'PRF', label: 'Professional & Consulting Charges', category: 'Professional', defaultNature: '194J', defaultTdsPct: 10 },
+  { code: 'LGL', label: 'Legal & Secretarial Fees', category: 'Legal', defaultNature: '194J', defaultTdsPct: 10 },
+  { code: 'ITS', label: 'IT & Software Subscription Services', category: 'Technology', defaultNature: '194J', defaultTdsPct: 10 },
+  { code: 'HKP', label: 'Housekeeping & Facility Services', category: 'Facility', defaultNature: '194C', defaultTdsPct: 2 },
+  { code: 'LOG', label: 'Logistics, Freight & Courier Charges', category: 'Logistics', defaultNature: '194C', defaultTdsPct: 2 },
+  { code: 'ADV', label: 'Advertising & Marketing Services', category: 'Marketing', defaultNature: '194C', defaultTdsPct: 2 },
+  { code: 'AUD', label: 'Statutory & Internal Audit Charges', category: 'Audit & Compliance', defaultNature: '194J', defaultTdsPct: 10 },
+  { code: 'OTH', label: 'Other Service Charges', category: 'General', defaultNature: '', defaultTdsPct: 0 },
 ];
+
+export const COMMON_TDS_SECTIONS = ['194C', '194J', '194I', '194H', '194Q', '194A', '194D', '195'];
 
 export const POOJA_TYPE_OPTIONS = [
   { value: 'NONE', label: 'None / Not Applicable' },
@@ -124,61 +130,158 @@ export default function ServiceChargeOtherModal({
   const [allLedgersList, setAllLedgersList] = useState([]);
   const [expenseGroupId, setExpenseGroupId] = useState('');
   const [expenseLedgers, setExpenseLedgers] = useState([]);
+  const [expenseGroups, setExpenseGroups] = useState([]);
   const [vendorLedgers, setVendorLedgers] = useState([]);
   const [tdsLedgers, setTdsLedgers] = useState([]);
   const [tdsRules, setTdsRules] = useState([]);
+  const [masterWarnings, setMasterWarnings] = useState([]);
 
+  const [isServiceNameCustom, setIsServiceNameCustom] = useState(false);
+  const [tdsNotice, setTdsNotice] = useState(null);
   const [loadingCode, setLoadingCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const submitLockRef = useRef(false);
 
-  // Fetch reference masters on open
+  useSyncNotification(error, 'error', 'Service Charge Validation');
+
+  // Fetch reference masters on open with isolated per-API error handling
   useEffect(() => {
     if (!isOpen || !companyId) return;
 
     let isMounted = true;
 
     async function loadMasterData() {
-      try {
-        const [branchRes, ledgerRes, tdsRulesRes] = await Promise.all([
-          branchesApi.listByCompany(companyId).catch(() => []),
-          listLedgers(companyId, { limit: 1000 }).catch(() => ({ ledgers: [] })),
-          tdsConfigurationsApi.listRules(companyId, { limit: 100, status: 'active' }).catch(() => ({ rules: [] })),
-        ]);
+      const warnings = [];
+      const [branchResult, groupResult, ledgerResult, tdsRulesResult] = await Promise.allSettled([
+        branchesApi.listByCompany(companyId),
+        accountingGroupsApi.list(companyId, { limit: 500, status: 'active' }),
+        listLedgers(companyId, { limit: 1000, isActive: true }),
+        tdsConfigurationsApi.listRules(companyId, { limit: 100, status: 'active' }),
+      ]);
 
-        if (!isMounted) return;
+      if (!isMounted) return;
 
-        const bList = Array.isArray(branchRes) ? branchRes : branchRes?.branches || [];
-        setBranches(bList);
+      const matchesCompany = (doc) => !doc?.company || String(doc.company?._id || doc.company) === String(companyId);
 
-        const allLedgers = ledgerRes?.ledgers || (Array.isArray(ledgerRes) ? ledgerRes : []);
-        setAllLedgersList(allLedgers);
-        const gList = groupRes?.data?.groups || groupRes?.groups || [];
-        setGroups(gList);
-
-        // Filter Expense accounts
-        const expenses = allLedgers.filter((l) => {
-          const nature = l?.group?.nature?.toLowerCase() || '';
-          return nature.includes('expense') || !['bank', 'cash', 'vendor', 'customer'].includes(l.accountType?.toLowerCase());
-        });
-        setExpenseLedgers(expenses.length > 0 ? expenses : allLedgers);
-
-        // Filter Vendor accounts
-        const vendors = allLedgers.filter((l) => l.accountType === 'Vendor' || l?.group?.nature?.toLowerCase() === 'liabilities');
-        setVendorLedgers(vendors);
-
-        // Filter TDS / Duty accounts
-        const duties = allLedgers.filter((l) => {
-          const name = l.name?.toLowerCase() || '';
-          const grp = l?.group?.name?.toLowerCase() || '';
-          return name.includes('tds') || grp.includes('duties') || grp.includes('taxes');
-        });
-        setTdsLedgers(duties.length > 0 ? duties : allLedgers);
-
-        setTdsRules(tdsRulesRes?.rules || []);
-      } catch (err) {
-        console.error('Failed to load reference data for service charges:', err);
+      // 1. Branches
+      let bList = [];
+      if (branchResult.status === 'fulfilled') {
+        const branchRes = branchResult.value;
+        const rawBranches = Array.isArray(branchRes) ? branchRes : branchRes?.branches || [];
+        bList = rawBranches.filter((b) => b.status !== 'inactive' && matchesCompany(b));
+      } else {
+        warnings.push('Could not load Branches.');
       }
+      setBranches(bList);
+
+      // 2. Accounting Groups
+      let gList = [];
+      if (groupResult.status === 'fulfilled') {
+        const groupRes = groupResult.value;
+        const rawGroups = groupRes?.data?.groups || groupRes?.groups || (Array.isArray(groupRes) ? groupRes : []);
+        gList = rawGroups.filter((g) => g.status !== 'inactive' && g.isActive !== false && matchesCompany(g));
+      } else {
+        warnings.push('Could not load Accounting Groups.');
+      }
+      setGroups(gList);
+
+      // 3. Ledgers
+      let activeLedgers = [];
+      if (ledgerResult.status === 'fulfilled') {
+        const ledgerRes = ledgerResult.value;
+        const rawLedgers = ledgerRes?.ledgers || (Array.isArray(ledgerRes) ? ledgerRes : []);
+        activeLedgers = rawLedgers.filter((l) => l.isActive !== false && matchesCompany(l));
+      } else {
+        warnings.push('Could not load Ledgers.');
+      }
+      setAllLedgersList(activeLedgers);
+
+      const groupById = new Map(gList.map((g) => [String(g._id), g]));
+      const resolveLedgerGroup = (l) => {
+        if (l?.group && typeof l.group === 'object') return l.group;
+        return groupById.get(String(l?.group || '')) || null;
+      };
+
+      // Filter Expense Groups strictly (nature === Expenses)
+      const expGroups = gList.filter((g) => String(g.nature || '').toLowerCase() === 'expenses');
+      const expGroupIds = new Set(expGroups.map((g) => String(g._id)));
+      setExpenseGroups(expGroups);
+
+      // Filter Expense Ledgers strictly (no unrelated fallback)
+      const expenses = activeLedgers.filter((l) => {
+        const grp = resolveLedgerGroup(l);
+        const grpId = grp?._id ? String(grp._id) : String(l?.group || '');
+        const nature = String(grp?.nature || '').toLowerCase();
+        const accType = String(l.accountType || '').toLowerCase();
+        if (['bank', 'cash', 'vendor', 'customer', 'employee'].includes(accType)) return false;
+        return nature === 'expenses' || expGroupIds.has(grpId);
+      });
+      setExpenseLedgers(expenses);
+
+      // Filter Vendor Ledgers strictly (Vendor accountType or under Sundry Creditors)
+      const creditorGroups = gList.filter((g) => /sundry\s*creditors/i.test(g.name || ''));
+      const creditorGroupIds = new Set();
+      creditorGroups.forEach((cg) => {
+        getDescendantGroupIds(cg._id, gList).forEach((id) => creditorGroupIds.add(id));
+      });
+      const vendors = activeLedgers.filter((l) => {
+        if (l.accountType === 'Vendor') return true;
+        const grp = resolveLedgerGroup(l);
+        const grpId = grp?._id ? String(grp._id) : String(l?.group || '');
+        return creditorGroupIds.has(grpId) || /sundry\s*creditors/i.test(grp?.name || '');
+      });
+      setVendorLedgers(vendors);
+
+      // Filter TDS / Duties & Taxes liability ledgers strictly (never fall back to unrelated ledgers)
+      const dutiesGroups = gList.filter((g) => /duties\s*(&|and)?\s*taxes/i.test(g.name || ''));
+      const dutiesGroupIds = new Set();
+      dutiesGroups.forEach((dg) => {
+        getDescendantGroupIds(dg._id, gList).forEach((id) => dutiesGroupIds.add(id));
+      });
+
+      const duties = activeLedgers.filter((l) => {
+        const accType = String(l.accountType || 'General Ledger').toLowerCase();
+        if (['bank', 'cash', 'vendor', 'customer', 'employee'].includes(accType)) return false;
+
+        const grp = resolveLedgerGroup(l);
+        const grpId = grp?._id ? String(grp._id) : String(l?.group || '');
+        const grpNature = String(grp?.nature || '').toLowerCase();
+        if (grpNature && grpNature !== 'liabilities') return false;
+
+        const name = String(l.name || '').trim();
+        const code = String(l.code || '').trim();
+        const taxType = String(l.taxDetails?.taxType || '');
+
+        const isExplicitGstOrTcs =
+          taxType === 'GST' ||
+          taxType === 'TCS' ||
+          /^(input|output)\s+(c|s|i|ut)?gst/i.test(name);
+        if (isExplicitGstOrTcs) return false;
+
+        const isExplicitTds =
+          taxType === 'TDS' ||
+          /\btds\b|tds\s*payable|withholding/i.test(name) ||
+          /^tds/i.test(code);
+
+        const isDutiesTaxGroup =
+          dutiesGroupIds.has(grpId) || /duties\s*(&|and)?\s*taxes/i.test(grp?.name || '');
+
+        return isExplicitTds || isDutiesTaxGroup;
+      });
+      setTdsLedgers(duties);
+
+      // 4. Active TDS Rules
+      let rList = [];
+      if (tdsRulesResult.status === 'fulfilled') {
+        const tdsRulesRes = tdsRulesResult.value;
+        const rawRules = tdsRulesRes?.rules || tdsRulesRes?.data?.rules || (Array.isArray(tdsRulesRes) ? tdsRulesRes : []);
+        rList = rawRules.filter((r) => (!r.status || r.status === 'active') && matchesCompany(r));
+      } else {
+        warnings.push('Could not load TDS Configuration Rules.');
+      }
+      setTdsRules(rList);
+      setMasterWarnings(warnings);
     }
 
     loadMasterData();
@@ -188,13 +291,19 @@ export default function ServiceChargeOtherModal({
     };
   }, [isOpen, companyId]);
 
-  // Initialize or fetch code
+  // Initialize Create / Edit state on modal open
   useEffect(() => {
     if (!isOpen) return;
 
-    setCurrentStep(1); // Always reset to step 1 on open
+    setCurrentStep(1);
+    setError('');
+    setTdsNotice(null);
+    setExpenseGroupId('');
+    submitLockRef.current = false;
 
     if (serviceCharge) {
+      setIsServiceNameCustom(true);
+      const isTdsOn = serviceCharge.tdsApplicable !== false;
       setFormData({
         serviceCode: serviceCharge.serviceCode || '',
         serviceName: serviceCharge.serviceName || '',
@@ -205,58 +314,47 @@ export default function ServiceChargeOtherModal({
         expenseAccount: serviceCharge.expenseAccount?._id || serviceCharge.expenseAccount || '',
         status: serviceCharge.status || 'active',
         remarks: serviceCharge.remarks || '',
-        tdsApplicable: serviceCharge.tdsApplicable !== false,
+        tdsApplicable: isTdsOn,
         tdsConfiguration: serviceCharge.tdsConfiguration?._id || serviceCharge.tdsConfiguration || '',
-        serviceNature: serviceCharge.serviceNature || '',
-        tdsAccount: serviceCharge.tdsAccount?._id || serviceCharge.tdsAccount || '',
-        tdsPercentage: serviceCharge.tdsPercentage !== undefined ? serviceCharge.tdsPercentage : 0,
-        effectiveFrom: serviceCharge.effectiveFrom ? serviceCharge.effectiveFrom.split('T')[0] : '',
-        effectiveTo: serviceCharge.effectiveTo ? serviceCharge.effectiveTo.split('T')[0] : '',
+        serviceNature: isTdsOn ? (serviceCharge.serviceNature || '') : '',
+        tdsAccount: isTdsOn ? (serviceCharge.tdsAccount?._id || serviceCharge.tdsAccount || '') : '',
+        tdsPercentage: isTdsOn && serviceCharge.tdsPercentage !== undefined ? serviceCharge.tdsPercentage : 0,
+        effectiveFrom: isTdsOn && serviceCharge.effectiveFrom ? String(serviceCharge.effectiveFrom).split('T')[0] : '',
+        effectiveTo: isTdsOn && serviceCharge.effectiveTo ? String(serviceCharge.effectiveTo).split('T')[0] : '',
         poojaType: serviceCharge.poojaType || 'NONE',
         subscriptionType: serviceCharge.subscriptionType || 'NONE',
-        defaultTaxRate: serviceCharge.defaultTaxRate !== undefined ? serviceCharge.defaultTaxRate : 18,
+        defaultTaxRate:
+          serviceCharge.defaultTaxRate !== undefined && serviceCharge.defaultTaxRate !== null
+            ? String(serviceCharge.defaultTaxRate)
+            : '18',
       });
-      setError('');
     } else {
-      setLoadingCode(true);
-      serviceChargesOthersApi
-        .getNextCode(companyId)
-        .then((res) => {
-          setFormData((prev) => ({
-            ...prev,
-            serviceCode: res?.nextCode || 'SCO-0001',
-            serviceName: '',
-            serviceType: 'Maintenance Services',
-            serviceTypeCode: 'MSC',
-            branch: '',
-            serviceProvider: '',
-            expenseAccount: '',
-            status: 'active',
-            remarks: '',
-            tdsApplicable: true,
-            tdsConfiguration: '',
-            serviceNature: '194C',
-            tdsAccount: '',
-            tdsPercentage: 2,
-            effectiveFrom: new Date().toISOString().split('T')[0],
-            effectiveTo: '',
-            poojaType: 'NONE',
-            subscriptionType: 'NONE',
-            defaultTaxRate: 18,
-          }));
-        })
-        .catch(() => {
-          setFormData((prev) => ({
-            ...prev,
-            serviceCode: 'SCO-0001',
-          }));
-        })
-        .finally(() => setLoadingCode(false));
-      setError('');
+      setIsServiceNameCustom(false);
+      setFormData({
+        serviceCode: '',
+        serviceName: '',
+        serviceType: 'Maintenance Services',
+        serviceTypeCode: 'MSC',
+        branch: '',
+        serviceProvider: '',
+        expenseAccount: '',
+        status: 'active',
+        remarks: '',
+        tdsApplicable: true,
+        tdsConfiguration: '',
+        serviceNature: '194C',
+        tdsAccount: '',
+        tdsPercentage: 2,
+        effectiveFrom: new Date().toISOString().split('T')[0],
+        effectiveTo: '',
+        poojaType: 'NONE',
+        subscriptionType: 'NONE',
+        defaultTaxRate: '18',
+      });
     }
   }, [isOpen, serviceCharge, companyId]);
 
-  // Refresh preview service code whenever branch changes in create mode
+  // Refresh preview service code in create mode and when branch changes
   useEffect(() => {
     let active = true;
     if (isOpen && !isEditing && companyId) {
@@ -264,11 +362,16 @@ export default function ServiceChargeOtherModal({
       serviceChargesOthersApi
         .getNextCode(companyId, 'SCO', formData.branch || null)
         .then((res) => {
-          if (active && res?.nextCode) {
-            setFormData((prev) => ({ ...prev, serviceCode: res.nextCode }));
+          const code = res?.serviceCode || res?.nextCode;
+          if (active && code) {
+            setFormData((prev) => ({ ...prev, serviceCode: code }));
           }
         })
-        .catch(() => {})
+        .catch(() => {
+          if (active) {
+            setFormData((prev) => ({ ...prev, serviceCode: prev.serviceCode || 'SCO-0001' }));
+          }
+        })
         .finally(() => {
           if (active) setLoadingCode(false);
         });
@@ -277,6 +380,15 @@ export default function ServiceChargeOtherModal({
       active = false;
     };
   }, [isOpen, isEditing, companyId, formData.branch]);
+
+  // Available TDS sections for datalist
+  const tdsSectionSuggestions = useMemo(() => {
+    const set = new Set(COMMON_TDS_SECTIONS);
+    tdsRules.forEach((r) => {
+      if (r.tdsNature) set.add(String(r.tdsNature).trim().toUpperCase());
+    });
+    return Array.from(set);
+  }, [tdsRules]);
 
   if (!isOpen) return null;
 
@@ -288,18 +400,132 @@ export default function ServiceChargeOtherModal({
     }));
   };
 
-  // Handle Preset Service Type Selection
+  const handleServiceNameChange = (e) => {
+    const val = e.target.value;
+    const currentPreset = SERVICE_TYPE_PRESETS.find((p) => p.code === formData.serviceTypeCode);
+    const trimmed = val.trim();
+    if (!trimmed || (currentPreset && trimmed === currentPreset.label)) {
+      setIsServiceNameCustom(false);
+    } else {
+      setIsServiceNameCustom(true);
+    }
+    setFormData((prev) => ({ ...prev, serviceName: val }));
+  };
+
+  // Handle Preset Service Type Selection with clean TDS reset & custom-name protection
   const handleServiceTypeChange = (e) => {
     const typeCode = e.target.value;
     const match = SERVICE_TYPE_PRESETS.find((p) => p.code === typeCode);
-    if (match) {
-      setFormData((prev) => ({
+    if (!match) return;
+
+    if (formData.tdsConfiguration) {
+      setTdsNotice({
+        type: 'info',
+        message: 'Linked TDS Configuration Rule is preserved. Clear the rule link in Step 2 to apply Service Type TDS defaults.',
+      });
+    } else if (formData.tdsApplicable && match.code === 'OTH') {
+      setTdsNotice({
+        type: 'warning',
+        message: 'Other Service Charges has no default statutory TDS section. Enter a section/rate manually in Step 2 or uncheck TDS Applicable.',
+      });
+    } else {
+      setTdsNotice(null);
+    }
+
+    setFormData((prev) => {
+      const next = {
         ...prev,
         serviceTypeCode: match.code,
         serviceType: match.label,
-        serviceName: prev.serviceName || match.label,
-        serviceNature: match.code === 'MSC' || match.code === 'SEC' ? '194C' : match.code === 'PRF' || match.code === 'ITS' ? '194J' : prev.serviceNature,
-        tdsPercentage: match.code === 'MSC' || match.code === 'SEC' ? 2 : match.code === 'PRF' || match.code === 'ITS' ? 10 : prev.tdsPercentage,
+        serviceName: !isServiceNameCustom || !prev.serviceName.trim() ? match.label : prev.serviceName,
+      };
+
+      if (prev.tdsApplicable && !prev.tdsConfiguration) {
+        next.serviceNature = match.defaultNature || '';
+        next.tdsPercentage = match.defaultTdsPct !== undefined ? match.defaultTdsPct : 0;
+      }
+
+      return next;
+    });
+  };
+
+  // Handle TDS Applicable Checkbox Toggle
+  const handleTdsApplicableChange = (e) => {
+    const checked = e.target.checked;
+    setTdsNotice(null);
+    if (!checked) {
+      setFormData((prev) => ({
+        ...prev,
+        tdsApplicable: false,
+        tdsConfiguration: '',
+        serviceNature: '',
+        tdsPercentage: 0,
+        tdsAccount: '',
+        effectiveFrom: '',
+        effectiveTo: '',
+      }));
+    } else {
+      const preset = SERVICE_TYPE_PRESETS.find((p) => p.code === formData.serviceTypeCode);
+      setFormData((prev) => ({
+        ...prev,
+        tdsApplicable: true,
+        serviceNature: prev.serviceNature || preset?.defaultNature || '',
+        tdsPercentage: prev.serviceNature ? prev.tdsPercentage : (preset?.defaultTdsPct ?? 0),
+        effectiveFrom: prev.effectiveFrom || new Date().toISOString().split('T')[0],
+      }));
+    }
+  };
+
+  // Handle Manual TDS Section Change (look up matching active company rule rate or require manual entry)
+  const handleTdsSectionChange = (e) => {
+    const rawVal = e.target.value;
+    const normalized = rawVal.trim().toUpperCase();
+
+    if (!normalized) {
+      setTdsNotice(null);
+      setFormData((prev) => ({
+        ...prev,
+        tdsConfiguration: '',
+        serviceNature: rawVal,
+        tdsPercentage: '',
+      }));
+      return;
+    }
+
+    const matchingRule = tdsRules.find(
+      (r) => String(r.tdsNature || '').trim().toUpperCase() === normalized
+    );
+
+    if (matchingRule) {
+      setTdsNotice({
+        type: 'info',
+        message: `Rate auto-updated to ${matchingRule.tdsPercentage}% from active rule "${matchingRule.ruleName || matchingRule.documentNumber}" (${matchingRule.tdsNature}).`,
+      });
+      setFormData((prev) => ({
+        ...prev,
+        tdsConfiguration:
+          prev.tdsConfiguration && String(prev.tdsConfiguration) === String(matchingRule._id)
+            ? prev.tdsConfiguration
+            : '',
+        serviceNature: matchingRule.tdsNature || rawVal,
+        tdsPercentage: matchingRule.tdsPercentage !== undefined ? matchingRule.tdsPercentage : 0,
+        tdsAccount:
+          matchingRule.tdsPayableLedger?._id ||
+          matchingRule.tdsPayableLedger ||
+          matchingRule.tdsAccount?._id ||
+          matchingRule.tdsAccount ||
+          prev.tdsAccount,
+      }));
+    } else {
+      setTdsNotice({
+        type: 'warning',
+        message: `No active company TDS configuration rule found for section "${normalized}". Manual TDS rate entry is required.`,
+      });
+      setFormData((prev) => ({
+        ...prev,
+        tdsConfiguration: '',
+        serviceNature: rawVal,
+        tdsPercentage: '',
       }));
     }
   };
@@ -307,21 +533,34 @@ export default function ServiceChargeOtherModal({
   // Handle Linked TDS Configuration Selection
   const handleTdsRuleChange = (e) => {
     const ruleId = e.target.value;
-    const selectedRule = tdsRules.find((r) => r._id === ruleId);
+    const selectedRule = tdsRules.find((r) => String(r._id) === String(ruleId));
     if (selectedRule) {
+      setTdsNotice({
+        type: 'info',
+        message: `Applied TDS Rule ${selectedRule.documentNumber || ''}: Section ${selectedRule.tdsNature || '—'} at ${selectedRule.tdsPercentage ?? 0}%.`,
+      });
       setFormData((prev) => ({
         ...prev,
         tdsConfiguration: selectedRule._id,
-        serviceNature: selectedRule.tdsNature || prev.serviceNature,
-        tdsPercentage: selectedRule.tdsPercentage !== undefined ? selectedRule.tdsPercentage : prev.tdsPercentage,
-        tdsAccount: selectedRule.tdsPayableLedger?._id || selectedRule.tdsPayableLedger || selectedRule.tdsAccount || prev.tdsAccount,
-        effectiveFrom: selectedRule.effectiveFrom ? selectedRule.effectiveFrom.split('T')[0] : prev.effectiveFrom,
-        effectiveTo: selectedRule.effectiveTo ? selectedRule.effectiveTo.split('T')[0] : prev.effectiveTo,
+        serviceNature: selectedRule.tdsNature || '',
+        tdsPercentage: selectedRule.tdsPercentage !== undefined ? selectedRule.tdsPercentage : 0,
+        tdsAccount:
+          selectedRule.tdsPayableLedger?._id ||
+          selectedRule.tdsPayableLedger ||
+          selectedRule.tdsAccount?._id ||
+          selectedRule.tdsAccount ||
+          prev.tdsAccount,
+        effectiveFrom: selectedRule.effectiveFrom ? String(selectedRule.effectiveFrom).split('T')[0] : prev.effectiveFrom,
+        effectiveTo: selectedRule.effectiveTo ? String(selectedRule.effectiveTo).split('T')[0] : prev.effectiveTo,
       }));
     } else {
+      const preset = SERVICE_TYPE_PRESETS.find((p) => p.code === formData.serviceTypeCode);
+      setTdsNotice(null);
       setFormData((prev) => ({
         ...prev,
         tdsConfiguration: '',
+        serviceNature: preset?.defaultNature || '',
+        tdsPercentage: preset?.defaultTdsPct ?? 0,
       }));
     }
   };
@@ -336,6 +575,21 @@ export default function ServiceChargeOtherModal({
       }
       if (!formData.expenseAccount) {
         setError('Expense Account ledger mapping is required.');
+        return false;
+      }
+    }
+    if (step === 2 && formData.tdsApplicable) {
+      if (formData.tdsPercentage === '' || formData.tdsPercentage === null || Number.isNaN(Number(formData.tdsPercentage))) {
+        setError('Please enter a TDS Percentage (%) or uncheck TDS Applicable.');
+        return false;
+      }
+      const pct = Number(formData.tdsPercentage);
+      if (pct < 0 || pct > 100) {
+        setError('TDS Percentage must be between 0 and 100.');
+        return false;
+      }
+      if (pct > 0 && !String(formData.serviceNature || '').trim()) {
+        setError('Service Nature (TDS Section) is required when TDS Percentage is greater than 0.');
         return false;
       }
     }
@@ -361,30 +615,41 @@ export default function ServiceChargeOtherModal({
     setCurrentStep(stepNumber);
   };
 
-  // Final Form Submission
+  // Final Form Submission (guarded against rapid double clicks)
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     setError('');
 
-    // Ensure Step 1 is valid
     if (!validateStep(1)) {
       setCurrentStep(1);
       return;
     }
+    if (!validateStep(2)) {
+      setCurrentStep(2);
+      return;
+    }
 
+    submitLockRef.current = true;
     setSubmitting(true);
 
     const { serviceCode: _omitCode, ...restFormData } = formData;
+    const isTdsOn = Boolean(formData.tdsApplicable);
+    const parsedTaxRate = Number(formData.defaultTaxRate);
+    const parsedTdsPct = Number(formData.tdsPercentage);
+
     const payload = {
       ...restFormData,
       branch: formData.branch || null,
       serviceProvider: formData.serviceProvider || null,
-      tdsConfiguration: formData.tdsConfiguration || null,
-      tdsAccount: formData.tdsAccount || null,
-      tdsPercentage: Number(formData.tdsPercentage) || 0,
-      defaultTaxRate: Number(formData.defaultTaxRate) || 0,
-      effectiveFrom: formData.effectiveFrom || null,
-      effectiveTo: formData.effectiveTo || null,
+      tdsApplicable: isTdsOn,
+      tdsConfiguration: isTdsOn ? (formData.tdsConfiguration || null) : null,
+      serviceNature: isTdsOn ? String(formData.serviceNature || '').trim() : '',
+      tdsAccount: isTdsOn ? (formData.tdsAccount || null) : null,
+      tdsPercentage: isTdsOn && Number.isFinite(parsedTdsPct) ? parsedTdsPct : 0,
+      defaultTaxRate: Number.isFinite(parsedTaxRate) ? parsedTaxRate : 18,
+      effectiveFrom: isTdsOn && formData.effectiveFrom ? formData.effectiveFrom : null,
+      effectiveTo: isTdsOn && formData.effectiveTo ? formData.effectiveTo : null,
       ...(isEditing ? {} : { autoGenerateCode: true }),
     };
 
@@ -394,19 +659,35 @@ export default function ServiceChargeOtherModal({
       } else {
         await serviceChargesOthersApi.createCharge(companyId, payload);
       }
-      if (onSaved) onSaved();
+      const successMsg = isEditing
+        ? `Service Charge "${formData.serviceName.trim()}" updated successfully.`
+        : `Service Charge "${formData.serviceName.trim()}" created successfully.`;
+      notify.success(successMsg);
+      if (onSaved) {
+        onSaved(successMsg);
+      }
       onClose();
     } catch (err) {
       setError(err.message || 'Failed to save service charge master.');
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
-  const selectedBranchObj = branches.find((b) => b._id === formData.branch);
-  const selectedExpenseObj = expenseLedgers.find((l) => l._id === formData.expenseAccount);
-  const selectedVendorObj = vendorLedgers.find((v) => v._id === formData.serviceProvider);
-  const selectedTdsAccountObj = tdsLedgers.find((l) => l._id === formData.tdsAccount);
+  const selectedBranchObj = branches.find((b) => String(b._id) === String(formData.branch));
+  const selectedExpenseObj =
+    expenseLedgers.find((l) => String(l._id) === String(formData.expenseAccount)) ||
+    allLedgersList.find((l) => String(l._id) === String(formData.expenseAccount)) ||
+    (serviceCharge?.expenseAccount && String(serviceCharge.expenseAccount?._id || serviceCharge.expenseAccount) === String(formData.expenseAccount)
+      ? serviceCharge.expenseAccount
+      : null);
+  const selectedVendorObj =
+    vendorLedgers.find((v) => String(v._id) === String(formData.serviceProvider)) ||
+    allLedgersList.find((v) => String(v._id) === String(formData.serviceProvider));
+  const selectedTdsAccountObj =
+    tdsLedgers.find((l) => String(l._id) === String(formData.tdsAccount)) ||
+    allLedgersList.find((l) => String(l._id) === String(formData.tdsAccount));
   const selectedPoojaObj = POOJA_TYPE_OPTIONS.find((p) => p.value === formData.poojaType);
   const selectedSubscrObj = SUBSCRIPTION_TYPE_OPTIONS.find((s) => s.value === formData.subscriptionType);
 
@@ -604,6 +885,26 @@ export default function ServiceChargeOtherModal({
               </div>
             )}
 
+            {masterWarnings.length > 0 && (
+              <div
+                style={{
+                  padding: '0.65rem 1rem',
+                  borderRadius: '8px',
+                  backgroundColor: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  color: '#92400e',
+                  fontSize: '0.8rem',
+                  marginBottom: '1rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                }}
+              >
+                <HelpCircle size={16} />
+                <span>Partial reference load warning: {masterWarnings.join(' ')}</span>
+              </div>
+            )}
+
             {/* ================= STEP 1: GENERAL INFORMATION ================= */}
             {currentStep === 1 && (
               <div style={{ animation: 'fadeIn 0.25s ease-out' }}>
@@ -648,7 +949,7 @@ export default function ServiceChargeOtherModal({
                       type="text"
                       name="serviceName"
                       value={formData.serviceName}
-                      onChange={handleChange}
+                      onChange={handleServiceNameChange}
                       placeholder="e.g. Plant Maintenance & Servicing"
                       style={{
                         width: '100%',
@@ -721,8 +1022,8 @@ export default function ServiceChargeOtherModal({
                   <div style={{ gridColumn: 'span 2' }}>
                     <GroupLedgerCascadingSelect
                       companyId={companyId}
-                      groups={groups}
-                      ledgers={allLedgersList.length > 0 ? allLedgersList : expenseLedgers}
+                      groups={expenseGroups}
+                      ledgers={expenseLedgers}
                       selectedGroupId={expenseGroupId}
                       selectedLedgerId={formData.expenseAccount}
                       onGroupChange={(newGid) => setExpenseGroupId(newGid)}
@@ -738,7 +1039,7 @@ export default function ServiceChargeOtherModal({
                       noLedgersText="No expense ledgers available under this group"
                     />
                     <span style={{ fontSize: '0.725rem', color: '#2563eb', marginTop: '4px', display: 'block' }}>
-                      Debit expense posting destination
+                      Debit expense posting destination (filtered strictly to active Expenses groups &amp; ledgers)
                     </span>
                   </div>
 
@@ -768,6 +1069,11 @@ export default function ServiceChargeOtherModal({
                         </option>
                       ))}
                     </select>
+                    {vendorLedgers.length === 0 && (
+                      <span style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '3px', display: 'block' }}>
+                        No active vendor ledgers found under Sundry Creditors for this company.
+                      </span>
+                    )}
                   </div>
 
                   {/* Status */}
@@ -853,7 +1159,7 @@ export default function ServiceChargeOtherModal({
                         type="checkbox"
                         name="tdsApplicable"
                         checked={formData.tdsApplicable}
-                        onChange={handleChange}
+                        onChange={handleTdsApplicableChange}
                         style={{ width: 18, height: 18, accentColor: '#0d9488' }}
                       />
                       <span>TDS Applicable</span>
@@ -862,6 +1168,22 @@ export default function ServiceChargeOtherModal({
 
                   {formData.tdsApplicable ? (
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '1.25rem' }}>
+                      {tdsNotice?.message && (
+                        <div
+                          style={{
+                            gridColumn: '1 / -1',
+                            padding: '0.65rem 0.9rem',
+                            borderRadius: '6px',
+                            backgroundColor: tdsNotice.type === 'warning' ? '#fffbeb' : '#eff6ff',
+                            border: tdsNotice.type === 'warning' ? '1px solid #fde68a' : '1px solid #bfdbfe',
+                            color: tdsNotice.type === 'warning' ? '#92400e' : '#1e40af',
+                            fontSize: '0.8rem',
+                          }}
+                        >
+                          {tdsNotice.message}
+                        </div>
+                      )}
+
                       {/* Link to TDS Configuration Rule */}
                       <div style={{ gridColumn: '1 / -1' }}>
                         <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
@@ -883,12 +1205,15 @@ export default function ServiceChargeOtherModal({
                           <option value="">None / Custom TDS Setup</option>
                           {tdsRules.map((r) => (
                             <option key={r._id} value={r._id}>
-                              {r.documentNumber} • {r.ruleName} ({r.tdsPercentage}%)
+                              {r.documentNumber ? `${r.documentNumber} • ` : ''}
+                              {r.ruleName || r.tdsNature} ({r.tdsNature} @ {r.tdsPercentage}%)
                             </option>
                           ))}
                         </select>
                         <span style={{ fontSize: '0.725rem', color: '#0d9488', marginTop: '2px', display: 'block' }}>
-                          Selecting a configured TDS rule will automatically pull Section, Rate %, and Payable Ledger.
+                          {tdsRules.length > 0
+                            ? 'Selecting a configured TDS rule will automatically pull Section, Rate %, Payable Ledger, and effective dates.'
+                            : 'No active TDS Configuration rules found for this company. You can configure section & rate manually below.'}
                         </span>
                       </div>
 
@@ -900,8 +1225,9 @@ export default function ServiceChargeOtherModal({
                         <input
                           type="text"
                           name="serviceNature"
+                          list="sco-tds-sections"
                           value={formData.serviceNature}
-                          onChange={handleChange}
+                          onChange={handleTdsSectionChange}
                           placeholder="e.g. 194C, 194J, 194I"
                           style={{
                             width: '100%',
@@ -911,6 +1237,11 @@ export default function ServiceChargeOtherModal({
                             fontSize: '0.875rem',
                           }}
                         />
+                        <datalist id="sco-tds-sections">
+                          {tdsSectionSuggestions.map((sec) => (
+                            <option key={sec} value={sec} />
+                          ))}
+                        </datalist>
                       </div>
 
                       {/* TDS Percentage */}
@@ -926,11 +1257,14 @@ export default function ServiceChargeOtherModal({
                           name="tdsPercentage"
                           value={formData.tdsPercentage}
                           onChange={handleChange}
+                          placeholder={tdsNotice?.type === 'warning' ? 'Enter manual rate %' : '0.00'}
                           style={{
                             width: '100%',
                             padding: '9px 12px',
                             borderRadius: '6px',
-                            border: '1px solid #cbd5e1',
+                            border: tdsNotice?.type === 'warning' && formData.tdsPercentage === ''
+                              ? '1px solid #f59e0b'
+                              : '1px solid #cbd5e1',
                             fontSize: '0.875rem',
                           }}
                         />
@@ -962,6 +1296,11 @@ export default function ServiceChargeOtherModal({
                             </option>
                           ))}
                         </select>
+                        {tdsLedgers.length === 0 && (
+                          <span style={{ fontSize: '0.75rem', color: '#b45309', marginTop: '4px', display: 'block' }}>
+                            No eligible active TDS or Duties &amp; Taxes liability ledgers exist for this company. Create a TDS Payable ledger under Duties &amp; Taxes in Ledger Master first.
+                          </span>
+                        )}
                       </div>
 
                       {/* Effect From */}
@@ -1265,7 +1604,7 @@ export default function ServiceChargeOtherModal({
                         <>
                           <div>
                             <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Service Nature / Section</span>
-                            <strong style={{ color: '#0f766e' }}>{formData.serviceNature || '194C'}</strong>
+                            <strong style={{ color: '#0f766e' }}>{formData.serviceNature || 'Not Specified'}</strong>
                           </div>
                           <div>
                             <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>TDS Percentage</span>
@@ -1273,7 +1612,9 @@ export default function ServiceChargeOtherModal({
                           </div>
                           <div>
                             <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>TDS Payable Account</span>
-                            <strong style={{ color: '#0f766e' }}>{selectedTdsAccountObj?.name || 'Company Duties & Taxes'}</strong>
+                            <strong style={{ color: selectedTdsAccountObj ? '#0f766e' : '#64748b' }}>
+                              {selectedTdsAccountObj?.name || 'Not Mapped'}
+                            </strong>
                           </div>
                           <div>
                             <span style={{ color: '#64748b', fontSize: '0.75rem', textTransform: 'uppercase', display: 'block' }}>Effect From</span>

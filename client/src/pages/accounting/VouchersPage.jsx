@@ -16,6 +16,8 @@ import { getVoucherDisplayLabel } from '../../utils/voucherUtils.js';
 import VoucherFormModal from './VoucherFormModal.jsx';
 import VoucherDisplayModal from './VoucherDisplayModal.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 import {
   Plus,
   Search,
@@ -66,6 +68,7 @@ export default function VouchersPage() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  useSyncNotification(error, 'error', 'Vouchers Error');
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -157,18 +160,20 @@ export default function VouchersPage() {
     }
     try {
       await deleteVoucher(selectedCompany._id, v._id);
+      notify.success(`Voucher "${v.voucherNumber}" deleted successfully.`);
       fetchVouchers();
     } catch (err) {
-      alert(err.response?.data?.error?.message || err.message || 'Failed to delete voucher');
+      notify.error(err.response?.data?.error?.message || err.message || 'Failed to delete voucher');
     }
   };
 
   const handlePostDirect = async (v) => {
     try {
       await postVoucher(selectedCompany._id, v._id);
+      notify.success(`Voucher "${v.voucherNumber}" posted successfully.`);
       fetchVouchers();
     } catch (err) {
-      alert(err.response?.data?.error?.message || err.message || 'Failed to post voucher');
+      notify.error(err.response?.data?.error?.message || err.message || 'Failed to post voucher');
     }
   };
 

@@ -4,6 +4,7 @@ import VoucherDisplayModal from '../accounting/VoucherDisplayModal.jsx';
 import { receivableInvoicesApi } from '../../api/receivableInvoices.js';
 import { getVoucher } from '../../api/vouchers.js';
 import { formatINR } from '../../utils/currency.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   FileText,
   Printer,
@@ -50,6 +51,8 @@ export default function ReceivableInvoiceDisplayModal({
       setVoucherModalData(null);
     }
   }, [isOpen, invoice?._id, initialTab]);
+
+  useSyncNotification(actionError, 'error', 'Invoice Action Error');
 
   if (!isOpen || !invoice) return null;
 

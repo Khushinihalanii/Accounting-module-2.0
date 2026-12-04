@@ -6,6 +6,7 @@ import { listLedgers } from '../../api/ledgers.js';
 import { branchesApi } from '../../api/branches.js';
 import { useBranch } from '../../context/BranchContext.jsx';
 import { GST_STATE_MAP, normalizeIndianState } from '../../utils/gstUtils.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Truck,
   Building,
@@ -111,6 +112,9 @@ export default function VendorFormModal({
   const [loadingLedgers, setLoadingLedgers] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState(null);
+
+  useSyncNotification(stepError, 'error', 'Vendor Validation');
+  useSyncNotification(apiError, 'error', 'Vendor Error');
 
   // Load candidate ledgers & unit branches for linking
   useEffect(() => {

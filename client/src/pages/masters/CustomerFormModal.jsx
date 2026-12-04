@@ -4,6 +4,7 @@ import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import { customersApi } from '../../api/customers.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { GST_STATE_MAP, normalizeIndianState } from '../../utils/gstUtils.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Users,
   Building,
@@ -106,6 +107,9 @@ export default function CustomerFormModal({
   const [loadingLedgers, setLoadingLedgers] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState(null);
+
+  useSyncNotification(stepError, 'error', 'Customer Validation');
+  useSyncNotification(apiError, 'error', 'Customer Error');
 
   // Load candidate ledgers and available main buyers
   useEffect(() => {

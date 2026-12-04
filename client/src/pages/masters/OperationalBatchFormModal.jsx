@@ -4,6 +4,7 @@ import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { operationalBatchesApi } from '../../api/operationalBatches.js';
 import { branchesApi } from '../../api/branches.js';
 import { useBranch } from '../../context/BranchContext.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { AlertCircle, Save, Plus, Layers } from 'lucide-react';
 
 const BATCH_TYPES = [
@@ -39,6 +40,8 @@ export default function OperationalBatchFormModal({
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useSyncNotification(error, 'error', 'Operational Batch Validation');
 
   useEffect(() => {
     if (!isOpen || !companyId) return;

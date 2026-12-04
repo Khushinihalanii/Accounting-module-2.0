@@ -32,6 +32,8 @@ import { billAllocationsApi } from '../../api/billAllocations.js';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import Modal from '../../components/common/Modal.jsx';
 import AdvanceTdsCalculatorModal from '../../components/accounting/AdvanceTdsCalculatorModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 const HOLD_REASONS = [
   'Quality / Specification Dispute',
@@ -62,7 +64,11 @@ export default function ManualBillAllocationPage() {
   const [partyData, setPartyData] = useState(null);
   const [loadingBills, setLoadingBills] = useState(false);
   const [billsError, setBillsError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(billsError, 'error', 'Bill Allocation Error');
 
   // In-memory allocation inputs
   // billAllocMap: { [billId]: number }

@@ -32,6 +32,8 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { contractorsApi } from '../../api/contractors.js';
 import ContractorFormModal from './ContractorFormModal.jsx';
 import ContractorDisplayModal from './ContractorDisplayModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function ContractorsPage() {
   const { selectedCompany } = useCompany();
@@ -47,7 +49,11 @@ export default function ContractorsPage() {
   const [stats, setStats] = useState({ total: 0, active: 0, inactive: 0, totalOpeningBalance: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Contractors Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');

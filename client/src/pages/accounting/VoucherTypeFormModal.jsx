@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { createVoucherType, updateVoucherType } from '../../api/voucherTypes.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Shield,
   Hash,
@@ -84,6 +85,8 @@ export default function VoucherTypeFormModal({
   // UI state
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+
+  useSyncNotification(error, 'error', 'Voucher Type Validation');
 
   useEffect(() => {
     if (!isOpen) return;

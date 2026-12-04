@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { departmentsApi } from '../../api/departments.js';
 import { costCentresApi } from '../../api/costCentres.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { Building, Target, AlertCircle } from 'lucide-react';
 
 export default function DepartmentModal({
@@ -29,6 +30,8 @@ export default function DepartmentModal({
   const [costCentres, setCostCentres] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  useSyncNotification(error, 'error', 'Department Validation');
 
   // Fetch Cost Centres for dropdown
   useEffect(() => {

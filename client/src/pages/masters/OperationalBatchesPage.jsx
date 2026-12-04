@@ -5,6 +5,8 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { operationalBatchesApi } from '../../api/operationalBatches.js';
 import { branchesApi } from '../../api/branches.js';
 import OperationalBatchFormModal from './OperationalBatchFormModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function OperationalBatchesPage() {
   const { selectedCompany } = useCompany();
@@ -19,7 +21,11 @@ export default function OperationalBatchesPage() {
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [toast, setToast] = useState('');
+  const [toast] = useState('');
+  const setToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Operational Batches Error');
 
   const [search, setSearch] = useState('');
   const [branchFilter, setBranchFilter] = useState('all');

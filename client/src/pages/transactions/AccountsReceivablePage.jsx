@@ -9,6 +9,7 @@ import { outstandingApi } from '../../api/outstanding.js';
 import { formatINR } from '../../utils/currency.js';
 import ReceivableInvoiceModal from './ReceivableInvoiceModal.jsx';
 import ReceivableInvoiceDisplayModal from './ReceivableInvoiceDisplayModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   ArrowDownLeft,
   Plus,
@@ -68,6 +69,9 @@ export default function AccountsReceivablePage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+
+  useSyncNotification(error, 'error', 'Accounts Receivable Error');
+  useSyncNotification(successMsg, 'success');
 
   // Modal States
   const [formOpen, setFormOpen] = useState(false);
