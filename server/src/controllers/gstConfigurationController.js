@@ -4,7 +4,16 @@ export async function listGstConfigurations(req, res) {
   try {
     const companyId = req.companyId || req.params.companyId;
     const result = await gstConfigurationService.listGstConfigurations(companyId, req.query);
-    res.json({ success: true, data: result.gstConfigurations, stats: result.stats, total: result.total });
+    res.json({
+      success: true,
+      data: {
+        gstConfigurations: result.gstConfigurations,
+        stats: result.stats,
+        total: result.total,
+      },
+      stats: result.stats,
+      total: result.total,
+    });
   } catch (err) {
     res.status(400).json({ success: false, error: { message: err.message } });
   }

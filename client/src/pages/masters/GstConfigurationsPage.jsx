@@ -22,6 +22,7 @@ import { gstConfigurationsApi } from '../../api/gstConfigurations.js';
 import GstConfigurationModal from './GstConfigurationModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import { extractGstConfigsFromResponse } from '../../utils/gstLedgerMapping.js';
 
 export default function GstConfigurationsPage() {
   const { selectedCompany } = useCompany();
@@ -74,11 +75,20 @@ export default function GstConfigurationsPage() {
       params.limit = 100;
 
       const res = await gstConfigurationsApi.list(companyId, params);
-      if (res?.success) {
-        setConfigs(res.data || []);
-        if (res.stats) setStats(res.stats);
-      } else {
+      if (res?.success === false) {
         setError(res?.error?.message || 'Failed to load GST configurations.');
+      } else {
+        const list = extractGstConfigsFromResponse(res);
+        setConfigs(list);
+        if (res?.stats) {
+          setStats(res.stats);
+        } else {
+          setStats({
+            total: list.length,
+            active: list.filter((c) => c.status === 'Active').length,
+            inactive: list.filter((c) => c.status === 'Inactive').length,
+          });
+        }
       }
     } catch (err) {
       setError(err?.message || 'Network error fetching GST configurations.');
@@ -96,14 +106,15 @@ export default function GstConfigurationsPage() {
     const newStatus = cfg.status === 'Active' ? 'Inactive' : 'Active';
     try {
       const res = await gstConfigurationsApi.toggleStatus(companyId, cfg._id, newStatus);
-      if (res?.success) {
+      const updated = res?._id ? res : res?.data;
+      if (updated?._id || res?.success) {
         setSuccessToast(`Tax Configuration "${cfg.taxName}" updated to ${newStatus}.`);
         fetchConfigs();
       } else {
-        alert(res?.error?.message || 'Failed to update status.');
+        notify.error(res?.error?.message || 'Failed to update status.');
       }
     } catch (err) {
-      alert(err?.message || 'Network error updating status.');
+      notify.error(err?.message || 'Network error updating status.');
     }
   };
 
@@ -112,15 +123,15 @@ export default function GstConfigurationsPage() {
     setDeleting(true);
     try {
       const res = await gstConfigurationsApi.delete(companyId, configToDelete._id);
-      if (res?.success) {
+      if (res?.success !== false) {
         setSuccessToast(`Configuration "${configToDelete.taxName}" was deleted.`);
         setConfigToDelete(null);
         fetchConfigs();
       } else {
-        alert(res?.error?.message || 'Failed to delete configuration.');
+        notify.error(res?.error?.message || 'Failed to delete configuration.');
       }
     } catch (err) {
-      alert(err?.message || 'Network error deleting configuration.');
+      notify.error(err?.message || 'Network error deleting configuration.');
     } finally {
       setDeleting(false);
     }
@@ -622,9 +633,14 @@ export default function GstConfigurationsPage() {
           companyId={companyId}
           config={selectedConfig}
           onSuccess={(saved) => {
+            const label = saved?.taxCode || saved?.taxName || '';
             setIsModalOpen(false);
             setSelectedConfig(null);
-            setSuccessToast(selectedConfig ? `Tax Config ${saved.taxCode} updated.` : `Tax Config ${saved.taxCode} created.`);
+            setSuccessToast(
+              selectedConfig
+                ? `Tax Config ${label ? `${label} ` : ''}updated.`
+                : `Tax Config ${label ? `${label} ` : ''}created.`
+            );
             fetchConfigs();
           }}
         />
