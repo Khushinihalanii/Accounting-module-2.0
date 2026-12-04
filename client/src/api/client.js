@@ -56,13 +56,6 @@ export async function apiRequest(endpoint, options = {}) {
     );
   }
 
-  // If Vite proxy returns 502/503/504 because backend is momentarily restarting or busy, automatically retry
-  if (RETRYABLE_STATUS_CODES.has(response.status) && retryCount < MAX_RETRIES) {
-    const delay = RETRY_DELAYS[retryCount] || 1500;
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    return apiRequest(endpoint, { ...options, _retryCount: retryCount + 1 });
-  }
-
   const contentType = response.headers.get('content-type');
   let data = null;
   if (contentType && contentType.includes('application/json')) {
@@ -71,8 +64,24 @@ export async function apiRequest(endpoint, options = {}) {
     } catch {}
   }
 
+  const parsedError =
+    data && data.error ? (typeof data.error === 'object' ? data.error : { message: data.error }) : {};
+  const errorCode = parsedError.code || '';
+  const isTransientGatewayOrConnecting =
+    errorCode === 'BACKEND_RESTARTING' ||
+    (errorCode === 'DB_CONNECTING' && (!config.method || config.method.toUpperCase() === 'GET')) ||
+    (!errorCode && RETRYABLE_STATUS_CODES.has(response.status));
+
+  // Retry only transient proxy/startup blips (up to 2x on DB_CONNECTING GET or MAX_RETRIES on proxy restart)
+  const maxAllowedRetries = errorCode === 'DB_CONNECTING' ? 2 : MAX_RETRIES;
+  if (RETRYABLE_STATUS_CODES.has(response.status) && isTransientGatewayOrConnecting && retryCount < maxAllowedRetries) {
+    const delay = RETRY_DELAYS[retryCount] || 1500;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    return apiRequest(endpoint, { ...options, _retryCount: retryCount + 1 });
+  }
+
   if (!response.ok) {
-    const errorPayload = data && data.error ? (typeof data.error === 'object' ? data.error : { message: data.error }) : {};
+    const errorPayload = parsedError;
     const code = errorPayload.code || 'HTTP_' + response.status;
     let message = errorPayload.message;
 
@@ -86,7 +95,7 @@ export async function apiRequest(endpoint, options = {}) {
     }
     const details = errorPayload.details || null;
 
-    if (response.status === 401 || code === 'ACCOUNT_DISABLED') {
+    if (response.status === 401 || code === 'ACCOUNT_DISABLED' || code === 'COMPANY_INACTIVE') {
       window.dispatchEvent(new CustomEvent('auth:unauthorized', { detail: { code, message } }));
     }
 

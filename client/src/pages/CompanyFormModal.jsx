@@ -32,7 +32,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     suffixSymbolToAmount: false, addSpaceBetweenAmountAndSymbol: true, showAmountInMillions: false,
     decimalPlaces: 2, wordRepresentingAmountAfterDecimal: "Paise", decimalPlacesForAmountInWords: 2,
     phone: "", mobile: "", fax: "", email: "", website: "", whatsapp: "", group: "",
-    useSecurityControl: false, adminName: "", adminPassword: "",
+    useSecurityControl: false, adminName: "", adminEmail: "", adminPassword: "",
     useTallyAuditFeatures: false, disallowEducationalMode: false,
   };
 
@@ -195,6 +195,25 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         return false;
       }
     }
+    if (s === 2 && !isEditing && isSuperAdmin) {
+      const hasAnyAdminField = Boolean(
+        form.adminName?.trim() || form.adminEmail?.trim() || form.adminPassword
+      );
+      if (hasAnyAdminField) {
+        if (!form.adminName?.trim()) {
+          setError("Initial Company Admin full name is required.");
+          return false;
+        }
+        if (!form.adminEmail?.trim() || !/^\S+@\S+\.\S+$/.test(form.adminEmail.trim())) {
+          setError("Please provide a valid email address for the initial Company Admin.");
+          return false;
+        }
+        if (!form.adminPassword || form.adminPassword.length < 8) {
+          setError("Initial Company Admin password must be at least 8 characters.");
+          return false;
+        }
+      }
+    }
     return true;
   };
 
@@ -235,7 +254,22 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         setError("Access denied. Only Super Admin can update existing company records.");
         return;
       }
+      if (!validateStep(2)) {
+        setStep(2);
+        return;
+      }
       const payload = { ...form, group: form.group || null };
+      if (!isEditing && form.adminEmail?.trim()) {
+        payload.initialAdmin = {
+          name: form.adminName.trim(),
+          email: form.adminEmail.trim().toLowerCase(),
+          password: form.adminPassword,
+          mustChangePassword: true,
+        };
+      }
+      delete payload.adminName;
+      delete payload.adminEmail;
+      delete payload.adminPassword;
       const result = isEditing ? await companiesApi.update(company._id, payload) : await companiesApi.create(payload);
       onSuccess(result.company);
       onClose();
@@ -587,6 +621,51 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
             </select>
           </div>
         </div>
+        {!isEditing && isSuperAdmin && (
+          <>
+            <SH>Initial Company Admin Account (Auto-Creates Fixed Company Admin Role)</SH>
+            <div style={{ fontSize: "0.76rem", color: "#475569", marginBottom: "0.55rem" }}>
+              Every company receives its own isolated <strong>Company Admin</strong> role automatically. Optionally create the initial Company Admin user now, or assign one later in User Management.
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.75rem" }}>
+              <div className="form-group">
+                <label className="form-label">Admin Full Name</label>
+                <input
+                  type="text"
+                  name="adminName"
+                  className="form-input"
+                  placeholder="e.g. Rajesh Sharma"
+                  value={form.adminName}
+                  onChange={handleChange}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Admin Email</label>
+                <input
+                  type="email"
+                  name="adminEmail"
+                  className="form-input"
+                  placeholder="admin@company.com"
+                  value={form.adminEmail}
+                  onChange={handleChange}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Admin Password</label>
+                <input
+                  type="password"
+                  name="adminPassword"
+                  className="form-input"
+                  placeholder="Min 8 characters"
+                  value={form.adminPassword}
+                  onChange={handleChange}
+                  autoComplete="new-password"
+                />
+              </div>
+            </div>
+          </>
+        )}
       </div>
     );
 
@@ -613,6 +692,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               ["Show in Millions", form.showAmountInMillions ? "Yes" : "No"],
               ["Phone", form.phone], ["Mobile", form.mobile], ["Fax", form.fax],
               ["Email", form.email], ["Website", form.website], ["WhatsApp", form.whatsapp],
+              ["Initial Company Admin Name", form.adminName], ["Initial Company Admin Email", form.adminEmail],
             ].filter(([, v]) => v !== "" && v !== undefined && v !== null).map(([k, v]) => (
               <tr key={k} style={{ borderBottom: "1px solid #f1f5f9" }}>
                 <td style={{ padding: "4px 8px", fontWeight: 600, color: "#374151", width: "40%" }}>{k}</td>

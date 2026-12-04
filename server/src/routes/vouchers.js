@@ -12,7 +12,7 @@ import {
   deleteVoucher,
 } from '../controllers/voucherController.js';
 import { getDayBookReport } from '../controllers/reportController.js';
-import { authenticate, requirePermission, requireCompanyAccess, requireBranchAccess, requireSuperAdmin } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireCompanyAccess, requireBranchAccess } from '../middleware/auth.js';
 
 const router = Router({ mergeParams: true });
 
@@ -52,30 +52,32 @@ router.get(
 router.post(
   '/',
   requirePermission('vouchers.create'),
+  (req, res, next) =>
+    req.body?.status === 'posted' ? requirePermission('vouchers.post')(req, res, next) : next(),
   createVoucher
 );
 
 router.patch(
   '/:id',
-  requireSuperAdmin,
+  requirePermission('vouchers.update'),
   updateVoucher
 );
 
 router.put(
   '/:id',
-  requireSuperAdmin,
+  requirePermission('vouchers.update'),
   updateVoucher
 );
 
 router.post(
   '/:id/post',
-  requirePermission('vouchers.create', 'vouchers.update'),
+  requirePermission('vouchers.post'),
   postVoucher
 );
 
 router.post(
   '/:id/cancel',
-  requirePermission('vouchers.delete', 'vouchers.update'),
+  requirePermission('vouchers.cancel'),
   cancelVoucher
 );
 

@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 
 import app from './app.js';
 import { env, validateEnv } from './config/env.js';
-import { connectDB } from './config/db.js';
+import { connectDB, scheduleReconnect, classifyDbError } from './config/db.js';
 
 function killProcessOnPort(port) {
   if (process.platform !== 'win32') return;
@@ -93,19 +93,24 @@ async function startServer() {
     // 2. Clear any stale zombie process holding port 5000 before binding
     killProcessOnPort(env.port);
 
-    // 3. Connect to MongoDB (Atlas with seamless local fallback) before accepting HTTP traffic
+    // 3. Connect to MongoDB cleanly before opening HTTP traffic to auth/ERP routes
+    let dbReadyAtStartup = false;
     try {
       await connectDB();
+      dbReadyAtStartup = true;
     } catch (dbErr) {
-      console.warn('[Database] Initial connection note:', dbErr.message);
+      const classified = classifyDbError(dbErr);
+      console.error(`[Database] Initial connection failed (${classified.category}): ${classified.message}`);
+      scheduleReconnect();
     }
 
-    // 4. Start HTTP server
+    // 4. Start HTTP server (ensureDbReady strictly rejects /api/auth/* with 503 if DB is still recovering)
     const server = await listenWithRetry(app, env.port);
 
     console.log(`====================================================`);
     console.log(` FIDS Accounting ERP Server running on port ${env.port}`);
     console.log(` Environment: ${env.nodeEnv}`);
+    console.log(` Database Ready: ${dbReadyAtStartup ? 'YES' : 'NO (background reconnection active; auth routes gated with 503)'}`);
     console.log(` Health Check: http://localhost:${env.port}/api/health`);
     console.log(` Database Check: http://localhost:${env.port}/api/health/db`);
     console.log(`====================================================`);

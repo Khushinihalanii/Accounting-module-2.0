@@ -8,9 +8,103 @@ try {
   dns.setServers(['8.8.8.8', '1.1.1.1']);
 } catch {}
 
+const READY_STATE_LABELS = {
+  0: 'disconnected',
+  1: 'connected',
+  2: 'connecting',
+  3: 'disconnecting',
+};
+
+const PING_CACHE_TTL_MS = 3000;
+const PING_TIMEOUT_MS = 2500;
+const RECONNECT_DELAYS_MS = [5000, 10000, 15000, 30000];
+
 let connectionPromise = null;
 let explicitDisconnect = false;
 let reconnectTimer = null;
+let activeUri = null;
+let startupMigrationsDoneForUri = null;
+
+const dbState = {
+  lastErrorCategory: null,
+  lastErrorMessage: null,
+  lastConnectedAt: null,
+  lastDisconnectedAt: null,
+  lastPingAt: 0,
+  reconnectAttempts: 0,
+};
+
+/**
+ * Masks username and password in MongoDB connection strings before logging.
+ */
+export function maskMongoUri(uri) {
+  if (!uri || typeof uri !== 'string') return '';
+  return uri.replace(/\/\/([^/@]+)@/, '//***:***@');
+}
+
+/**
+ * Classifies Mongoose/driver errors into safe operational diagnostic categories without exposing secrets.
+ */
+export function classifyDbError(err) {
+  const msg = String(err?.message || err?.cause?.message || err || '');
+  const code = String(err?.code || err?.cause?.code || '');
+  const lower = msg.toLowerCase();
+
+  if (
+    lower.includes('ssl alert number 80') ||
+    lower.includes('tlsv1 alert internal error') ||
+    lower.includes('whitelist') ||
+    code === 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR'
+  ) {
+    return {
+      category: 'ATLAS_IP_NOT_WHITELISTED',
+      message:
+        'Database connection refused by MongoDB Atlas TLS check. Ensure your current network IP is whitelisted in Atlas Network Access.',
+    };
+  }
+
+  if (lower.includes('authentication failed') || lower.includes('bad auth') || code === '18') {
+    return {
+      category: 'AUTH_FAILED',
+      message: 'Database authentication failed. Please verify the configured database credentials.',
+    };
+  }
+
+  if (
+    lower.includes('enotfound') ||
+    lower.includes('querysrv') ||
+    lower.includes('eai_again') ||
+    code === 'ENOTFOUND' ||
+    code === 'EREFUSED'
+  ) {
+    return {
+      category: 'DNS_RESOLUTION_FAILED',
+      message: 'Unable to resolve the MongoDB host address via DNS. Check network connectivity.',
+    };
+  }
+
+  if (
+    lower.includes('timed out') ||
+    lower.includes('etimedout') ||
+    lower.includes('server selection') ||
+    err?.name === 'MongooseServerSelectionError'
+  ) {
+    return {
+      category: 'DATABASE_TIMEOUT',
+      message:
+        'Database connection timed out while reaching MongoDB. If using MongoDB Atlas, verify IP whitelisting and network access.',
+    };
+  }
+
+  return {
+    category: 'CONNECTION_ERROR',
+    message: 'Database connection is temporarily unavailable. Reconnection is in progress.',
+  };
+}
+
+function getEffectiveUri(uriOverride) {
+  return uriOverride || activeUri || process.env.MONGODB_URI || env.mongodbUri;
+}
 
 function resolveSrvFallback(uri) {
   if (!uri || !uri.startsWith('mongodb+srv://')) return null;
@@ -35,7 +129,10 @@ function resolveSrvFallback(uri) {
   }
 }
 
-async function runStartupIndexMigrations() {
+async function runStartupIndexMigrations(targetUri) {
+  if (startupMigrationsDoneForUri === targetUri) {
+    return;
+  }
   try {
     const { migrateVoucherUniquenessIndex } = await import(
       '../services/voucherIndexMigrationService.js'
@@ -53,41 +150,197 @@ async function runStartupIndexMigrations() {
   } catch (seqErr) {
     console.warn('[Database] MasterSequence index check warning:', seqErr.message);
   }
+
+  try {
+    const { ensureDefaultRoles } = await import(
+      '../services/bootstrapService.js'
+    );
+    await ensureDefaultRoles();
+  } catch (roleSyncErr) {
+    console.warn('[Database] Default role sync warning:', roleSyncErr.message);
+  }
+
+  startupMigrationsDoneForUri = targetUri;
 }
 
-export async function connectDB(uri = env.mongodbUri) {
+/**
+ * Schedules a bounded-backoff background reconnect attempt when disconnected unexpectedly.
+ */
+export function scheduleReconnect() {
+  const uri = getEffectiveUri();
+  if (explicitDisconnect || !uri || reconnectTimer || connectionPromise) {
+    return;
+  }
+  if (mongoose.connection.readyState === 1 || mongoose.connection.readyState === 2) {
+    return;
+  }
+
+  const delayIdx = Math.min(dbState.reconnectAttempts, RECONNECT_DELAYS_MS.length - 1);
+  const delayMs = RECONNECT_DELAYS_MS[delayIdx];
+  dbState.reconnectAttempts += 1;
+
+  console.warn(
+    `[Database] Scheduling reconnect attempt #${dbState.reconnectAttempts} in ${Math.round(delayMs / 1000)}s...`
+  );
+
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null;
+    if (explicitDisconnect || mongoose.connection.readyState === 1) {
+      return;
+    }
+    console.warn(`[Database] Attempting reconnect to MongoDB (#${dbState.reconnectAttempts})...`);
+    try {
+      await connectDB(uri);
+    } catch (recErr) {
+      console.warn('[Database] Reconnect attempt failed:', recErr.message);
+      scheduleReconnect();
+    }
+  }, delayMs);
+
+  // Do not block Node.js process exit if running scripts or tests
+  if (typeof reconnectTimer.unref === 'function') {
+    reconnectTimer.unref();
+  }
+}
+
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+/**
+ * Verifies the live MongoDB connection cleanly, preventing stale readyState === 1 false positives.
+ */
+export async function verifyDbReady({ activePing = false, timeoutMs = PING_TIMEOUT_MS } = {}) {
+  const readyState = mongoose.connection.readyState;
+  if (readyState !== 1 || !mongoose.connection.db) {
+    return false;
+  }
+
+  const isCacheFresh = Date.now() - dbState.lastPingAt < PING_CACHE_TTL_MS;
+  if (!activePing && isCacheFresh) {
+    return true;
+  }
+
+  let timeoutId = null;
+  try {
+    await Promise.race([
+      mongoose.connection.db.admin().ping(),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('MongoDB ping timed out.')), timeoutMs);
+      }),
+    ]);
+    dbState.lastPingAt = Date.now();
+    dbState.lastErrorCategory = null;
+    dbState.lastErrorMessage = null;
+    return true;
+  } catch (pingErr) {
+    const classified = classifyDbError(pingErr);
+    dbState.lastPingAt = 0;
+    dbState.lastErrorCategory = classified.category;
+    dbState.lastErrorMessage = classified.message;
+    console.error('[Database] Stale or broken connection detected during ping:', pingErr.message);
+
+    // Tear down broken socket cleanly so Mongoose/reconnect recovers
+    if (!explicitDisconnect) {
+      mongoose.disconnect().catch(() => {});
+      scheduleReconnect();
+    }
+    return false;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+/**
+ * Returns non-sensitive readiness snapshot for middleware diagnostics.
+ */
+export function getDbReadinessInfo() {
+  const readyState = mongoose.connection.readyState;
+  return {
+    readyState,
+    status: READY_STATE_LABELS[readyState] || 'unknown',
+    isConnecting: Boolean(connectionPromise) || readyState === 2,
+    explicitDisconnect,
+    lastErrorCategory: dbState.lastErrorCategory,
+    lastErrorMessage: dbState.lastErrorMessage,
+    lastConnectedAt: dbState.lastConnectedAt,
+    lastDisconnectedAt: dbState.lastDisconnectedAt,
+    reconnectAttempts: dbState.reconnectAttempts,
+  };
+}
+
+/**
+ * Waits briefly if a connection attempt is already in flight.
+ */
+export async function waitForInFlightConnection(maxWaitMs = 1500) {
+  if (!connectionPromise) {
+    return verifyDbReady({ activePing: false });
+  }
+  let timer = null;
+  try {
+    await Promise.race([
+      connectionPromise.catch(() => null),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, maxWaitMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  return verifyDbReady({ activePing: false });
+}
+
+export async function connectDB(uri = getEffectiveUri()) {
   if (!uri) {
     throw new Error('MongoDB connection URI is not configured.');
   }
 
   explicitDisconnect = false;
+  activeUri = uri;
+  clearReconnectTimer();
 
   if (mongoose.connection.readyState === 1) {
-    return mongoose.connection;
+    const alive = await verifyDbReady({ activePing: true });
+    if (alive) {
+      return mongoose.connection;
+    }
+    await mongoose.disconnect().catch(() => {});
   }
 
   if (connectionPromise) {
     return connectionPromise;
   }
 
+  const connectOptions = {
+    serverSelectionTimeoutMS: 8000,
+    connectTimeoutMS: 8000,
+    socketTimeoutMS: 45000,
+    heartbeatFrequencyMS: 10000,
+    maxPoolSize: 20,
+    autoIndex: true,
+  };
+
   connectionPromise = (async () => {
     try {
-      // Mask credentials when logging
-      const maskedUri = uri.replace(/\/\/[^@]+@/, '//***:***@');
+      const maskedUri = maskMongoUri(uri);
       console.log(`[Database] Connecting to MongoDB (${maskedUri})...`);
 
-      await mongoose.connect(uri, {
-        serverSelectionTimeoutMS: 15000,
-        connectTimeoutMS: 15000,
-        autoIndex: true,
-      });
+      await mongoose.connect(uri, connectOptions);
+
+      dbState.lastConnectedAt = new Date().toISOString();
+      dbState.lastPingAt = Date.now();
+      dbState.reconnectAttempts = 0;
+      dbState.lastErrorCategory = null;
+      dbState.lastErrorMessage = null;
 
       console.log(
         `[Database] MongoDB connection established successfully [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`
       );
 
-      await runStartupIndexMigrations();
-
+      await runStartupIndexMigrations(uri);
       return mongoose.connection;
     } catch (error) {
       if (uri.startsWith('mongodb+srv://')) {
@@ -95,22 +348,32 @@ export async function connectDB(uri = env.mongodbUri) {
         const fallbackUri = resolveSrvFallback(uri);
         if (fallbackUri) {
           try {
-            await mongoose.connect(fallbackUri, {
-              serverSelectionTimeoutMS: 15000,
-              connectTimeoutMS: 15000,
-              autoIndex: true,
-            });
+            await mongoose.connect(fallbackUri, connectOptions);
+            dbState.lastConnectedAt = new Date().toISOString();
+            dbState.lastPingAt = Date.now();
+            dbState.reconnectAttempts = 0;
+            dbState.lastErrorCategory = null;
+            dbState.lastErrorMessage = null;
+
             console.log(
               `[Database] MongoDB connection established via fallback replica set URI [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`
             );
-            await runStartupIndexMigrations();
+            await runStartupIndexMigrations(uri);
             return mongoose.connection;
           } catch (fallbackError) {
+            const classifiedFallback = classifyDbError(fallbackError);
+            dbState.lastErrorCategory = classifiedFallback.category;
+            dbState.lastErrorMessage = classifiedFallback.message;
             console.error('[Database] Fallback MongoDB connection also failed:', fallbackError.message);
           }
         }
       }
-      console.error(`[Database] MongoDB connection error: ${error.message}`);
+
+      const classified = classifyDbError(error);
+      dbState.lastPingAt = 0;
+      dbState.lastErrorCategory = classified.category;
+      dbState.lastErrorMessage = classified.message;
+      console.error(`[Database] MongoDB connection error (${classified.category}): ${error.message}`);
       throw error;
     }
   })().finally(() => {
@@ -122,10 +385,9 @@ export async function connectDB(uri = env.mongodbUri) {
 
 export async function disconnectDB() {
   explicitDisconnect = true;
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-  }
+  clearReconnectTimer();
+  dbState.lastPingAt = 0;
+  startupMigrationsDoneForUri = null;
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
     console.log('[Database] MongoDB connection closed.');
@@ -134,60 +396,86 @@ export async function disconnectDB() {
 
 export async function checkDbHealth() {
   const readyState = mongoose.connection.readyState;
-  const states = {
-    0: 'disconnected',
-    1: 'connected',
-    2: 'connecting',
-    3: 'disconnecting',
-  };
 
   if (readyState !== 1) {
     return {
-      status: states[readyState] || 'unknown',
+      status: READY_STATE_LABELS[readyState] || 'unknown',
       connected: false,
+      lastConnectedAt: dbState.lastConnectedAt,
+      lastDisconnectedAt: dbState.lastDisconnectedAt,
+      lastErrorCategory: dbState.lastErrorCategory,
+      lastErrorMessage: dbState.lastErrorMessage,
+      reconnectAttempts: dbState.reconnectAttempts,
     };
   }
 
-  try {
-    if (mongoose.connection.db) {
-      await mongoose.connection.db.admin().ping();
-    }
+  const pingOk = await verifyDbReady({ activePing: true });
+  if (pingOk) {
     return {
       status: 'connected',
       connected: true,
       databaseName: mongoose.connection.name,
       host: mongoose.connection.host,
-    };
-  } catch (pingError) {
-    return {
-      status: 'error',
-      connected: false,
-      message: pingError.message,
+      lastConnectedAt: dbState.lastConnectedAt,
+      lastErrorCategory: null,
+      lastErrorMessage: null,
+      reconnectAttempts: dbState.reconnectAttempts,
     };
   }
+
+  return {
+    status: 'error',
+    connected: false,
+    lastConnectedAt: dbState.lastConnectedAt,
+    lastDisconnectedAt: dbState.lastDisconnectedAt,
+    lastErrorCategory: dbState.lastErrorCategory || 'CONNECTION_ERROR',
+    lastErrorMessage: dbState.lastErrorMessage || 'Database health ping failed.',
+    reconnectAttempts: dbState.reconnectAttempts,
+  };
 }
 
+mongoose.connection.on('connecting', () => {
+  console.log('[Database] Mongoose event: Connecting to cluster...');
+});
+
 mongoose.connection.on('connected', () => {
+  dbState.lastConnectedAt = new Date().toISOString();
+  dbState.lastPingAt = Date.now();
+  dbState.reconnectAttempts = 0;
+  dbState.lastErrorCategory = null;
+  dbState.lastErrorMessage = null;
   console.log('[Database] Mongoose event: Connected to cluster.');
 });
 
+mongoose.connection.on('reconnected', () => {
+  dbState.lastConnectedAt = new Date().toISOString();
+  dbState.lastPingAt = Date.now();
+  dbState.reconnectAttempts = 0;
+  dbState.lastErrorCategory = null;
+  dbState.lastErrorMessage = null;
+  clearReconnectTimer();
+  console.log('[Database] Mongoose event: Reconnected to cluster.');
+});
+
+mongoose.connection.on('disconnecting', () => {
+  console.warn('[Database] Mongoose event: Disconnecting from cluster...');
+});
+
 mongoose.connection.on('error', (err) => {
-  console.error('[Database] Mongoose event: Connection error:', err.message);
+  const classified = classifyDbError(err);
+  dbState.lastErrorCategory = classified.category;
+  dbState.lastErrorMessage = classified.message;
+  console.error(`[Database] Mongoose event: Connection error (${classified.category}):`, err.message);
 });
 
 mongoose.connection.on('disconnected', () => {
+  dbState.lastDisconnectedAt = new Date().toISOString();
+  dbState.lastPingAt = 0;
   console.warn('[Database] Mongoose event: Disconnected from cluster.');
-  if (!explicitDisconnect && !reconnectTimer && env.mongodbUri) {
-    reconnectTimer = setTimeout(async () => {
-      reconnectTimer = null;
-      if (mongoose.connection.readyState === 0) {
-        console.warn('[Database] Attempting reconnect to MongoDB...');
-        try {
-          await connectDB();
-        } catch (recErr) {
-          console.warn('[Database] Reconnect attempt failed:', recErr.message);
-        }
-      }
-    }, 5000);
-  }
+  scheduleReconnect();
+});
+
+mongoose.connection.on('close', () => {
+  dbState.lastPingAt = 0;
+  console.warn('[Database] Mongoose event: Connection closed.');
 });

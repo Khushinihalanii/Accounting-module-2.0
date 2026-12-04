@@ -90,7 +90,12 @@ export default function EnterpriseModulesMenu({ accordion = null }) {
     }
     const visibleByPolicy = isModuleVisible(mod.id);
     if (!visibleByPolicy) return false;
-    if (isSuperAdmin) return true;
+    if (mod.id === 'crm') {
+      return isSuperAdmin && hasPermission('crm.read');
+    }
+    if (isSuperAdmin) {
+      return false;
+    }
     return (
       hasPermission(`${mod.id}.read`) ||
       hasPermission(`${mod.id}.manage`)

@@ -6,11 +6,12 @@ import {
   assignBranches,
   removeBranch,
 } from '../controllers/branchGroupController.js';
-import { authenticate, requirePermission } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireOperationalUser } from '../middleware/auth.js';
 
 const router = Router();
 
 router.use(authenticate);
+router.use(requireOperationalUser);
 
 // Branch Group details & modifications
 router.get(

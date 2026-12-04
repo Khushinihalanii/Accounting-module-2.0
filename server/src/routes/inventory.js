@@ -31,9 +31,9 @@ const router = Router({ mergeParams: true });
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
 
-router.get('/masters', getInventoryMasters);
-router.post('/calculate-entries', calculateAccountingEntries);
-router.get('/stock-summary', getStockSummaryReport);
+router.get('/masters', requirePermission('ledgers.read', 'vouchers.read', 'companies.read'), getInventoryMasters);
+router.post('/calculate-entries', requirePermission('vouchers.create', 'vouchers.read'), calculateAccountingEntries);
+router.get('/stock-summary', requirePermission('reports.read', 'ledgers.read'), getStockSummaryReport);
 
 // Warehouses (Unit-wise: UNITPREFIX-WH-001)
 router.get('/warehouses/next-code', requirePermission('ledgers.read', 'companies.read'), getWarehouseNextCode);

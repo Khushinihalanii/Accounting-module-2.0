@@ -22,6 +22,7 @@ import { seedCompanyPredefinedGroups } from '../src/services/accountingGroupServ
 import { seedCompanyPredefinedLedgers } from '../src/services/ledgerService.js';
 import { seedCompanyPredefinedVoucherTypes } from '../src/services/voucherTypeService.js';
 import { generateReceivableInvoicePdf } from '../src/services/invoicePdfService.js';
+import { ensureCompanyAdminRole } from '../src/services/bootstrapService.js';
 
 function getTestDbUri() {
   if (process.env.MONGODB_URI_TEST) return process.env.MONGODB_URI_TEST;
@@ -65,31 +66,6 @@ describe('Complete Accounts Receivable Invoice End-to-End Workflow', () => {
       await connectDB(uri);
     }
 
-    let superRole = await Role.findOne({ key: 'super_admin' });
-    if (!superRole) {
-      superRole = await Role.create({
-        name: 'Super Admin',
-        key: 'super_admin',
-        permissions: ['*'],
-        isSystem: true,
-        status: 'active',
-      });
-    }
-
-    let adminUser = await User.findOne({ email: 'ar_workflow_admin@fids.local' });
-    if (!adminUser) {
-      adminUser = await User.create({
-        name: 'AR Workflow Admin',
-        email: 'ar_workflow_admin@fids.local',
-        passwordHash: 'hashed_dummy_pw_12345',
-        roles: [superRole._id],
-        status: 'active',
-        allBranchesAccess: true,
-      });
-    }
-    adminUserId = adminUser._id;
-    adminToken = generateToken(adminUser);
-
     const company = await Company.create({
       name: `AR_Workflow_CoA_${Date.now()}`,
       mailingName: 'AR Workflow Enterprises Pvt Ltd',
@@ -105,6 +81,28 @@ describe('Complete Accounts Receivable Invoice End-to-End Workflow', () => {
       booksBeginningFrom: new Date('2026-04-01'),
     });
     companyId = company._id;
+
+    const compAdminRole = await ensureCompanyAdminRole(company._id, company.name);
+
+    let adminUser = await User.findOne({ email: 'ar_workflow_admin@fids.local' });
+    if (!adminUser) {
+      adminUser = await User.create({
+        name: 'AR Workflow Admin',
+        email: 'ar_workflow_admin@fids.local',
+        passwordHash: 'hashed_dummy_pw_12345',
+        roles: [compAdminRole._id],
+        assignedCompanies: [company._id],
+        status: 'active',
+        allBranchesAccess: true,
+      });
+    } else {
+      adminUser.roles = [compAdminRole._id];
+      adminUser.assignedCompanies = [company._id];
+      adminUser.allBranchesAccess = true;
+      await adminUser.save();
+    }
+    adminUserId = adminUser._id;
+    adminToken = generateToken(adminUser);
 
     const companyB = await Company.create({
       name: `AR_Workflow_CoB_${Date.now()}`,
@@ -602,18 +600,43 @@ describe('Complete Accounts Receivable Invoice End-to-End Workflow', () => {
   });
 
   test('Case 10 & 11: Company/Branch/FY isolation & non-blocking persistence when PDF call fails', async () => {
-    // Company B does NOT see Company A invoices
-    const listCoB = await request(app)
+    // Company A Admin is strictly blocked (403) from Company B endpoints
+    const crossCompanyRes = await request(app)
       .get(`/api/companies/${companyBId}/receivable-invoices`)
       .set('Authorization', `Bearer ${adminToken}`);
-    assert.equal(listCoB.status, 200);
-    assert.equal(listCoB.body.data.invoices.length, 0);
+    assert.equal(crossCompanyRes.status, 403);
 
-    // Cross-company PDF request returns 404 (not leaked)
-    const crossPdf = await request(app)
-      .get(`/api/companies/${companyBId}/receivable-invoices/${postedInvoiceId}/pdf`)
-      .set('Authorization', `Bearer ${adminToken}`);
-    assert.equal(crossPdf.status, 404);
+    // Company B's own Company Admin sees ZERO Company A invoices and gets 404 on Company A invoice PDF
+    const compBAdminRole = await ensureCompanyAdminRole(companyBId, 'AR Workflow CoB');
+    const compBAdmin = await User.create({
+      name: 'AR Workflow CoB Admin',
+      email: `ar_cob_admin_${Date.now()}@fids.local`,
+      passwordHash: 'hashed_dummy_pw_12345',
+      roles: [compBAdminRole._id],
+      assignedCompanies: [companyBId],
+      status: 'active',
+      allBranchesAccess: true,
+    });
+    const compBToken = generateToken(await User.findById(compBAdmin._id).populate('roles'));
+
+    try {
+      const listCoB = await request(app)
+        .get(`/api/companies/${companyBId}/receivable-invoices`)
+        .set('Authorization', `Bearer ${compBToken}`);
+      assert.equal(listCoB.status, 200);
+      assert.equal(listCoB.body.data.invoices.length, 0);
+
+      // Cross-company PDF request under Company B returns 404 (not leaked)
+      const crossPdf = await request(app)
+        .get(`/api/companies/${companyBId}/receivable-invoices/${postedInvoiceId}/pdf`)
+        .set('Authorization', `Bearer ${compBToken}`);
+      assert.equal(crossPdf.status, 404);
+    } finally {
+      await Promise.all([
+        User.deleteOne({ _id: compBAdmin._id }),
+        Role.deleteOne({ _id: compBAdminRole._id }),
+      ]);
+    }
 
     // Branch isolation check in AR list
     const listBranchB = await request(app)

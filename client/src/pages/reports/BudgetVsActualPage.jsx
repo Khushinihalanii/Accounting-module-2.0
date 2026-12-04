@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { budgetsApi } from '../../api/budgets.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
@@ -79,6 +80,9 @@ function getCompanyFinancialYearInfo(company) {
 
 export default function BudgetVsActualPage({ embedded = false }) {
   const { selectedCompany } = useCompany();
+  const { hasPermission } = useAuth();
+  const canExport = hasPermission('reports.export') || hasPermission('budgets.export');
+  const canPrint = hasPermission('reports.print') || hasPermission('budgets.print');
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -499,39 +503,43 @@ export default function BudgetVsActualPage({ embedded = false }) {
         }
         actions={
           <>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleExportCSV}
-              disabled={reportItems.length === 0}
-              style={{
-                fontSize: '0.825rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                cursor: reportItems.length === 0 ? 'not-allowed' : 'pointer',
-                opacity: reportItems.length === 0 ? 0.6 : 1,
-              }}
-              title="Export CSV"
-            >
-              <Download size={14} style={{ color: '#059669' }} /> Export CSV
-            </button>
+            {canExport && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleExportCSV}
+                disabled={reportItems.length === 0}
+                style={{
+                  fontSize: '0.825rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  cursor: reportItems.length === 0 ? 'not-allowed' : 'pointer',
+                  opacity: reportItems.length === 0 ? 0.6 : 1,
+                }}
+                title="Export CSV"
+              >
+                <Download size={14} style={{ color: '#059669' }} /> Export CSV
+              </button>
+            )}
 
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handlePrint}
-              style={{
-                fontSize: '0.825rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                cursor: 'pointer',
-              }}
-              title="Print formal statement"
-            >
-              <Printer size={14} /> Print Statement
-            </button>
+            {canPrint && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handlePrint}
+                style={{
+                  fontSize: '0.825rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  cursor: 'pointer',
+                }}
+                title="Print formal statement"
+              >
+                <Printer size={14} /> Print Statement
+              </button>
+            )}
 
             <button
               type="button"

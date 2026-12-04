@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../components/common/Modal.jsx';
 import {
   ShieldCheck,
+  ShieldAlert,
   Check,
   ArrowLeft,
   ArrowRight,
@@ -11,54 +12,157 @@ import {
   Search,
   Layers,
   Clock,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDown,
+  ChevronsUp,
+  Lock,
+  GitBranch,
+  CheckCircle2,
+  FolderTree,
 } from 'lucide-react';
 import { rolesApi } from '../api/roles.js';
-import { ROLE_TEMPLATES, getTemplatePermissions, detectTemplateKey } from '../data/roleTemplates.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useCompany } from '../context/CompanyContext.jsx';
 
-const ACTION_COLUMNS = [
-  { key: 'view', label: 'View', width: '78px' },
-  { key: 'create', label: 'Create', width: '78px' },
-  { key: 'edit', label: 'Edit', width: '78px' },
-  { key: 'delete', label: 'Delete', width: '78px' },
-  { key: 'approve', label: 'Approve / Reject', width: '108px' },
-  { key: 'export_import_print', label: 'Import / Export / Print', width: '132px' },
+const WIZARD_STEPS = [
+  { id: 1, title: 'Role Details' },
+  { id: 2, title: 'Modules & Submodules' },
+  { id: 3, title: 'CRUD Matrix' },
+  { id: 4, title: 'Special Ops & Risk' },
+  { id: 5, title: 'Data Scope' },
+  { id: 6, title: 'Review & Save' },
+];
+
+const MATRIX_COLUMNS = [
+  { key: 'view', label: 'View', opTypes: ['view'] },
+  { key: 'create', label: 'Create', opTypes: ['create'] },
+  { key: 'edit', label: 'Edit', opTypes: ['edit', 'manage_settings'] },
+  { key: 'delete', label: 'Delete / Cancel', opTypes: ['delete', 'cancel'] },
+  { key: 'approve', label: 'Approve', opTypes: ['approve'] },
+  { key: 'reject', label: 'Reject / Rev', opTypes: ['reject', 'reverse'] },
+  { key: 'post', label: 'Post', opTypes: ['post'] },
+  { key: 'export_import', label: 'Export / Import', opTypes: ['export', 'import'] },
+  { key: 'print_download', label: 'Print / DL', opTypes: ['print', 'download'] },
 ];
 
 const MODE_LABELS = {
   no_access: { label: 'No Access', bg: '#f1f5f9', color: '#64748b', border: '#cbd5e1' },
   read_only: { label: 'Read Only', bg: '#e0f2fe', color: '#0369a1', border: '#bae6fd' },
-  custom: { label: 'Custom Access', bg: '#fef3c7', color: '#b45309', border: '#fde68a' },
+  custom: { label: 'Custom', bg: '#fef3c7', color: '#b45309', border: '#fde68a' },
   full: { label: 'Full Access', bg: '#dcfce7', color: '#15803d', border: '#bbf7d0' },
 };
 
+const RISK_STYLES = {
+  HIGH: { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca', dot: '#dc2626' },
+  MEDIUM: { bg: '#fffbeb', color: '#b45309', border: '#fde68a', dot: '#d97706' },
+  LOW: { bg: '#f0f9ff', color: '#0369a1', border: '#bae6fd', dot: '#0284c7' },
+};
+
+const DATA_SCOPE_OPTIONS = [
+  {
+    id: 'own_records',
+    title: 'Own Records',
+    description: 'Restrict data visibility to records created by the user.',
+  },
+  {
+    id: 'assigned_records',
+    title: 'Assigned Records',
+    description: 'User can view and act on records assigned to them or their team.',
+  },
+  {
+    id: 'own_branch',
+    title: 'Own Branch',
+    description: 'Scoped strictly to the user default / assigned branch only.',
+  },
+  {
+    id: 'selected_branches',
+    title: 'Selected Branches',
+    description: 'Grant access only to explicitly selected operational branches below.',
+  },
+  {
+    id: 'all_branches',
+    title: 'All Branches (Consolidated)',
+    description: 'Company-wide consolidated view across every active branch.',
+    requiresAllBranches: true,
+  },
+];
+
+const DEPARTMENT_SUGGESTIONS = [
+  'Finance & Accounts',
+  'Treasury & Banking',
+  'Audit & Compliance',
+  'Billing & Receivables',
+  'Procurement & Payables',
+  'Taxation & Statutory',
+  'Operations & Branch Admin',
+  'IT & Security',
+];
+
+function collectFeatureExecutableKeys(feature) {
+  return (feature?.operations || [])
+    .filter((o) => o.executable !== false && (!o.comingSoon || o.opType === 'view'))
+    .map((o) => o.permissionKey);
+}
+
+function collectSubmoduleExecutableKeys(sub) {
+  const keys = new Set();
+  (sub?.features || []).forEach((f) => collectFeatureExecutableKeys(f).forEach((k) => keys.add(k)));
+  return Array.from(keys);
+}
+
+function collectModuleExecutableKeys(mod) {
+  const keys = new Set();
+  (mod?.submodules || []).forEach((s) =>
+    collectSubmoduleExecutableKeys(s).forEach((k) => keys.add(k))
+  );
+  return Array.from(keys);
+}
+
 export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, onSuccess }) {
-  const { isSuperAdmin } = useAuth();
+  const { isSuperAdmin, user } = useAuth();
   const { companies, selectedCompany } = useCompany();
+  const canGrantAllBranches = isSuperAdmin || Boolean(user?.canAccessAllBranches || user?.allBranchesAccess);
 
   const isEditing = !!role;
   const isDuplicating = !!duplicateFrom;
 
   const [currentStep, setCurrentStep] = useState(1);
 
+  // Step 1: Role Details
   const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  const [codeManuallyEdited, setCodeManuallyEdited] = useState(false);
+  const [department, setDepartment] = useState('');
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState('active');
   const [targetCompanyId, setTargetCompanyId] = useState('');
 
-  // Concrete selected permission keys (kept synchronized with high-level module action selections)
+  // Permissions & Tree State (Strictly collapsed by default: top-level modules only)
   const [selectedPermissions, setSelectedPermissions] = useState(new Set());
-  // Tracks modules where user explicitly selected 'custom' access mode in dropdown
-  const [explicitCustomModules, setExplicitCustomModules] = useState(new Set());
+  const [expandedModules, setExpandedModules] = useState(new Set());
+  const [expandedSubmodules, setExpandedSubmodules] = useState(new Set());
+  const [expandedFeatures, setExpandedFeatures] = useState(new Set());
+  const [expandedMatrixModules, setExpandedMatrixModules] = useState(new Set());
+  const [highRiskAcknowledged, setHighRiskAcknowledged] = useState(false);
 
-  // High-level 11 ERP module groups from backend
-  const [highLevelModules, setHighLevelModules] = useState([]);
+  // Step 5: Data Access Scope
+  const [dataScopeType, setDataScopeType] = useState('own_branch');
+  const [scopedBranchIds, setScopedBranchIds] = useState([]);
+
+  // Step 6: Reason
+  const [auditReason, setAuditReason] = useState('');
+
+  // Registry from Backend
+  const [moduleTree, setModuleTree] = useState([]);
+  const [specialOperations, setSpecialOperations] = useState([]);
+  const [companyBranches, setCompanyBranches] = useState([]);
   const [allEligiblePerms, setAllEligiblePerms] = useState(new Set());
   const [companyPolicy, setCompanyPolicy] = useState(null);
   const [loadingRegistry, setLoadingRegistry] = useState(false);
 
-  const [search, setSearch] = useState('');
+  const [treeSearch, setTreeSearch] = useState('');
+  const [matrixSearch, setMatrixSearch] = useState('');
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -78,225 +182,334 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
   }, [isOpen, role, duplicateFrom, selectedCompany?._id]);
 
   useEffect(() => {
-    if (isOpen) {
-      setLoadingRegistry(true);
-      rolesApi
-        .getPermissionsRegistry(targetCompanyId || undefined)
-        .then((res) => {
-          const mods = res.highLevelModules || [];
-          setHighLevelModules(mods);
-          const eligible = new Set(res.allPermissions || []);
-          setAllEligiblePerms(eligible);
-          setCompanyPolicy(res.companyPolicy || null);
-          if (!isSuperAdmin && eligible.size > 0) {
-            setSelectedPermissions((prev) => new Set(Array.from(prev).filter((p) => eligible.has(p))));
-          }
-        })
-        .catch(() => setHighLevelModules([]))
-        .finally(() => setLoadingRegistry(false));
-    }
+    if (!isOpen) return;
+    setLoadingRegistry(true);
+    rolesApi
+      .getPermissionsRegistry(targetCompanyId || undefined)
+      .then((res) => {
+        const tree = res.moduleTree || [];
+        setModuleTree(tree);
+        setSpecialOperations(res.specialOperations || []);
+        setCompanyBranches(res.companyBranches || []);
+        const eligible = new Set(res.allPermissions || []);
+        setAllEligiblePerms(eligible);
+        if (!isSuperAdmin && eligible.size > 0) {
+          setSelectedPermissions((prev) => new Set(Array.from(prev).filter((p) => eligible.has(p))));
+        }
+        setCompanyPolicy(res.companyPolicy || null);
+      })
+      .catch(() => {
+        setModuleTree([]);
+        setSpecialOperations([]);
+      })
+      .finally(() => setLoadingRegistry(false));
   }, [isOpen, targetCompanyId, isSuperAdmin]);
 
   useEffect(() => {
-    if (isOpen) {
-      setCurrentStep(1);
-      setError('');
-      setValidationErrors({});
-      setSearch('');
-      setExplicitCustomModules(new Set());
+    if (!isOpen) return;
+    setExpandedModules(new Set());
+    setExpandedSubmodules(new Set());
+    setExpandedFeatures(new Set());
+    setExpandedMatrixModules(new Set());
+    setCurrentStep(1);
+    setError('');
+    setValidationErrors({});
+    setTreeSearch('');
+    setMatrixSearch('');
+    setAuditReason('');
+    setExpandedMatrixModules(new Set());
 
-      if (role) {
-        setName(role.name || '');
-        setDescription(role.description || '');
-        setStatus(role.status || 'active');
-        setSelectedPermissions(new Set(role.permissions || []));
-      } else if (duplicateFrom) {
-        setName(`${duplicateFrom.name} (Copy)`);
-        setDescription(duplicateFrom.description || '');
-        setStatus('active');
-        setSelectedPermissions(new Set(duplicateFrom.permissions || []));
-      } else {
-        setName('');
-        setDescription('');
-        setStatus('active');
-        const viewerPerms = getTemplatePermissions('viewer');
-        setSelectedPermissions(new Set(viewerPerms));
-      }
+    if (role) {
+      setName(role.name || '');
+      setCode(role.code || '');
+      setCodeManuallyEdited(Boolean(role.code));
+      setDepartment(role.department || '');
+      setDescription(role.description || '');
+      setStatus(role.status || 'active');
+      setSelectedPermissions(new Set(role.permissions || []));
+      setDataScopeType(role.dataAccessScope?.type || 'own_branch');
+      setScopedBranchIds((role.dataAccessScope?.branchIds || []).map((b) => String(b._id || b)));
+      setHighRiskAcknowledged(Boolean(role.highRiskAcknowledged));
+    } else if (duplicateFrom) {
+      const copyName = `${duplicateFrom.name} (Copy)`;
+      setName(copyName);
+      setCode(duplicateFrom.code ? `${duplicateFrom.code}_COPY` : '');
+      setCodeManuallyEdited(false);
+      setDepartment(duplicateFrom.department || '');
+      setDescription(duplicateFrom.description || '');
+      setStatus('active');
+      setSelectedPermissions(new Set(duplicateFrom.permissions || []));
+      setDataScopeType(duplicateFrom.dataAccessScope?.type || 'own_branch');
+      setScopedBranchIds(
+        (duplicateFrom.dataAccessScope?.branchIds || []).map((b) => String(b._id || b))
+      );
+      setHighRiskAcknowledged(false);
+    } else {
+      setName('');
+      setCode('');
+      setCodeManuallyEdited(false);
+      setDepartment('Finance & Accounts');
+      setDescription('');
+      setStatus('active');
+      setSelectedPermissions(new Set());
+      setDataScopeType('own_branch');
+      setScopedBranchIds([]);
+      setHighRiskAcknowledged(false);
     }
   }, [isOpen, role, duplicateFrom]);
 
-  const filteredModules = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return highLevelModules;
-    return highLevelModules.filter(
-      (m) =>
-        m.name.toLowerCase().includes(q) ||
-        (m.description || '').toLowerCase().includes(q) ||
-        (m.category || '').toLowerCase().includes(q)
-    );
-  }, [highLevelModules, search]);
-
-  // Check if an action bucket cell is enabled for a given high-level module
-  const isBucketChecked = (mod, bucketKey) => {
-    const bucketPerms = mod.actionBuckets?.[bucketKey] || [];
-    if (bucketPerms.length === 0) return false;
-    return bucketPerms.some((p) => selectedPermissions.has(p));
+  // Auto-generate suggested uppercase role code as admin types Role Name
+  const handleNameChange = (val) => {
+    setName(val);
+    if (validationErrors.name) setValidationErrors((prev) => ({ ...prev, name: null }));
+    if (!isEditing && !codeManuallyEdited) {
+      const suggested = val
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 28);
+      setCode(suggested);
+    }
   };
 
-  // Compute Access Mode for a module row
-  const getModuleAccessMode = (mod) => {
-    const allPerms = mod.allPermissions || [];
-    if (allPerms.length === 0) return 'no_access';
+  // Filtered Module Trees for Step 2 & Step 3
+  const filterTreeByQuery = (query) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return moduleTree;
+    return moduleTree
+      .map((mod) => {
+        const modHit =
+          mod.name.toLowerCase().includes(q) || (mod.description || '').toLowerCase().includes(q);
+        if (modHit) return mod;
+        const matchedSubs = (mod.submodules || []).filter(
+          (sub) =>
+            sub.name.toLowerCase().includes(q) ||
+            (sub.features || []).some((f) => f.name.toLowerCase().includes(q))
+        );
+        if (matchedSubs.length === 0) return null;
+        return { ...mod, submodules: matchedSubs };
+      })
+      .filter(Boolean);
+  };
 
-    const selectedInMod = allPerms.filter((p) => selectedPermissions.has(p));
-    if (selectedInMod.length === 0) {
-      return explicitCustomModules.has(mod.id) ? 'custom' : 'no_access';
-    }
+  const filteredTree = useMemo(() => filterTreeByQuery(treeSearch), [moduleTree, treeSearch]);
+  const filteredMatrixTree = useMemo(() => filterTreeByQuery(matrixSearch), [moduleTree, matrixSearch]);
 
-    const availableBuckets = ACTION_COLUMNS.filter(
-      (col) => (mod.actionBuckets?.[col.key] || []).length > 0
+  // Risk calculation from currently selected permissions
+  const operationLookup = useMemo(() => {
+    const map = new Map();
+    moduleTree.forEach((m) =>
+      (m.submodules || []).forEach((s) =>
+        (s.features || []).forEach((f) =>
+          (f.operations || []).forEach((o) => {
+            if (!map.has(o.permissionKey)) {
+              map.set(o.permissionKey, {
+                ...o,
+                moduleName: m.name,
+                submoduleName: s.name,
+                featureName: f.name,
+              });
+            }
+          })
+        )
+      )
     );
-    const allBucketsSelected =
-      availableBuckets.length > 0 &&
-      availableBuckets.every((col) => isBucketChecked(mod, col.key));
+    return map;
+  }, [moduleTree]);
 
-    if (allBucketsSelected && selectedInMod.length === allPerms.length) {
-      return explicitCustomModules.has(mod.id) ? 'custom' : 'full';
-    }
+  const riskBreakdown = useMemo(() => {
+    const high = [];
+    const medium = [];
+    const low = [];
+    Array.from(selectedPermissions).forEach((perm) => {
+      const meta = operationLookup.get(perm);
+      const risk = meta?.risk || (perm.endsWith('.delete') || perm.endsWith('.approve') || perm.endsWith('.cancel') || perm.endsWith('.reverse') || perm.endsWith('.override') || perm.endsWith('.manage') ? 'HIGH' : perm.endsWith('.create') || perm.endsWith('.update') || perm.endsWith('.post') ? 'MEDIUM' : 'LOW');
+      const entry = {
+        permissionKey: perm,
+        label: meta?.label || perm,
+        moduleName: meta?.moduleName || perm.split('.')[0],
+        risk,
+      };
+      if (risk === 'HIGH') high.push(entry);
+      else if (risk === 'MEDIUM') medium.push(entry);
+      else low.push(entry);
+    });
+    return { high, medium, low };
+  }, [selectedPermissions, operationLookup]);
 
-    const viewPerms = mod.actionBuckets?.view || [];
-    const nonViewPerms = allPerms.filter((p) => !viewPerms.includes(p));
-    const hasAnyNonView = nonViewPerms.some((p) => selectedPermissions.has(p));
-    const allViewSelected = viewPerms.length > 0 && viewPerms.every((p) => selectedPermissions.has(p));
+  // Toggle helpers
+  const togglePermissionKeys = (keys, shouldEnable) => {
+    setSelectedPermissions((prev) => {
+      const next = new Set(prev);
+      keys.forEach((k) => {
+        if (shouldEnable) next.add(k);
+        else next.delete(k);
+      });
+      return next;
+    });
+  };
 
-    if (allViewSelected && !hasAnyNonView) {
-      return explicitCustomModules.has(mod.id) ? 'custom' : 'read_only';
-    }
+  const getKeysSelectionState = (keys) => {
+    if (!keys || keys.length === 0) return { checked: false, partial: false, count: 0 };
+    const selectedCount = keys.filter((k) => selectedPermissions.has(k)).length;
+    return {
+      checked: selectedCount === keys.length,
+      partial: selectedCount > 0 && selectedCount < keys.length,
+      count: selectedCount,
+    };
+  };
 
+  const getColumnKeysForList = (opsList, col) => {
+    const keys = new Set();
+    opsList.forEach((o) => {
+      if (o.executable === false || (o.comingSoon && o.opType !== 'view')) return;
+      if (col.opTypes.includes(o.opType)) keys.add(o.permissionKey);
+    });
+    return Array.from(keys);
+  };
+
+  const getAllOpsFromModule = (mod) =>
+    (mod.submodules || []).flatMap((s) => (s.features || []).flatMap((f) => f.operations || []));
+
+  const getAllOpsFromSubmodule = (sub) =>
+    (sub.features || []).flatMap((f) => f.operations || []);
+
+  const getNodeAccessMode = (execKeys, opsList) => {
+    if (execKeys.length === 0) return 'no_access';
+    const selectedCount = execKeys.filter((k) => selectedPermissions.has(k)).length;
+    if (selectedCount === 0) return 'no_access';
+    if (selectedCount === execKeys.length) return 'full';
+    const viewKeys = opsList.filter((o) => o.opType === 'view').map((o) => o.permissionKey);
+    const nonViewSelected = execKeys
+      .filter((k) => !viewKeys.includes(k))
+      .some((k) => selectedPermissions.has(k));
+    if (!nonViewSelected && viewKeys.some((k) => selectedPermissions.has(k))) return 'read_only';
     return 'custom';
   };
 
-  const handleSetModuleAccessMode = (mod, mode) => {
-    const allPerms = mod.allPermissions || [];
-    const viewPerms = mod.actionBuckets?.view || [];
-
-    if (mode === 'custom') {
-      setExplicitCustomModules((prev) => {
-        const next = new Set(prev);
-        next.add(mod.id);
-        return next;
-      });
-      return;
+  const handleSetNodeAccessMode = (execKeys, opsList, mode) => {
+    if (mode === 'no_access') {
+      togglePermissionKeys(execKeys, false);
+    } else if (mode === 'full') {
+      togglePermissionKeys(execKeys, true);
+    } else if (mode === 'read_only') {
+      const viewKeys = opsList
+        .filter((o) => o.opType === 'view' && o.executable !== false)
+        .map((o) => o.permissionKey);
+      togglePermissionKeys(execKeys, false);
+      togglePermissionKeys(viewKeys, true);
     }
-
-    setExplicitCustomModules((prev) => {
-      const next = new Set(prev);
-      next.delete(mod.id);
-      return next;
-    });
-
-    setSelectedPermissions((prev) => {
-      const next = new Set(prev);
-      allPerms.forEach((p) => next.delete(p));
-      if (mode === 'full') {
-        allPerms.forEach((p) => next.add(p));
-      } else if (mode === 'read_only') {
-        (viewPerms.length > 0 ? viewPerms : allPerms.slice(0, 1)).forEach((p) => next.add(p));
-      }
-      return next;
-    });
-  };
-
-  const handleToggleBucket = (mod, bucketKey) => {
-    const bucketPerms = mod.actionBuckets?.[bucketKey] || [];
-    if (bucketPerms.length === 0) return;
-
-    const currentlyChecked = isBucketChecked(mod, bucketKey);
-
-    setExplicitCustomModules((prev) => {
-      const next = new Set(prev);
-      next.add(mod.id);
-      return next;
-    });
-
-    setSelectedPermissions((prev) => {
-      const next = new Set(prev);
-      if (currentlyChecked) {
-        bucketPerms.forEach((p) => next.delete(p));
-      } else {
-        bucketPerms.forEach((p) => next.add(p));
-      }
-      return next;
-    });
-  };
-
-  const handleToggleModuleAll = (mod) => {
-    const allPerms = mod.allPermissions || [];
-    const isFull = allPerms.length > 0 && allPerms.every((p) => selectedPermissions.has(p));
-    handleSetModuleAccessMode(mod, isFull ? 'no_access' : 'full');
-  };
-
-  const handleApplyTemplate = (templateKey) => {
-    const templatePerms = getTemplatePermissions(templateKey);
-    const filtered =
-      !isSuperAdmin && allEligiblePerms.size > 0
-        ? templatePerms.filter((p) => allEligiblePerms.has(p))
-        : templatePerms;
-    setExplicitCustomModules(new Set());
-    setSelectedPermissions(new Set(filtered));
   };
 
   const handleSelectAllPermitted = () => {
     const all = new Set();
-    highLevelModules.forEach((m) => {
-      (m.allPermissions || []).forEach((p) => all.add(p));
+    moduleTree.forEach((m) => {
+      if (m.comingSoon) return; // Never select Coming Soon modules automatically
+      collectModuleExecutableKeys(m).forEach((k) => all.add(k));
     });
-    setExplicitCustomModules(new Set());
     setSelectedPermissions(all);
   };
 
   const handleClearAll = () => {
-    setExplicitCustomModules(new Set());
     setSelectedPermissions(new Set());
   };
 
-  const handleProceedToReview = () => {
+  const validateStep = (step) => {
     const errors = {};
-    if (!name.trim()) {
-      errors.name = 'Role name is required.';
-    } else if (name.trim().length > 100) {
-      errors.name = 'Role name cannot exceed 100 characters.';
+    if (step === 1) {
+      if (!name.trim()) {
+        errors.name = 'Role name is required.';
+      } else if (name.trim().length > 100) {
+        errors.name = 'Role name cannot exceed 100 characters.';
+      }
+      if (code.trim() && !/^[A-Z0-9_-]{2,40}$/.test(code.trim().toUpperCase())) {
+        errors.code = 'Role code must be 2–40 uppercase letters, digits, dashes, or underscores.';
+      }
     }
-
-    if (selectedPermissions.size === 0) {
-      errors.permissions = 'Please assign access to at least one ERP module before saving.';
+    if (step === 3 && selectedPermissions.size === 0) {
+      errors.permissions = 'Please assign at least one module or operation permission before proceeding.';
     }
-
+    if (step === 4 && riskBreakdown.high.length > 0 && !highRiskAcknowledged) {
+      errors.risk = 'Please acknowledge the high-risk permission security warning to proceed.';
+    }
+    if (step === 5 && dataScopeType === 'selected_branches' && scopedBranchIds.length === 0) {
+      errors.dataScope = 'Please select at least one branch for Selected Branches scope.';
+    }
     setValidationErrors(errors);
-    if (Object.keys(errors).length === 0) {
-      setCurrentStep(2);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handleNext = () => {
+    if (validateStep(currentStep)) {
+      setCurrentStep((prev) => Math.min(6, prev + 1));
+    }
+  };
+
+  const handleStepClick = (targetStepId) => {
+    if (targetStepId <= currentStep) {
+      setCurrentStep(targetStepId);
+      return;
+    }
+    if (validateStep(currentStep)) {
+      setCurrentStep(targetStepId);
     }
   };
 
   const handleSubmit = async () => {
+    if (selectedPermissions.size === 0) {
+      setError('At least one permission must be granted.');
+      return;
+    }
+    if (riskBreakdown.high.length > 0 && !highRiskAcknowledged) {
+      setCurrentStep(4);
+      setValidationErrors({
+        risk: 'Please acknowledge the high-risk permissions warning before saving.',
+      });
+      return;
+    }
+
     setError('');
     setSaving(true);
     try {
       const permsArray = Array.from(selectedPermissions);
+      const selectedModulesList = moduleTree
+        .filter((m) => collectModuleExecutableKeys(m).some((k) => selectedPermissions.has(k)))
+        .map((m) => m.id);
+      const selectedSubmodulesList = [];
+      moduleTree.forEach((m) =>
+        (m.submodules || []).forEach((s) => {
+          if (collectSubmoduleExecutableKeys(s).some((k) => selectedPermissions.has(k))) {
+            selectedSubmodulesList.push(`${m.id}.${s.id}`);
+          }
+        })
+      );
+
+      const payload = {
+        name: name.trim(),
+        code: code.trim().toUpperCase(),
+        department: department.trim(),
+        description: description.trim(),
+        status,
+        permissions: permsArray,
+        specialPermissions: riskBreakdown.high.map((h) => h.permissionKey),
+        dataAccessScope: {
+          type: dataScopeType,
+          branchIds: dataScopeType === 'selected_branches' ? scopedBranchIds : [],
+        },
+        highRiskAcknowledged: riskBreakdown.high.length === 0 ? true : highRiskAcknowledged,
+        moduleTreeSelections: {
+          modules: selectedModulesList,
+          submodules: selectedSubmodulesList,
+        },
+        schemaVersion: 2,
+        reason: auditReason.trim(),
+      };
 
       if (isEditing) {
-        await rolesApi.update(role._id, {
-          name: name.trim(),
-          description: description.trim(),
-          status,
-          permissions: permsArray,
-        });
+        await rolesApi.update(role._id, payload);
       } else {
         await rolesApi.create({
-          name: name.trim(),
-          description: description.trim(),
-          status,
-          permissions: permsArray,
+          ...payload,
           company: targetCompanyId || (!isSuperAdmin ? selectedCompany?._id : null) || null,
         });
       }
@@ -310,32 +523,41 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
     }
   };
 
-  const currentTemplateKey = useMemo(
-    () => detectTemplateKey(Array.from(selectedPermissions)),
-    [selectedPermissions]
-  );
+  // Summary counts for Review & Step 2/3 badges
+  const summaryStats = useMemo(() => {
+    const selectedModules = [];
+    const selectedSubmodules = [];
 
-  // Module summary for counter pill & Step 2 Review
-  const moduleSummary = useMemo(() => {
-    return highLevelModules.map((mod) => {
-      const mode = getModuleAccessMode(mod);
-      const grantedActions = ACTION_COLUMNS.filter((col) => isBucketChecked(mod, col.key));
-      const enabledPermCount = (mod.allPermissions || []).filter((p) =>
-        selectedPermissions.has(p)
-      ).length;
-      return {
-        ...mod,
-        mode,
-        grantedActions,
-        enabledPermCount,
-      };
+    moduleTree.forEach((m) => {
+      const mKeys = collectModuleExecutableKeys(m);
+      const grantedInMod = mKeys.filter((k) => selectedPermissions.has(k));
+      if (grantedInMod.length > 0) {
+        selectedModules.push({
+          ...m,
+          grantedCount: grantedInMod.length,
+          grantedKeys: grantedInMod,
+        });
+        (m.submodules || []).forEach((s) => {
+          const sKeys = collectSubmoduleExecutableKeys(s);
+          const grantedInSub = sKeys.filter((k) => selectedPermissions.has(k));
+          if (grantedInSub.length > 0) {
+            selectedSubmodules.push({
+              moduleName: m.name,
+              name: s.name,
+              grantedCount: grantedInSub.length,
+            });
+          }
+        });
+      }
     });
-  }, [highLevelModules, selectedPermissions, explicitCustomModules]);
 
-  const activeModulesSummary = useMemo(
-    () => moduleSummary.filter((m) => m.mode !== 'no_access' && m.enabledPermCount > 0),
-    [moduleSummary]
-  );
+    return {
+      selectedModules,
+      selectedSubmodules,
+      totalPermissions: selectedPermissions.size,
+      highRiskCount: riskBreakdown.high.length,
+    };
+  }, [moduleTree, selectedPermissions, riskBreakdown.high.length]);
 
   if (!isOpen) return null;
 
@@ -345,107 +567,86 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
       onClose={onClose}
       title={
         isEditing
-          ? `Edit Role — ${role.name}`
+          ? `Edit Role & Permissions — ${role.name}`
           : isDuplicating
-          ? `Duplicate Role — ${duplicateFrom.name}`
-          : 'Create New Role'
+          ? `Clone Role — ${duplicateFrom.name}`
+          : 'Create Enterprise RBAC Role'
       }
-      maxWidth="1040px"
+      maxWidth="1180px"
     >
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          maxHeight: '84vh',
-          overflow: 'hidden',
-        }}
-      >
-        {/* Sticky Scrollable Body */}
+      <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '86vh', overflow: 'hidden' }}>
+        {/* 6-Step Progress Stepper */}
         <div
-          className="modal-body"
           style={{
-            padding: '1.25rem 1.5rem',
-            overflowY: 'auto',
-            flex: 1,
+            padding: '0.85rem 1.5rem',
+            backgroundColor: '#f8fafc',
+            borderBottom: '1px solid #e2e8f0',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.5rem',
+            flexWrap: 'wrap',
           }}
         >
-          {/* Stepper Bar */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              borderBottom: '1px solid var(--border-light, #e2e8f0)',
-              paddingBottom: '0.9rem',
-              marginBottom: '1.2rem',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '2rem' }}>
-              <div
-                style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}
-                onClick={() => setCurrentStep(1)}
-              >
-                <div
-                  style={{
-                    width: '26px',
-                    height: '26px',
-                    borderRadius: '50%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '0.8rem',
-                    fontWeight: 700,
-                    backgroundColor: currentStep === 1 ? 'var(--color-primary, #2563eb)' : '#16a34a',
-                    color: '#ffffff',
-                  }}
-                >
-                  {currentStep > 1 ? <Check size={14} /> : '1'}
-                </div>
-                <span
-                  style={{
-                    fontSize: '0.9rem',
-                    fontWeight: currentStep === 1 ? 600 : 500,
-                    color: currentStep === 1 ? 'var(--text-main, #0f172a)' : 'var(--text-muted, #64748b)',
-                  }}
-                >
-                  Role Details & Module Permissions
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <div
-                  style={{
-                    width: '26px',
-                    height: '26px',
-                    borderRadius: '50%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '0.8rem',
-                    fontWeight: 700,
-                    backgroundColor: currentStep === 2 ? 'var(--color-primary, #2563eb)' : '#e2e8f0',
-                    color: currentStep === 2 ? '#ffffff' : '#64748b',
-                  }}
-                >
-                  2
-                </div>
-                <span
-                  style={{
-                    fontSize: '0.9rem',
-                    fontWeight: currentStep === 2 ? 600 : 500,
-                    color: currentStep === 2 ? 'var(--text-main, #0f172a)' : 'var(--text-muted, #64748b)',
-                  }}
-                >
-                  Review & Save
-                </span>
-              </div>
-            </div>
-
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>
-              Step {currentStep} of 2
-            </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {WIZARD_STEPS.map((st, idx) => {
+              const isActive = currentStep === st.id;
+              const isCompleted = currentStep > st.id;
+              return (
+                <React.Fragment key={st.id}>
+                  <button
+                    type="button"
+                    onClick={() => handleStepClick(st.id)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.4rem',
+                      padding: '0.32rem 0.65rem',
+                      borderRadius: '9999px',
+                      border: `1px solid ${
+                        isActive ? '#2563eb' : isCompleted ? '#bbf7d0' : '#e2e8f0'
+                      }`,
+                      backgroundColor: isActive ? '#eff6ff' : isCompleted ? '#f0fdf4' : '#ffffff',
+                      color: isActive ? '#1d4ed8' : isCompleted ? '#15803d' : '#64748b',
+                      fontSize: '0.76rem',
+                      fontWeight: isActive ? 700 : 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: '18px',
+                        height: '18px',
+                        borderRadius: '50%',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '0.68rem',
+                        fontWeight: 700,
+                        backgroundColor: isActive ? '#2563eb' : isCompleted ? '#16a34a' : '#cbd5e1',
+                        color: '#ffffff',
+                      }}
+                    >
+                      {isCompleted ? <Check size={11} /> : st.id}
+                    </span>
+                    <span>{st.title}</span>
+                  </button>
+                  {idx < WIZARD_STEPS.length - 1 && (
+                    <span style={{ color: '#cbd5e1', fontSize: '0.75rem' }}>›</span>
+                  )}
+                </React.Fragment>
+              );
+            })}
           </div>
 
+          <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#2563eb', backgroundColor: '#eff6ff', padding: '0.25rem 0.65rem', borderRadius: '9999px', border: '1px solid #bfdbfe' }}>
+            {selectedPermissions.size} Permissions • Risk:{' '}
+            {riskBreakdown.high.length > 0 ? 'HIGH' : riskBreakdown.medium.length > 0 ? 'MEDIUM' : 'LOW'}
+          </div>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="modal-body" style={{ padding: '1.25rem 1.5rem', overflowY: 'auto', flex: 1 }}>
           {error && (
             <div
               style={{
@@ -466,20 +667,22 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
             </div>
           )}
 
-          {/* STEP 1: Role Info & Clean 11-Module ERP Permission Matrix */}
+          {/* STEP 1: Role Details */}
           {currentStep === 1 && (
-            <div>
-              {/* Basic Info Card */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div
                 style={{
-                  backgroundColor: 'var(--bg-card, #ffffff)',
-                  border: '1px solid var(--border-light, #e2e8f0)',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #e2e8f0',
                   borderRadius: '8px',
-                  padding: '1.15rem 1.25rem',
-                  marginBottom: '1.15rem',
+                  padding: '1.2rem 1.35rem',
                 }}
               >
-                <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: '1rem' }}>
+                <h4 style={{ margin: '0 0 0.9rem', fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
+                  1. Role Identity & Metadata
+                </h4>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr', gap: '1rem', marginBottom: '0.9rem' }}>
                   <div>
                     <label className="form-label" style={{ fontWeight: 600 }}>
                       Role Name <span style={{ color: '#dc2626' }}>*</span>
@@ -487,581 +690,1144 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                     <input
                       type="text"
                       className={`form-input ${validationErrors.name ? 'is-invalid' : ''}`}
-                      placeholder="e.g. Finance Manager, Billing Clerk, Inventory Supervisor"
+                      placeholder="e.g. Finance Controller, Branch Accountant"
                       value={name}
-                      onChange={(e) => {
-                        setName(e.target.value);
-                        if (validationErrors.name) setValidationErrors((prev) => ({ ...prev, name: null }));
-                      }}
+                      onChange={(e) => handleNameChange(e.target.value)}
                       disabled={role?.isSystem}
                     />
                     {validationErrors.name && (
-                      <span style={{ color: '#dc2626', fontSize: '0.78rem', marginTop: '0.25rem', display: 'block' }}>
-                        {validationErrors.name}
-                      </span>
+                      <span style={{ color: '#dc2626', fontSize: '0.76rem' }}>{validationErrors.name}</span>
                     )}
                   </div>
 
                   <div>
                     <label className="form-label" style={{ fontWeight: 600 }}>
-                      Role Status
+                      Unique Role Code
                     </label>
-                    <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.25rem' }}>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => setStatus('active')}
-                        style={{
-                          flex: 1,
-                          padding: '0.45rem',
-                          fontSize: '0.8rem',
-                          fontWeight: 600,
-                          backgroundColor: status === 'active' ? '#dcfce7' : 'var(--bg-subtle, #f8fafc)',
-                          color: status === 'active' ? '#16a34a' : '#64748b',
-                          border: `1px solid ${status === 'active' ? '#86efac' : '#cbd5e1'}`,
-                        }}
-                      >
-                        Active
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => setStatus('inactive')}
-                        disabled={role?.isSystem}
-                        style={{
-                          flex: 1,
-                          padding: '0.45rem',
-                          fontSize: '0.8rem',
-                          fontWeight: 600,
-                          backgroundColor: status === 'inactive' ? '#fee2e2' : 'var(--bg-subtle, #f8fafc)',
-                          color: status === 'inactive' ? '#dc2626' : '#64748b',
-                          border: `1px solid ${status === 'inactive' ? '#fca5a5' : '#cbd5e1'}`,
-                        }}
-                      >
-                        Inactive
-                      </button>
-                    </div>
+                    <input
+                      type="text"
+                      className={`form-input ${validationErrors.code ? 'is-invalid' : ''}`}
+                      placeholder="e.g. FIN_CTRL"
+                      value={code}
+                      onChange={(e) => {
+                        setCodeManuallyEdited(true);
+                        setCode(e.target.value.toUpperCase());
+                        if (validationErrors.code) setValidationErrors((p) => ({ ...p, code: null }));
+                      }}
+                      disabled={role?.isSystem}
+                      style={{ fontFamily: 'monospace' }}
+                    />
+                    {validationErrors.code && (
+                      <span style={{ color: '#dc2626', fontSize: '0.76rem' }}>{validationErrors.code}</span>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="form-label" style={{ fontWeight: 600 }}>
+                      Department
+                    </label>
+                    <input
+                      type="text"
+                      list="rbac-department-list"
+                      className="form-input"
+                      placeholder="e.g. Finance & Accounts"
+                      value={department}
+                      onChange={(e) => setDepartment(e.target.value)}
+                    />
+                    <datalist id="rbac-department-list">
+                      {DEPARTMENT_SUGGESTIONS.map((d) => (
+                        <option key={d} value={d} />
+                      ))}
+                    </datalist>
                   </div>
                 </div>
 
-                <div style={{ marginTop: '0.9rem', display: 'grid', gridTemplateColumns: '1fr 1.5fr', gap: '1rem' }}>
-                  <div>
-                    <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                      <Building2 size={14} color="#2563eb" /> Company Ownership Scope
-                    </label>
-                    {isSuperAdmin && !isEditing ? (
-                      <select
-                        className="form-select"
-                        value={targetCompanyId}
-                        onChange={(e) => setTargetCompanyId(e.target.value)}
-                      >
-                        <option value="">Global Template (All Companies)</option>
-                        {companies.map((c) => (
-                          <option key={c._id} value={c._id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <div
-                        className="form-input"
-                        style={{
-                          backgroundColor: 'var(--bg-subtle, #f8fafc)',
-                          color: 'var(--text-main, #334155)',
-                          fontWeight: 600,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.4rem',
-                        }}
-                      >
-                        <Building2 size={14} color="#2563eb" />
-                        <span>
-                          {role?.company?.name ||
-                            companies.find((c) => c._id === targetCompanyId)?.name ||
-                            selectedCompany?.name ||
-                            'Global Scope'}
-                        </span>
-                      </div>
-                    )}
-                    {companyPolicy && Array.isArray(companyPolicy.permissionCeilings) && !isSuperAdmin && (
-                      <span style={{ fontSize: '0.72rem', color: '#2563eb', marginTop: '0.25rem', display: 'block' }}>
-                        Company ceiling active: showing only permissions permitted for {companyPolicy.companyName}.
-                      </span>
-                    )}
-                  </div>
-
+                <div style={{ display: 'grid', gridTemplateColumns: '1.75fr 1fr', gap: '1rem' }}>
                   <div>
                     <label className="form-label" style={{ fontWeight: 600 }}>
-                      Description (Optional)
+                      Description
                     </label>
                     <input
                       type="text"
                       className="form-input"
-                      placeholder="Brief description of this role's operational scope"
+                      placeholder="Describe responsibilities, approval authority, and operational scope..."
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
                     />
                   </div>
-                </div>
-              </div>
 
-              {/* Quick Templates & Global Selection Toolbar */}
-              <div
-                style={{
-                  backgroundColor: 'var(--bg-subtle, #f8fafc)',
-                  border: '1px solid var(--border-light, #e2e8f0)',
-                  borderRadius: '8px',
-                  padding: '0.8rem 1rem',
-                  marginBottom: '0.9rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '0.75rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted, #475569)' }}>
-                    Presets:
-                  </span>
-                  {ROLE_TEMPLATES.map((tmpl) => (
-                    <button
-                      key={tmpl.key}
-                      type="button"
-                      className="btn"
-                      onClick={() => handleApplyTemplate(tmpl.key)}
+                  <div>
+                    <label className="form-label" style={{ fontWeight: 600 }}>
+                      Status
+                    </label>
+                    <select
+                      className="form-select"
+                      value={status}
+                      onChange={(e) => setStatus(e.target.value)}
+                      disabled={role?.isSystem}
+                    >
+                      <option value="active">Active (Grants Access)</option>
+                      <option value="inactive">Inactive (Suspended)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Target Company Scope */}
+                <div style={{ marginTop: '1rem', paddingTop: '0.9rem', borderTop: '1px solid #f1f5f9' }}>
+                  <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <Building2 size={14} color="#2563eb" /> Multi-Tenant Company Ownership
+                  </label>
+                  {isSuperAdmin && !isEditing ? (
+                    <select
+                      className="form-select"
+                      value={targetCompanyId}
+                      onChange={(e) => setTargetCompanyId(e.target.value)}
+                    >
+                      <option value="">-- Global Role (No specific company) --</option>
+                      {companies.map((c) => (
+                        <option key={c._id} value={c._id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div
                       style={{
-                        padding: '0.24rem 0.6rem',
-                        fontSize: '0.74rem',
+                        padding: '0.5rem 0.8rem',
+                        backgroundColor: '#eff6ff',
+                        border: '1px solid #bfdbfe',
+                        borderRadius: '6px',
+                        fontSize: '0.82rem',
+                        color: '#1e40af',
                         fontWeight: 600,
-                        borderRadius: '4px',
-                        backgroundColor: currentTemplateKey === tmpl.key ? tmpl.badgeBg : 'var(--bg-card, #ffffff)',
-                        color: tmpl.badgeColor,
-                        border: `1px solid ${currentTemplateKey === tmpl.key ? tmpl.badgeColor : '#cbd5e1'}`,
                       }}
                     >
-                      {tmpl.name}
-                    </button>
-                  ))}
+                      Isolated to Company:{' '}
+                      {companies.find((c) => c._id === targetCompanyId)?.name ||
+                        selectedCompany?.name ||
+                        role?.company?.name ||
+                        'Global System Role'}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 2: Hierarchical Module & Submodule Selection Tree */}
+          {currentStep === 2 && (
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  marginBottom: '0.9rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ position: 'relative', flex: 1, minWidth: '240px' }}>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Search ERP modules, submodules, or screens..."
+                    style={{ paddingLeft: '2.2rem', height: '36px' }}
+                    value={treeSearch}
+                    onChange={(e) => setTreeSearch(e.target.value)}
+                  />
+                  <Search size={14} color="#94a3b8" style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)' }} />
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <div style={{ position: 'relative', width: '200px' }}>
-                    <Search
-                      size={13}
-                      color="#94a3b8"
-                      style={{ position: 'absolute', left: '0.65rem', top: '50%', transform: 'translateY(-50%)' }}
-                    />
-                    <input
-                      type="text"
-                      className="form-input"
-                      placeholder="Search ERP modules..."
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      style={{ paddingLeft: '2rem', paddingTop: '0.3rem', paddingBottom: '0.3rem', fontSize: '0.78rem' }}
-                    />
-                  </div>
-
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    onClick={handleSelectAllPermitted}
-                    style={{ fontSize: '0.74rem', padding: '0.3rem 0.6rem' }}
-                  >
-                    Select All Permitted
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={handleClearAll}
-                    style={{ fontSize: '0.74rem', padding: '0.3rem 0.6rem' }}
-                  >
-                    Clear All
-                  </button>
-
-                  <span
-                    style={{
-                      fontSize: '0.76rem',
-                      fontWeight: 600,
-                      color: activeModulesSummary.length > 0 ? '#16a34a' : '#dc2626',
-                      backgroundColor: activeModulesSummary.length > 0 ? '#f0fdf4' : '#fef2f2',
-                      padding: '0.26rem 0.65rem',
-                      borderRadius: '9999px',
-                      border: `1px solid ${activeModulesSummary.length > 0 ? '#bbf7d0' : '#fecaca'}`,
+                    style={{ fontSize: '0.76rem', padding: '0.35rem 0.65rem' }}
+                    onClick={() => {
+                      const allModIds = new Set();
+                      const allSubIds = new Set();
+                      const allFeatIds = new Set();
+                      moduleTree.forEach((m) => {
+                        allModIds.add(m.id);
+                        (m.submodules || []).forEach((s) => {
+                          allSubIds.add(`${m.id}::${s.id}`);
+                          (s.features || []).forEach((f) => allFeatIds.add(`${m.id}::${s.id}::${f.id}`));
+                        });
+                      });
+                      setExpandedModules(allModIds);
+                      setExpandedSubmodules(allSubIds);
+                      setExpandedFeatures(allFeatIds);
                     }}
                   >
-                    {activeModulesSummary.length} / {highLevelModules.length} modules enabled
-                  </span>
+                    <ChevronsDown size={13} /> Expand All
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.76rem', padding: '0.35rem 0.65rem' }}
+                    onClick={() => {
+                      setExpandedModules(new Set());
+                      setExpandedSubmodules(new Set());
+                      setExpandedFeatures(new Set());
+                    }}
+                  >
+                    <ChevronsUp size={13} /> Collapse All
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.76rem', padding: '0.35rem 0.65rem', color: '#16a34a' }}
+                    onClick={handleSelectAllPermitted}
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.76rem', padding: '0.35rem 0.65rem', color: '#dc2626' }}
+                    onClick={handleClearAll}
+                  >
+                    Deselect All
+                  </button>
                 </div>
               </div>
 
+              {loadingRegistry ? (
+                <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
+                  Loading ERP Module Hierarchy...
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                  {filteredTree.map((mod) => {
+                    const isExpanded = expandedModules.has(mod.id);
+                    const modKeys = collectModuleExecutableKeys(mod);
+                    const modState = getKeysSelectionState(modKeys);
+                    return (
+                      <div
+                        key={mod.id}
+                        style={{
+                          border: `1px solid ${modState.checked || modState.partial ? '#bfdbfe' : '#e2e8f0'}`,
+                          borderRadius: '8px',
+                          backgroundColor: '#ffffff',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {/* Level 1: Module Row */}
+                        <div
+                          style={{
+                            padding: '0.75rem 1rem',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.75rem',
+                            backgroundColor: '#f8fafc',
+                            borderBottom: isExpanded ? '1px solid #e2e8f0' : 'none',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flex: 1 }}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedModules((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(mod.id)) next.delete(mod.id);
+                                  else next.add(mod.id);
+                                  return next;
+                                })
+                              }
+                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', display: 'flex', padding: 2 }}
+                              title={isExpanded ? 'Collapse Module' : 'Expand Module to view Submodules'}
+                            >
+                              {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                            </button>
+
+                            <input
+                              type="checkbox"
+                              checked={modState.checked}
+                              disabled={modKeys.length === 0}
+                              onChange={(e) => togglePermissionKeys(modKeys, e.target.checked)}
+                              style={{ width: '16px', height: '16px', accentColor: '#2563eb', cursor: 'pointer' }}
+                            />
+
+                            <div
+                              onClick={() =>
+                                setExpandedModules((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(mod.id)) next.delete(mod.id);
+                                  else next.add(mod.id);
+                                  return next;
+                                })
+                              }
+                              style={{ cursor: 'pointer', flex: 1 }}
+                            >
+                              <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#0f172a' }}>
+                                {mod.name}
+                              </div>
+                              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{mod.description}</div>
+                            </div>
+                          </div>
+
+                          <div style={{ fontSize: '0.75rem', fontWeight: 600, color: modState.count > 0 ? '#2563eb' : '#94a3b8' }}>
+                            {modState.count} / {modKeys.length} selected
+                          </div>
+                        </div>
+
+                        {/* Level 2: Submodules */}
+                        {isExpanded && (
+                          <div style={{ padding: '0.7rem 1rem 0.8rem 2.25rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                            {(mod.submodules || []).map((sub) => {
+                              const subUid = `${mod.id}::${sub.id}`;
+                              const subExpanded = expandedSubmodules.has(subUid);
+                              const subKeys = collectSubmoduleExecutableKeys(sub);
+                              const subState = getKeysSelectionState(subKeys);
+                              return (
+                                <div
+                                  key={sub.id}
+                                  style={{
+                                    border: '1px solid #e2e8f0',
+                                    borderRadius: '6px',
+                                    backgroundColor: '#ffffff',
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      gap: '0.5rem',
+                                      padding: '0.55rem 0.85rem',
+                                      backgroundColor: '#f8fafc',
+                                      borderBottom: subExpanded ? '1px solid #e2e8f0' : 'none',
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedSubmodules((prev) => {
+                                            const next = new Set(prev);
+                                            if (next.has(subUid)) next.delete(subUid);
+                                            else next.add(subUid);
+                                            return next;
+                                          })
+                                        }
+                                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', display: 'flex', padding: 2 }}
+                                        title={subExpanded ? 'Collapse Submodule' : 'Expand Submodule to view Features'}
+                                      >
+                                        {subExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                                      </button>
+                                      <input
+                                        type="checkbox"
+                                        checked={subState.checked}
+                                        disabled={subKeys.length === 0}
+                                        onChange={(e) => togglePermissionKeys(subKeys, e.target.checked)}
+                                        style={{ accentColor: '#2563eb', cursor: 'pointer' }}
+                                      />
+                                      <span
+                                        onClick={() =>
+                                          setExpandedSubmodules((prev) => {
+                                            const next = new Set(prev);
+                                            if (next.has(subUid)) next.delete(subUid);
+                                            else next.add(subUid);
+                                            return next;
+                                          })
+                                        }
+                                        style={{ fontWeight: 600, fontSize: '0.84rem', color: '#1e293b', cursor: 'pointer' }}
+                                      >
+                                        {sub.name}
+                                      </span>
+                                    </div>
+                                    <span style={{ fontSize: '0.72rem', color: subState.count > 0 ? '#2563eb' : '#64748b', fontWeight: 600 }}>
+                                      {subState.count}/{subKeys.length} selected
+                                    </span>
+                                  </div>
+
+                                  {/* Level 3: Features / Screens */}
+                                  {subExpanded && (
+                                    <div style={{ padding: '0.55rem 0.85rem 0.65rem 2rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                                      {(sub.features || []).map((feat) => {
+                                        const featUid = `${mod.id}::${sub.id}::${feat.id}`;
+                                        const featExpanded = expandedFeatures.has(featUid);
+                                        const fKeys = collectFeatureExecutableKeys(feat);
+                                        const fState = getKeysSelectionState(fKeys);
+                                        const ops = (feat.operations || []).filter((o) => o.executable !== false);
+
+                                        return (
+                                          <div
+                                            key={feat.id}
+                                            style={{
+                                              border: `1px solid ${fState.checked ? '#93c5fd' : '#e2e8f0'}`,
+                                              borderRadius: '6px',
+                                              backgroundColor: '#ffffff',
+                                            }}
+                                          >
+                                            <div
+                                              style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                gap: '0.5rem',
+                                                padding: '0.45rem 0.7rem',
+                                                backgroundColor: fState.checked ? '#eff6ff' : '#fafafa',
+                                                borderBottom: featExpanded ? '1px solid #e2e8f0' : 'none',
+                                              }}
+                                            >
+                                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setExpandedFeatures((prev) => {
+                                                      const next = new Set(prev);
+                                                      if (next.has(featUid)) next.delete(featUid);
+                                                      else next.add(featUid);
+                                                      return next;
+                                                    })
+                                                  }
+                                                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', display: 'flex', padding: 1 }}
+                                                  title={featExpanded ? 'Hide Operations' : 'Expand Feature to select Operations'}
+                                                >
+                                                  {featExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                                </button>
+                                                <input
+                                                  type="checkbox"
+                                                  checked={fState.checked}
+                                                  disabled={fKeys.length === 0}
+                                                  onChange={(e) => togglePermissionKeys(fKeys, e.target.checked)}
+                                                  style={{ accentColor: '#2563eb', cursor: 'pointer' }}
+                                                />
+                                                <span
+                                                  onClick={() =>
+                                                    setExpandedFeatures((prev) => {
+                                                      const next = new Set(prev);
+                                                      if (next.has(featUid)) next.delete(featUid);
+                                                      else next.add(featUid);
+                                                      return next;
+                                                    })
+                                                  }
+                                                  style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155', cursor: 'pointer' }}
+                                                >
+                                                  {feat.name}
+                                                </span>
+                                              </div>
+                                              <span style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                                                {fState.count}/{fKeys.length} actions
+                                              </span>
+                                            </div>
+
+                                            {/* Level 4: Applicable Operations / Actions */}
+                                            {featExpanded && (
+                                              <div
+                                                style={{
+                                                  padding: '0.55rem 0.8rem 0.6rem 2rem',
+                                                  display: 'flex',
+                                                  flexWrap: 'wrap',
+                                                  gap: '0.5rem 0.9rem',
+                                                  backgroundColor: '#ffffff',
+                                                }}
+                                              >
+                                                {ops.map((op) => {
+                                                  const checked = selectedPermissions.has(op.permissionKey);
+                                                  return (
+                                                    <label
+                                                      key={op.permissionKey}
+                                                      style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: '0.38rem',
+                                                        fontSize: '0.76rem',
+                                                        fontWeight: checked ? 600 : 500,
+                                                        color: checked ? '#1e40af' : '#475569',
+                                                        cursor: 'pointer',
+                                                        padding: '0.2rem 0.5rem',
+                                                        borderRadius: '4px',
+                                                        backgroundColor: checked ? '#eff6ff' : '#f8fafc',
+                                                        border: `1px solid ${checked ? '#93c5fd' : '#e2e8f0'}`,
+                                                      }}
+                                                    >
+                                                      <input
+                                                        type="checkbox"
+                                                        checked={checked}
+                                                        onChange={(e) => togglePermissionKeys([op.permissionKey], e.target.checked)}
+                                                        style={{ accentColor: '#2563eb' }}
+                                                      />
+                                                      <span>{op.label}</span>
+                                                    </label>
+                                                  );
+                                                })}
+                                              </div>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* STEP 3: CRUD Checklist Matrix */}
+          {currentStep === 3 && (
+            <div>
               {validationErrors.permissions && (
-                <div style={{ color: '#dc2626', fontSize: '0.8rem', marginBottom: '0.6rem', fontWeight: 500 }}>
+                <div style={{ padding: '0.6rem 0.9rem', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '6px', color: '#b91c1c', fontSize: '0.8rem', marginBottom: '0.8rem' }}>
                   {validationErrors.permissions}
                 </div>
               )}
 
-              {/* Clean High-Level ERP Module Matrix */}
               <div
                 style={{
-                  border: '1px solid var(--border-light, #e2e8f0)',
-                  borderRadius: '8px',
-                  overflowX: 'auto',
-                  backgroundColor: 'var(--bg-card, #ffffff)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  marginBottom: '0.85rem',
+                  flexWrap: 'wrap',
                 }}
               >
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.825rem' }}>
+                <div style={{ position: 'relative', flex: 1, minWidth: '220px' }}>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Filter matrix by module, submodule, or screen..."
+                    style={{ paddingLeft: '2.2rem', height: '34px' }}
+                    value={matrixSearch}
+                    onChange={(e) => setMatrixSearch(e.target.value)}
+                  />
+                  <Search size={14} color="#94a3b8" style={{ position: 'absolute', left: '0.7rem', top: '50%', transform: 'translateY(-50%)' }} />
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.74rem', padding: '0.3rem 0.6rem' }}
+                    onClick={() => setExpandedMatrixModules(new Set(moduleTree.map((m) => m.id)))}
+                  >
+                    <ChevronsDown size={13} /> Expand All
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.74rem', padding: '0.3rem 0.6rem' }}
+                    onClick={() => setExpandedMatrixModules(new Set())}
+                  >
+                    <ChevronsUp size={13} /> Collapse All
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.74rem', padding: '0.3rem 0.6rem', color: '#16a34a' }}
+                    onClick={handleSelectAllPermitted}
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.74rem', padding: '0.3rem 0.6rem', color: '#dc2626' }}
+                    onClick={handleClearAll}
+                  >
+                    Deselect All
+                  </button>
+                </div>
+              </div>
+
+              <div className="table-container" style={{ border: '1px solid #cbd5e1', borderRadius: '8px', overflowX: 'auto' }}>
+                <table className="data-table" style={{ fontSize: '0.78rem', width: '100%' }}>
                   <thead>
-                    <tr style={{ backgroundColor: 'var(--bg-subtle, #f8fafc)', borderBottom: '1px solid var(--border-light, #e2e8f0)' }}>
-                      <th style={{ padding: '0.75rem 1rem', textAlign: 'left', fontWeight: 600, minWidth: '240px' }}>
-                        ERP Module
-                      </th>
-                      <th style={{ padding: '0.75rem 0.6rem', textAlign: 'center', fontWeight: 600, width: '138px' }}>
-                        Access Mode
-                      </th>
-                      {ACTION_COLUMNS.map((col) => (
-                        <th
-                          key={col.key}
-                          style={{
-                            padding: '0.75rem 0.4rem',
-                            textAlign: 'center',
-                            fontWeight: 600,
-                            width: col.width,
-                            fontSize: '0.78rem',
-                          }}
-                        >
+                    <tr style={{ backgroundColor: '#f1f5f9' }}>
+                      <th style={{ minWidth: '250px' }}>Module / Submodule / Feature</th>
+                      {MATRIX_COLUMNS.map((col) => (
+                        <th key={col.key} style={{ textAlign: 'center', minWidth: '68px', whiteSpace: 'nowrap', fontSize: '0.72rem' }}>
                           {col.label}
                         </th>
                       ))}
-                      <th style={{ padding: '0.75rem 0.6rem', textAlign: 'center', fontWeight: 600, width: '74px' }}>
-                        Select All
-                      </th>
+                      <th style={{ minWidth: '120px' }}>Access Mode</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {loadingRegistry ? (
-                      <tr>
-                        <td colSpan={ACTION_COLUMNS.length + 3} style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
-                          Loading authorized ERP modules...
-                        </td>
-                      </tr>
-                    ) : filteredModules.length === 0 ? (
-                      <tr>
-                        <td colSpan={ACTION_COLUMNS.length + 3} style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8' }}>
-                          No permitted ERP modules matched your search.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredModules.map((mod, idx) => {
-                        const mode = getModuleAccessMode(mod);
-                        const allPerms = mod.allPermissions || [];
-                        const allChecked =
-                          allPerms.length > 0 && allPerms.every((p) => selectedPermissions.has(p));
+                    {filteredMatrixTree.map((mod) => {
+                      const isExpanded = expandedMatrixModules.has(mod.id);
+                      const modOps = getAllOpsFromModule(mod);
+                      const modExecKeys = collectModuleExecutableKeys(mod);
+                      const modMode = getNodeAccessMode(modExecKeys, modOps);
+                      const modeMeta = MODE_LABELS[modMode];
 
-                        return (
-                          <tr
-                            key={mod.id}
-                            style={{
-                              borderBottom:
-                                idx === filteredModules.length - 1
-                                  ? 'none'
-                                  : '1px solid var(--border-light, #f1f5f9)',
-                              backgroundColor:
-                                mode !== 'no_access'
-                                  ? 'rgba(37, 99, 235, 0.025)'
-                                  : 'transparent',
-                            }}
-                          >
-                            <td style={{ padding: '0.75rem 1rem' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.15rem', flexWrap: 'wrap' }}>
-                                <span style={{ fontWeight: 600, color: 'var(--text-main, #0f172a)' }}>
-                                  {mod.name}
-                                </span>
+                      return (
+                        <React.Fragment key={mod.id}>
+                          {/* Level 1: Module Row */}
+                          <tr style={{ backgroundColor: mod.comingSoon ? '#f8fafc' : '#eff6ff', fontWeight: 700 }}>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedMatrixModules((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(mod.id)) next.delete(mod.id);
+                                      else next.add(mod.id);
+                                      return next;
+                                    })
+                                  }
+                                  style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', padding: 2, color: '#334155' }}
+                                >
+                                  {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                                </button>
+                                <span>{mod.name}</span>
                                 {mod.comingSoon && (
-                                  <span
-                                    style={{
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '0.2rem',
-                                      fontSize: '0.65rem',
-                                      fontWeight: 600,
-                                      padding: '0.1rem 0.4rem',
-                                      borderRadius: '9999px',
-                                      backgroundColor: '#f1f5f9',
-                                      color: '#64748b',
-                                    }}
-                                  >
-                                    <Clock size={10} /> Upcoming
+                                  <span style={{ fontSize: '0.62rem', backgroundColor: '#fef3c7', color: '#92400e', padding: '1px 5px', borderRadius: '4px' }}>
+                                    Coming Soon
                                   </span>
                                 )}
                               </div>
-                              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted, #64748b)', lineHeight: 1.35 }}>
-                                {mod.description}
-                              </div>
                             </td>
 
-                            <td style={{ padding: '0.5rem 0.6rem', textAlign: 'center' }}>
-                              <select
-                                aria-label={`${mod.name} Access Mode`}
-                                className="form-select"
-                                value={mode}
-                                onChange={(e) => handleSetModuleAccessMode(mod, e.target.value)}
-                                style={{
-                                  fontSize: '0.75rem',
-                                  padding: '0.28rem 0.45rem',
-                                  minWidth: '124px',
-                                  fontWeight: 600,
-                                }}
-                              >
-                                <option value="no_access">No Access</option>
-                                <option value="read_only">Read Only</option>
-                                <option value="custom">Custom Access</option>
-                                <option value="full">Full Access</option>
-                              </select>
-                            </td>
-
-                            {ACTION_COLUMNS.map((col) => {
-                              const bucketPerms = mod.actionBuckets?.[col.key] || [];
-                              if (bucketPerms.length === 0) {
-                                return (
-                                  <td key={col.key} style={{ padding: '0.5rem', textAlign: 'center', color: '#cbd5e1' }}>
-                                    —
-                                  </td>
-                                );
-                              }
-                              const checked = isBucketChecked(mod, col.key);
+                            {MATRIX_COLUMNS.map((col) => {
+                              const colKeys = getColumnKeysForList(modOps, col);
+                              const colState = getKeysSelectionState(colKeys);
+                              const disabled = colKeys.length === 0 || (mod.comingSoon && col.key !== 'view');
                               return (
-                                <td key={col.key} style={{ padding: '0.5rem', textAlign: 'center' }}>
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`${mod.name} ${col.label}`}
-                                    checked={checked}
-                                    onChange={() => handleToggleBucket(mod, col.key)}
-                                    style={{ cursor: 'pointer', width: '16px', height: '16px' }}
-                                  />
+                                <td key={col.key} style={{ textAlign: 'center' }}>
+                                  {colKeys.length > 0 ? (
+                                    <input
+                                      type="checkbox"
+                                      checked={colState.checked}
+                                      disabled={disabled}
+                                      onChange={(e) => togglePermissionKeys(colKeys, e.target.checked)}
+                                      style={{ accentColor: '#2563eb', cursor: disabled ? 'not-allowed' : 'pointer' }}
+                                      title={disabled ? 'Coming Soon (Unavailable)' : `Toggle ${col.label} across ${mod.name}`}
+                                    />
+                                  ) : (
+                                    <span style={{ color: '#cbd5e1' }}>—</span>
+                                  )}
                                 </td>
                               );
                             })}
 
-                            <td style={{ padding: '0.5rem', textAlign: 'center' }}>
-                              <input
-                                type="checkbox"
-                                aria-label={`Select all ${mod.name}`}
-                                checked={allChecked}
-                                onChange={() => handleToggleModuleAll(mod)}
-                                title={`Toggle all permitted actions for ${mod.name}`}
-                                style={{ cursor: 'pointer', width: '16px', height: '16px' }}
-                              />
+                            <td>
+                              {mod.comingSoon ? (
+                                <span style={{ fontSize: '0.7rem', color: '#94a3b8', fontWeight: 600 }}>Locked</span>
+                              ) : (
+                                <select
+                                  value={modMode}
+                                  onChange={(e) => handleSetNodeAccessMode(modExecKeys, modOps, e.target.value)}
+                                  style={{
+                                    width: '100%',
+                                    fontSize: '0.72rem',
+                                    fontWeight: 700,
+                                    padding: '0.2rem 0.4rem',
+                                    borderRadius: '4px',
+                                    backgroundColor: modeMeta.bg,
+                                    color: modeMeta.color,
+                                    border: `1px solid ${modeMeta.border}`,
+                                  }}
+                                >
+                                  <option value="no_access">No Access</option>
+                                  <option value="read_only">Read Only</option>
+                                  <option value="custom">Custom</option>
+                                  <option value="full">Full Access</option>
+                                </select>
+                              )}
                             </td>
                           </tr>
-                        );
-                      })
-                    )}
+
+                          {/* Level 2 & Level 3: Submodules & Features */}
+                          {isExpanded &&
+                            (mod.submodules || []).map((sub) => {
+                              const subOps = getAllOpsFromSubmodule(sub);
+                              const subExecKeys = collectSubmoduleExecutableKeys(sub);
+                              const subMode = getNodeAccessMode(subExecKeys, subOps);
+                              const subModeMeta = MODE_LABELS[subMode];
+
+                              return (
+                                <React.Fragment key={sub.id}>
+                                  <tr style={{ backgroundColor: '#f8fafc', fontWeight: 600 }}>
+                                    <td style={{ paddingLeft: '1.85rem', color: '#1e293b' }}>
+                                      ↳ {sub.name}
+                                    </td>
+                                    {MATRIX_COLUMNS.map((col) => {
+                                      const colKeys = getColumnKeysForList(subOps, col);
+                                      const colState = getKeysSelectionState(colKeys);
+                                      const disabled = colKeys.length === 0 || (mod.comingSoon && col.key !== 'view');
+                                      return (
+                                        <td key={col.key} style={{ textAlign: 'center' }}>
+                                          {colKeys.length > 0 ? (
+                                            <input
+                                              type="checkbox"
+                                              checked={colState.checked}
+                                              disabled={disabled}
+                                              onChange={(e) => togglePermissionKeys(colKeys, e.target.checked)}
+                                              style={{ accentColor: '#2563eb' }}
+                                            />
+                                          ) : (
+                                            <span style={{ color: '#cbd5e1' }}>—</span>
+                                          )}
+                                        </td>
+                                      );
+                                    })}
+                                    <td>
+                                      {!mod.comingSoon && (
+                                        <select
+                                          value={subMode}
+                                          onChange={(e) => handleSetNodeAccessMode(subExecKeys, subOps, e.target.value)}
+                                          style={{
+                                            width: '100%',
+                                            fontSize: '0.7rem',
+                                            fontWeight: 600,
+                                            padding: '0.15rem 0.35rem',
+                                            borderRadius: '4px',
+                                            backgroundColor: subModeMeta.bg,
+                                            color: subModeMeta.color,
+                                            border: `1px solid ${subModeMeta.border}`,
+                                          }}
+                                        >
+                                          <option value="no_access">No Access</option>
+                                          <option value="read_only">Read Only</option>
+                                          <option value="custom">Custom</option>
+                                          <option value="full">Full Access</option>
+                                        </select>
+                                      )}
+                                    </td>
+                                  </tr>
+
+                                  {(sub.features || []).map((feat) => {
+                                    const featOps = feat.operations || [];
+                                    const featExecKeys = collectFeatureExecutableKeys(feat);
+                                    const featMode = getNodeAccessMode(featExecKeys, featOps);
+                                    return (
+                                      <tr key={feat.id} style={{ backgroundColor: '#ffffff' }}>
+                                        <td style={{ paddingLeft: '3rem', color: '#475569' }}>• {feat.name}</td>
+                                        {MATRIX_COLUMNS.map((col) => {
+                                          const colKeys = getColumnKeysForList(featOps, col);
+                                          const colState = getKeysSelectionState(colKeys);
+                                          const disabled = colKeys.length === 0 || (mod.comingSoon && col.key !== 'view');
+                                          return (
+                                            <td key={col.key} style={{ textAlign: 'center' }}>
+                                              {colKeys.length > 0 ? (
+                                                <input
+                                                  type="checkbox"
+                                                  checked={colState.checked}
+                                                  disabled={disabled}
+                                                  onChange={(e) => togglePermissionKeys(colKeys, e.target.checked)}
+                                                  style={{ accentColor: '#2563eb' }}
+                                                  title={colKeys.join(', ')}
+                                                />
+                                              ) : (
+                                                <span style={{ color: '#e2e8f0' }}>—</span>
+                                              )}
+                                            </td>
+                                          );
+                                        })}
+                                        <td style={{ fontSize: '0.68rem', fontWeight: 600, color: MODE_LABELS[featMode].color }}>
+                                          {MODE_LABELS[featMode].label}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </React.Fragment>
+                              );
+                            })}
+                        </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             </div>
           )}
 
-          {/* STEP 2: Review & Save */}
-          {currentStep === 2 && (
-            <div>
-              <div
-                style={{
-                  backgroundColor: 'var(--bg-card, #ffffff)',
-                  border: '1px solid var(--border-light, #e2e8f0)',
-                  borderRadius: '8px',
-                  padding: '1.25rem',
-                  marginBottom: '1.25rem',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
-                      <ShieldCheck size={20} color="#2563eb" />
-                      <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-main, #0f172a)' }}>
-                        {name}
-                      </h3>
-                      <span
-                        style={{
-                          padding: '0.15rem 0.5rem',
-                          borderRadius: '4px',
-                          fontSize: '0.725rem',
-                          fontWeight: 600,
-                          backgroundColor: status === 'active' ? '#dcfce7' : '#fee2e2',
-                          color: status === 'active' ? '#16a34a' : '#b91c1c',
-                        }}
-                      >
-                        {status === 'active' ? 'Active' : 'Inactive'}
-                      </span>
-                    </div>
-                    <p style={{ margin: 0, color: 'var(--text-muted, #64748b)', fontSize: '0.85rem' }}>
-                      {description || 'No description provided.'}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setCurrentStep(1)}
-                    style={{ fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-                  >
-                    <Edit2 size={13} /> Edit Permissions
-                  </button>
+          {/* STEP 4: Special Operations & Risk Classification */}
+          {currentStep === 4 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.85rem' }}>
+                <div style={{ padding: '0.9rem 1rem', borderRadius: '8px', border: `1px solid ${RISK_STYLES.LOW.border}`, backgroundColor: RISK_STYLES.LOW.bg }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: RISK_STYLES.LOW.color }}>LOW RISK OPERATIONS</div>
+                  <div style={{ fontSize: '1.4rem', fontWeight: 800, color: RISK_STYLES.LOW.color, marginTop: 4 }}>{riskBreakdown.low.length}</div>
+                  <div style={{ fontSize: '0.72rem', color: '#475569' }}>View, Print, Export, Download</div>
                 </div>
+                <div style={{ padding: '0.9rem 1rem', borderRadius: '8px', border: `1px solid ${RISK_STYLES.MEDIUM.border}`, backgroundColor: RISK_STYLES.MEDIUM.bg }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: RISK_STYLES.MEDIUM.color }}>MEDIUM RISK OPERATIONS</div>
+                  <div style={{ fontSize: '1.4rem', fontWeight: 800, color: RISK_STYLES.MEDIUM.color, marginTop: 4 }}>{riskBreakdown.medium.length}</div>
+                  <div style={{ fontSize: '0.72rem', color: '#475569' }}>Create, Edit, Post, Reconcile, Import</div>
+                </div>
+                <div style={{ padding: '0.9rem 1rem', borderRadius: '8px', border: `1px solid ${RISK_STYLES.HIGH.border}`, backgroundColor: RISK_STYLES.HIGH.bg }}>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: RISK_STYLES.HIGH.color }}>HIGH RISK OPERATIONS</div>
+                  <div style={{ fontSize: '1.4rem', fontWeight: 800, color: RISK_STYLES.HIGH.color, marginTop: 4 }}>{riskBreakdown.high.length}</div>
+                  <div style={{ fontSize: '0.72rem', color: '#475569' }}>Delete, Cancel, Reverse, Approve, Override, Admin</div>
+                </div>
+              </div>
 
+              {/* High-Risk Warning & Authorization Acknowledgment */}
+              {riskBreakdown.high.length > 0 && (
                 <div
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(3, 1fr)',
-                    gap: '1rem',
-                    marginTop: '1.1rem',
-                    paddingTop: '1rem',
-                    borderTop: '1px solid var(--border-light, #f1f5f9)',
+                    padding: '1rem 1.15rem',
+                    borderRadius: '8px',
+                    backgroundColor: '#fef2f2',
+                    border: '1px solid #fecaca',
                   }}
                 >
-                  <div style={{ backgroundColor: 'var(--bg-subtle, #f8fafc)', padding: '0.75rem 1rem', borderRadius: '6px' }}>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)' }}>Accessible ERP Modules</div>
-                    <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#16a34a' }}>
-                      {activeModulesSummary.length} / {highLevelModules.length}
-                    </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#b91c1c', fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.35rem' }}>
+                    <ShieldAlert size={18} />
+                    High-Risk Security Warning ({riskBreakdown.high.length} Critical Permissions Selected)
                   </div>
-
-                  <div style={{ backgroundColor: 'var(--bg-subtle, #f8fafc)', padding: '0.75rem 1rem', borderRadius: '6px' }}>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)' }}>Permission Grants</div>
-                    <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#2563eb' }}>
-                      {selectedPermissions.size}
+                  <p style={{ margin: '0 0 0.7rem', fontSize: '0.8rem', color: '#7f1d1d' }}>
+                    This role grants high-impact accounting or administrative actions (such as deleting ledgers, cancelling/reversing vouchers, overriding credit limits, or managing security access). Every execution is permanently logged in the audit trail.
+                  </p>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 700, fontSize: '0.82rem', color: '#991b1b' }}>
+                    <input
+                      type="checkbox"
+                      checked={highRiskAcknowledged}
+                      onChange={(e) => {
+                        setHighRiskAcknowledged(e.target.checked);
+                        if (validationErrors.risk) setValidationErrors((p) => ({ ...p, risk: null }));
+                      }}
+                      style={{ width: '16px', height: '16px', accentColor: '#dc2626' }}
+                    />
+                    I confirm these high-risk privileges are authorized under company internal control policy.
+                  </label>
+                  {validationErrors.risk && (
+                    <div style={{ color: '#dc2626', fontSize: '0.76rem', marginTop: '0.35rem' }}>
+                      {validationErrors.risk}
                     </div>
+                  )}
+                </div>
+              )}
+
+              {/* Special Operations Interactive Controls */}
+              <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden' }}>
+                <div style={{ padding: '0.75rem 1rem', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', fontWeight: 700, fontSize: '0.85rem', color: '#0f172a' }}>
+                  Special & High-Risk Workflow Permissions
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '0.65rem', padding: '0.85rem' }}>
+                  {specialOperations.map((sp) => {
+                    const checked = selectedPermissions.has(sp.permissionKey);
+                    const rs = RISK_STYLES[sp.risk] || RISK_STYLES.HIGH;
+                    return (
+                      <label
+                        key={sp.permissionKey}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: '0.6rem',
+                          padding: '0.7rem 0.85rem',
+                          borderRadius: '6px',
+                          border: `1px solid ${checked ? rs.border : '#e2e8f0'}`,
+                          backgroundColor: checked ? rs.bg : '#ffffff',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => togglePermissionKeys([sp.permissionKey], e.target.checked)}
+                          style={{ marginTop: 3, accentColor: '#dc2626' }}
+                        />
+                        <div style={{ flex: 1 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                            <span style={{ fontWeight: 700, fontSize: '0.82rem', color: '#0f172a' }}>{sp.label}</span>
+                            <span style={{ fontSize: '0.64rem', fontWeight: 800, padding: '1px 6px', borderRadius: '4px', backgroundColor: rs.bg, color: rs.color, border: `1px solid ${rs.border}` }}>
+                              {sp.risk}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>{sp.module}</div>
+                          <div style={{ fontSize: '0.72rem', color: '#475569', marginTop: 3 }}>{sp.warning}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 5: Data Access Scope */}
+          {currentStep === 5 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <div style={{ fontSize: '0.85rem', color: '#475569' }}>
+                Define default record-level and branch-level visibility boundaries enforced across ERP APIs for this role.
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                {DATA_SCOPE_OPTIONS.map((opt) => {
+                  const locked = opt.requiresAllBranches && !canGrantAllBranches;
+                  const active = dataScopeType === opt.id;
+                  return (
+                    <label
+                      key={opt.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '0.6rem',
+                        padding: '0.9rem 1rem',
+                        borderRadius: '8px',
+                        border: `1.5px solid ${active ? '#2563eb' : '#e2e8f0'}`,
+                        backgroundColor: locked ? '#f8fafc' : active ? '#eff6ff' : '#ffffff',
+                        cursor: locked ? 'not-allowed' : 'pointer',
+                        opacity: locked ? 0.65 : 1,
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="dataScopeType"
+                        checked={active}
+                        disabled={locked}
+                        onChange={() => {
+                          setDataScopeType(opt.id);
+                          if (validationErrors.dataScope) setValidationErrors((p) => ({ ...p, dataScope: null }));
+                        }}
+                        style={{ marginTop: 3, accentColor: '#2563eb' }}
+                      />
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: '0.86rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {opt.title}
+                          {locked && <Lock size={12} color="#94a3b8" />}
+                        </div>
+                        <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: 3 }}>{opt.description}</div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {dataScopeType === 'selected_branches' && (
+                <div style={{ border: '1px solid #bfdbfe', borderRadius: '8px', padding: '1rem', backgroundColor: '#f8fafc' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.84rem', color: '#1e40af', marginBottom: '0.6rem' }}>
+                    <GitBranch size={15} /> Select Authorized Branches
                   </div>
-
-                  <div style={{ backgroundColor: 'var(--bg-subtle, #f8fafc)', padding: '0.75rem 1rem', borderRadius: '6px' }}>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted, #64748b)' }}>Company Scope</div>
-                    <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-main, #0f172a)', marginTop: '0.2rem' }}>
-                      {role?.company?.name ||
-                        companies.find((c) => c._id === targetCompanyId)?.name ||
-                        selectedCompany?.name ||
-                        'Global Template'}
+                  {companyBranches.length === 0 ? (
+                    <div style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                      No branches configured for the selected company yet.
                     </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      {companyBranches.map((b) => {
+                        const checked = scopedBranchIds.includes(b._id);
+                        return (
+                          <label
+                            key={b._id}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '0.4rem 0.7rem',
+                              borderRadius: '6px',
+                              border: `1px solid ${checked ? '#2563eb' : '#cbd5e1'}`,
+                              backgroundColor: checked ? '#eff6ff' : '#ffffff',
+                              fontSize: '0.8rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setScopedBranchIds((prev) => [...prev, b._id]);
+                                } else {
+                                  setScopedBranchIds((prev) => prev.filter((id) => id !== b._id));
+                                }
+                              }}
+                              style={{ accentColor: '#2563eb' }}
+                            />
+                            {b.name} ({b.code})
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {validationErrors.dataScope && (
+                    <div style={{ color: '#dc2626', fontSize: '0.76rem', marginTop: '0.4rem' }}>
+                      {validationErrors.dataScope}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* STEP 6: Review & Save Policy */}
+          {currentStep === 6 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div
+                style={{
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '8px',
+                  padding: '1rem 1.25rem',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '1rem',
+                }}
+              >
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <ShieldCheck size={20} color="#2563eb" />
+                    <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: '#0f172a' }}>{name}</h3>
+                    {code && (
+                      <code style={{ fontSize: '0.74rem', backgroundColor: '#e2e8f0', padding: '1px 6px', borderRadius: '4px' }}>
+                        {code}
+                      </code>
+                    )}
+                    {department && (
+                      <span style={{ fontSize: '0.74rem', color: '#475569', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', padding: '1px 7px', borderRadius: '4px' }}>
+                        {department}
+                      </span>
+                    )}
+                  </div>
+                  <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: '#64748b' }}>
+                    {description || 'Enterprise custom RBAC profile.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.76rem', padding: '0.35rem 0.65rem' }}
+                  onClick={() => setCurrentStep(1)}
+                >
+                  <Edit2 size={13} /> Edit Details
+                </button>
+              </div>
+
+              {/* KPI Summary Strip */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.7rem' }}>
+                <div style={{ padding: '0.75rem', borderRadius: '6px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
+                  <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>SELECTED MODULES</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#0f172a' }}>{summaryStats.selectedModules.length}</div>
+                </div>
+                <div style={{ padding: '0.75rem', borderRadius: '6px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
+                  <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>SUBMODULES</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#0f172a' }}>{summaryStats.selectedSubmodules.length}</div>
+                </div>
+                <div style={{ padding: '0.75rem', borderRadius: '6px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
+                  <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>TOTAL PERMISSIONS</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#2563eb' }}>{summaryStats.totalPermissions}</div>
+                </div>
+                <div style={{ padding: '0.75rem', borderRadius: '6px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
+                  <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>DATA SCOPE</div>
+                  <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#1e40af', marginTop: 4 }}>
+                    {DATA_SCOPE_OPTIONS.find((d) => d.id === dataScopeType)?.title}
                   </div>
                 </div>
               </div>
 
-              <h4 style={{ margin: '0 0 0.75rem 0', fontSize: '0.925rem', fontWeight: 600, color: 'var(--text-main, #0f172a)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <Layers size={16} color="#2563eb" /> Selected ERP Modules & Access Levels ({activeModulesSummary.length})
-              </h4>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                {activeModulesSummary.map((mod) => {
-                  const badge = MODE_LABELS[mod.mode] || MODE_LABELS.custom;
-                  return (
-                    <div
-                      key={mod.id}
-                      style={{
-                        backgroundColor: 'var(--bg-card, #ffffff)',
-                        border: '1px solid var(--border-light, #e2e8f0)',
-                        borderRadius: '6px',
-                        padding: '0.85rem 1rem',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '1rem',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                        <span style={{ fontWeight: 600, color: 'var(--text-main, #0f172a)', fontSize: '0.88rem' }}>
-                          {mod.name}
-                        </span>
-                        <span
-                          style={{
-                            padding: '0.15rem 0.5rem',
-                            borderRadius: '9999px',
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                            backgroundColor: badge.bg,
-                            color: badge.color,
-                            border: `1px solid ${badge.border}`,
-                          }}
-                        >
-                          {badge.label}
-                        </span>
+              {/* Permission Summary by Module */}
+              <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden' }}>
+                <div style={{ padding: '0.7rem 1rem', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 700, fontSize: '0.84rem', color: '#1e293b' }}>
+                    Permission Summary ({summaryStats.selectedModules.length} Modules)
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.72rem', padding: '0.25rem 0.55rem' }}
+                    onClick={() => setCurrentStep(3)}
+                  >
+                    Edit Matrix
+                  </button>
+                </div>
+                <div style={{ padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.6rem', maxHeight: '220px', overflowY: 'auto' }}>
+                  {summaryStats.selectedModules.map((mod) => (
+                    <div key={mod.id} style={{ padding: '0.6rem 0.85rem', border: '1px solid #e2e8f0', borderRadius: '6px', backgroundColor: '#ffffff' }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.82rem', color: '#0f172a', marginBottom: 4 }}>
+                        {mod.name} ({mod.grantedCount} operations)
                       </div>
-
-                      <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                        {mod.grantedActions.map((act) => (
-                          <span
-                            key={act.key}
-                            style={{
-                              backgroundColor: '#eff6ff',
-                              color: '#1d4ed8',
-                              border: '1px solid #bfdbfe',
-                              padding: '0.15rem 0.5rem',
-                              borderRadius: '4px',
-                              fontSize: '0.725rem',
-                              fontWeight: 500,
-                            }}
-                          >
-                            {act.label}
-                          </span>
-                        ))}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}>
+                        {mod.grantedKeys.map((k) => {
+                          const meta = operationLookup.get(k);
+                          return (
+                            <span
+                              key={k}
+                              style={{
+                                fontSize: '0.69rem',
+                                padding: '0.12rem 0.45rem',
+                                borderRadius: '4px',
+                                backgroundColor: '#eff6ff',
+                                color: '#1e40af',
+                                border: '1px solid #bfdbfe',
+                                fontWeight: 600,
+                              }}
+                            >
+                              {meta?.label || k}
+                            </span>
+                          );
+                        })}
                       </div>
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
+              </div>
+
+              {/* Audit Change Reason */}
+              <div>
+                <label className="form-label" style={{ fontWeight: 600, fontSize: '0.82rem' }}>
+                  Policy Change / Audit Note (Recorded in Immutable Audit Trail)
+                </label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder={isEditing ? 'Reason for modifying permissions or scope...' : 'Reason for creating this role...'}
+                  value={auditReason}
+                  onChange={(e) => setAuditReason(e.target.value)}
+                />
               </div>
             </div>
           )}
         </div>
 
-        {/* Sticky Modal Footer */}
+        {/* Sticky Footer */}
         <div
           style={{
             padding: '0.85rem 1.5rem',
-            backgroundColor: 'var(--bg-subtle, #f8fafc)',
-            borderTop: '1px solid var(--border-light, #e2e8f0)',
+            backgroundColor: '#f8fafc',
+            borderTop: '1px solid #e2e8f0',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            flexShrink: 0,
+            gap: '0.75rem',
           }}
         >
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
-            Cancel
-          </button>
-
-          <div style={{ display: 'flex', gap: '0.75rem' }}>
-            {currentStep === 1 ? (
+          <div>
+            {currentStep > 1 && (
               <button
                 type="button"
-                className="btn btn-primary"
-                onClick={handleProceedToReview}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                className="btn btn-secondary"
+                onClick={() => setCurrentStep((p) => Math.max(1, p - 1))}
+                disabled={saving}
               >
-                <span>Review Role</span>
-                <ArrowRight size={15} />
+                <ArrowLeft size={15} /> Previous
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.65rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
+              Cancel
+            </button>
+            {currentStep < 6 ? (
+              <button type="button" className="btn btn-primary" onClick={handleNext}>
+                Next Step <ArrowRight size={15} />
               </button>
             ) : (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setCurrentStep(1)}
-                  disabled={saving}
-                  style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
-                >
-                  <ArrowLeft size={15} />
-                  <span>Back to Matrix</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handleSubmit}
-                  disabled={saving}
-                  style={{ minWidth: '125px' }}
-                >
-                  {saving ? 'Saving...' : isEditing ? 'Update Role' : 'Create Role'}
-                </button>
-              </>
+              <button type="button" className="btn btn-primary" onClick={handleSubmit} disabled={saving}>
+                <CheckCircle2 size={15} />{' '}
+                {saving ? 'Saving Policy...' : isEditing ? 'Save Role Policy' : isDuplicating ? 'Create Cloned Role' : 'Create Role Policy'}
+              </button>
             )}
           </div>
         </div>

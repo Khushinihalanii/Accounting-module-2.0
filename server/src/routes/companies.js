@@ -6,6 +6,7 @@ import {
   updateCompany,
   updateCompanyStatus,
   getLastEntryDate,
+  provisionCompanyAdmin,
 } from '../controllers/companyController.js';
 import {
   getNextBranchCode,
@@ -17,7 +18,7 @@ import {
   listBranchGroups,
   createBranchGroup,
 } from '../controllers/branchGroupController.js';
-import { authenticate, requirePermission, requireSuperAdmin, requireBranchAccess } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireSuperAdmin, requireOperationalUser, requireBranchAccess } from '../middleware/auth.js';
 import { successResponse } from '../utils/response.js';
 
 const router = Router();
@@ -31,33 +32,38 @@ router.get('/:id', requirePermission('companies.read'), getCompany);
 router.patch('/:id', requireSuperAdmin, updateCompany);
 router.put('/:id', requireSuperAdmin, updateCompany);
 router.patch('/:id/status', requireSuperAdmin, updateCompanyStatus);
-router.get('/:id/last-entry', requirePermission('companies.read'), getLastEntryDate);
+router.post('/:id/provision-admin', requireSuperAdmin, provisionCompanyAdmin);
+router.get('/:id/last-entry', requireOperationalUser, requirePermission('companies.read', 'vouchers.read', 'reports.read'), getLastEntryDate);
 
-// Sub-resource: Branches under a company
+// Sub-resource: Branches under a company (operational company administration only)
 router.get(
   '/:companyId/branches/next-code',
+  requireOperationalUser,
   requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
   getNextBranchCode
 );
 router.get(
   '/:companyId/branches',
+  requireOperationalUser,
   requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
   listBranches
 );
-router.post('/:companyId/branches', requirePermission('branches.manage'), createBranch);
+router.post('/:companyId/branches', requireOperationalUser, requirePermission('branches.manage'), createBranch);
 
-// Sub-resource: Branch Groups under a company
+// Sub-resource: Branch Groups under a company (operational company administration only)
 router.get(
   '/:companyId/branch-groups/next-code',
+  requireOperationalUser,
   requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
   getNextBranchGroupCode
 );
 router.get(
   '/:companyId/branch-groups',
+  requireOperationalUser,
   requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
   listBranchGroups
 );
-router.post('/:companyId/branch-groups', requirePermission('branches.manage'), createBranchGroup);
+router.post('/:companyId/branch-groups', requireOperationalUser, requirePermission('branches.manage'), createBranchGroup);
 
 // Branch access verification endpoints:
 router.get(

@@ -22,13 +22,22 @@ import {
   Clock,
   IndianRupee,
 } from 'lucide-react';
+import { useCompany } from '../../context/CompanyContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { serviceOrderRecordsApi } from '../../api/serviceOrderRecords.js';
 import { branchesApi } from '../../api/branches.js';
 import ServiceOrderRecordModal from './ServiceOrderRecordModal.jsx';
 import Modal from '../../components/common/Modal.jsx';
 
 export default function ServiceOrderRecordsPage() {
-  const [companyId, setCompanyId] = useState('');
+  const { selectedCompany } = useCompany();
+  const { hasPermission } = useAuth();
+  const companyId = selectedCompany?._id || '';
+  const canCreate = hasPermission('vouchers.create');
+  const canEdit = hasPermission('vouchers.update');
+  const canApprove = hasPermission('vouchers.approve') || hasPermission('vouchers.update');
+  const canCancel = hasPermission('vouchers.cancel') || hasPermission('vouchers.delete') || hasPermission('vouchers.update');
+
   const [branches, setBranches] = useState([]);
   const [selectedBranch, setSelectedBranch] = useState('');
 
@@ -47,15 +56,6 @@ export default function ServiceOrderRecordsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSor, setEditingSor] = useState(null);
   const [viewingSor, setViewingSor] = useState(null);
-
-  // Read company ID from local storage or context
-  useEffect(() => {
-    const cid =
-      localStorage.getItem('selectedCompanyId') ||
-      localStorage.getItem('companyId') ||
-      '';
-    setCompanyId(cid);
-  }, []);
 
   // Fetch branches
   useEffect(() => {
@@ -203,18 +203,20 @@ export default function ServiceOrderRecordsPage() {
             <span>Refresh</span>
           </button>
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              setEditingSor(null);
-              setIsModalOpen(true);
-            }}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', fontWeight: 700 }}
-          >
-            <Plus size={16} />
-            <span>Create Service Order</span>
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setEditingSor(null);
+                setIsModalOpen(true);
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', fontWeight: 700 }}
+            >
+              <Plus size={16} />
+              <span>Create Service Order</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -645,7 +647,7 @@ export default function ServiceOrderRecordsPage() {
                           <Eye size={14} />
                         </button>
 
-                        {sor.status === 'draft' && (
+                        {canEdit && sor.status === 'draft' && (
                           <button
                             type="button"
                             className="btn-icon"
@@ -667,7 +669,7 @@ export default function ServiceOrderRecordsPage() {
                           </button>
                         )}
 
-                        {sor.status === 'draft' && (
+                        {canApprove && sor.status === 'draft' && (
                           <button
                             type="button"
                             className="btn-icon"
@@ -686,7 +688,7 @@ export default function ServiceOrderRecordsPage() {
                           </button>
                         )}
 
-                        {sor.status !== 'cancelled' && sor.status !== 'billed' && (
+                        {canCancel && sor.status !== 'cancelled' && sor.status !== 'billed' && (
                           <button
                             type="button"
                             className="btn-icon"

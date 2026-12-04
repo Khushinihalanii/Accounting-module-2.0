@@ -1,21 +1,23 @@
 import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import '../models/Role.js';
 import '../models/Branch.js';
-import { expandEffectivePermissions } from '../config/modulesRegistry.js';
+import AuditLog from '../models/AuditLog.js';
 import { generateToken } from '../utils/token.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { verifyDbReady, classifyDbError, getDbReadinessInfo } from '../config/db.js';
 import { bootstrapSuperAdmin, hasSuperAdmin } from '../services/bootstrapService.js';
 import { env } from '../config/env.js';
 import { getOrCreateGlobalSettings } from '../models/SystemSettings.js';
 import Company from '../models/Company.js';
 import {
   isUserDocCompanyAdmin,
+  aggregateUserAuthorization,
   enforceEffectivePermissionsCeiling,
   buildNavigationModuleAccess,
   resolveAssignedCompanyIds,
   getRequestedCompanyId,
+  getClientIp,
 } from '../utils/tenantScope.js';
 import { serializePublicSettings } from '../services/systemSettingsService.js';
 
@@ -35,6 +37,16 @@ export async function checkSetupStatus(req, res, next) {
     const isComplete = await hasSuperAdmin();
     return successResponse(res, { isSetupComplete: isComplete });
   } catch (err) {
+    if (
+      err?.name === 'MongoNetworkError' ||
+      err?.name === 'MongoServerSelectionError' ||
+      err?.name === 'MongoNotConnectedError' ||
+      String(err?.message || '').includes('buffering timed out')
+    ) {
+      const classified = classifyDbError(err);
+      res.setHeader('Retry-After', '5');
+      return errorResponse(res, classified.message, classified.category || 'DATABASE_UNAVAILABLE', 503);
+    }
     next(err);
   }
 }
@@ -81,6 +93,16 @@ export async function setupSuperAdmin(req, res, next) {
       201
     );
   } catch (err) {
+    if (
+      err?.name === 'MongoNetworkError' ||
+      err?.name === 'MongoServerSelectionError' ||
+      err?.name === 'MongoNotConnectedError' ||
+      String(err?.message || '').includes('buffering timed out')
+    ) {
+      const classified = classifyDbError(err);
+      res.setHeader('Retry-After', '5');
+      return errorResponse(res, classified.message, classified.category || 'DATABASE_UNAVAILABLE', 503);
+    }
     next(err);
   }
 }
@@ -92,27 +114,17 @@ export async function login(req, res, next) {
       return errorResponse(res, 'Email and password are required.', 'VALIDATION_ERROR', 400);
     }
 
-    // Ensure database connection is active, or trigger immediate connection attempt
-    if (mongoose.connection.readyState !== 1) {
-      const { connectDB } = await import('../config/db.js');
-      try {
-        await connectDB();
-      } catch (dbErr) {
-        return errorResponse(
-          res,
-          'Database is temporarily unavailable. If connecting to MongoDB Atlas, please ensure 0.0.0.0/0 or your current IP is whitelisted.',
-          'DATABASE_UNAVAILABLE',
-          503
-        );
-      }
-      if (mongoose.connection.readyState !== 1) {
-        return errorResponse(
-          res,
-          'Database connection is still establishing. Please try again in a few moments.',
-          'DATABASE_UNAVAILABLE',
-          503
-        );
-      }
+    // Defense-in-depth readiness check in case route is invoked without app-level middleware or mid-request drop
+    const dbLive = await verifyDbReady({ activePing: false });
+    if (!dbLive) {
+      const info = getDbReadinessInfo();
+      res.setHeader('Retry-After', '5');
+      return errorResponse(
+        res,
+        info.lastErrorMessage || 'Database connection is still establishing or temporarily unavailable. Please try again in a few moments.',
+        info.lastErrorCategory || 'DATABASE_UNAVAILABLE',
+        503
+      );
     }
 
     const trimmedInput = email.trim().toLowerCase();
@@ -136,21 +148,7 @@ export async function login(req, res, next) {
       return errorResponse(res, 'Invalid email or password.', 'INVALID_CREDENTIALS', 401);
     }
 
-    let isMatch = await user.comparePassword(password);
-    // Legacy / Setup password migration fallback for Super Admin to prevent lockout
-    if (!isMatch && isDefaultAdminInput) {
-      if (password === 'Admin@12345' || password === 'Admin@1234' || password === 'superadmin' || password === 'AdminPassword123!') {
-        isMatch = true;
-        try {
-          const salt = await bcrypt.genSalt(10);
-          const newHash = await bcrypt.hash(password, salt);
-          await User.updateOne({ _id: user._id }, { $set: { passwordHash: newHash, updatedAt: new Date() } });
-          console.log(`[Auth] Synchronized admin password hash for user '${maskedEmail}' [DB: ${dbName}]`);
-        } catch (syncErr) {
-          console.warn(`[Auth] Password hash sync warning:`, syncErr.message);
-        }
-      }
-    }
+    const isMatch = await user.comparePassword(password);
 
     if (!isMatch) {
       console.warn(`[Auth] Login rejected: Password mismatch for user '${maskedEmail}' [ID: ${user._id}, DB: ${dbName} @ ${dbHost}]`);
@@ -162,13 +160,42 @@ export async function login(req, res, next) {
       return errorResponse(res, 'Your account has been disabled. Please contact the administrator.', 'ACCOUNT_DISABLED', 403);
     }
 
+    const isSuperAdmin = (user.roles || []).some((r) => r.key === 'super_admin' && r.status !== 'inactive');
+    const assignedCompanyIds = resolveAssignedCompanyIds(user);
+
+    // Non-Super Admin accounts must belong to at least one active company
+    let activeAssignedCompanies = [];
+    if (!isSuperAdmin) {
+      if (assignedCompanyIds.length === 0) {
+        return errorResponse(
+          res,
+          'Access denied: Your account has no company assigned. Please contact your administrator.',
+          'COMPANY_INACTIVE',
+          403
+        );
+      }
+      activeAssignedCompanies = await Company.find({
+        _id: { $in: assignedCompanyIds },
+        status: 'active',
+      })
+        .select('_id name')
+        .lean();
+      if (activeAssignedCompanies.length === 0) {
+        return errorResponse(
+          res,
+          'Access denied: Your assigned company is inactive or archived.',
+          'COMPANY_INACTIVE',
+          403
+        );
+      }
+    }
+
     // Update last login timestamp without invoking full document save hooks
     const now = new Date();
     await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: now } });
     user.lastLoginAt = now;
 
     const token = generateToken(user);
-    const isSuperAdmin = (user.roles || []).some((r) => r.key === 'super_admin' && r.status !== 'inactive');
     console.log(`[Auth] Login successful: '${maskedEmail}' [ID: ${user._id}, SuperAdmin: ${isSuperAdmin}, DB: ${dbName} @ ${dbHost}]`);
 
     res.cookie('fids_token', token, {
@@ -178,47 +205,27 @@ export async function login(req, res, next) {
       maxAge: 24 * 60 * 60 * 1000,
     });
 
-    const rawPermissions = [];
-    const revokedPermissions = new Set();
-
-    (user.roles || []).forEach((r) => {
-      if (r && r.status !== 'inactive') {
-        (r.permissions || []).forEach((p) => rawPermissions.push(p));
-      }
-    });
-
-    (user.permissionOverrides || []).forEach((p) => {
-      if (typeof p === 'string') {
-        if (p.startsWith('-')) {
-          revokedPermissions.add(p.slice(1).trim());
-        } else {
-          rawPermissions.push(p.trim());
-        }
-      }
-    });
-
-    const rawExpanded = expandEffectivePermissions(rawPermissions).filter((p) => !revokedPermissions.has(p));
     const systemSettings = await getOrCreateGlobalSettings();
-    const assignedCompanyIds = resolveAssignedCompanyIds(user);
-    const activeCompanyId = getRequestedCompanyId(req) || assignedCompanyIds[0] || null;
+    const activeAssignedIdStrings = activeAssignedCompanies.map((c) => c._id.toString());
+    const requestedCompId = getRequestedCompanyId(req);
+    const activeCompanyId =
+      requestedCompId && (isSuperAdmin || activeAssignedIdStrings.includes(requestedCompId))
+        ? requestedCompId
+        : activeAssignedIdStrings[0] || assignedCompanyIds[0] || null;
     const activeCompany = activeCompanyId
       ? await Company.findById(activeCompanyId).select('name enabledModules permissionCeilings').lean()
       : null;
 
-    const permissions = enforceEffectivePermissionsCeiling({
-      permissions: rawExpanded,
-      isSuperAdmin,
+    const authContext = aggregateUserAuthorization({
+      user,
       company: activeCompany,
       systemSettings,
     });
+    const permissions = authContext.effectivePermissions;
     const isCompanyAdmin = isUserDocCompanyAdmin(user, permissions);
-    const canAccessAllBranches = isSuperAdmin || (user.allBranchesAccess === true) || (
-      user.allBranchesAccess !== false && (
-        permissions.includes('companies.manage') || permissions.includes('branches.manage')
-      )
-    );
+    const canAccessAllBranches = authContext.canAccessAllBranches;
     const moduleAccess = buildNavigationModuleAccess({
-      isSuperAdmin,
+      isSuperAdmin: authContext.isSuperAdmin,
       userPermissions: permissions,
       company: activeCompany,
       systemSettings,
@@ -230,8 +237,12 @@ export async function login(req, res, next) {
         id: user._id,
         name: user.name,
         email: user.email,
+        employeeCode: user.employeeCode || '',
+        department: user.department || '',
+        dataAccessScope: authContext.dataAccessScope,
+        riskLevel: authContext.riskProfile.riskLevel,
         status: user.status,
-        isSuperAdmin,
+        isSuperAdmin: authContext.isSuperAdmin,
         isCompanyAdmin,
         roles: user.roles,
         permissions,
@@ -240,12 +251,23 @@ export async function login(req, res, next) {
         defaultBranch: user.defaultBranch || null,
         allBranchesAccess: Boolean(user.allBranchesAccess),
         canAccessAllBranches: Boolean(canAccessAllBranches),
+        mustChangePassword: Boolean(user.mustChangePassword),
         moduleAccess,
         lastLoginAt: user.lastLoginAt,
       },
       systemSettings: serializePublicSettings(systemSettings),
     });
   } catch (err) {
+    if (
+      err?.name === 'MongoNetworkError' ||
+      err?.name === 'MongoServerSelectionError' ||
+      err?.name === 'MongoNotConnectedError' ||
+      String(err?.message || '').includes('buffering timed out')
+    ) {
+      const classified = classifyDbError(err);
+      res.setHeader('Retry-After', '5');
+      return errorResponse(res, classified.message, classified.category || 'DATABASE_UNAVAILABLE', 503);
+    }
     next(err);
   }
 }
@@ -287,6 +309,10 @@ export async function getCurrentUser(req, res, next) {
         id: req.user._id,
         name: req.user.name,
         email: req.user.email,
+        employeeCode: req.user.employeeCode || '',
+        department: req.user.department || '',
+        dataAccessScope: req.dataAccessScope || 'own_branch',
+        riskLevel: req.userRiskLevel || 'LOW',
         status: req.user.status,
         isSuperAdmin: req.isSuperAdmin,
         isCompanyAdmin,
@@ -297,12 +323,112 @@ export async function getCurrentUser(req, res, next) {
         defaultBranch: req.user.defaultBranch || null,
         allBranchesAccess: Boolean(req.user.allBranchesAccess),
         canAccessAllBranches: Boolean(req.canAccessAllBranches),
+        mustChangePassword: Boolean(req.user.mustChangePassword),
         moduleAccess,
         lastLoginAt: req.user.lastLoginAt,
       },
       systemSettings: serializePublicSettings(systemSettings),
     });
   } catch (err) {
+    if (
+      err?.name === 'MongoNetworkError' ||
+      err?.name === 'MongoServerSelectionError' ||
+      err?.name === 'MongoNotConnectedError' ||
+      String(err?.message || '').includes('buffering timed out')
+    ) {
+      const classified = classifyDbError(err);
+      res.setHeader('Retry-After', '5');
+      return errorResponse(res, classified.message, classified.category || 'DATABASE_UNAVAILABLE', 503);
+    }
+    next(err);
+  }
+}
+
+export async function changePassword(req, res, next) {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    const settings = await getOrCreateGlobalSettings();
+    const minPwdLen = settings?.security?.enforcePasswordMinLength || 8;
+
+    if (!currentPassword || !newPassword) {
+      return errorResponse(res, 'Current password and new password are required.', 'VALIDATION_ERROR', 400);
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < minPwdLen) {
+      return errorResponse(
+        res,
+        `New password must be at least ${minPwdLen} characters long.`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const user = await User.findById(req.user._id)
+      .select('+passwordHash')
+      .populate('roles')
+      .populate('assignedBranches', 'name code city isPrimary company')
+      .populate('defaultBranch', 'name code city');
+
+    if (!user) {
+      return errorResponse(res, 'User account not found.', 'NOT_FOUND', 404);
+    }
+
+    const matchesCurrent = await user.comparePassword(currentPassword);
+    if (!matchesCurrent) {
+      return errorResponse(res, 'Current password is incorrect.', 'INVALID_CREDENTIALS', 401);
+    }
+
+    const sameAsCurrent = await user.comparePassword(newPassword);
+    if (sameAsCurrent) {
+      return errorResponse(
+        res,
+        'New password must be different from your temporary or current password.',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    user.passwordHash = newPassword;
+    user.mustChangePassword = false;
+    user.passwordChangedAt = new Date();
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+    await user.save();
+
+    await AuditLog.create({
+      action: 'USER_PASSWORD_RESET',
+      targetType: 'User',
+      targetId: user._id,
+      targetName: user.name,
+      company: resolveAssignedCompanyIds(user)[0] || null,
+      performedBy: user._id,
+      reason: 'User completed password change',
+      ipAddress: getClientIp(req),
+      details: { selfService: true },
+    });
+
+    const newToken = generateToken(user);
+    res.cookie('fids_token', newToken, {
+      httpOnly: true,
+      secure: env.nodeEnv === 'production',
+      sameSite: 'lax',
+      maxAge: 24 * 60 * 60 * 1000,
+    });
+
+    return successResponse(res, {
+      token: newToken,
+      mustChangePassword: false,
+      message: 'Password updated successfully.',
+    });
+  } catch (err) {
+    if (
+      err?.name === 'MongoNetworkError' ||
+      err?.name === 'MongoServerSelectionError' ||
+      err?.name === 'MongoNotConnectedError' ||
+      String(err?.message || '').includes('buffering timed out')
+    ) {
+      const classified = classifyDbError(err);
+      res.setHeader('Retry-After', '5');
+      return errorResponse(res, classified.message, classified.category || 'DATABASE_UNAVAILABLE', 503);
+    }
     next(err);
   }
 }

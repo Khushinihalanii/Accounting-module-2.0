@@ -33,9 +33,12 @@ router.get('/health/db', async (req, res) => {
     success: false,
     api: 'ok',
     database: dbHealth.status || 'disconnected',
+    lastConnectedAt: dbHealth.lastConnectedAt || null,
+    lastDisconnectedAt: dbHealth.lastDisconnectedAt || null,
+    reconnectAttempts: dbHealth.reconnectAttempts || 0,
     error: {
-      code: 'DATABASE_UNAVAILABLE',
-      message: 'Database connection is currently unavailable.',
+      code: dbHealth.lastErrorCategory || 'DATABASE_UNAVAILABLE',
+      message: dbHealth.lastErrorMessage || 'Database connection is currently unavailable.',
     },
   });
 });

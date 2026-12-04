@@ -5,6 +5,12 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import { env } from './config/env.js';
+import {
+  verifyDbReady,
+  getDbReadinessInfo,
+  waitForInFlightConnection,
+  scheduleReconnect,
+} from './config/db.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { errorResponse } from './utils/response.js';
 
@@ -103,25 +109,58 @@ const apiLimiter = rateLimit({
 });
 app.use('/api', apiLimiter);
 
-// Database connection guard for API routes to prevent buffering timeouts
+// Database readiness gate middleware: prevents auth and ERP routes from running on disconnected/stale DB state
 app.use('/api', async (req, res, next) => {
   if (req.path === '/health' || req.path === '/health/db') {
     return next();
   }
-  if (mongoose.connection.readyState !== 1) {
-    try {
-      const { connectDB } = await import('./config/db.js');
-      await connectDB();
-    } catch {
-      return res.status(503).json({
-        success: false,
-        error: {
-          code: 'DATABASE_UNAVAILABLE',
-          message: 'Database connection is still establishing or temporarily unavailable. Please retry in a few moments.',
-        },
-      });
+
+  const isAuthPath = req.path.startsWith('/auth');
+  let isReady = await verifyDbReady({ activePing: isAuthPath });
+
+  if (!isReady) {
+    const info = getDbReadinessInfo();
+
+    // If a connection handshake is currently active (and not already rejected for IP whitelist / auth), wait briefly
+    if (info.isConnecting && info.lastErrorCategory !== 'ATLAS_IP_NOT_WHITELISTED' && info.lastErrorCategory !== 'AUTH_FAILED') {
+      isReady = await waitForInFlightConnection(1500);
+    } else if (!info.explicitDisconnect && !info.isConnecting) {
+      scheduleReconnect();
     }
   }
+
+  if (!isReady) {
+    const latestInfo = getDbReadinessInfo();
+    const isHandshakeActive =
+      latestInfo.isConnecting &&
+      latestInfo.lastErrorCategory !== 'ATLAS_IP_NOT_WHITELISTED' &&
+      latestInfo.lastErrorCategory !== 'AUTH_FAILED';
+
+    const code = isHandshakeActive
+      ? 'DB_CONNECTING'
+      : latestInfo.lastErrorCategory || 'DATABASE_UNAVAILABLE';
+
+    const message = isHandshakeActive
+      ? 'Database connection is still establishing. Please retry in a few moments.'
+      : latestInfo.lastErrorMessage ||
+        'Database connection is temporarily unavailable. Automatic reconnection is in progress.';
+
+    res.setHeader('Retry-After', '5');
+    return res.status(503).json({
+      success: false,
+      error: {
+        code,
+        message,
+        details: {
+          databaseStatus: latestInfo.status,
+          category: latestInfo.lastErrorCategory || null,
+          reconnectAttempts: latestInfo.reconnectAttempts,
+          retryable: latestInfo.lastErrorCategory !== 'ATLAS_IP_NOT_WHITELISTED' && latestInfo.lastErrorCategory !== 'AUTH_FAILED',
+        },
+      },
+    });
+  }
+
   next();
 });
 

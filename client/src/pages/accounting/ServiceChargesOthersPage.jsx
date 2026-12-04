@@ -18,6 +18,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import serviceChargesOthersApi from '../../api/serviceChargesOthers.js';
 import { branchesApi } from '../../api/branches.js';
 import ServiceChargeOtherModal, { SERVICE_TYPE_PRESETS } from './ServiceChargeOtherModal.jsx';
@@ -25,7 +26,11 @@ import ServiceChargeOtherDisplayModal from './ServiceChargeOtherDisplayModal.jsx
 
 export default function ServiceChargesOthersPage() {
   const { selectedCompany } = useCompany();
+  const { hasPermission } = useAuth();
   const companyId = selectedCompany?._id;
+  const canCreate = hasPermission('service_charges_others.create') || hasPermission('ledgers.create');
+  const canEdit = hasPermission('service_charges_others.update') || hasPermission('ledgers.update');
+  const canDelete = hasPermission('service_charges_others.delete') || hasPermission('ledgers.delete');
 
   // Data state
   const [items, setItems] = useState([]);
@@ -206,30 +211,32 @@ export default function ServiceChargesOthersPage() {
             <span>Refresh</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setEditingCharge(null);
-              setIsCreateEditOpen(true);
-            }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 16px',
-              borderRadius: '8px',
-              border: 'none',
-              backgroundColor: '#2563eb',
-              color: '#ffffff',
-              fontSize: '0.875rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              boxShadow: '0 2px 4px rgba(37, 99, 235, 0.2)',
-            }}
-          >
-            <Plus size={16} />
-            <span>Create New Service Charge</span>
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingCharge(null);
+                setIsCreateEditOpen(true);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 16px',
+                borderRadius: '8px',
+                border: 'none',
+                backgroundColor: '#2563eb',
+                color: '#ffffff',
+                fontSize: '0.875rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                boxShadow: '0 2px 4px rgba(37, 99, 235, 0.2)',
+              }}
+            >
+              <Plus size={16} />
+              <span>Create New Service Charge</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -751,43 +758,47 @@ export default function ServiceChargesOthersPage() {
                             <Eye size={15} />
                           </button>
 
-                          <button
-                            type="button"
-                            title="Edit Service Charge"
-                            onClick={() => {
-                              setEditingCharge(c);
-                              setIsCreateEditOpen(true);
-                            }}
-                            style={{
-                              padding: '5px',
-                              borderRadius: '6px',
-                              border: '1px solid #bfdbfe',
-                              backgroundColor: '#eff6ff',
-                              color: '#2563eb',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <Edit2 size={15} />
-                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              title="Edit Service Charge"
+                              onClick={() => {
+                                setEditingCharge(c);
+                                setIsCreateEditOpen(true);
+                              }}
+                              style={{
+                                padding: '5px',
+                                borderRadius: '6px',
+                                border: '1px solid #bfdbfe',
+                                backgroundColor: '#eff6ff',
+                                color: '#2563eb',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <Edit2 size={15} />
+                            </button>
+                          )}
 
-                          <button
-                            type="button"
-                            title="Delete Service Charge"
-                            onClick={() => {
-                              setChargeToDelete(c);
-                              setIsDeleteModalOpen(true);
-                            }}
-                            style={{
-                              padding: '5px',
-                              borderRadius: '6px',
-                              border: '1px solid #fecaca',
-                              backgroundColor: '#fef2f2',
-                              color: '#dc2626',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <Trash2 size={15} />
-                          </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              title="Delete Service Charge"
+                              onClick={() => {
+                                setChargeToDelete(c);
+                                setIsDeleteModalOpen(true);
+                              }}
+                              style={{
+                                padding: '5px',
+                                borderRadius: '6px',
+                                border: '1px solid #fecaca',
+                                backgroundColor: '#fef2f2',
+                                color: '#dc2626',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -873,10 +884,14 @@ export default function ServiceChargesOthersPage() {
         isOpen={Boolean(displayCharge)}
         onClose={() => setDisplayCharge(null)}
         charge={displayCharge}
-        onEdit={(item) => {
-          setEditingCharge(item);
-          setIsCreateEditOpen(true);
-        }}
+        onEdit={
+          canEdit
+            ? (item) => {
+                setEditingCharge(item);
+                setIsCreateEditOpen(true);
+              }
+            : undefined
+        }
       />
 
       {/* Delete Confirmation Modal */}

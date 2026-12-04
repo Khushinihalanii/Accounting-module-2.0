@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { bankingApi } from '../../api/banking.js';
 import { getVoucher } from '../../api/vouchers.js';
 import VoucherDisplayModal from '../accounting/VoucherDisplayModal.jsx';
@@ -51,6 +52,9 @@ function formatDisplayDate(dateStr) {
 export default function BankBookPage() {
   const { selectedCompany } = useCompany();
   const { selectedBranch, canAccessAllBranches } = useBranch();
+  const { hasPermission } = useAuth();
+  const canExport = hasPermission('reports.export') || hasPermission('banking.export');
+  const canPrint = hasPermission('reports.print') || hasPermission('banking.print');
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Bank Accounts state
@@ -349,28 +353,32 @@ export default function BankBookPage() {
               <span>Refresh</span>
             </button>
 
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleExportCSV}
-              disabled={bookData.entries.length === 0}
-              title="Export transactions to CSV"
-              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-            >
-              <Download size={15} />
-              <span>Export CSV</span>
-            </button>
+            {canExport && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleExportCSV}
+                disabled={bookData.entries.length === 0}
+                title="Export transactions to CSV"
+                style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <Download size={15} />
+                <span>Export CSV</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handlePrint}
-              title="Print Bank Book"
-              style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-            >
-              <Printer size={15} />
-              <span>Print</span>
-            </button>
+            {canPrint && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handlePrint}
+                title="Print Bank Book"
+                style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <Printer size={15} />
+                <span>Print</span>
+              </button>
+            )}
           </>
         }
       />

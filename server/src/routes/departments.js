@@ -1,5 +1,5 @@
 import express from 'express';
-import { authenticate, requireCompanyAccess } from '../middleware/auth.js';
+import { authenticate, requireCompanyAccess, requirePermission } from '../middleware/auth.js';
 import * as departmentController from '../controllers/departmentController.js';
 
 const router = express.Router({ mergeParams: true });
@@ -13,12 +13,12 @@ router.use((req, res, next) => {
   next();
 });
 
-router.get('/next-code', departmentController.getNextDepartmentCode);
-router.get('/', departmentController.listDepartments);
-router.get('/:id', departmentController.getDepartmentById);
-router.post('/', departmentController.createDepartment);
-router.put('/:id', departmentController.updateDepartment);
-router.patch('/:id/toggle-status', departmentController.toggleDepartmentStatus);
-router.delete('/:id', departmentController.deleteDepartment);
+router.get('/next-code', requirePermission('ledgers.read', 'companies.read'), departmentController.getNextDepartmentCode);
+router.get('/', requirePermission('ledgers.read', 'companies.read'), departmentController.listDepartments);
+router.get('/:id', requirePermission('ledgers.read', 'companies.read'), departmentController.getDepartmentById);
+router.post('/', requirePermission('ledgers.create', 'companies.create'), departmentController.createDepartment);
+router.put('/:id', requirePermission('ledgers.update', 'companies.update'), departmentController.updateDepartment);
+router.patch('/:id/toggle-status', requirePermission('ledgers.update', 'companies.update'), departmentController.toggleDepartmentStatus);
+router.delete('/:id', requirePermission('ledgers.delete', 'companies.update'), departmentController.deleteDepartment);
 
 export default router;

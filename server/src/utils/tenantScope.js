@@ -7,11 +7,16 @@ import {
   PLANNED_MODULE_IDS,
   SUPER_ADMIN_ONLY_MODULES,
   SUPER_ADMIN_ONLY_PERMISSIONS,
+  SUPER_ADMIN_PLATFORM_PERMISSIONS,
   isModuleEnabledForCompany,
+  isComingSoonExecutablePermission,
+  expandEffectivePermissions,
+  computeRoleRiskProfile,
 } from '../config/modulesRegistry.js';
 
 const SUPER_ADMIN_PERM_SET = new Set(SUPER_ADMIN_ONLY_PERMISSIONS);
 const SUPER_ADMIN_MOD_SET = new Set(SUPER_ADMIN_ONLY_MODULES);
+const SUPER_ADMIN_PLATFORM_SET = new Set(SUPER_ADMIN_PLATFORM_PERMISSIONS);
 
 export function resolveAssignedCompanyIds(user) {
   if (!user || !Array.isArray(user.assignedCompanies)) return [];
@@ -33,6 +38,17 @@ export function getRequestedCompanyId(req) {
   return String(raw).trim();
 }
 
+export function isRoleDocCompanyAdmin(roleDoc) {
+  if (!roleDoc) return false;
+  const key = String(roleDoc.key || '').toLowerCase();
+  const code = String(roleDoc.code || '').toUpperCase();
+  return (
+    key === 'company_admin' ||
+    key.endsWith('_company_admin') ||
+    (Boolean(roleDoc.isSystem) && code === 'COMP_ADMIN')
+  );
+}
+
 export function isUserDocSuperAdmin(userDoc) {
   if (!userDoc || !Array.isArray(userDoc.roles)) return false;
   return userDoc.roles.some((r) => r && r.key === 'super_admin' && r.status !== 'inactive');
@@ -41,7 +57,7 @@ export function isUserDocSuperAdmin(userDoc) {
 export function isUserDocCompanyAdmin(userDoc, permissions = []) {
   if (!userDoc || isUserDocSuperAdmin(userDoc)) return false;
   const hasCompanyAdminRole = (userDoc.roles || []).some(
-    (r) => r && r.key === 'company_admin' && r.status !== 'inactive'
+    (r) => r && r.status !== 'inactive' && isRoleDocCompanyAdmin(r)
   );
   if (hasCompanyAdminRole) return true;
   return permissions.includes('users.create') || permissions.includes('roles.create');
@@ -50,7 +66,7 @@ export function isUserDocCompanyAdmin(userDoc, permissions = []) {
 export function getRoleTier(roleDoc) {
   if (!roleDoc) return 'custom';
   if (roleDoc.key === 'super_admin') return 'super_admin';
-  if (roleDoc.key === 'company_admin') return 'company_admin';
+  if (isRoleDocCompanyAdmin(roleDoc)) return 'company_admin';
   return 'custom';
 }
 
@@ -60,6 +76,7 @@ export function validateAndFilterPermissionsForActor({
   userPermissions = [],
   company = null,
   systemSettings = null,
+  enforceComingSoonLock = false,
 }) {
   const uniqueRequested = Array.from(new Set(permissions.filter((p) => typeof p === 'string')));
   const invalid = uniqueRequested.filter((p) => !SYSTEM_PERMISSIONS.includes(p));
@@ -79,7 +96,7 @@ export function validateAndFilterPermissionsForActor({
 
   const actorPermSet = new Set(userPermissions || []);
   const restrictedModules = new Set(
-    systemSettings?.security?.companyAdminRestrictedModules || ['companies', 'groups', 'system_settings']
+    systemSettings?.security?.companyAdminRestrictedModules || ['companies', 'groups', 'system_settings', 'crm']
   );
   const ceilingSet =
     company && Array.isArray(company.permissionCeilings)
@@ -88,6 +105,7 @@ export function validateAndFilterPermissionsForActor({
 
   const superAdminOnlyViolations = [];
   const restrictedViolations = [];
+  const comingSoonViolations = [];
   const ceilingViolations = [];
   const disabledModuleViolations = [];
   const privilegeEscalationViolations = [];
@@ -100,8 +118,13 @@ export function validateAndFilterPermissionsForActor({
       continue;
     }
 
-    if (restrictedModules.has(modId) && !['companies.read', 'companies.update'].includes(perm)) {
+    if (restrictedModules.has(modId) && perm !== 'companies.read') {
       restrictedViolations.push(perm);
+      continue;
+    }
+
+    if (enforceComingSoonLock && isComingSoonExecutablePermission(perm)) {
+      comingSoonViolations.push(perm);
       continue;
     }
 
@@ -134,6 +157,15 @@ export function validateAndFilterPermissionsForActor({
       valid: false,
       code: 'FORBIDDEN',
       message: `Privilege escalation detected: Restricted system module permissions cannot be granted (${restrictedViolations.join(', ')}).`,
+      cleaned: [],
+    };
+  }
+
+  if (comingSoonViolations.length > 0) {
+    return {
+      valid: false,
+      code: 'MODULE_UNAVAILABLE',
+      message: `Coming Soon modules do not allow executable permissions: ${comingSoonViolations.join(', ')}.`,
       cleaned: [],
     };
   }
@@ -179,7 +211,7 @@ export function clipPermissionsForContext({
 
   const actorSet = new Set(userPermissions || []);
   const restrictedModules = new Set(
-    systemSettings?.security?.companyAdminRestrictedModules || ['companies', 'groups', 'system_settings']
+    systemSettings?.security?.companyAdminRestrictedModules || ['companies', 'groups', 'system_settings', 'crm']
   );
   const ceilingSet =
     company && Array.isArray(company.permissionCeilings)
@@ -189,7 +221,8 @@ export function clipPermissionsForContext({
   return Array.from(new Set(permissions)).filter((perm) => {
     const [modId] = perm.split('.');
     if (SUPER_ADMIN_PERM_SET.has(perm) || SUPER_ADMIN_MOD_SET.has(modId)) return false;
-    if (restrictedModules.has(modId) && !['companies.read', 'companies.update'].includes(perm)) return false;
+    if (restrictedModules.has(modId) && perm !== 'companies.read') return false;
+    if (isComingSoonExecutablePermission(perm)) return false;
     if (!isModuleEnabledForCompany(modId, company, systemSettings)) return false;
     if (ceilingSet && !ceilingSet.has(perm)) return false;
     return actorSet.has(perm);
@@ -201,9 +234,11 @@ export function enforceEffectivePermissionsCeiling({
   isSuperAdmin = false,
   company = null,
   systemSettings = null,
+  enforceComingSoonLock = false,
 }) {
   if (isSuperAdmin) {
-    return Array.from(new Set([...permissions, '*']));
+    // Super Admin receives strictly platform administration permissions; never operational/financial access
+    return Array.from(new Set(permissions.filter((perm) => SUPER_ADMIN_PLATFORM_SET.has(perm))));
   }
 
   const ceilingSet =
@@ -215,10 +250,131 @@ export function enforceEffectivePermissionsCeiling({
     if (SUPER_ADMIN_PERM_SET.has(perm)) return false;
     const [modId] = perm.split('.');
     if (SUPER_ADMIN_MOD_SET.has(modId)) return false;
+    if (enforceComingSoonLock && isComingSoonExecutablePermission(perm)) return false;
     if (company && !isModuleEnabledForCompany(modId, company, systemSettings)) return false;
     if (ceilingSet && !ceilingSet.has(perm)) return false;
     return true;
   });
+}
+
+const DATA_SCOPE_PRIORITY = {
+  own_records: 1,
+  assigned_records: 2,
+  own_branch: 3,
+  selected_branches: 4,
+  all_branches: 5,
+};
+
+/**
+ * Deterministic permission, role, data-scope, and risk aggregation for an authenticated user.
+ * Mandatory deny rules (-permission in permissionOverrides) ALWAYS override positive grants.
+ */
+export function aggregateUserAuthorization({ user, company = null, systemSettings = null }) {
+  const revokedPermissions = new Set();
+  const expandedSet = new Set();
+  let isSuperAdmin = false;
+  let hasActiveRole = false;
+  let resolvedRoleScope = null;
+  const scopedBranchIds = new Set();
+
+  if (Array.isArray(user?.roles)) {
+    for (const role of user.roles) {
+      if (!role || role.status === 'inactive') continue;
+      hasActiveRole = true;
+      if (role.key === 'super_admin') {
+        isSuperAdmin = true;
+      }
+
+      const rolePerms = Array.isArray(role.permissions) ? role.permissions : [];
+      const isV2 = Number(role.schemaVersion || 1) >= 2;
+      const expandedRolePerms = expandEffectivePermissions(rolePerms, {
+        legacyAliasExpand: !isV2,
+      });
+      expandedRolePerms.forEach((p) => expandedSet.add(p));
+
+      const rScope = role.dataAccessScope?.type;
+      if (rScope && DATA_SCOPE_PRIORITY[rScope]) {
+        if (!resolvedRoleScope || DATA_SCOPE_PRIORITY[rScope] > DATA_SCOPE_PRIORITY[resolvedRoleScope]) {
+          resolvedRoleScope = rScope;
+        }
+      }
+      if (Array.isArray(role.dataAccessScope?.branchIds)) {
+        role.dataAccessScope.branchIds.forEach((bid) => scopedBranchIds.add(bid.toString()));
+      }
+    }
+  }
+
+  const positiveOverrides = [];
+  if (Array.isArray(user?.permissionOverrides)) {
+    for (const p of user.permissionOverrides) {
+      if (typeof p !== 'string') continue;
+      const trimmed = p.trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith('-')) {
+        revokedPermissions.add(trimmed.slice(1).trim());
+      } else {
+        positiveOverrides.push(trimmed);
+      }
+    }
+  }
+
+  if (positiveOverrides.length > 0) {
+    expandEffectivePermissions(positiveOverrides, { legacyAliasExpand: true }).forEach((p) =>
+      expandedSet.add(p)
+    );
+  }
+
+  // Mandatory deny wins over any role or override grant
+  const sourceList = isSuperAdmin ? SUPER_ADMIN_PLATFORM_PERMISSIONS : Array.from(expandedSet);
+  const unclipped = sourceList.filter((p) => !revokedPermissions.has(p));
+
+  const effectivePermissions = enforceEffectivePermissionsCeiling({
+    permissions: unclipped,
+    isSuperAdmin,
+    company,
+    systemSettings,
+  });
+
+  // Resolve final data access scope
+  const userScopeOverride = user?.dataAccessScope;
+  let dataAccessScope =
+    userScopeOverride && userScopeOverride !== 'role_default'
+      ? userScopeOverride
+      : resolvedRoleScope || (user?.allBranchesAccess ? 'all_branches' : 'own_branch');
+
+  if (isSuperAdmin) {
+    dataAccessScope = 'own_records';
+  }
+
+  const canAccessAllBranches =
+    !isSuperAdmin &&
+    (user?.allBranchesAccess === true ||
+      dataAccessScope === 'all_branches' ||
+      (user?.allBranchesAccess !== false &&
+        (effectivePermissions.includes('companies.manage') ||
+          effectivePermissions.includes('branches.manage'))));
+
+  const riskProfile = computeRoleRiskProfile(effectivePermissions);
+
+  return {
+    isSuperAdmin,
+    hasActiveRole,
+    revokedPermissions: Array.from(revokedPermissions),
+    effectivePermissions,
+    dataAccessScope,
+    roleScopedBranchIds: Array.from(scopedBranchIds),
+    canAccessAllBranches: Boolean(canAccessAllBranches),
+    riskProfile,
+  };
+}
+
+export function getClientIp(req) {
+  return (
+    req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ||
+    req.ip ||
+    req.socket?.remoteAddress ||
+    ''
+  );
 }
 
 export function buildNavigationModuleAccess({
@@ -229,14 +385,16 @@ export function buildNavigationModuleAccess({
 }) {
   const permSet = new Set(userPermissions || []);
 
+  // Super Admin has access strictly to platform administration modules (System Settings & CRM),
+  // never to Financial Accounting or company operational modules.
   const hasAnyFinPerm =
-    isSuperAdmin ||
+    !isSuperAdmin &&
     FINANCIAL_ACCOUNTING_MODULE_IDS.some((modId) =>
       Array.from(permSet).some((p) => p.startsWith(`${modId}.`))
     );
 
   const finEnabled =
-    isSuperAdmin ||
+    !isSuperAdmin &&
     isModuleEnabledForCompany('financial_accounting', company, systemSettings);
 
   const result = {
@@ -247,16 +405,34 @@ export function buildNavigationModuleAccess({
     },
     system_settings: {
       visible: isSuperAdmin,
-      enabled: true,
+      enabled: isSuperAdmin,
       comingSoon: false,
     },
   };
 
   for (const modId of PLANNED_MODULE_IDS) {
     const modDef = ERP_MODULES.find((m) => m.id === modId);
+    if (modId === 'crm') {
+      const crmEnabled = Boolean(systemSettings?.crmConfig?.enabled ?? true);
+      result.crm = {
+        visible: isSuperAdmin,
+        enabled: isSuperAdmin && crmEnabled,
+        comingSoon: Boolean(modDef?.comingSoon ?? true),
+      };
+      continue;
+    }
+
+    if (isSuperAdmin) {
+      result[modId] = {
+        visible: false,
+        enabled: false,
+        comingSoon: Boolean(modDef?.comingSoon ?? true),
+      };
+      continue;
+    }
+
     const enabled = isModuleEnabledForCompany(modId, company, systemSettings);
     const hasAccess =
-      isSuperAdmin ||
       permSet.has(`${modId}.read`) ||
       permSet.has(`${modId}.manage`) ||
       Array.from(permSet).some((p) => p.startsWith(`${modId}.`));

@@ -186,11 +186,11 @@ export default function Sidebar() {
 
   // D. Configurations & Tools
   const configurationsNavItems = [
-    { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: BadgePercent, permission: 'companies.read' },
-    { label: 'GST / Tax Configuration', path: '/master-management/gst-tax-configuration', icon: BadgePercent, permission: 'companies.read' },
-    { label: 'Service Charges – Others', path: '/master-records/service-charges-others', icon: FileSpreadsheet, permission: 'companies.read' },
-    { label: 'Operational Batches', path: '/master-management/batches', icon: Layers, permission: ['companies.read', 'ledgers.read'] },
-    { label: 'Warehouse & Stock Masters', path: '/inventory/masters', icon: Boxes, permission: ['companies.read', 'vouchers.read', 'ledgers.read'] },
+    { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: BadgePercent, permission: ['tds_configuration.read', 'ledgers.read'], companyUserOnly: true },
+    { label: 'GST / Tax Configuration', path: '/master-management/gst-tax-configuration', icon: BadgePercent, permission: ['gst_configuration.read', 'ledgers.read'], companyUserOnly: true },
+    { label: 'Service Charges – Others', path: '/master-records/service-charges-others', icon: FileSpreadsheet, permission: ['service_charges_others.read', 'ledgers.read'], companyUserOnly: true },
+    { label: 'Operational Batches', path: '/master-management/batches', icon: Layers, permission: ['ledgers.read', 'vouchers.read'], companyUserOnly: true },
+    { label: 'Warehouse & Stock Masters', path: '/inventory/masters', icon: Boxes, permission: ['inventory_management.read', 'vouchers.read', 'ledgers.read'], companyUserOnly: true },
   ];
 
   // Voucher Operations Submodules
@@ -398,11 +398,12 @@ export default function Sidebar() {
   const filterNav = (items) =>
     items.filter((item) => {
       if (item.superAdminOnly) return isSuperAdmin;
+      if (item.companyUserOnly && isSuperAdmin) return false;
       if (!item.permission) return true;
       if (Array.isArray(item.permission)) {
-        return isSuperAdmin || item.permission.some((p) => hasPermission(p));
+        return item.permission.some((p) => hasPermission(p));
       }
-      return isSuperAdmin || hasPermission(item.permission);
+      return hasPermission(item.permission);
     });
 
   const visibleGeneralNav = filterNav(generalNavItems);
@@ -524,8 +525,8 @@ export default function Sidebar() {
           </div>
         )}
 
-        {/* Financial Accounting Section */}
-        {(visibleAccountingNav.length > 0 || hasMasterRecordsVisible || visibleVoucherNav.length > 0 || visibleTransactionNav.length > 0) && (
+        {/* Financial Accounting Section (strictly excluded for platform Super Admin) */}
+        {!isSuperAdmin && (visibleAccountingNav.length > 0 || hasMasterRecordsVisible || visibleVoucherNav.length > 0 || visibleTransactionNav.length > 0) && (
           <div style={{ marginTop: '0.5rem' }}>
             <button
               type="button"

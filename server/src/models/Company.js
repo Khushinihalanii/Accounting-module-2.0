@@ -132,6 +132,17 @@ const companySchema = new mongoose.Schema(
       enum: ['active', 'archived'],
       default: 'active',
     },
+    adminSetupStatus: {
+      type: String,
+      enum: ['provisioned', 'pending_email'],
+      default: 'pending_email',
+    },
+    adminSetupEmail: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: '',
+    },
     // Multi-tenant module & permission ceiling configuration (configured exclusively by Super Admin).
     // null preserves backward compatibility (all standard non-restricted modules enabled).
     enabledModules: {

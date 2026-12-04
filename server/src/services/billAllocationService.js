@@ -503,9 +503,12 @@ export async function executeManualBillAllocation({
     }
 
     if (matchedBill.isPaymentHold) {
-      throw new Error(
+      const err = new Error(
         `Bill "${matchedBill.billReference}" is currently on Payment Hold (${matchedBill.holdReason || 'Disputed'}). Unhold it before allocation.`
       );
+      err.statusCode = 400;
+      err.code = 'BILL_ON_HOLD';
+      throw err;
     }
 
     if (allocAmt > matchedBill.remainingAmount + 0.01) {

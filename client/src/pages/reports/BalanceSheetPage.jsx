@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
+import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getBalanceSheetReport } from '../../api/reports.js';
+import { listBranches } from '../../api/branches.js';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
@@ -70,6 +72,7 @@ function formatAmountWithSign(val) {
 
 export default function BalanceSheetPage() {
   const { selectedCompany } = useCompany();
+  const { selectedBranch: activeBranchContext, canAccessAllBranches = true, authorizedBranches = [] } = useBranch();
   const { hasPermission, isSuperAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -78,12 +81,15 @@ export default function BalanceSheetPage() {
   const [asOnDate, setAsOnDate] = useState(
     searchParams.get('asOnDate') || searchParams.get('toDate') || ''
   );
-  const [selectedFY, setSelectedFY] = useState('');
+  const [selectedFY, setSelectedFY] = useState(searchParams.get('financialYear') || '');
+  const [branchFilter, setBranchFilter] = useState(searchParams.get('branch') || '');
+  const [branches, setBranches] = useState([]);
   const [activePreset, setActivePreset] = useState(
     searchParams.get('preset') || (asOnDate ? 'custom' : 'all')
   );
   const [searchTerm, setSearchTerm] = useState('');
   const [hideZeroBalances, setHideZeroBalances] = useState(false);
+  const [showMovementColumns, setShowMovementColumns] = useState(false);
   const [viewMode, setViewMode] = useState('horizontal'); // 'horizontal' (two-sided) | 'vertical' (statement)
 
   // Data state
@@ -93,6 +99,47 @@ export default function BalanceSheetPage() {
 
   // Expanded nodes map: Set of group IDs
   const [expandedNodes, setExpandedNodes] = useState(new Set());
+
+  // Load branches for active company
+  useEffect(() => {
+    let active = true;
+    if (!selectedCompany?._id) {
+      setBranches([]);
+      return;
+    }
+
+    listBranches(selectedCompany._id)
+      .then((res) => {
+        if (!active) return;
+        const list = res?.branches || res?.data || (Array.isArray(res) ? res : []);
+        const filtered =
+          !canAccessAllBranches && authorizedBranches.length > 0
+            ? list.filter((b) =>
+                authorizedBranches.some((ab) => (ab._id || ab).toString() === b._id.toString())
+              )
+            : list;
+        setBranches(filtered);
+      })
+      .catch(() => {
+        if (active) setBranches([]);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedCompany?._id, canAccessAllBranches, authorizedBranches]);
+
+  // Enforce branch scope for branch-restricted users
+  useEffect(() => {
+    if (!canAccessAllBranches) {
+      const fallbackId =
+        activeBranchContext?._id ||
+        (authorizedBranches[0]?._id || authorizedBranches[0] || '');
+      if (fallbackId && branchFilter !== String(fallbackId)) {
+        setBranchFilter(String(fallbackId));
+      }
+    }
+  }, [canAccessAllBranches, activeBranchContext?._id, authorizedBranches, branchFilter]);
 
   // 1. Fetch Balance Sheet Report
   const fetchReport = useCallback(async () => {
@@ -107,6 +154,10 @@ export default function BalanceSheetPage() {
     try {
       const params = {};
       if (asOnDate) params.asOnDate = asOnDate;
+      if (selectedFY) params.financialYear = selectedFY;
+      if (branchFilter && /^[a-fA-F0-9]{24}$/.test(branchFilter)) {
+        params.branch = branchFilter;
+      }
 
       const res = await getBalanceSheetReport(selectedCompany._id, params);
       const data = res.data || res;
@@ -131,7 +182,7 @@ export default function BalanceSheetPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedCompany?._id, asOnDate]);
+  }, [selectedCompany?._id, asOnDate, selectedFY, branchFilter]);
 
   useEffect(() => {
     fetchReport();
@@ -199,6 +250,10 @@ export default function BalanceSheetPage() {
 
   const handleResetFilters = () => {
     setSearchTerm('');
+    setHideZeroBalances(false);
+    if (canAccessAllBranches) {
+      setBranchFilter('');
+    }
     applyPreset('current_fy');
   };
 
@@ -212,6 +267,9 @@ export default function BalanceSheetPage() {
     const params = new URLSearchParams();
     params.set('ledgerId', ledger._id);
     if (asOnDate) params.set('toDate', asOnDate);
+    if (branchFilter && /^[a-fA-F0-9]{24}$/.test(branchFilter)) {
+      params.set('branch', branchFilter);
+    }
     navigate(`/reports/ledger?${params.toString()}`);
   };
 
@@ -291,6 +349,17 @@ export default function BalanceSheetPage() {
 
     const isAssets = side === 'assets';
     const amountColor = isAssets ? '#0369a1' : '#4338ca';
+    const expectedType = isAssets ? 'Dr' : 'Cr';
+
+    const groupClosingAmount =
+      group.closingBalance !== undefined
+        ? group.closingBalance
+        : Math.abs(group.totalAmount || 0);
+    const groupClosingType =
+      group.closingBalanceType ||
+      ((group.totalAmount || 0) >= 0 ? expectedType : isAssets ? 'Cr' : 'Dr');
+    const isContraGroup = groupClosingAmount !== 0 && groupClosingType !== expectedType;
+    const groupTitle = `Opening: ₹${formatCurrency(group.openingBalance || 0)} ${group.openingBalanceType || expectedType} | Total Dr: ₹${formatCurrency(group.totalDebit || 0)} | Total Cr: ₹${formatCurrency(group.totalCredit || 0)}${group.adjustmentAmount ? ` | Adj: ₹${formatCurrency(Math.abs(group.adjustmentAmount))}` : ''} | Closing: ₹${formatCurrency(groupClosingAmount)} ${groupClosingType}`;
 
     const rows = [];
 
@@ -306,6 +375,7 @@ export default function BalanceSheetPage() {
           fontWeight: depth === 0 ? 700 : 600,
         }}
         onClick={() => hasChildren && toggleNode(group._id)}
+        title={groupTitle}
       >
         <td
           style={{
@@ -360,29 +430,84 @@ export default function BalanceSheetPage() {
           </div>
         </td>
 
+        {showMovementColumns && (
+          <>
+            <td
+              style={{
+                padding: '0.65rem 0.65rem',
+                textAlign: 'right',
+                fontWeight: 600,
+                color: (group.openingBalance || 0) !== 0 ? '#475569' : '#94a3b8',
+                fontSize: '0.78rem',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              ₹{formatCurrency(group.openingBalance || 0)}{' '}
+              <span style={{ fontSize: '0.66rem', fontWeight: 700 }}>
+                {group.openingBalanceType || expectedType}
+              </span>
+            </td>
+            <td
+              style={{
+                padding: '0.65rem 0.65rem',
+                textAlign: 'right',
+                fontWeight: 600,
+                color: (group.totalDebit || 0) !== 0 ? '#0369a1' : '#94a3b8',
+                fontSize: '0.78rem',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              ₹{formatCurrency(group.totalDebit || 0)}
+            </td>
+            <td
+              style={{
+                padding: '0.65rem 0.65rem',
+                textAlign: 'right',
+                fontWeight: 600,
+                color: (group.totalCredit || 0) !== 0 ? '#6366f1' : '#94a3b8',
+                fontSize: '0.78rem',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              ₹{formatCurrency(group.totalCredit || 0)}
+            </td>
+          </>
+        )}
+
         <td
           style={{
             padding: '0.65rem 1rem',
             textAlign: 'right',
             fontWeight: 700,
-            color: group.totalAmount !== 0 ? amountColor : '#94a3b8',
+            color:
+              groupClosingAmount === 0
+                ? '#94a3b8'
+                : isContraGroup
+                ? '#dc2626'
+                : amountColor,
             fontSize: depth === 0 ? '0.9rem' : '0.85rem',
-            width: '180px',
+            width: showMovementColumns ? '155px' : '185px',
             whiteSpace: 'nowrap',
           }}
         >
-          {group.totalAmount !== 0 ? (
-            <>
-              ₹{formatCurrency(Math.abs(group.totalAmount))}
-              {group.totalAmount < 0 && (
-                <span style={{ fontSize: '0.7rem', color: '#dc2626', marginLeft: 4 }}>
-                  ({isAssets ? 'Cr' : 'Dr'})
-                </span>
-              )}
-            </>
-          ) : (
-            '—'
-          )}
+          ₹{formatCurrency(groupClosingAmount)}
+          <span
+            style={{
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              marginLeft: 4,
+              color:
+                groupClosingAmount === 0
+                  ? '#94a3b8'
+                  : isContraGroup
+                  ? '#dc2626'
+                  : groupClosingType === 'Dr'
+                  ? '#0284c7'
+                  : '#6366f1',
+            }}
+          >
+            {groupClosingType}
+          </span>
         </td>
       </tr>
     );
@@ -402,6 +527,13 @@ export default function BalanceSheetPage() {
 
         displayedLedgers.forEach((ledger) => {
           const isPL = ledger.isPLLedger;
+          const ledgerClosingAmount = ledger.closingBalance ?? 0;
+          const ledgerClosingType = ledger.closingBalanceType || expectedType;
+          const isContraLedger = ledgerClosingAmount !== 0 && ledgerClosingType !== expectedType;
+          const ledgerBreakdownTitle = isPL
+            ? `Profit & Loss Account | Closing: ₹${formatCurrency(ledgerClosingAmount)} ${ledgerClosingType}`
+            : `Opening: ₹${formatCurrency(ledger.openingBalance || 0)} ${ledger.openingBalanceType || expectedType} | Total Dr: ₹${formatCurrency(ledger.totalDebit || 0)} | Total Cr: ₹${formatCurrency(ledger.totalCredit || 0)}${ledger.adjustmentAmount ? ` | Adj: ₹${formatCurrency(Math.abs(ledger.adjustmentAmount))}` : ''} | Closing: ₹${formatCurrency(ledgerClosingAmount)} ${ledgerClosingType} — Click to drill down`;
+
           rows.push(
             <tr
               key={`ledger-${ledger._id}`}
@@ -413,11 +545,7 @@ export default function BalanceSheetPage() {
                 cursor: 'pointer',
                 transition: 'background-color 0.15s ease',
               }}
-              title={
-                isPL
-                  ? 'Click to view Profit & Loss Account'
-                  : `Click to drill down into Ledger Report for ${ledger.name}`
-              }
+              title={ledgerBreakdownTitle}
             >
               <td
                 style={{
@@ -492,34 +620,81 @@ export default function BalanceSheetPage() {
                 </div>
               </td>
 
+              {showMovementColumns && (
+                <>
+                  <td
+                    style={{
+                      padding: '0.5rem 0.65rem',
+                      textAlign: 'right',
+                      fontSize: '0.775rem',
+                      color: (ledger.openingBalance || 0) !== 0 ? '#475569' : '#94a3b8',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    ₹{formatCurrency(ledger.openingBalance || 0)}{' '}
+                    <span style={{ fontSize: '0.65rem', fontWeight: 700 }}>
+                      {ledger.openingBalanceType || expectedType}
+                    </span>
+                  </td>
+                  <td
+                    style={{
+                      padding: '0.5rem 0.65rem',
+                      textAlign: 'right',
+                      fontSize: '0.775rem',
+                      color: (ledger.totalDebit || 0) !== 0 ? '#0369a1' : '#94a3b8',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    ₹{formatCurrency(ledger.totalDebit || 0)}
+                  </td>
+                  <td
+                    style={{
+                      padding: '0.5rem 0.65rem',
+                      textAlign: 'right',
+                      fontSize: '0.775rem',
+                      color: (ledger.totalCredit || 0) !== 0 ? '#6366f1' : '#94a3b8',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    ₹{formatCurrency(ledger.totalCredit || 0)}
+                  </td>
+                </>
+              )}
+
               <td
                 style={{
                   padding: '0.5rem 1rem',
                   textAlign: 'right',
                   fontSize: '0.825rem',
-                  color: ledger.closingBalance !== 0 ? '#0f172a' : '#94a3b8',
-                  fontWeight: ledger.closingBalance !== 0 ? 600 : 400,
-                  width: '180px',
+                  color:
+                    ledgerClosingAmount === 0
+                      ? '#94a3b8'
+                      : isContraLedger
+                      ? '#dc2626'
+                      : '#0f172a',
+                  fontWeight: ledgerClosingAmount !== 0 ? 600 : 400,
+                  width: showMovementColumns ? '155px' : '185px',
                   whiteSpace: 'nowrap',
                 }}
               >
-                {ledger.closingBalance !== 0 ? (
-                  <>
-                    ₹{formatCurrency(ledger.closingBalance)}
-                    <span
-                      style={{
-                        fontSize: '0.7rem',
-                        fontWeight: 700,
-                        marginLeft: 4,
-                        color: ledger.closingBalanceType === 'Dr' ? '#0284c7' : '#6366f1',
-                      }}
-                    >
-                      {ledger.closingBalanceType}
-                    </span>
-                  </>
-                ) : (
-                  '—'
-                )}
+                ₹{formatCurrency(ledgerClosingAmount)}
+                <span
+                  style={{
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    marginLeft: 4,
+                    color:
+                      ledgerClosingAmount === 0
+                        ? '#94a3b8'
+                        : isContraLedger
+                        ? '#dc2626'
+                        : ledgerClosingType === 'Dr'
+                        ? '#0284c7'
+                        : '#6366f1',
+                  }}
+                >
+                  {ledgerClosingType}
+                </span>
               </td>
             </tr>
           );
@@ -580,11 +755,23 @@ export default function BalanceSheetPage() {
           <span>
             Company: <strong>{selectedCompany?.name || 'Default Company'}</strong>
             {' • '}
+            Branch:{' '}
+            <strong>
+              {branchFilter
+                ? branches.find((b) => String(b._id) === String(branchFilter))?.name || 'Selected Branch'
+                : 'All Branches'}
+            </strong>
+            {' • '}
             As on: <strong>{reportData?.period?.displayAsOnDate || (asOnDate ? formatDisplayDate(asOnDate) : 'All Dates')}</strong>
-            {selectedCompany?.financialYearFrom && (
+            {(reportData?.period?.financialYear || selectedFY || selectedCompany?.financialYearFrom) && (
               <>
                 {' • '}
-                FY: <strong>{formatDisplayDate(selectedCompany.financialYearFrom)}</strong>
+                FY:{' '}
+                <strong>
+                  {reportData?.period?.financialYear ||
+                    selectedFY ||
+                    formatDisplayDate(selectedCompany.financialYearFrom)}
+                </strong>
               </>
             )}
           </span>
@@ -696,6 +883,30 @@ export default function BalanceSheetPage() {
             />
           </div>
 
+          {/* Branch Filter */}
+          {branches.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: '175px' }}>
+              <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#475569', textTransform: 'uppercase' }}>
+                Branch
+              </span>
+              <select
+                className="form-select"
+                value={branchFilter}
+                disabled={!canAccessAllBranches && branches.length <= 1}
+                onChange={(e) => setBranchFilter(e.target.value)}
+                style={{ height: '34px', fontSize: '0.85rem' }}
+                aria-label="Filter Balance Sheet by Branch"
+              >
+                {canAccessAllBranches && <option value="">All Branches</option>}
+                {branches.map((b) => (
+                  <option key={b._id} value={b._id}>
+                    {b.name} {b.code ? `(${b.code})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* As-on Date Picker */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: '160px' }}>
             <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#475569', textTransform: 'uppercase' }}>
@@ -712,7 +923,7 @@ export default function BalanceSheetPage() {
                 }}
                 style={{ height: '34px', fontSize: '0.85rem' }}
               />
-              {(asOnDate || searchTerm || hideZeroBalances) && (
+              {(asOnDate || selectedFY || branchFilter || searchTerm || hideZeroBalances) && (
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -776,6 +987,28 @@ export default function BalanceSheetPage() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+            {/* Show Opening / Dr / Cr Breakdown Toggle */}
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: '0.78rem',
+                color: '#475569',
+                cursor: 'pointer',
+                userSelect: 'none',
+              }}
+              title="Display Opening Balance, Total Debit, Total Credit, and Closing Balance columns"
+            >
+              <input
+                type="checkbox"
+                checked={showMovementColumns}
+                onChange={(e) => setShowMovementColumns(e.target.checked)}
+                style={{ cursor: 'pointer', accentColor: '#2563eb' }}
+              />
+              Show Opening / Dr / Cr
+            </label>
+
             {/* Hide Zero Balances Toggle */}
             <label
               style={{
@@ -1154,6 +1387,19 @@ export default function BalanceSheetPage() {
                         <th style={{ padding: '0.55rem 1rem', fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>
                           Particulars
                         </th>
+                        {showMovementColumns && (
+                          <>
+                            <th style={{ padding: '0.55rem 0.65rem', fontSize: '0.72rem', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              Opening (₹)
+                            </th>
+                            <th style={{ padding: '0.55rem 0.65rem', fontSize: '0.72rem', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              Debit (₹)
+                            </th>
+                            <th style={{ padding: '0.55rem 0.65rem', fontSize: '0.72rem', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              Credit (₹)
+                            </th>
+                          </>
+                        )}
                         <th
                           style={{
                             padding: '0.55rem 1rem',
@@ -1161,17 +1407,18 @@ export default function BalanceSheetPage() {
                             fontWeight: 700,
                             color: '#475569',
                             textAlign: 'right',
-                            width: '180px',
+                            width: showMovementColumns ? '155px' : '185px',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          Amount (₹)
+                          Closing Balance (₹)
                         </th>
                       </tr>
                     </thead>
                     <tbody>
                       {filteredLiabilitiesGroups.length === 0 ? (
                         <tr>
-                          <td colSpan={2} style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8' }}>
+                          <td colSpan={showMovementColumns ? 5 : 2} style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8' }}>
                             No liabilities or equity groups found.
                           </td>
                         </tr>
@@ -1246,6 +1493,19 @@ export default function BalanceSheetPage() {
                         <th style={{ padding: '0.55rem 1rem', fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>
                           Particulars
                         </th>
+                        {showMovementColumns && (
+                          <>
+                            <th style={{ padding: '0.55rem 0.65rem', fontSize: '0.72rem', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              Opening (₹)
+                            </th>
+                            <th style={{ padding: '0.55rem 0.65rem', fontSize: '0.72rem', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              Debit (₹)
+                            </th>
+                            <th style={{ padding: '0.55rem 0.65rem', fontSize: '0.72rem', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              Credit (₹)
+                            </th>
+                          </>
+                        )}
                         <th
                           style={{
                             padding: '0.55rem 1rem',
@@ -1253,17 +1513,18 @@ export default function BalanceSheetPage() {
                             fontWeight: 700,
                             color: '#475569',
                             textAlign: 'right',
-                            width: '180px',
+                            width: showMovementColumns ? '155px' : '185px',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          Amount (₹)
+                          Closing Balance (₹)
                         </th>
                       </tr>
                     </thead>
                     <tbody>
                       {filteredAssetsGroups.length === 0 ? (
                         <tr>
-                          <td colSpan={2} style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8' }}>
+                          <td colSpan={showMovementColumns ? 5 : 2} style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8' }}>
                             No assets groups found.
                           </td>
                         </tr>
@@ -1311,12 +1572,26 @@ export default function BalanceSheetPage() {
                 marginBottom: '1.5rem',
               }}
             >
+              <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
                 <thead>
                   <tr style={{ backgroundColor: '#f1f5f9', borderBottom: '1px solid #cbd5e1' }}>
                     <th style={{ padding: '0.65rem 1rem', fontSize: '0.78rem', fontWeight: 700, color: '#475569' }}>
                       Particulars
                     </th>
+                    {showMovementColumns && (
+                      <>
+                        <th style={{ padding: '0.65rem 0.65rem', fontSize: '0.74rem', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          Opening (₹)
+                        </th>
+                        <th style={{ padding: '0.65rem 0.65rem', fontSize: '0.74rem', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          Debit (₹)
+                        </th>
+                        <th style={{ padding: '0.65rem 0.65rem', fontSize: '0.74rem', fontWeight: 700, color: '#475569', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          Credit (₹)
+                        </th>
+                      </>
+                    )}
                     <th
                       style={{
                         padding: '0.65rem 1rem',
@@ -1325,22 +1600,23 @@ export default function BalanceSheetPage() {
                         color: '#475569',
                         textAlign: 'right',
                         width: '200px',
+                        whiteSpace: 'nowrap',
                       }}
                     >
-                      Amount (₹)
+                      Closing Balance (₹)
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {/* SECTION 1: LIABILITIES & EQUITY */}
                   <tr style={{ backgroundColor: '#e2e8f0', borderBottom: '2px solid #cbd5e1' }}>
-                    <td colSpan={2} style={{ padding: '0.65rem 1rem', fontWeight: 800, fontSize: '0.85rem', color: '#1e293b' }}>
+                    <td colSpan={showMovementColumns ? 5 : 2} style={{ padding: '0.65rem 1rem', fontWeight: 800, fontSize: '0.85rem', color: '#1e293b' }}>
                       I. LIABILITIES & EQUITY
                     </td>
                   </tr>
                   {filteredLiabilitiesGroups.length === 0 ? (
                     <tr>
-                      <td colSpan={2} style={{ padding: '1rem', textAlign: 'center', color: '#94a3b8' }}>
+                      <td colSpan={showMovementColumns ? 5 : 2} style={{ padding: '1rem', textAlign: 'center', color: '#94a3b8' }}>
                         No liabilities or equity groups found.
                       </td>
                     </tr>
@@ -1357,28 +1633,28 @@ export default function BalanceSheetPage() {
                       fontWeight: 800,
                     }}
                   >
-                    <td style={{ padding: '0.75rem 1rem', color: '#0f172a', fontSize: '0.9rem' }}>
+                    <td colSpan={showMovementColumns ? 4 : 1} style={{ padding: '0.75rem 1rem', color: '#0f172a', fontSize: '0.9rem' }}>
                       Total Liabilities & Equity
                     </td>
-                    <td style={{ padding: '0.75rem 1rem', textAlign: 'right', color: '#4338ca', fontSize: '0.9rem' }}>
+                    <td style={{ padding: '0.75rem 1rem', textAlign: 'right', color: '#4338ca', fontSize: '0.9rem', whiteSpace: 'nowrap' }}>
                       ₹{formatCurrency(summary.totalLiabilitiesAndEquity)}
                     </td>
                   </tr>
 
                   {/* Spacer */}
                   <tr style={{ height: 16, backgroundColor: '#f8fafc' }}>
-                    <td colSpan={2} />
+                    <td colSpan={showMovementColumns ? 5 : 2} />
                   </tr>
 
                   {/* SECTION 2: ASSETS */}
                   <tr style={{ backgroundColor: '#e2e8f0', borderBottom: '2px solid #cbd5e1' }}>
-                    <td colSpan={2} style={{ padding: '0.65rem 1rem', fontWeight: 800, fontSize: '0.85rem', color: '#1e293b' }}>
+                    <td colSpan={showMovementColumns ? 5 : 2} style={{ padding: '0.65rem 1rem', fontWeight: 800, fontSize: '0.85rem', color: '#1e293b' }}>
                       II. ASSETS
                     </td>
                   </tr>
                   {filteredAssetsGroups.length === 0 ? (
                     <tr>
-                      <td colSpan={2} style={{ padding: '1rem', textAlign: 'center', color: '#94a3b8' }}>
+                      <td colSpan={showMovementColumns ? 5 : 2} style={{ padding: '1rem', textAlign: 'center', color: '#94a3b8' }}>
                         No assets groups found.
                       </td>
                     </tr>
@@ -1395,15 +1671,16 @@ export default function BalanceSheetPage() {
                       fontWeight: 800,
                     }}
                   >
-                    <td style={{ padding: '0.75rem 1rem', color: '#0f172a', fontSize: '0.9rem' }}>
+                    <td colSpan={showMovementColumns ? 4 : 1} style={{ padding: '0.75rem 1rem', color: '#0f172a', fontSize: '0.9rem' }}>
                       Total Assets
                     </td>
-                    <td style={{ padding: '0.75rem 1rem', textAlign: 'right', color: '#0284c7', fontSize: '0.9rem' }}>
+                    <td style={{ padding: '0.75rem 1rem', textAlign: 'right', color: '#0284c7', fontSize: '0.9rem', whiteSpace: 'nowrap' }}>
                       ₹{formatCurrency(summary.totalAssets)}
                     </td>
                   </tr>
                 </tbody>
               </table>
+              </div>
             </div>
           )}
 

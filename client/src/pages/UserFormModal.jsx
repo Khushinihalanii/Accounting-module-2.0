@@ -22,16 +22,22 @@ import {
 export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
   const isEditing = !!user;
   const { companies, selectedCompany } = useCompany();
-  const { isSuperAdmin } = useAuth();
+  const { user: currentAuthUser, isSuperAdmin } = useAuth();
+  const canGrantAllBranches =
+    isSuperAdmin || Boolean(currentAuthUser?.canAccessAllBranches || currentAuthUser?.allBranchesAccess);
   const { settings } = useSystemSettings();
   const minPwdLen = settings?.security?.enforcePasswordMinLength || 8;
 
   // Form Fields
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [employeeCode, setEmployeeCode] = useState('');
+  const [department, setDepartment] = useState('');
   const [password, setPassword] = useState('');
   const [status, setStatus] = useState('active');
-  const [selectedRoleId, setSelectedRoleId] = useState('');
+  const [selectedRoleIds, setSelectedRoleIds] = useState([]);
+  const [dataAccessScope, setDataAccessScope] = useState('role_default');
+  const [reason, setReason] = useState('');
   const [targetCompanyId, setTargetCompanyId] = useState('');
 
   // Branch Access Fields
@@ -74,27 +80,40 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
         .list(roleQuery)
         .then((res) => {
           const rawList = res.roles || [];
-          const list = isSuperAdmin ? rawList : rawList.filter((r) => r.key !== 'super_admin');
+          const list = isSuperAdmin
+            ? rawList.filter(
+                (r) =>
+                  r.key === 'super_admin' ||
+                  r.key === 'company_admin' ||
+                  r.key?.endsWith('_company_admin') ||
+                  r.code === 'COMP_ADMIN'
+              )
+            : rawList.filter((r) => r.key !== 'super_admin');
           setRoles(list);
 
           if (user) {
             setName(user.name || '');
             setEmail(user.email || '');
+            setEmployeeCode(user.employeeCode || '');
+            setDepartment(user.department || '');
             setPassword('');
             setStatus(user.status || 'active');
+            setDataAccessScope(user.dataAccessScope || 'role_default');
+            setReason('');
 
-            // Find role ID from user.roles
-            const currentRole = (user.roles || [])[0];
-            const currentRoleId =
-              typeof currentRole === 'object' && currentRole !== null
-                ? currentRole._id
-                : currentRole;
+            const existingRoleIds = (user.roles || [])
+              .map((r) => (typeof r === 'object' && r !== null ? r._id : r))
+              .filter(Boolean);
 
-            if (currentRoleId) {
-              setSelectedRoleId(currentRoleId);
+            if (existingRoleIds.length > 0) {
+              setSelectedRoleIds(existingRoleIds);
             } else if (list.length > 0) {
-              const defaultRole = list.find((r) => r.key === 'viewer' && r.status === 'active') || list[0];
-              setSelectedRoleId(defaultRole?._id || '');
+              const defaultRole = isSuperAdmin
+                ? list.find((r) => r.code === 'COMP_ADMIN' || r.key?.endsWith('_company_admin')) || list[0]
+                : list.find((r) => !r.isSystem && r.status === 'active') || list[0];
+              setSelectedRoleIds(defaultRole?._id ? [defaultRole._id] : []);
+            } else {
+              setSelectedRoleIds([]);
             }
 
             // Branch fields from existing user
@@ -106,11 +125,17 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
             // New user defaults
             setName('');
             setEmail('');
+            setEmployeeCode('');
+            setDepartment('');
             setPassword('');
             setStatus('active');
-            const defaultRole = list.find((r) => r.key === 'viewer' && r.status === 'active') || list[0];
-            setSelectedRoleId(defaultRole?._id || '');
-            setAllBranchesAccess(false);
+            setDataAccessScope('role_default');
+            setReason('');
+            const defaultRole = isSuperAdmin
+              ? list.find((r) => r.code === 'COMP_ADMIN' || r.key?.endsWith('_company_admin')) || list[0]
+              : list.find((r) => !r.isSystem && r.status === 'active') || list[0];
+            setSelectedRoleIds(defaultRole?._id ? [defaultRole._id] : []);
+            setAllBranchesAccess(isSuperAdmin && defaultRole?.code === 'COMP_ADMIN');
             setAssignedBranches([]);
             setDefaultBranch('');
           }
@@ -122,8 +147,8 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
           setLoadingRoles(false);
         });
 
-      // Load branches for target company
-      if (targetCompanyId) {
+      // Load branches for target company (Company Admin / operational staff only)
+      if (targetCompanyId && !isSuperAdmin) {
         setLoadingBranches(true);
         branchesApi
           .listByCompany(targetCompanyId)
@@ -142,10 +167,20 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
     }
   }, [isOpen, user, targetCompanyId, isSuperAdmin]);
 
-  // Selected role metadata
-  const selectedRole = useMemo(() => {
-    return roles.find((r) => r._id === selectedRoleId) || null;
-  }, [roles, selectedRoleId]);
+  // Selected roles metadata & deterministic permission union preview
+  const selectedRolesList = useMemo(() => {
+    return roles.filter((r) => selectedRoleIds.includes(r._id));
+  }, [roles, selectedRoleIds]);
+
+  const aggregatedPermsCount = useMemo(() => {
+    const union = new Set();
+    selectedRolesList.forEach((r) => {
+      if (r.status !== 'inactive') {
+        (r.permissions || []).forEach((p) => union.add(p));
+      }
+    });
+    return union.size;
+  }, [selectedRolesList]);
 
   const validate = () => {
     const errors = {};
@@ -166,12 +201,12 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
       errors.password = `Password must be at least ${minPwdLen} characters long.`;
     }
 
-    if (!selectedRoleId) {
-      errors.role = 'Please assign a role to the user.';
+    if (selectedRoleIds.length === 0) {
+      errors.role = 'Please assign at least one role to the user.';
     }
 
-    const pickedRole = roles.find((r) => r._id === selectedRoleId);
-    if (!targetCompanyId && pickedRole?.key !== 'super_admin') {
+    const pickedSuper = selectedRolesList.some((r) => r.key === 'super_admin');
+    if (!targetCompanyId && !pickedSuper) {
       errors.company = 'Please assign a company for this user.';
     }
 
@@ -191,12 +226,16 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
       const payload = {
         name: name.trim(),
         email: email.trim().toLowerCase(),
-        roles: selectedRoleId ? [selectedRoleId] : [],
+        employeeCode: employeeCode.trim(),
+        department: department.trim(),
+        dataAccessScope,
+        roles: selectedRoleIds,
         status,
         assignedCompanies: effectiveCompId ? [effectiveCompId] : [],
         allBranchesAccess: Boolean(allBranchesAccess),
         assignedBranches: allBranchesAccess ? [] : assignedBranches,
         defaultBranch: defaultBranch || null,
+        reason: reason.trim(),
       };
 
       if (password) {
@@ -295,6 +334,35 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
             )}
           </div>
 
+          {/* Employee Code & Department */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem', marginBottom: '1.1rem' }}>
+            <div>
+              <label className="form-label" style={{ fontWeight: 600 }}>
+                Employee Code
+              </label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="e.g. EMP-1042"
+                value={employeeCode}
+                onChange={(e) => setEmployeeCode(e.target.value)}
+                style={{ fontFamily: 'monospace' }}
+              />
+            </div>
+            <div>
+              <label className="form-label" style={{ fontWeight: 600 }}>
+                Department
+              </label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="e.g. Finance & Accounts"
+                value={department}
+                onChange={(e) => setDepartment(e.target.value)}
+              />
+            </div>
+          </div>
+
           {/* Password */}
           <div className="form-group" style={{ marginBottom: '1.1rem' }}>
             <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -327,72 +395,114 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
             )}
           </div>
 
-          {/* Assigned Role */}
+          {/* Assigned Roles (Multi-Role Aggregation) */}
           <div className="form-group" style={{ marginBottom: '1.1rem' }}>
-            <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <ShieldCheck size={15} color="#2563eb" /> Assigned Role <span style={{ color: '#dc2626' }}>*</span>
-            </label>
-            <select
-              className={`form-select ${validationErrors.role ? 'is-invalid' : ''}`}
-              value={selectedRoleId}
-              onChange={(e) => {
-                setSelectedRoleId(e.target.value);
-                if (validationErrors.role) setValidationErrors((prev) => ({ ...prev, role: null }));
-              }}
-              disabled={loadingRoles}
-              style={{ width: '100%', fontSize: '0.9rem' }}
-            >
-              <option value="">-- Select a Role --</option>
-              {roles.map((r) => (
-                <option key={r._id} value={r._id} disabled={r.status === 'inactive'}>
-                  {r.name} {r.status === 'inactive' ? '(Inactive)' : ''} {r.isSystem ? '★ System' : ''}
-                </option>
-              ))}
-            </select>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+              <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem', margin: 0 }}>
+                <ShieldCheck size={15} color="#2563eb" /> Assigned Roles <span style={{ color: '#dc2626' }}>*</span>
+              </label>
+              {selectedRoleIds.length > 0 && (
+                <span style={{ fontSize: '0.73rem', fontWeight: 700, color: '#1d4ed8', backgroundColor: '#eff6ff', padding: '1px 7px', borderRadius: '9999px' }}>
+                  {selectedRoleIds.length} Role(s) • {aggregatedPermsCount} Effective Perms
+                </span>
+              )}
+            </div>
+
+            {loadingRoles ? (
+              <div style={{ fontSize: '0.82rem', color: '#64748b' }}>Loading company roles...</div>
+            ) : (
+              <div
+                style={{
+                  border: `1px solid ${validationErrors.role ? '#fca5a5' : '#e2e8f0'}`,
+                  borderRadius: '6px',
+                  padding: '0.6rem',
+                  backgroundColor: '#ffffff',
+                  maxHeight: '175px',
+                  overflowY: 'auto',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.35rem',
+                }}
+              >
+                {roles.map((r) => {
+                  const checked = selectedRoleIds.includes(r._id);
+                  const disabled = r.status === 'inactive' && !checked;
+                  return (
+                    <label
+                      key={r._id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        padding: '0.38rem 0.6rem',
+                        borderRadius: '5px',
+                        border: `1px solid ${checked ? '#bfdbfe' : '#f1f5f9'}`,
+                        backgroundColor: checked ? '#eff6ff' : '#f8fafc',
+                        cursor: disabled ? 'not-allowed' : 'pointer',
+                        opacity: disabled ? 0.6 : 1,
+                      }}
+                    >
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.82rem', fontWeight: 600, color: '#0f172a' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={disabled}
+                          onChange={(e) => {
+                            if (validationErrors.role) setValidationErrors((prev) => ({ ...prev, role: null }));
+                            if (e.target.checked) {
+                              setSelectedRoleIds((prev) => [...prev, r._id]);
+                            } else {
+                              setSelectedRoleIds((prev) => prev.filter((id) => id !== r._id));
+                            }
+                          }}
+                          style={{ accentColor: '#2563eb' }}
+                        />
+                        {r.name}
+                        {r.code && (
+                          <code style={{ fontSize: '0.68rem', color: '#475569' }}>[{r.code}]</code>
+                        )}
+                      </span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.7rem' }}>
+                        <span style={{ color: '#64748b' }}>{(r.permissions || []).length} perms</span>
+                        {r.isSystem && (
+                          <span style={{ color: '#1d4ed8', fontWeight: 700 }}>★ System</span>
+                        )}
+                        {r.status === 'inactive' && (
+                          <span style={{ color: '#dc2626', fontWeight: 700 }}>(Inactive)</span>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
             {validationErrors.role && (
               <span style={{ color: '#dc2626', fontSize: '0.78rem', marginTop: '0.25rem', display: 'block' }}>
                 {validationErrors.role}
               </span>
             )}
+          </div>
 
-            {/* Selected Role Summary Preview */}
-            {selectedRole && (
-              <div
-                style={{
-                  marginTop: '0.65rem',
-                  padding: '0.75rem 0.9rem',
-                  backgroundColor: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '6px',
-                  fontSize: '0.8rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.3rem' }}>
-                  <span style={{ fontWeight: 600, color: '#0f172a' }}>{selectedRole.name}</span>
-                  <span
-                    style={{
-                      padding: '0.15rem 0.45rem',
-                      borderRadius: '4px',
-                      fontSize: '0.7rem',
-                      fontWeight: 600,
-                      backgroundColor: selectedRole.status === 'active' ? '#dcfce7' : '#fee2e2',
-                      color: selectedRole.status === 'active' ? '#16a34a' : '#b91c1c',
-                    }}
-                  >
-                    {selectedRole.status === 'active' ? 'Active Role' : 'Inactive Role'}
-                  </span>
-                </div>
-                <p style={{ margin: 0, color: '#475569', lineHeight: 1.4 }}>
-                  {selectedRole.description || 'Standard role permissions.'}
-                </p>
-                <div style={{ marginTop: '0.45rem', display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#2563eb', fontSize: '0.75rem' }}>
-                  <Info size={13} />
-                  <span>
-                    Permissions are managed in <strong>Role & Permission Management</strong>. Users inherit permissions from their assigned role.
-                  </span>
-                </div>
-              </div>
-            )}
+          {/* Data Access Scope Override */}
+          <div className="form-group" style={{ marginBottom: '1.1rem' }}>
+            <label className="form-label" style={{ fontWeight: 600 }}>
+              Data Access Scope Override
+            </label>
+            <select
+              className="form-select"
+              value={dataAccessScope}
+              onChange={(e) => setDataAccessScope(e.target.value)}
+            >
+              <option value="role_default">Inherit from Assigned Role(s)</option>
+              <option value="own_records">Own Records Only</option>
+              <option value="assigned_records">Assigned Records</option>
+              <option value="own_branch">Own Branch</option>
+              <option value="selected_branches">Selected Branches</option>
+              {canGrantAllBranches && (
+                <option value="all_branches">All Branches (Consolidated)</option>
+              )}
+            </select>
           </div>
 
           {/* Account Status */}
@@ -424,17 +534,18 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
             </div>
           </div>
 
-          {/* Branch Authorization Scope */}
-          <div
-            className="form-group"
-            style={{
-              marginBottom: '1.25rem',
-              padding: '1rem',
-              backgroundColor: '#f8fafc',
-              borderRadius: '8px',
-              border: '1px solid #e2e8f0',
-            }}
-          >
+          {/* Branch Authorization Scope (Company Users Only) */}
+          {!isSuperAdmin && (
+            <div
+              className="form-group"
+              style={{
+                marginBottom: '1.25rem',
+                padding: '1rem',
+                backgroundColor: '#f8fafc',
+                borderRadius: '8px',
+                border: '1px solid #e2e8f0',
+              }}
+            >
             <label
               className="form-label"
               style={{
@@ -565,7 +676,8 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
                 )}
               </div>
             )}
-          </div>
+            </div>
+          )}
 
           {/* Company Scope Context */}
           <div className="form-group" style={{ marginBottom: '1.1rem' }}>
@@ -620,6 +732,19 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
                 {validationErrors.company}
               </span>
             )}
+          </div>
+
+          <div className="form-group" style={{ marginBottom: '0.5rem' }}>
+            <label className="form-label" style={{ fontWeight: 600 }}>
+              Audit Change Note (Optional)
+            </label>
+            <input
+              type="text"
+              className="form-input"
+              placeholder="Reason for role or branch assignment changes..."
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
           </div>
         </div>
 

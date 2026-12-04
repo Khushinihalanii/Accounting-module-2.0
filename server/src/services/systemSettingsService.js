@@ -299,6 +299,10 @@ export async function updateCompanySystemConfig(companyId, payload = {}, actorId
   }
 
   const validPerms = new Set(getAllRegisteredPermissions());
+  const oldEnabledModules = Array.isArray(company.enabledModules) ? [...company.enabledModules] : null;
+  const oldPermissionCeilings = Array.isArray(company.permissionCeilings)
+    ? [...company.permissionCeilings]
+    : null;
 
   if (payload.enabledModules !== undefined) {
     if (payload.enabledModules === null) {
@@ -355,11 +359,21 @@ export async function updateCompanySystemConfig(companyId, payload = {}, actorId
   }
 
   await AuditLog.create({
-    action: 'COMPANY_MODULE_POLICY_UPDATED',
+    action: payload.permissionCeilings !== undefined ? 'COMPANY_CEILING_CHANGED' : 'COMPANY_MODULE_POLICY_UPDATED',
+    targetType: 'CompanyPolicy',
     targetId: company._id,
     targetName: company.name,
     company: company._id,
     performedBy: actorId,
+    oldValues: {
+      enabledModules: oldEnabledModules,
+      permissionCeilings: oldPermissionCeilings,
+    },
+    newValues: {
+      enabledModules: company.enabledModules,
+      permissionCeilings: company.permissionCeilings,
+    },
+    reason: String(payload.reason || '').trim(),
     details: {
       enabledModulesCount: company.enabledModules ? company.enabledModules.length : 'default_all',
       permissionCeilingsCount: company.permissionCeilings ? company.permissionCeilings.length : 'default_unrestricted',

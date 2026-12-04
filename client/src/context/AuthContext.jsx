@@ -8,6 +8,7 @@ export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem('fids_token'));
   const [loading, setLoading] = useState(true);
   const [setupRequired, setSetupRequired] = useState(false);
+  const [connectionError, setConnectionError] = useState(null);
 
   const logout = useCallback(() => {
     localStorage.removeItem('fids_token');
@@ -15,12 +16,14 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('fids_active_branch_id');
     setToken(null);
     setUser(null);
+    setConnectionError(null);
     authApi.logout().catch(() => {});
   }, []);
 
   const loadSession = useCallback(async () => {
     try {
       setLoading(true);
+      setConnectionError(null);
       // Check setup status first
       const setupData = await authApi.getSetupStatus();
       if (!setupData.isSetupComplete) {
@@ -38,8 +41,23 @@ export function AuthProvider({ children }) {
         setUser(null);
       }
     } catch (err) {
-      console.warn('[AuthContext] Session load failed:', err.message);
-      logout();
+      const transientCodes = new Set([
+        'NETWORK_ERROR',
+        'DATABASE_UNAVAILABLE',
+        'DB_CONNECTING',
+        'ATLAS_IP_NOT_WHITELISTED',
+        'DNS_RESOLUTION_FAILED',
+        'DATABASE_TIMEOUT',
+        'CONNECTION_ERROR',
+        'BACKEND_RESTARTING',
+      ]);
+      if (err?.status === 503 || err?.status === 0 || transientCodes.has(err?.code)) {
+        console.warn('[AuthContext] Temporary backend/database unavailability:', err.message);
+        setConnectionError({ code: err.code || 'DATABASE_UNAVAILABLE', message: err.message });
+      } else {
+        console.warn('[AuthContext] Session load failed:', err.message);
+        logout();
+      }
     } finally {
       setLoading(false);
     }
@@ -58,21 +76,33 @@ export function AuthProvider({ children }) {
 
   const login = async (credentials) => {
     const data = await authApi.login(credentials);
+    setConnectionError(null);
     localStorage.setItem('fids_token', data.token);
     setToken(data.token);
     setUser(data.user);
     return data.user;
   };
 
+  const changePassword = async (payload) => {
+    const data = await authApi.changePassword(payload);
+    if (data?.token) {
+      localStorage.setItem('fids_token', data.token);
+      setToken(data.token);
+    }
+    const meData = await authApi.getMe();
+    setUser(meData.user);
+    return data;
+  };
+
   const hasPermission = (permission) => {
     if (!user) return false;
-    if (user.isSuperAdmin) return true;
     const perms = user.permissions || [];
+    if (perms.includes(`-${permission}`)) return false;
     if (perms.includes(permission)) return true;
     const [mod] = permission.split('.');
     if (mod && (perms.includes(`${mod}.manage`) || perms.includes('*'))) return true;
-    if ((permission.startsWith('cost_categories.') || permission.startsWith('cost_centres.')) && perms.includes('ledgers.read')) return true;
-    if ((permission.startsWith('tds_configuration.') || permission === 'tds_configuration') && (perms.includes('ledgers.read') || perms.includes('companies.read'))) return true;
+    if (!user.isSuperAdmin && (permission.startsWith('cost_categories.') || permission.startsWith('cost_centres.')) && perms.includes('ledgers.read')) return true;
+    if (!user.isSuperAdmin && (permission.startsWith('tds_configuration.') || permission === 'tds_configuration') && perms.includes('ledgers.read')) return true;
     return false;
   };
 
@@ -87,9 +117,11 @@ export function AuthProvider({ children }) {
         loading,
         setupRequired,
         setSetupRequired,
+        connectionError,
         hasPermission,
         login,
         logout,
+        changePassword,
         refreshUser: loadSession,
       }}
     >

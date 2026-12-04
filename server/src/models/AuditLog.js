@@ -8,11 +8,21 @@ const auditLogSchema = new mongoose.Schema(
       enum: [
         'ROLE_CREATED',
         'ROLE_UPDATED',
+        'ROLE_EDITED',
         'ROLE_DUPLICATED',
+        'ROLE_CLONED',
         'ROLE_STATUS_CHANGED',
+        'ROLE_ACTIVATED',
+        'ROLE_DEACTIVATED',
         'ROLE_DELETED',
+        'PERMISSION_GRANTED',
+        'PERMISSION_REVOKED',
         'ROLE_USERS_ASSIGNED',
         'ROLE_USERS_REMOVED',
+        'USER_ROLE_ASSIGNED',
+        'USER_ROLE_REMOVED',
+        'BRANCH_ACCESS_CHANGED',
+        'COMPANY_CEILING_CHANGED',
         'COST_CATEGORY_CREATED',
         'COST_CATEGORY_UPDATED',
         'COST_CATEGORY_DELETED',
@@ -29,8 +39,13 @@ const auditLogSchema = new mongoose.Schema(
         'USER_PASSWORD_RESET',
         'SYSTEM_SETTINGS_UPDATED',
         'COMPANY_MODULE_POLICY_UPDATED',
+        'COMPANY_CREATED',
         'COMPANY_UPDATED',
         'COMPANY_STATUS_CHANGED',
+        'COMPANY_PERMANENTLY_DELETED',
+        'COMPANY_ADMIN_PROVISIONED',
+        'COMPANY_ADMIN_PENDING_EMAIL',
+        'RBAC_ARCHITECTURE_MIGRATED',
       ],
     },
     targetType: {
@@ -55,6 +70,24 @@ const auditLogSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    oldValues: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    newValues: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    reason: {
+      type: String,
+      trim: true,
+      maxlength: [500, 'Audit reason cannot exceed 500 characters'],
+      default: '',
+    },
+    ipAddress: {
+      type: String,
+      default: '',
+    },
     details: {
       type: mongoose.Schema.Types.Mixed,
       default: {},
@@ -65,7 +98,19 @@ const auditLogSchema = new mongoose.Schema(
   }
 );
 
+// Protect audit records from unauthorized mutation or individual deletion
+const rejectAuditModification = function (next) {
+  next(new Error('Audit records are immutable and cannot be modified or deleted.'));
+};
+
+auditLogSchema.pre('updateOne', rejectAuditModification);
+auditLogSchema.pre('updateMany', rejectAuditModification);
+auditLogSchema.pre('findOneAndUpdate', rejectAuditModification);
+auditLogSchema.pre('deleteOne', rejectAuditModification);
+auditLogSchema.pre('findOneAndDelete', rejectAuditModification);
+
 auditLogSchema.index({ targetType: 1, targetId: 1, createdAt: -1 });
+auditLogSchema.index({ company: 1, createdAt: -1 });
 auditLogSchema.index({ performedBy: 1, createdAt: -1 });
 
 const AuditLog = mongoose.model('AuditLog', auditLogSchema);

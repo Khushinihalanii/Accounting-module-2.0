@@ -1680,7 +1680,7 @@ export async function cancelVoucher(companyId, voucherId, reason, userId = null)
  * Delete a draft voucher.
  * Note: Only draft vouchers can be deleted. Posted or cancelled vouchers must be cancelled, not deleted.
  */
-export async function deleteVoucher(companyId, voucherId, userId = null, isSuperAdmin = false) {
+export async function deleteVoucher(companyId, voucherId, userId = null, isCompanyAdmin = false) {
   const voucher = await Voucher.findOne({
     _id: voucherId,
     company: companyId,
@@ -1693,9 +1693,9 @@ export async function deleteVoucher(companyId, voucherId, userId = null, isSuper
     throw err;
   }
 
-  if (voucher.status !== 'draft' && !isSuperAdmin) {
-    const err = new Error('Only Super Admin has permission to delete posted or cancelled accounting vouchers.');
-    err.code = 'SUPER_ADMIN_REQUIRED';
+  if (voucher.status !== 'draft' && !isCompanyAdmin) {
+    const err = new Error('Only Company Admin has permission to delete posted or cancelled accounting vouchers.');
+    err.code = 'COMPANY_ADMIN_REQUIRED';
     err.statusCode = 403;
     throw err;
   }

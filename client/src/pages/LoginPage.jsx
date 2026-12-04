@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useSystemSettings } from '../context/SystemSettingsContext.jsx';
 
 export default function LoginPage() {
-  const { login, setupRequired } = useAuth();
+  const { login, setupRequired, connectionError } = useAuth();
   const { settings } = useSystemSettings();
   const navigate = useNavigate();
 
@@ -13,6 +13,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const displayedError = error || connectionError?.message || '';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -119,7 +121,7 @@ export default function LoginPage() {
           </div>
         )}
 
-        {error && (
+        {displayedError && (
           <div
             style={{
               padding: '0.85rem',
@@ -134,8 +136,8 @@ export default function LoginPage() {
               gap: '0.5rem',
             }}
           >
-            <ShieldAlert size={16} />
-            <span>{error}</span>
+            <ShieldAlert size={16} style={{ flexShrink: 0 }} />
+            <span>{displayedError}</span>
           </div>
         )}
 

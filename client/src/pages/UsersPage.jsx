@@ -230,12 +230,13 @@ export default function UsersPage() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>User Details</th>
+                <th>User Name</th>
+                <th>Employee Code</th>
+                <th>Department</th>
                 <th>Assigned Roles</th>
-                <th>Company Access</th>
-                <th>Branch Access</th>
-                <th>Last Login</th>
-                <th>Status</th>
+                <th>Company & Branch</th>
+                <th>Account Status</th>
+                <th>Last Updated</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
@@ -243,6 +244,7 @@ export default function UsersPage() {
               {users.map((u) => {
                 const isSuperAdminUser = (u.roles || []).some((r) => r.key === 'super_admin');
                 const isSelf = currentUser?._id === u._id;
+                const lastUpdated = u.updatedAt || u.lastLoginAt;
 
                 return (
                   <tr key={u._id}>
@@ -264,82 +266,95 @@ export default function UsersPage() {
                     </td>
 
                     <td>
+                      {u.employeeCode ? (
+                        <code style={{ fontSize: '0.75rem', backgroundColor: '#f1f5f9', padding: '0.12rem 0.4rem', borderRadius: '4px' }}>
+                          {u.employeeCode}
+                        </code>
+                      ) : (
+                        <span style={{ fontSize: '0.76rem', color: '#94a3b8' }}>—</span>
+                      )}
+                    </td>
+
+                    <td style={{ fontSize: '0.8rem', color: u.department ? '#334155' : '#94a3b8' }}>
+                      {u.department || '—'}
+                    </td>
+
+                    <td>
                       <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                        {(u.roles || []).map((r) => (
-                          <span
-                            key={r._id}
-                            style={{
-                              backgroundColor: r.key === 'super_admin' ? '#eff6ff' : '#f1f5f9',
-                              color: r.key === 'super_admin' ? '#1d4ed8' : '#475569',
-                              border: `1px solid ${r.key === 'super_admin' ? '#bfdbfe' : '#e2e8f0'}`,
-                              padding: '0.15rem 0.45rem',
-                              borderRadius: '4px',
-                              fontSize: '0.725rem',
-                              fontWeight: 600,
-                            }}
-                          >
-                            {r.name}
-                          </span>
-                        ))}
+                        {(u.roles || []).length === 0 ? (
+                          <span style={{ fontSize: '0.76rem', color: '#94a3b8' }}>No Role Assigned</span>
+                        ) : (
+                          (u.roles || []).map((r) => (
+                            <span
+                              key={r._id}
+                              style={{
+                                backgroundColor: r.key === 'super_admin' ? '#eff6ff' : '#f1f5f9',
+                                color: r.key === 'super_admin' ? '#1d4ed8' : '#475569',
+                                border: `1px solid ${r.key === 'super_admin' ? '#bfdbfe' : '#e2e8f0'}`,
+                                padding: '0.15rem 0.45rem',
+                                borderRadius: '4px',
+                                fontSize: '0.725rem',
+                                fontWeight: 600,
+                              }}
+                            >
+                              {r.name}
+                            </span>
+                          ))
+                        )}
                       </div>
                     </td>
 
                     <td>
-                      {isSuperAdminUser ? (
-                        <span style={{ fontSize: '0.8rem', color: '#16a34a', fontWeight: 600 }}>
-                          All Companies (Super Admin)
-                        </span>
-                      ) : (u.assignedCompanies || []).length > 0 ? (
-                        <span style={{ fontSize: '0.85rem' }}>
-                          {u.assignedCompanies.map((c) => c.name).join(', ')}
-                        </span>
-                      ) : (
-                        <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>None Assigned</span>
-                      )}
-                    </td>
-
-                    <td>
-                      {isSuperAdminUser || u.allBranchesAccess ? (
-                        <span style={{ fontSize: '0.78rem', color: '#4338ca', fontWeight: 600, background: '#e0e7ff', padding: '0.15rem 0.45rem', borderRadius: '4px' }}>
-                          All Branches
-                        </span>
-                      ) : (u.assignedBranches || []).length > 0 ? (
-                        <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
-                          {u.assignedBranches.map((b) => (
-                            <span
-                              key={b._id}
-                              style={{
-                                fontSize: '0.72rem',
-                                color: '#065f46',
-                                fontWeight: 600,
-                                background: '#d1fae5',
-                                padding: '0.12rem 0.4rem',
-                                borderRadius: '4px',
-                              }}
-                              title={b.name}
-                            >
-                              {b.code || b.name}
-                            </span>
-                          ))}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                        <div style={{ fontSize: '0.78rem', color: '#334155', fontWeight: 600 }}>
+                          {isSuperAdminUser
+                            ? 'All Companies'
+                            : (u.assignedCompanies || []).length > 0
+                            ? u.assignedCompanies.map((c) => c.name).join(', ')
+                            : 'None'}
                         </div>
-                      ) : (
-                        <span style={{ fontSize: '0.78rem', color: '#dc2626', fontWeight: 500 }}>
-                          No Branches
-                        </span>
-                      )}
-                    </td>
-
-                    <td style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                      {u.lastLoginAt
-                        ? new Date(u.lastLoginAt).toLocaleString('en-IN', {
-                            dateStyle: 'short',
-                            timeStyle: 'short',
-                          })
-                        : 'Never'}
+                        {isSuperAdminUser || u.allBranchesAccess ? (
+                          <span style={{ fontSize: '0.7rem', color: '#4338ca', fontWeight: 600, background: '#e0e7ff', padding: '0.1rem 0.4rem', borderRadius: '4px', alignSelf: 'flex-start' }}>
+                            All Branches
+                          </span>
+                        ) : (u.assignedBranches || []).length > 0 ? (
+                          <div style={{ display: 'flex', gap: '0.22rem', flexWrap: 'wrap' }}>
+                            {u.assignedBranches.map((b) => (
+                              <span
+                                key={b._id}
+                                style={{
+                                  fontSize: '0.68rem',
+                                  color: '#065f46',
+                                  fontWeight: 600,
+                                  background: '#d1fae5',
+                                  padding: '0.1rem 0.38rem',
+                                  borderRadius: '4px',
+                                }}
+                                title={b.name}
+                              >
+                                {b.code || b.name}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '0.72rem', color: '#dc2626', fontWeight: 500 }}>
+                            No Branches
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td>
                       <Badge status={u.status} />
+                    </td>
+
+                    <td style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                      {lastUpdated
+                        ? new Date(lastUpdated).toLocaleString('en-IN', {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          })
+                        : '—'}
                     </td>
 
                     <td style={{ textAlign: 'right' }}>

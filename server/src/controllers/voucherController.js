@@ -10,22 +10,41 @@ import {
   deleteVoucher as serviceDeleteVoucher,
 } from '../services/voucherService.js';
 import { getPartyBillsAndAdvances } from '../services/billAllocationService.js';
+import { isUserDocCompanyAdmin } from '../utils/tenantScope.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+
+/**
+ * Returns true if the authenticated user has full consolidated branch access for the active company.
+ */
+function hasAllBranchAccess(req) {
+  if (req.isSuperAdmin || req.canAccessAllBranches) return true;
+  if (req.user?.allBranchesAccess === true) return true;
+  if (
+    req.user?.allBranchesAccess !== false &&
+    ((req.userPermissions || []).includes('branches.manage') ||
+      (req.userPermissions || []).includes('companies.manage'))
+  ) {
+    return true;
+  }
+  return false;
+}
 
 /**
  * Helper to check branch authorization for non-superAdmin users.
  */
 function checkBranchAuthorization(req, branchId) {
-  if (!branchId || req.isSuperAdmin) return true;
-  const canAccessAll =
-    req.user?.allBranchesAccess === true ||
-    (req.user?.allBranchesAccess !== false &&
-      ((req.userPermissions || []).includes('branches.manage') ||
-        (req.userPermissions || []).includes('companies.manage')));
-  if (canAccessAll) return true;
+  if (!branchId || hasAllBranchAccess(req)) return true;
 
   const userAssigned = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
-  return userAssigned.includes(branchId.toString());
+  const roleBranches = Array.isArray(req.roleScopedBranchIds) ? req.roleScopedBranchIds : [];
+  const allowedBranches =
+    userAssigned.length > 0
+      ? roleBranches.length > 0 && req.dataAccessScope === 'selected_branches'
+        ? userAssigned.filter((b) => roleBranches.includes(b))
+        : userAssigned
+      : roleBranches;
+
+  return allowedBranches.includes(branchId.toString());
 }
 
 export async function getNextVoucherNumber(req, res, next) {
@@ -96,13 +115,33 @@ export async function listVouchers(req, res, next) {
 
     const filter = { company: companyId };
 
-    // Branch scoping
-    const queryBranch = branchId || branch;
-    if (queryBranch) {
-      if (queryBranch === 'legacy' || queryBranch === 'unassigned') {
+    // Branch scoping (explicit query params take precedence over header)
+    const rawBranch = branchId || branch || req.headers['x-branch-id'];
+    const normalizedBranch = rawBranch ? String(rawBranch).trim() : '';
+    const lowerBranch = normalizedBranch.toLowerCase();
+
+    if (normalizedBranch && lowerBranch !== 'null' && lowerBranch !== 'undefined') {
+      if (lowerBranch === 'legacy' || lowerBranch === 'unassigned') {
+        if (!hasAllBranchAccess(req)) {
+          return errorResponse(
+            res,
+            'Access denied. You do not have permission to view unassigned branch vouchers.',
+            'FORBIDDEN',
+            403
+          );
+        }
         filter.branch = null;
-      } else if (queryBranch !== 'all' && queryBranch !== 'consolidated') {
-        if (!checkBranchAuthorization(req, queryBranch)) {
+      } else if (lowerBranch === 'all' || lowerBranch === 'consolidated' || lowerBranch === 'all branches') {
+        if (!hasAllBranchAccess(req)) {
+          return errorResponse(
+            res,
+            'Access denied. You do not have permission to view consolidated vouchers across all branches.',
+            'FORBIDDEN',
+            403
+          );
+        }
+      } else {
+        if (!checkBranchAuthorization(req, normalizedBranch)) {
           return errorResponse(
             res,
             'Access denied. You do not have permission to view vouchers for this branch.',
@@ -110,13 +149,13 @@ export async function listVouchers(req, res, next) {
             403
           );
         }
-        filter.branch = queryBranch;
+        filter.branch = normalizedBranch;
       }
     } else if (req.branchId) {
       filter.branch = req.branchId;
     } else if (req.isConsolidated) {
       // Consolidated view: All branches + legacy unassigned vouchers
-    } else if (!req.isSuperAdmin && !req.user?.allBranchesAccess) {
+    } else if (!hasAllBranchAccess(req)) {
       // Non-admin without all-branches access: restrict to assigned branches
       const assigned = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
       filter.branch = { $in: assigned };
@@ -436,14 +475,6 @@ export async function createVoucher(req, res, next) {
 
 export async function updateVoucher(req, res, next) {
   try {
-    if (!req.isSuperAdmin) {
-      return errorResponse(
-        res,
-        'Forbidden. Only Super Admin has permission to edit vouchers.',
-        'FORBIDDEN',
-        403
-      );
-    }
     const { companyId, id } = req.params;
     if (!id || !mongoose.Types.ObjectId.isValid(id)) {
       return errorResponse(res, 'Invalid voucher ID format.', 'INVALID_ID', 400);
@@ -546,8 +577,8 @@ export async function deleteVoucher(req, res, next) {
       );
     }
 
-    const isSuperAdmin = !!req.isSuperAdmin;
-    const result = await serviceDeleteVoucher(companyId, id, req.user?._id, isSuperAdmin);
+    const isCompanyAdmin = isUserDocCompanyAdmin(req.user, req.userPermissions);
+    const result = await serviceDeleteVoucher(companyId, id, req.user?._id, isCompanyAdmin);
     return successResponse(res, result, 'Voucher successfully deleted.');
   } catch (err) {
     next(err);

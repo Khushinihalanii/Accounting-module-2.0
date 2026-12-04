@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import AppLayout from '../components/layout/AppLayout.jsx';
 import LoginPage from '../pages/LoginPage.jsx';
+import ForcePasswordChangeScreen from '../components/auth/ForcePasswordChangeScreen.jsx';
 import SetupAdminPage from '../pages/SetupAdminPage.jsx';
 import DashboardPage from '../pages/DashboardPage.jsx';
 import CompaniesPage from '../pages/CompaniesPage.jsx';
@@ -66,6 +67,7 @@ import InventoryMastersPage from '../pages/inventory/InventoryMastersPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
+import UnauthorizedPage from '../pages/UnauthorizedPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -91,8 +93,8 @@ import {
 } from 'lucide-react';
 import { LoadingState } from '../components/common/Feedback.jsx';
 
-function ProtectedRoute({ children, permission, superAdminOnly = false }) {
-  const { isAuthenticated, loading, isSuperAdmin, hasPermission } = useAuth();
+function ProtectedRoute({ children, permission, superAdminOnly = false, allowSuperAdmin = false }) {
+  const { user, isAuthenticated, loading, isSuperAdmin, hasPermission } = useAuth();
 
   if (loading) {
     return <LoadingState message="Verifying authentication session..." />;
@@ -102,16 +104,32 @@ function ProtectedRoute({ children, permission, superAdminOnly = false }) {
     return <Navigate to="/login" replace />;
   }
 
-  if (superAdminOnly && !isSuperAdmin) {
-    return <Navigate to="/" replace />;
+  if (user?.mustChangePassword) {
+    return <ForcePasswordChangeScreen />;
   }
 
-  if (permission && !isSuperAdmin) {
+  if (superAdminOnly && !isSuperAdmin) {
+    return (
+      <UnauthorizedPage reason="This screen is restricted to Platform Super Admin accounts." />
+    );
+  }
+
+  if (permission) {
+    if (isSuperAdmin && !allowSuperAdmin && !superAdminOnly) {
+      return (
+        <UnauthorizedPage reason="Super Admin accounts administer the platform, companies, CRM, and system settings and cannot access company operational accounting modules." />
+      );
+    }
     const hasAccess = Array.isArray(permission)
       ? permission.some((p) => hasPermission(p))
       : hasPermission(permission);
     if (!hasAccess) {
-      return <Navigate to="/" replace />;
+      return (
+        <UnauthorizedPage
+          reason="Your assigned role does not grant access to this module."
+          requiredPermission={permission}
+        />
+      );
     }
   }
 
@@ -171,7 +189,7 @@ export default function AppRoutes() {
         <Route
           path="master-records/tds-configuration"
           element={
-            <ProtectedRoute permission="companies.read">
+            <ProtectedRoute permission={['tds_configuration.read', 'ledgers.read']}>
               <TdsConfigurationPage />
             </ProtectedRoute>
           }
@@ -179,7 +197,7 @@ export default function AppRoutes() {
         <Route
           path="master-records/service-charges-others"
           element={
-            <ProtectedRoute permission="companies.read">
+            <ProtectedRoute permission={['service_charges_others.read', 'ledgers.read']}>
               <ServiceChargesOthersPage />
             </ProtectedRoute>
           }
@@ -193,7 +211,7 @@ export default function AppRoutes() {
         <Route
           path="master-management"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <MasterManagementOverviewPage />
             </ProtectedRoute>
           }
@@ -201,7 +219,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/vendors"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <VendorsPage />
             </ProtectedRoute>
           }
@@ -209,7 +227,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/customers"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <CustomersPage />
             </ProtectedRoute>
           }
@@ -217,7 +235,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/contractors"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <ContractorsPage />
             </ProtectedRoute>
           }
@@ -225,7 +243,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/transporters"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <TransportersPage />
             </ProtectedRoute>
           }
@@ -233,7 +251,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/agents"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <AgentsPage />
             </ProtectedRoute>
           }
@@ -241,7 +259,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/employees"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <EmployeesPage />
             </ProtectedRoute>
           }
@@ -249,7 +267,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/batches"
           element={
-            <ProtectedRoute permission={['companies.read', 'ledgers.read']}>
+            <ProtectedRoute permission={['ledgers.read', 'vouchers.read']}>
               <OperationalBatchesPage />
             </ProtectedRoute>
           }
@@ -257,7 +275,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/employee-financial-profile"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <EmployeeFinancialProfilesPage />
             </ProtectedRoute>
           }
@@ -265,7 +283,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/departments"
           element={
-            <ProtectedRoute permission={['companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <DepartmentsPage />
             </ProtectedRoute>
           }
@@ -273,7 +291,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/locations"
           element={
-            <ProtectedRoute permission={['companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <LocationsPage />
             </ProtectedRoute>
           }
@@ -281,7 +299,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/payment-terms"
           element={
-            <ProtectedRoute permission={['companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <PaymentTermsPage />
             </ProtectedRoute>
           }
@@ -289,7 +307,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/gst-tax-configuration"
           element={
-            <ProtectedRoute permission={['companies.read']}>
+            <ProtectedRoute permission={['gst_configuration.read', 'ledgers.read']}>
               <GstConfigurationsPage />
             </ProtectedRoute>
           }
@@ -394,7 +412,7 @@ export default function AppRoutes() {
         <Route
           path="inventory/masters"
           element={
-            <ProtectedRoute permission={['companies.read', 'vouchers.read', 'ledgers.read']}>
+            <ProtectedRoute permission={['inventory_management.read', 'vouchers.read', 'ledgers.read']}>
               <InventoryMastersPage />
             </ProtectedRoute>
           }
@@ -849,7 +867,7 @@ export default function AppRoutes() {
         <Route
           path="companies"
           element={
-            <ProtectedRoute permission="companies.read">
+            <ProtectedRoute permission="companies.read" allowSuperAdmin>
               <CompaniesPage />
             </ProtectedRoute>
           }
@@ -857,7 +875,7 @@ export default function AppRoutes() {
         <Route
           path="groups"
           element={
-            <ProtectedRoute permission="groups.manage">
+            <ProtectedRoute permission="groups.manage" allowSuperAdmin>
               <GroupsPage />
             </ProtectedRoute>
           }
@@ -873,7 +891,7 @@ export default function AppRoutes() {
         <Route
           path="users"
           element={
-            <ProtectedRoute permission="users.read">
+            <ProtectedRoute permission="users.read" allowSuperAdmin>
               <UsersPage />
             </ProtectedRoute>
           }
@@ -881,7 +899,7 @@ export default function AppRoutes() {
         <Route
           path="roles"
           element={
-            <ProtectedRoute permission="roles.read">
+            <ProtectedRoute permission="roles.read" allowSuperAdmin>
               <RolesPage />
             </ProtectedRoute>
           }

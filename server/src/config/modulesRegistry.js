@@ -24,6 +24,7 @@ export const ERP_MODULES = [
       { key: 'create', actionType: 'create', name: 'Create Companies', description: 'Register new legal accounting entities' },
       { key: 'update', actionType: 'edit', name: 'Edit Companies', description: 'Update statutory information and configuration' },
       { key: 'archive', actionType: 'delete', name: 'Archive Companies', description: 'Decommission or restore company records' },
+      { key: 'close_fy', actionType: 'close_fy', name: 'Close Financial Year', description: 'Lock books and close financial year periods (High Risk)' },
     ],
   },
   {
@@ -72,6 +73,8 @@ export const ERP_MODULES = [
       { key: 'update', actionType: 'edit', name: 'Edit Ledgers', description: 'Alter ledger settings, nature, and opening figures' },
       { key: 'delete', actionType: 'delete', name: 'Delete Ledgers', description: 'Delete custom ledgers with no historical transactions' },
       { key: 'export', actionType: 'export', name: 'Export Ledgers', description: 'Export ledger master accounts and contact sheets' },
+      { key: 'import', actionType: 'import', name: 'Import Accounts', description: 'Bulk import Chart of Accounts and party masters' },
+      { key: 'manage_settings', actionType: 'manage_settings', name: 'Manage Master Settings', description: 'Configure party tax, TDS, and branch mapping settings' },
     ],
   },
   {
@@ -144,6 +147,8 @@ export const ERP_MODULES = [
       { key: 'create', actionType: 'create', name: 'Create Budgets', description: 'Define new financial budgets and allocations' },
       { key: 'update', actionType: 'edit', name: 'Edit Budgets', description: 'Modify budget targets, periods, and allocations' },
       { key: 'delete', actionType: 'delete', name: 'Delete Budgets', description: 'Remove inactive or unutilized budget records' },
+      { key: 'approve', actionType: 'approve', name: 'Approve Budgets', description: 'Approve final budget revisions' },
+      { key: 'export', actionType: 'export', name: 'Export Budgets', description: 'Export budget vs actual schedules' },
     ],
   },
   {
@@ -155,7 +160,8 @@ export const ERP_MODULES = [
       { key: 'read', actionType: 'view', name: 'View Interest Calculations', description: 'Inspect interest rules, calculations, and reports' },
       { key: 'configure', actionType: 'edit', name: 'Configure Interest Rules', description: 'Define interest parameters and ledger applicability' },
       { key: 'calculate', actionType: 'create', name: 'Calculate Interest', description: 'Run interest calculations on overdue bills' },
-      { key: 'post', actionType: 'create', name: 'Post Interest Vouchers', description: 'Generate accounting vouchers for calculated interest' },
+      { key: 'post', actionType: 'post', name: 'Post Interest Vouchers', description: 'Generate accounting vouchers for calculated interest' },
+      { key: 'reverse', actionType: 'reverse', name: 'Reverse Interest Posting', description: 'Reverse posted interest calculation vouchers' },
     ],
   },
   {
@@ -165,8 +171,10 @@ export const ERP_MODULES = [
     category: 'Accounting Masters',
     actions: [
       { key: 'read', actionType: 'view', name: 'View Outstanding & Credit Limits', description: 'Inspect receivables, payables, ageing, and credit limit reports' },
-      { key: 'manage', actionType: 'edit', name: 'Configure Credit Limits', description: 'Configure ledger credit limits, periods, and enforcement rules' },
+      { key: 'manage', actionType: 'manage_settings', name: 'Configure Credit Limits', description: 'Configure ledger credit limits, periods, and enforcement rules' },
       { key: 'override', actionType: 'approve', name: 'Override Credit Limits', description: 'Authorize and override credit limits when posting vouchers' },
+      { key: 'approve', actionType: 'approve', name: 'Approve Credit Limit Changes', description: 'Approve credit limit increase or override requests' },
+      { key: 'reject', actionType: 'reject', name: 'Reject Credit Limit Overrides', description: 'Reject party credit limit override requests' },
     ],
   },
     {
@@ -177,8 +185,10 @@ export const ERP_MODULES = [
     actions: [
       { key: 'read', actionType: 'view', name: 'View Banking & BRS', description: 'Inspect bank accounts, reconciliation statements, and bank/cash books' },
       { key: 'reconcile', actionType: 'edit', name: 'Reconcile Bank Transactions', description: 'Match statement entries, enter bank clearing dates, and mark transactions reconciled' },
-      { key: 'unmatch', actionType: 'approve', name: 'Unmatch / Reverse Reconciliation', description: 'Revert reconciled status and unmatch bank entries with audit trail' },
-      { key: 'import_statement', actionType: 'create', name: 'Import Bank Statements', description: 'Upload and map CSV bank statements' },
+      { key: 'unmatch', actionType: 'reverse', name: 'Unmatch / Reverse Reconciliation', description: 'Revert reconciled status and unmatch bank entries with audit trail' },
+      { key: 'import_statement', actionType: 'import', name: 'Import Bank Statements', description: 'Upload and map CSV bank statements' },
+      { key: 'export', actionType: 'export', name: 'Export BRS', description: 'Export bank reconciliation statements' },
+      { key: 'print', actionType: 'print', name: 'Print Bank Books', description: 'Print bank book and BRS reports' },
     ],
   },
 {
@@ -188,11 +198,16 @@ export const ERP_MODULES = [
     category: 'Transactions',
     actions: [
       { key: 'read', actionType: 'view', name: 'View Vouchers', description: 'Inspect voucher entries, dates, amounts, and narrations' },
-      { key: 'create', actionType: 'create', name: 'Post Vouchers', description: 'Create and post financial accounting vouchers' },
-      { key: 'update', actionType: 'edit', name: 'Edit Vouchers', description: 'Modify unposted or adjustable voucher entries' },
-      { key: 'delete', actionType: 'delete', name: 'Cancel Vouchers', description: 'Cancel or delete accounting voucher records' },
+      { key: 'create', actionType: 'create', name: 'Create Vouchers & Invoices', description: 'Create draft vouchers, invoices, receipts, and payments' },
+      { key: 'update', actionType: 'edit', name: 'Edit Vouchers', description: 'Modify draft or adjustable voucher entries' },
+      { key: 'post', actionType: 'post', name: 'Post Vouchers', description: 'Post vouchers and invoices into general ledger books' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Vouchers', description: 'Permanently delete draft or eligible voucher records' },
+      { key: 'cancel', actionType: 'cancel', name: 'Cancel Vouchers', description: 'Cancel posted vouchers with audit log' },
+      { key: 'reverse', actionType: 'reverse', name: 'Reverse Vouchers', description: 'Reverse posted vouchers and bill allocations' },
       { key: 'approve', actionType: 'approve', name: 'Approve Vouchers', description: 'Approve draft or pending vouchers for formal posting' },
-      { key: 'print', actionType: 'print', name: 'Print Vouchers', description: 'Generate and print official accounting voucher slips' },
+      { key: 'reject', actionType: 'reject', name: 'Reject Vouchers', description: 'Reject pending or submitted vouchers' },
+      { key: 'export', actionType: 'export', name: 'Export Vouchers', description: 'Export voucher registers and invoice data' },
+      { key: 'print', actionType: 'print', name: 'Print / Download Vouchers', description: 'Generate and print official accounting voucher & invoice PDFs' },
     ],
   },
   {
@@ -214,7 +229,20 @@ export const ERP_MODULES = [
     actions: [
       { key: 'read', actionType: 'view', name: 'View Financial Reports', description: 'Generate and view accounting balance statements' },
       { key: 'export', actionType: 'export', name: 'Export Reports', description: 'Export balance sheets and financial statements to Excel/CSV' },
+      { key: 'download', actionType: 'download', name: 'Download Report PDFs', description: 'Download formal PDF statements and tax reports' },
       { key: 'print', actionType: 'print', name: 'Print Reports', description: 'Print formal audit reports and financial summaries' },
+    ],
+  },
+  {
+    id: 'bill_allocations',
+    name: 'Manual Bill Allocation & Hold',
+    description: 'Bill-by-bill knock-off allocation, payment hold/release, and allocation reversal',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Bill Allocations', description: 'Inspect pending party bills and allocation history' },
+      { key: 'allocate', actionType: 'create', name: 'Allocate Bills', description: 'Perform manual bill-by-bill settlement allocations' },
+      { key: 'hold', actionType: 'edit', name: 'Hold / Release Bills', description: 'Place or release payment holds on overdue bills' },
+      { key: 'revert', actionType: 'reverse', name: 'Revert Allocations', description: 'Reverse settled bill allocations with audit trail' },
     ],
   },
   {
@@ -260,15 +288,17 @@ export function getAllRegisteredPermissions() {
 }
 
 /**
- * Maps a list of permissions, expanding any `<module>.manage` to all configured actions for that module.
+ * Maps a list of permissions, expanding any `<module>.manage` to all configured actions for that module
+ * (unless Coming Soon non-executable), and optionally mapping legacy v1 coarse actions to granular ones.
  */
-export function expandEffectivePermissions(permissions = []) {
+export function expandEffectivePermissions(permissions = [], { legacyAliasExpand = true } = {}) {
   const expanded = new Set();
   const permSet = new Set(permissions);
 
   for (const mod of ERP_MODULES) {
     const hasManage = permSet.has(`${mod.id}.manage`);
     for (const act of mod.actions) {
+      if (mod.comingSoon && act.key !== 'read' && hasManage) continue;
       const specificKey = `${mod.id}.${act.key}`;
       if (hasManage || permSet.has(specificKey)) {
         expanded.add(specificKey);
@@ -277,6 +307,18 @@ export function expandEffectivePermissions(permissions = []) {
     if (hasManage) {
       expanded.add(`${mod.id}.manage`);
     }
+  }
+
+  if (legacyAliasExpand) {
+    if (permSet.has('vouchers.create')) expanded.add('vouchers.post');
+    if (permSet.has('vouchers.delete')) expanded.add('vouchers.cancel');
+    if (permSet.has('reports.export')) expanded.add('reports.download');
+    if (permSet.has('vouchers.read')) expanded.add('bill_allocations.read');
+    if (permSet.has('vouchers.create') && permSet.has('vouchers.update')) {
+      expanded.add('bill_allocations.allocate');
+    }
+    if (permSet.has('vouchers.update')) expanded.add('bill_allocations.hold');
+    if (permSet.has('vouchers.delete')) expanded.add('bill_allocations.revert');
   }
 
   // Preserve any custom or unrecognized keys
@@ -291,7 +333,7 @@ export function expandEffectivePermissions(permissions = []) {
  * Sensitive administrative modules excluded from custom role permission selection.
  * These modules cannot be granted via custom roles to prevent unauthorized administrative escalation.
  */
-export const CUSTOM_ROLE_EXCLUDED_MODULES = ['system_settings'];
+export const CUSTOM_ROLE_EXCLUDED_MODULES = ['system_settings', 'groups', 'crm'];
 
 export const PLANNED_MODULE_IDS = [
   'inventory_management',
@@ -304,13 +346,55 @@ export const PLANNED_MODULE_IDS = [
   'crm',
 ];
 
-export const SUPER_ADMIN_ONLY_MODULES = ['system_settings', 'groups'];
+export const SUPER_ADMIN_ONLY_MODULES = ['system_settings', 'groups', 'crm'];
 
 export const SUPER_ADMIN_ONLY_PERMISSIONS = [
   'companies.create',
   'companies.update',
   'companies.archive',
+  'companies.close_fy',
   'groups.manage',
+  'system_settings.read',
+  'system_settings.update',
+  'system_settings.manage',
+  'crm.read',
+  'crm.create',
+  'crm.update',
+  'crm.delete',
+  'crm.export',
+  'crm.import',
+  'crm.manage',
+];
+
+/**
+ * Explicit platform-only permissions assigned to the fixed Super Admin role.
+ * Strictly excludes all company operational, financial accounting, branch,
+ * voucher, ledger, report, inventory, purchasing, sales, production, and HR access.
+ */
+export const SUPER_ADMIN_PLATFORM_PERMISSIONS = [
+  'companies.read',
+  'companies.create',
+  'companies.update',
+  'companies.archive',
+  'companies.close_fy',
+  'groups.read',
+  'groups.manage',
+  'users.read',
+  'users.create',
+  'users.update',
+  'users.disable',
+  'users.manage_settings',
+  'roles.read',
+  'roles.create',
+  'roles.update',
+  'roles.delete',
+  'crm.read',
+  'crm.create',
+  'crm.update',
+  'crm.delete',
+  'crm.export',
+  'crm.import',
+  'crm.manage',
   'system_settings.read',
   'system_settings.update',
   'system_settings.manage',
@@ -328,6 +412,7 @@ export const FINANCIAL_ACCOUNTING_MODULE_IDS = [
   'interest_calculation',
   'credit_limits',
   'banking',
+  'bill_allocations',
   'vouchers',
   'transactions',
   'reports',
@@ -443,9 +528,10 @@ export const PLANNED_AND_ADMIN_MODULES = [
   {
     id: 'crm',
     name: 'CRM',
-    description: 'Customer relationship pipeline configuration & lead stages (Coming Soon / Super Admin Config)',
-    category: 'Planned Modules',
+    description: 'Customer relationship pipeline configuration & lead stages (Super Admin Platform Module)',
+    category: 'Administration',
     comingSoon: true,
+    superAdminOnly: true,
     actions: [
       { key: 'read', name: 'View CRM', description: 'View CRM settings and pipeline overview', actionType: 'view' },
       { key: 'create', name: 'Create CRM Leads', description: 'Create CRM pipeline entries', actionType: 'create' },
@@ -476,7 +562,8 @@ for (const mod of PLANNED_AND_ADMIN_MODULES) {
 
 /**
  * Returns default permission list for the system Company Admin role.
- * Excludes Super Admin-only permissions (company create/archive, groups, system_settings).
+ * Excludes Super Admin-only permissions (company create/archive/close_fy, groups, system_settings)
+ * and never grants executable write/approval permissions on Coming Soon modules.
  */
 export function getCompanyAdminDefaultPermissions() {
   const perms = [];
@@ -547,6 +634,7 @@ export const HIGH_LEVEL_ERP_MODULES = [
         'interest_calculation.read',
         'credit_limits.read',
         'banking.read',
+        'bill_allocations.read',
         'vouchers.read',
         'transactions.read',
         'reports.read',
@@ -562,12 +650,15 @@ export const HIGH_LEVEL_ERP_MODULES = [
         'budgets.create',
         'interest_calculation.calculate',
         'interest_calculation.post',
+        'bill_allocations.allocate',
         'vouchers.create',
+        'vouchers.post',
         'transactions.create',
       ],
       edit: [
         'accounting_groups.update',
         'ledgers.update',
+        'ledgers.manage_settings',
         'cost_categories.update',
         'cost_centres.update',
         'voucher_types.update',
@@ -577,6 +668,7 @@ export const HIGH_LEVEL_ERP_MODULES = [
         'interest_calculation.configure',
         'credit_limits.manage',
         'banking.reconcile',
+        'bill_allocations.hold',
         'vouchers.update',
         'transactions.update',
       ],
@@ -590,13 +682,31 @@ export const HIGH_LEVEL_ERP_MODULES = [
         'service_charges_others.delete',
         'budgets.delete',
         'vouchers.delete',
+        'vouchers.cancel',
       ],
-      approve: ['vouchers.approve', 'credit_limits.override', 'banking.unmatch'],
+      approve: [
+        'vouchers.approve',
+        'vouchers.reject',
+        'vouchers.reverse',
+        'budgets.approve',
+        'credit_limits.override',
+        'credit_limits.approve',
+        'credit_limits.reject',
+        'banking.unmatch',
+        'bill_allocations.revert',
+        'interest_calculation.reverse',
+      ],
       export_import_print: [
         'ledgers.export',
+        'ledgers.import',
+        'budgets.export',
         'banking.import_statement',
+        'banking.export',
+        'banking.print',
+        'vouchers.export',
         'vouchers.print',
         'reports.export',
+        'reports.download',
         'reports.print',
       ],
     },
@@ -761,6 +871,9 @@ export const HIGH_LEVEL_ERP_MODULES = [
  * Returns true if the high-level module is enabled for the company & global settings.
  */
 export function isHighLevelModuleEnabled(highLevelId, company = null, systemSettings = null) {
+  if (SUPER_ADMIN_ONLY_MODULES.includes(highLevelId)) {
+    return false;
+  }
   if (highLevelId === 'mis_reports_group') {
     return (
       isModuleEnabledForCompany('mis', company, systemSettings) ||
@@ -769,7 +882,7 @@ export function isHighLevelModuleEnabled(highLevelId, company = null, systemSett
   }
   if (highLevelId === 'company_branch_management' || highLevelId === 'users' || highLevelId === 'roles') {
     const restricted = new Set(
-      systemSettings?.security?.companyAdminRestrictedModules || ['groups', 'system_settings']
+      systemSettings?.security?.companyAdminRestrictedModules || ['companies', 'groups', 'system_settings', 'crm']
     );
     if (highLevelId === 'users' && restricted.has('users')) return false;
     if (highLevelId === 'roles' && restricted.has('roles')) return false;
@@ -803,6 +916,9 @@ export function getHighLevelPermissionsRegistryPayload(context = null) {
   };
 
   return HIGH_LEVEL_ERP_MODULES.reduce((acc, mod) => {
+    if (filterByContext && mod.comingSoon) {
+      return acc;
+    }
     if (filterByContext && !isSuperAdmin) {
       if (!isHighLevelModuleEnabled(mod.id, company, systemSettings)) {
         return acc;
@@ -882,7 +998,7 @@ export function getPermissionsRegistryPayload(context = null) {
   const company = context?.company || null;
   const systemSettings = context?.systemSettings || null;
   const restrictedModules = new Set(
-    systemSettings?.security?.companyAdminRestrictedModules || ['groups', 'system_settings']
+    systemSettings?.security?.companyAdminRestrictedModules || ['companies', 'groups', 'system_settings', 'crm']
   );
 
   const ceilingSet =
@@ -930,4 +1046,738 @@ export function getPermissionsRegistryPayload(context = null) {
     });
     return acc;
   }, []);
+}
+
+/**
+ * Risk classification per operation / permission key.
+ * LOW: View, Print, Export, Download
+ * MEDIUM: Create, Edit/Update, Post, Import, Calculate, Reconcile, Configure
+ * HIGH: Delete, Cancel, Reverse, Unmatch, Approve, Reject, Override, Close Financial Year, Manage Settings, Disable/Archive
+ */
+const HIGH_RISK_ACTIONS = new Set([
+  'delete',
+  'cancel',
+  'reverse',
+  'unmatch',
+  'approve',
+  'reject',
+  'override',
+  'close_fy',
+  'archive',
+  'disable',
+  'manage',
+  'manage_settings',
+]);
+
+const MEDIUM_RISK_ACTIONS = new Set([
+  'create',
+  'update',
+  'post',
+  'import',
+  'import_statement',
+  'calculate',
+  'reconcile',
+  'configure',
+  'allocate',
+  'hold',
+]);
+
+export function classifyPermissionRisk(permissionKey = '') {
+  if (!permissionKey || typeof permissionKey !== 'string') return 'LOW';
+  if (permissionKey === '*') return 'HIGH';
+  if (SUPER_ADMIN_ONLY_PERMISSIONS.includes(permissionKey)) return 'HIGH';
+  const parts = permissionKey.split('.');
+  const action = parts[parts.length - 1];
+  if (HIGH_RISK_ACTIONS.has(action)) return 'HIGH';
+  if (MEDIUM_RISK_ACTIONS.has(action)) return 'MEDIUM';
+  return 'LOW';
+}
+
+export function computeRoleRiskProfile(permissions = []) {
+  const highRiskPermissions = [];
+  const mediumRiskPermissions = [];
+  const lowRiskPermissions = [];
+
+  for (const perm of Array.from(new Set(permissions || []))) {
+    const risk = classifyPermissionRisk(perm);
+    if (risk === 'HIGH') highRiskPermissions.push(perm);
+    else if (risk === 'MEDIUM') mediumRiskPermissions.push(perm);
+    else lowRiskPermissions.push(perm);
+  }
+
+  const riskLevel =
+    highRiskPermissions.length > 0
+      ? 'HIGH'
+      : mediumRiskPermissions.length > 0
+      ? 'MEDIUM'
+      : 'LOW';
+
+  return {
+    riskLevel,
+    highRiskCount: highRiskPermissions.length,
+    highRiskPermissions,
+    mediumRiskPermissions,
+    lowRiskPermissions,
+  };
+}
+
+/**
+ * Returns true if a permission represents an executable write/transactional operation
+ * on a Coming Soon module (which must remain disabled/non-grantable).
+ */
+export function isComingSoonExecutablePermission(permissionKey = '') {
+  if (!permissionKey || typeof permissionKey !== 'string') return false;
+  const [modId, action] = permissionKey.split('.');
+  if (!PLANNED_MODULE_IDS.includes(modId)) return false;
+  // Allow only passive read/view preview flag for sidebar Coming Soon visibility
+  return action !== 'read';
+}
+
+/**
+ * Helper to construct a Level-4 Operation descriptor cleanly.
+ */
+function op(opType, permissionKey, label, comingSoon = false) {
+  return {
+    id: `${opType}:${permissionKey}`,
+    opType,
+    permissionKey,
+    label,
+    risk: classifyPermissionRisk(permissionKey),
+    comingSoon,
+    executable: !comingSoon || opType === 'view',
+  };
+}
+
+/**
+ * Complete 4-Level Hierarchical ERP Module Registry:
+ * Level 1: Module -> Level 2: Submodule -> Level 3: Feature / Screen -> Level 4: Operations
+ */
+export const ERP_MODULE_TREE = [
+  {
+    id: 'company_management',
+    name: 'Company Management',
+    description: 'Company statutory profiles, corporate groupings, and multi-branch setup',
+    category: 'Core Administration',
+    comingSoon: false,
+    submodules: [
+      {
+        id: 'company_profile',
+        name: 'Company Profile',
+        features: [
+          {
+            id: 'company_records',
+            name: 'Company Master & Financial Year',
+            operations: [
+              op('view', 'companies.read', 'View Company Profile'),
+              op('create', 'companies.create', 'Create Company (Super Admin)'),
+              op('edit', 'companies.update', 'Edit Company Details (Super Admin)'),
+              op('delete', 'companies.archive', 'Archive / Restore Company (Super Admin)'),
+              op('manage_settings', 'companies.close_fy', 'Close Financial Year (Super Admin)'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'group_management',
+        name: 'Group Management',
+        superAdminOnly: true,
+        features: [
+          {
+            id: 'corporate_groups',
+            name: 'Parent & Subsidiary Group Companies',
+            operations: [
+              op('view', 'groups.read', 'View Corporate Groups'),
+              op('manage_settings', 'groups.manage', 'Manage Corporate Groups (Super Admin)'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'branch_management',
+        name: 'Branch Management',
+        features: [
+          {
+            id: 'branch_units',
+            name: 'Operational Branches & Branch Groups',
+            operations: [
+              op('view', 'branches.read', 'View Branches'),
+              op('create', 'branches.create', 'Create Branch'),
+              op('edit', 'branches.update', 'Edit Branch'),
+              op('delete', 'branches.delete', 'Delete Branch'),
+              op('manage_settings', 'branches.manage', 'Administer Branch Scope & Numbering'),
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'financial_accounting',
+    name: 'Financial Accounting',
+    description: 'Complete Financial Accounting suite: Masters, Vouchers, AR/AP, Banking, Budgets, and Financial Statements',
+    category: 'Core ERP',
+    comingSoon: false,
+    submodules: [
+      {
+        id: 'master_records',
+        name: 'Master Records',
+        features: [
+          {
+            id: 'accounting_masters',
+            name: 'Chart of Accounts / Group Master',
+            operations: [
+              op('view', 'accounting_groups.read', 'View Accounting Groups'),
+              op('create', 'accounting_groups.create', 'Create Accounting Groups'),
+              op('edit', 'accounting_groups.update', 'Edit Accounting Groups'),
+              op('delete', 'accounting_groups.delete', 'Delete Accounting Groups'),
+            ],
+          },
+          {
+            id: 'account_ledger_master',
+            name: 'Account / Ledger & Branch Mapping Master',
+            operations: [
+              op('view', 'ledgers.read', 'View Account Ledgers'),
+              op('create', 'ledgers.create', 'Create Account Ledgers'),
+              op('edit', 'ledgers.update', 'Edit Account Ledgers'),
+              op('delete', 'ledgers.delete', 'Delete Account Ledgers'),
+              op('export', 'ledgers.export', 'Export Account Ledgers'),
+              op('import', 'ledgers.import', 'Import Chart of Accounts'),
+              op('manage_settings', 'ledgers.manage_settings', 'Manage Branch Account Mappings'),
+            ],
+          },
+          {
+            id: 'party_employee_masters',
+            name: 'Party & Employee Masters (Vendors, Customers, Staff)',
+            operations: [
+              op('view', 'ledgers.read', 'View Party & Employee Masters'),
+              op('create', 'ledgers.create', 'Create Party & Employee Masters'),
+              op('edit', 'ledgers.update', 'Edit Party & Employee Masters'),
+              op('delete', 'ledgers.delete', 'Delete Unused Party Masters'),
+            ],
+          },
+          {
+            id: 'tax_compliance_configs',
+            name: 'Configurations (TDS, GST, Service Charges, Operational Batches)',
+            operations: [
+              op('view', 'tds_configuration.read', 'View TDS & Tax Configs'),
+              op('create', 'tds_configuration.create', 'Create TDS & Tax Configs'),
+              op('edit', 'tds_configuration.update', 'Edit TDS & Tax Configs'),
+              op('delete', 'tds_configuration.delete', 'Delete TDS & Tax Configs'),
+              op('view', 'service_charges_others.read', 'View Service Charges'),
+              op('create', 'service_charges_others.create', 'Create Service Charges'),
+              op('edit', 'service_charges_others.update', 'Edit Service Charges'),
+              op('delete', 'service_charges_others.delete', 'Delete Service Charges'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'voucher_operations',
+        name: 'Voucher Operations',
+        features: [
+          {
+            id: 'accounting_vouchers',
+            name: 'Accounting Vouchers & Register',
+            operations: [
+              op('view', 'vouchers.read', 'View Vouchers'),
+              op('create', 'vouchers.create', 'Create Draft Vouchers'),
+              op('edit', 'vouchers.update', 'Edit Vouchers'),
+              op('post', 'vouchers.post', 'Post Vouchers'),
+              op('cancel', 'vouchers.cancel', 'Cancel Vouchers'),
+              op('reverse', 'vouchers.reverse', 'Reverse Vouchers'),
+              op('delete', 'vouchers.delete', 'Delete Vouchers'),
+              op('approve', 'vouchers.approve', 'Approve Vouchers'),
+              op('reject', 'vouchers.reject', 'Reject Vouchers'),
+              op('export', 'vouchers.export', 'Export Vouchers'),
+              op('print', 'vouchers.print', 'Print Vouchers'),
+            ],
+          },
+          {
+            id: 'voucher_types_feature',
+            name: 'Voucher Types & Series Configuration',
+            operations: [
+              op('view', 'voucher_types.read', 'View Voucher Types'),
+              op('create', 'voucher_types.create', 'Create Voucher Types'),
+              op('edit', 'voucher_types.update', 'Edit Voucher Types'),
+              op('delete', 'voucher_types.delete', 'Delete Voucher Types'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'transactions',
+        name: 'Transaction (AR / AP / Journal)',
+        features: [
+          {
+            id: 'accounts_receivable',
+            name: 'Accounts Receivable (Receipts, Credit Notes, Invoices)',
+            operations: [
+              op('view', 'transactions.read', 'View AR Transactions'),
+              op('create', 'transactions.create', 'Create AR Receipts & Invoices'),
+              op('edit', 'transactions.update', 'Adjust AR Entries'),
+              op('post', 'vouchers.post', 'Post Receivable Invoices'),
+              op('cancel', 'vouchers.cancel', 'Cancel Receivable Invoices'),
+              op('print', 'vouchers.print', 'Download / Print Invoice PDFs'),
+            ],
+          },
+          {
+            id: 'accounts_payable',
+            name: 'Accounts Payable (Payments, Debit Notes, Vendor Bills, SOR)',
+            operations: [
+              op('view', 'transactions.read', 'View AP Transactions'),
+              op('create', 'transactions.create', 'Create AP Payments & Vendor Bills'),
+              op('edit', 'transactions.update', 'Adjust AP Entries'),
+              op('post', 'vouchers.post', 'Post Vendor Bills'),
+              op('approve', 'vouchers.approve', 'Approve Service Order Records'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'ledgers_reports',
+        name: 'Ledgers & Reports',
+        features: [
+          {
+            id: 'financial_statements',
+            name: 'Day Book, Cash/Bank Book, Trial Balance, P&L, Balance Sheet, Cash Flow, GST & Ageing',
+            operations: [
+              op('view', 'reports.read', 'View Accounting Reports & Statements'),
+              op('export', 'reports.export', 'Export Reports (CSV/Excel)'),
+              op('download', 'reports.download', 'Download Formal PDF Statements'),
+              op('print', 'reports.print', 'Print Financial Statements'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'banking_reconciliation',
+        name: 'Banking & Reconciliation',
+        features: [
+          {
+            id: 'bank_reconciliation',
+            name: 'Bank Reconciliation (BRS) & Statement Import',
+            operations: [
+              op('view', 'banking.read', 'View Bank Accounts & BRS'),
+              op('edit', 'banking.reconcile', 'Reconcile Bank Entries'),
+              op('reverse', 'banking.unmatch', 'Unmatch / Reverse Reconciliation'),
+              op('import', 'banking.import_statement', 'Import CSV Bank Statements'),
+              op('export', 'banking.export', 'Export BRS Statements'),
+              op('print', 'banking.print', 'Print Bank Books & BRS'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'credit_limits_outstanding',
+        name: 'Credit Limits & Outstanding',
+        features: [
+          {
+            id: 'credit_control',
+            name: 'Party Credit Limits, Ageing & Override Authorization',
+            operations: [
+              op('view', 'credit_limits.read', 'View Credit Limits & Outstanding'),
+              op('manage_settings', 'credit_limits.manage', 'Configure Party Credit Limits'),
+              op('approve', 'credit_limits.override', 'Override Credit Limits on Vouchers'),
+              op('approve', 'credit_limits.approve', 'Approve Credit Limit Requests'),
+              op('reject', 'credit_limits.reject', 'Reject Credit Limit Requests'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'manual_bill_allocation',
+        name: 'Manual Bill Allocation & Hold',
+        features: [
+          {
+            id: 'bill_allocation_hold',
+            name: 'Bill-by-Bill Settlement & Payment Hold Release',
+            operations: [
+              op('view', 'bill_allocations.read', 'View Pending Bills & History'),
+              op('create', 'bill_allocations.allocate', 'Allocate Bills Manually'),
+              op('edit', 'bill_allocations.hold', 'Hold / Release Bills'),
+              op('reverse', 'bill_allocations.revert', 'Revert Bill Allocations'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'interest_calculation',
+        name: 'Interest Calculation',
+        features: [
+          {
+            id: 'interest_engine',
+            name: 'Overdue Interest Rules & Voucher Posting',
+            operations: [
+              op('view', 'interest_calculation.read', 'View Interest Reports & Parameters'),
+              op('edit', 'interest_calculation.configure', 'Configure Interest Rules'),
+              op('create', 'interest_calculation.calculate', 'Calculate Overdue Interest'),
+              op('post', 'interest_calculation.post', 'Post Interest Vouchers'),
+              op('reverse', 'interest_calculation.reverse', 'Reverse Posted Interest'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'budget_management',
+        name: 'Budget Management',
+        features: [
+          {
+            id: 'budget_allocations',
+            name: 'Budgets & Variance Tracking',
+            operations: [
+              op('view', 'budgets.read', 'View Budgets & Budget vs Actual'),
+              op('create', 'budgets.create', 'Create Budgets'),
+              op('edit', 'budgets.update', 'Edit Budgets'),
+              op('delete', 'budgets.delete', 'Delete Budgets'),
+              op('approve', 'budgets.approve', 'Approve Budget Revisions'),
+              op('export', 'budgets.export', 'Export Budget Reports'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'cost_centres_categories',
+        name: 'Cost Centres & Categories',
+        features: [
+          {
+            id: 'cost_dimensions',
+            name: 'Cost Categories & Cost Centres Hierarchy',
+            operations: [
+              op('view', 'cost_categories.read', 'View Cost Categories'),
+              op('create', 'cost_categories.create', 'Create Cost Categories'),
+              op('edit', 'cost_categories.update', 'Edit Cost Categories'),
+              op('delete', 'cost_categories.delete', 'Delete Cost Categories'),
+              op('view', 'cost_centres.read', 'View Cost Centres'),
+              op('create', 'cost_centres.create', 'Create Cost Centres'),
+              op('edit', 'cost_centres.update', 'Edit Cost Centres'),
+              op('delete', 'cost_centres.delete', 'Delete Cost Centres'),
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'administration',
+    name: 'User & RBAC Administration',
+    description: 'Company user accounts, role matrix governance, and system security controls',
+    category: 'Administration',
+    comingSoon: false,
+    submodules: [
+      {
+        id: 'user_management',
+        name: 'User Management',
+        features: [
+          {
+            id: 'user_directory',
+            name: 'User Accounts, Branch Scope & Password Resets',
+            operations: [
+              op('view', 'users.read', 'View Users'),
+              op('create', 'users.create', 'Create Users'),
+              op('edit', 'users.update', 'Edit Users & Assign Roles'),
+              op('delete', 'users.disable', 'Activate / Disable Users'),
+              op('manage_settings', 'users.manage_settings', 'Manage User Security & Overrides'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'role_management',
+        name: 'Role & Permission Management',
+        features: [
+          {
+            id: 'rbac_roles',
+            name: 'Custom Roles, Cloning & Audit History',
+            operations: [
+              op('view', 'roles.read', 'View Roles & Audit Logs'),
+              op('create', 'roles.create', 'Create & Clone Roles'),
+              op('edit', 'roles.update', 'Edit Role Permissions & Assign Staff'),
+              op('delete', 'roles.delete', 'Delete Custom Roles'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'system_settings_admin',
+        name: 'System Settings & Global Policy',
+        superAdminOnly: true,
+        features: [
+          {
+            id: 'global_erp_config',
+            name: 'Branding, Theme, Security Limits & Company Ceilings',
+            operations: [
+              op('view', 'system_settings.read', 'View Global Settings (Super Admin)'),
+              op('manage_settings', 'system_settings.update', 'Modify Global Settings & Ceilings (Super Admin)'),
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  // Upcoming ERP Modules (Registered as Coming Soon - Non-Executable)
+  ...[
+    { id: 'inventory_management', name: 'Inventory Management', subId: 'inventory_ops', subName: 'Stock, Warehouses & Transfers', featName: 'Inventory Workspace (Coming Soon)' },
+    { id: 'purchasing', name: 'Purchasing', subId: 'procurement_ops', subName: 'Requisitions, PO & GRN', featName: 'Procurement Workspace (Coming Soon)' },
+    { id: 'sales_distribution', name: 'Sales & Distribution', subId: 'sales_ops', subName: 'Quotes, Sales Orders & Dispatch', featName: 'Sales & Distribution Workspace (Coming Soon)' },
+    { id: 'production_management', name: 'Production Management', subId: 'production_ops', subName: 'BOM, Work Orders & Shop Floor', featName: 'Production Workspace (Coming Soon)' },
+    { id: 'hr_payroll', name: 'HR & Payroll', subId: 'hr_ops', subName: 'Attendance, Leave & Payroll Runs', featName: 'HR & Payroll Workspace (Coming Soon)' },
+    {
+      id: 'mis',
+      name: 'MIS',
+      subId: 'mis_reports_sub',
+      subName: 'MIS Reports',
+      featName: 'Executive MIS & Intelligence Reports (Coming Soon)',
+      extraViewKey: 'mis_reports.read',
+    },
+    { id: 'crm', name: 'CRM', subId: 'crm_ops', subName: 'Pipeline, Leads & Opportunities', featName: 'CRM Pipeline Workspace (Coming Soon)' },
+  ].map((u) => ({
+    id: u.id,
+    name: u.name,
+    description: `${u.name} module is planned for an upcoming ERP release (Coming Soon — executable operations locked).`,
+    category: 'Upcoming Modules (Coming Soon)',
+    comingSoon: true,
+    submodules: [
+      {
+        id: u.subId,
+        name: u.subName,
+        comingSoon: true,
+        features: [
+          {
+            id: `${u.id}_preview`,
+            name: u.featName,
+            comingSoon: true,
+            operations: [
+              op('view', `${u.id}.read`, `Preview ${u.name} (Coming Soon)`, true),
+              ...(u.extraViewKey ? [op('view', u.extraViewKey, 'Preview MIS Reports (Coming Soon)', true)] : []),
+              op('create', `${u.id}.create`, `Create (Unavailable - Coming Soon)`, true),
+              op('edit', `${u.id}.update`, `Edit (Unavailable - Coming Soon)`, true),
+              op('delete', `${u.id}.delete`, `Delete (Unavailable - Coming Soon)`, true),
+              op('approve', `${u.id}.approve`, `Approve (Unavailable - Coming Soon)`, true),
+              op('export', `${u.id}.export`, `Export (Unavailable - Coming Soon)`, true),
+            ],
+          },
+        ],
+      },
+    ],
+  })),
+];
+
+export const SPECIAL_OPERATIONS_CATALOG = [
+  {
+    permissionKey: 'vouchers.approve',
+    label: 'Approve Pending Vouchers & SORs',
+    module: 'Financial Accounting — Voucher Operations',
+    risk: 'HIGH',
+    warning: 'Allows formal approval of accounting vouchers and service orders into posted books.',
+  },
+  {
+    permissionKey: 'vouchers.reject',
+    label: 'Reject Submitted Vouchers',
+    module: 'Financial Accounting — Voucher Operations',
+    risk: 'HIGH',
+    warning: 'Allows rejecting submitted transactions back to draft or cancelled states.',
+  },
+  {
+    permissionKey: 'vouchers.cancel',
+    label: 'Cancel Posted Vouchers & Invoices',
+    module: 'Financial Accounting — Voucher Operations',
+    risk: 'HIGH',
+    warning: 'Cancelling posted entries alters ledger closing balances and statutory registers.',
+  },
+  {
+    permissionKey: 'vouchers.reverse',
+    label: 'Reverse Posted Vouchers',
+    module: 'Financial Accounting — Voucher Operations',
+    risk: 'HIGH',
+    warning: 'Permits creating reversal / undo entries on finalized vouchers.',
+  },
+  {
+    permissionKey: 'vouchers.delete',
+    label: 'Delete Vouchers',
+    module: 'Financial Accounting — Voucher Operations',
+    risk: 'HIGH',
+    warning: 'Permanent removal of voucher records.',
+  },
+  {
+    permissionKey: 'banking.unmatch',
+    label: 'Unmatch / Reverse Bank Reconciliation',
+    module: 'Financial Accounting — Banking & BRS',
+    risk: 'HIGH',
+    warning: 'Reverts reconciled bank statement clearance dates.',
+  },
+  {
+    permissionKey: 'credit_limits.override',
+    label: 'Override Party Credit Limits',
+    module: 'Financial Accounting — Credit Control',
+    risk: 'HIGH',
+    warning: 'Allows bypassing enforced debtor/creditor credit caps during voucher posting.',
+  },
+  {
+    permissionKey: 'bill_allocations.revert',
+    label: 'Revert Settled Bill Allocations',
+    module: 'Financial Accounting — Bill Allocation',
+    risk: 'HIGH',
+    warning: 'Reopens settled receivable/payable bill knock-offs.',
+  },
+  {
+    permissionKey: 'ledgers.delete',
+    label: 'Delete Account Ledgers & Masters',
+    module: 'Financial Accounting — Master Records',
+    risk: 'HIGH',
+    warning: 'Destructive action on Chart of Accounts / Master Records.',
+  },
+  {
+    permissionKey: 'budgets.approve',
+    label: 'Approve Financial Budgets',
+    module: 'Financial Accounting — Budgets',
+    risk: 'HIGH',
+    warning: 'Approves departmental and company-wide budget caps.',
+  },
+  {
+    permissionKey: 'branches.manage',
+    label: 'Administer Branch Scope & Numbering',
+    module: 'Company Management — Branches',
+    risk: 'HIGH',
+    warning: 'Grants branch structure & branch-level administration privileges.',
+  },
+  {
+    permissionKey: 'roles.delete',
+    label: 'Delete Custom RBAC Roles',
+    module: 'Administration — Roles',
+    risk: 'HIGH',
+    warning: 'Allows permanently deleting RBAC roles.',
+  },
+  {
+    permissionKey: 'users.disable',
+    label: 'Activate / Disable User Accounts',
+    module: 'Administration — Users',
+    risk: 'HIGH',
+    warning: 'Allows suspending employee ERP access.',
+  },
+  {
+    permissionKey: 'companies.close_fy',
+    label: 'Close Financial Year (Super Admin)',
+    module: 'Company Management',
+    risk: 'HIGH',
+    warning: 'Locks historical fiscal periods against posting. Restricted to Super Admin.',
+  },
+  {
+    permissionKey: 'system_settings.update',
+    label: 'Modify Global Security & Company Ceilings',
+    module: 'Administration — System Settings',
+    risk: 'HIGH',
+    warning: 'Global security policy configuration. Restricted to Super Admin.',
+  },
+];
+
+/**
+ * Returns the 4-level ERP Module Tree filtered by company enabledModules, permission ceilings, and actor permissions.
+ */
+export function getModuleTreeRegistryPayload(context = null) {
+  const filterByContext = !!context;
+  const isSuperAdmin = !!context?.isSuperAdmin;
+  const userPermSet = new Set(context?.userPermissions || []);
+  const company = context?.company || null;
+  const systemSettings = context?.systemSettings || null;
+  const restrictedModules = new Set(
+    systemSettings?.security?.companyAdminRestrictedModules || ['companies', 'groups', 'system_settings', 'crm']
+  );
+  const ceilingSet =
+    company && Array.isArray(company.permissionCeilings)
+      ? new Set(company.permissionCeilings)
+      : null;
+
+  const isOpPermitted = (opItem) => {
+    // Never allow executable operations on Coming Soon modules
+    if (opItem.comingSoon && opItem.opType !== 'view') {
+      return false;
+    }
+    if (!filterByContext || isSuperAdmin) return true;
+    const perm = opItem.permissionKey;
+    const [modId] = perm.split('.');
+    if (SUPER_ADMIN_ONLY_PERMISSIONS.includes(perm) || SUPER_ADMIN_ONLY_MODULES.includes(modId)) {
+      return false;
+    }
+    if (restrictedModules.has(modId) && modId !== 'companies') {
+      return false;
+    }
+    if (!isModuleEnabledForCompany(modId, company, systemSettings)) {
+      return false;
+    }
+    if (ceilingSet && !ceilingSet.has(perm)) {
+      return false;
+    }
+    if (userPermSet.size > 0 && !userPermSet.has(perm)) {
+      return false;
+    }
+    return true;
+  };
+
+  const moduleTree = [];
+
+  for (const mod of ERP_MODULE_TREE) {
+    if (mod.comingSoon) continue;
+    if (filterByContext && !isSuperAdmin && mod.id === 'system_settings_admin') continue;
+
+    const filteredSubs = [];
+    for (const sub of mod.submodules || []) {
+      if (filterByContext && !isSuperAdmin && sub.superAdminOnly) continue;
+
+      const filteredFeatures = [];
+      for (const feat of sub.features || []) {
+        const filteredOps = (feat.operations || []).filter((opItem) => {
+          // Always return Coming Soon ops flagged non-executable so UI can display them disabled
+          if (opItem.comingSoon) return true;
+          return isOpPermitted(opItem);
+        });
+
+        if (filteredOps.length > 0) {
+          filteredFeatures.push({
+            ...feat,
+            operations: filteredOps.map((o) => ({
+              ...o,
+              allowed: o.comingSoon ? (o.opType === 'view' && (!filterByContext || isSuperAdmin || userPermSet.has(o.permissionKey))) : true,
+            })),
+          });
+        }
+      }
+
+      if (filteredFeatures.length > 0) {
+        filteredSubs.push({
+          ...sub,
+          features: filteredFeatures,
+        });
+      }
+    }
+
+    if (filteredSubs.length > 0) {
+      moduleTree.push({
+        ...mod,
+        submodules: filteredSubs,
+      });
+    }
+  }
+
+  const eligiblePermSet = new Set();
+  moduleTree.forEach((m) =>
+    (m.submodules || []).forEach((s) =>
+      (s.features || []).forEach((f) =>
+        (f.operations || []).forEach((o) => {
+          if (o.executable !== false && (!o.comingSoon || o.opType === 'view')) {
+            eligiblePermSet.add(o.permissionKey);
+          }
+        })
+      )
+    )
+  );
+
+  const specialOperations = SPECIAL_OPERATIONS_CATALOG.filter((sp) => {
+    if (!filterByContext || isSuperAdmin) return true;
+    return eligiblePermSet.has(sp.permissionKey);
+  });
+
+  return {
+    moduleTree,
+    specialOperations,
+  };
 }

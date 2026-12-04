@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Boxes, Warehouse as WarehouseIcon, Tag, Scale, Plus, Edit2, Trash2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { inventoryMastersApi } from '../../api/inventory.js';
 import { branchesApi } from '../../api/branches.js';
 import Modal from '../../components/common/Modal.jsx';
@@ -10,7 +11,11 @@ import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 export default function InventoryMastersPage() {
   const { selectedCompany } = useCompany();
   const { selectedBranch } = useBranch();
+  const { hasPermission } = useAuth();
   const companyId = selectedCompany?._id;
+  const canCreate = hasPermission('inventory_management.create') || hasPermission('ledgers.create') || hasPermission('vouchers.create');
+  const canEdit = hasPermission('inventory_management.update') || hasPermission('ledgers.update') || hasPermission('vouchers.update');
+  const canDelete = hasPermission('inventory_management.delete') || hasPermission('ledgers.delete') || hasPermission('vouchers.delete');
 
   const [activeTab, setActiveTab] = useState('items'); // items | warehouses | uoms | categories
   const [items, setItems] = useState([]);
@@ -229,10 +234,12 @@ export default function InventoryMastersPage() {
           </p>
         </div>
 
-        <button type="button" className="btn btn-primary" onClick={openCreateModal} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Plus size={16} />
-          <span>{tabMeta[activeTab].addLabel}</span>
-        </button>
+        {canCreate && (
+          <button type="button" className="btn btn-primary" onClick={openCreateModal} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Plus size={16} />
+            <span>{tabMeta[activeTab].addLabel}</span>
+          </button>
+        )}
       </div>
 
       {error && (
@@ -289,8 +296,8 @@ export default function InventoryMastersPage() {
                       <td>{it.hsnCode || '—'}</td>
                       <td>{it.gstRate ?? 0}%</td>
                       <td style={{ textAlign: 'right' }}>
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(it)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(it)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>
+                        {canEdit && <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(it)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>}
+                        {canDelete && <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(it)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>}
                       </td>
                     </tr>
                   ))}
@@ -318,8 +325,8 @@ export default function InventoryMastersPage() {
                       <td>{w.branch ? `${w.branch.name} (${w.branch.code})` : 'Central / All Units'}</td>
                       <td>{w.address || '—'}</td>
                       <td style={{ textAlign: 'right' }}>
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(w)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(w)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>
+                        {canEdit && <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(w)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>}
+                        {canDelete && <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(w)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>}
                       </td>
                     </tr>
                   ))}
@@ -347,8 +354,8 @@ export default function InventoryMastersPage() {
                       <td>{u.symbol}</td>
                       <td>{u.decimalPlaces}</td>
                       <td style={{ textAlign: 'right' }}>
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(u)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(u)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>
+                        {canEdit && <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(u)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>}
+                        {canDelete && <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(u)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>}
                       </td>
                     </tr>
                   ))}
@@ -374,8 +381,8 @@ export default function InventoryMastersPage() {
                       <td style={{ fontWeight: 600 }}>{c.name}</td>
                       <td>{c.description || '—'}</td>
                       <td style={{ textAlign: 'right' }}>
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(c)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(c)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>
+                        {canEdit && <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(c)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>}
+                        {canDelete && <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(c)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>}
                       </td>
                     </tr>
                   ))}
