@@ -253,3 +253,67 @@ export function autoMapGstLedgers(eligibleLedgers = [], currentMappings = {}, { 
 
   return next;
 }
+
+/**
+ * Automatically fills any GST mapping slot that has no value selected yet when
+ * exactly one eligible ledger exists for that slot (never overwrites existing selections).
+ */
+export function syncSingleOptionGstMappings(eligibleLedgers = [], currentMappings = {}) {
+  let changed = false;
+  const next = { ...currentMappings };
+
+  for (const slot of GST_LEDGER_SLOTS) {
+    const existing = next[slot.key] ? String(next[slot.key]) : '';
+    if (existing) continue;
+    const options = getGstLedgersForSlot(eligibleLedgers, slot.key, existing);
+    if (options.length === 1 && options[0]?._id) {
+      next[slot.key] = String(options[0]._id);
+      changed = true;
+    }
+  }
+
+  return changed ? next : currentMappings;
+}
+
+/**
+ * Resolves the UI display state ('empty' | 'single' | 'multiple') and selected ledger metadata
+ * for a single GST mapping slot.
+ */
+export function resolveGstSlotMappingState(
+  eligibleLedgers = [],
+  slotKey = '',
+  currentValue = '',
+  fallbackLedger = null
+) {
+  const slot = GST_LEDGER_SLOTS.find((s) => s.key === slotKey) || {
+    key: slotKey,
+    label: slotKey,
+    direction: '',
+    taxComponent: '',
+  };
+  const selectedId = currentValue ? String(currentValue) : '';
+  const options = getGstLedgersForSlot(eligibleLedgers, slotKey, selectedId);
+
+  let mode = 'empty';
+  if (options.length === 1) {
+    mode = 'single';
+  } else if (options.length > 1) {
+    mode = 'multiple';
+  }
+
+  const effectiveId = selectedId || (mode === 'single' && options[0]?._id ? String(options[0]._id) : '');
+  const matchedLedger =
+    options.find((l) => String(l._id) === effectiveId) ||
+    (fallbackLedger && typeof fallbackLedger === 'object' && String(fallbackLedger._id || '') === effectiveId
+      ? fallbackLedger
+      : null);
+
+  return {
+    ...slot,
+    options,
+    mode,
+    selectedId: effectiveId,
+    selectedLedger: matchedLedger,
+  };
+}
+

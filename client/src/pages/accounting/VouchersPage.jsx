@@ -493,287 +493,238 @@ export default function VouchersPage() {
           )}
         </div>
       ) : (
-        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-            <thead>
-              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b', width: '105px' }}>
-                  Date
-                </th>
-                <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b', width: '130px' }}>
-                  Voucher Type
-                </th>
-                <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b', width: '140px' }}>
-                  Voucher No.
-                </th>
-                <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b', width: '130px' }}>
-                  Branch
-                </th>
-                <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b' }}>
-                  Particulars / Ledgers
-                </th>
-                <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b', textAlign: 'right', width: '150px' }}>
-                  Amount (₹)
-                </th>
-                <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b', width: '100px', textAlign: 'center' }}>
-                  Status
-                </th>
-                <th style={{ padding: '0.75rem 1rem', fontSize: '0.75rem', color: '#64748b', width: '130px', textAlign: 'right' }}>
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {vouchers.map((v, idx) => {
-                const category = v.voucherType?.category || 'Journal';
-                const catStyle = CATEGORY_STYLES[category] || { bg: '#f1f5f9', text: '#475569', border: '#cbd5e1' };
-                const isPosted = v.status === 'posted';
-                const isDraft = v.status === 'draft';
-                const isCancelled = v.status === 'cancelled';
+        <div className="card vouchers-table-card">
+          <div className="vouchers-table-scroll">
+            <table className="vouchers-table">
+              <colgroup>
+                <col style={{ width: '106px' }} />
+                <col style={{ width: '120px' }} />
+                <col style={{ width: '176px' }} />
+                <col style={{ width: '140px' }} />
+                <col />
+                <col style={{ width: '172px' }} />
+                <col style={{ width: '96px' }} />
+                <col style={{ width: '122px' }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Voucher Type</th>
+                  <th>Voucher No.</th>
+                  <th>Branch</th>
+                  <th>Particulars / Ledgers</th>
+                  <th style={{ textAlign: 'right' }}>Amount (₹)</th>
+                  <th style={{ textAlign: 'center' }}>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {vouchers.map((v, idx) => {
+                  const category = v.voucherType?.category || 'Journal';
+                  const catStyle = CATEGORY_STYLES[category] || { bg: '#f1f5f9', text: '#475569', border: '#cbd5e1' };
+                  const isPosted = v.status === 'posted';
+                  const isDraft = v.status === 'draft';
+                  const isCancelled = v.status === 'cancelled';
 
-                // Format particulars preview: e.g. "Rent Expenses A/c [Dr] / HDFC Bank [Cr]"
-                const drEntries = (v.entries || []).filter((e) => e.type === 'Dr');
-                const crEntries = (v.entries || []).filter((e) => e.type === 'Cr');
-                const drNames = drEntries.map((e) => e.ledger?.name || 'Ledger').join(', ');
-                const crNames = crEntries.map((e) => e.ledger?.name || 'Ledger').join(', ');
+                  // Format particulars preview: e.g. "Rent Expenses A/c [Dr] / HDFC Bank [Cr]"
+                  const drEntries = (v.entries || []).filter((e) => e.type === 'Dr');
+                  const crEntries = (v.entries || []).filter((e) => e.type === 'Cr');
+                  const drNames = drEntries.map((e) => e.ledger?.name || 'Ledger').join(', ');
+                  const crNames = crEntries.map((e) => e.ledger?.name || 'Ledger').join(', ');
+                  const particularsTitle = [drNames, crNames ? `To: ${crNames}` : ''].filter(Boolean).join(' / ');
+                  const formattedAmount = `₹${Number(v.totalDebit || v.totalCredit || 0).toLocaleString('en-IN', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}`;
 
-                return (
-                  <tr
-                    key={v._id}
-                    style={{
-                      borderBottom: '1px solid #f1f5f9',
-                      background: idx % 2 === 0 ? '#ffffff' : '#fafafa',
-                      opacity: isCancelled ? 0.7 : 1,
-                    }}
-                  >
-                    {/* Date */}
-                    <td style={{ padding: '0.75rem 1rem', fontSize: '0.82rem', color: '#334155', fontWeight: 600 }}>
-                      {v.date ? new Date(v.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'}
-                    </td>
+                  return (
+                    <tr
+                      key={v._id}
+                      className={idx % 2 === 1 ? 'is-alt' : ''}
+                      style={{ opacity: isCancelled ? 0.7 : 1 }}
+                    >
+                      {/* Date */}
+                      <td style={{ fontSize: '0.82rem', color: '#334155', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        {v.date ? new Date(v.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'}
+                      </td>
 
-                    {/* Voucher Type */}
-                    <td style={{ padding: '0.75rem 1rem' }}>
-                      <span
-                        style={{
-                          fontSize: '0.75rem',
-                          fontWeight: 700,
-                          padding: '0.25rem 0.55rem',
-                          borderRadius: '4px',
-                          background: catStyle.bg,
-                          color: catStyle.text,
-                          border: `1px solid ${catStyle.border}`,
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {v.voucherType?.name || category}
-                      </span>
-                    </td>
-
-                    {/* Voucher Number */}
-                    <td style={{ padding: '0.75rem 1rem' }}>
-                      <span
-                        onClick={() => handleOpenDisplay(v)}
-                        style={{
-                          fontSize: '0.85rem',
-                          fontWeight: 700,
-                          color: '#2563eb',
-                          cursor: 'pointer',
-                          textDecoration: 'none',
-                        }}
-                        title="Click to view details"
-                      >
-                        {v.voucherNumber}
-                      </span>
-                      {v.referenceNumber && (
-                        <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                          Ref: {v.referenceNumber}
-                        </div>
-                      )}
-                    </td>
-
-                    {/* Branch */}
-                    <td style={{ padding: '0.75rem 1rem' }}>
-                      {v.branch ? (
+                      {/* Voucher Type */}
+                      <td>
                         <span
+                          className="voucher-type-badge"
                           style={{
-                            fontSize: '0.72rem',
-                            fontWeight: 600,
-                            padding: '0.2rem 0.45rem',
-                            borderRadius: '4px',
-                            backgroundColor: '#eff6ff',
-                            color: '#1d4ed8',
-                            border: '1px solid #bfdbfe',
-                            whiteSpace: 'nowrap',
+                            background: catStyle.bg,
+                            color: catStyle.text,
+                            border: `1px solid ${catStyle.border}`,
                           }}
-                          title={`${v.branch.name} (${v.branch.code || 'BR'})`}
+                          title={v.voucherType?.name || category}
                         >
-                          {v.branch.name}
+                          {v.voucherType?.name || category}
                         </span>
-                      ) : (
-                        <span
-                          style={{
-                            fontSize: '0.72rem',
-                            fontWeight: 500,
-                            padding: '0.15rem 0.4rem',
-                            borderRadius: '4px',
-                            backgroundColor: '#f1f5f9',
-                            color: '#64748b',
-                            border: '1px solid #e2e8f0',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          Unassigned (Legacy)
-                        </span>
-                      )}
-                    </td>
+                      </td>
 
-                    {/* Particulars Ledgers */}
-                    <td style={{ padding: '0.75rem 1rem' }}>
-                      <div style={{ fontSize: '0.85rem', color: '#1e293b' }}>
-                        {drNames ? <span style={{ fontWeight: 600 }}>{drNames}</span> : <span style={{ color: '#94a3b8' }}>-</span>}
-                        {crNames && (
-                          <span style={{ color: '#64748b', fontSize: '0.8rem' }}>
-                            {' '}
-                            / To: {crNames}
+                      {/* Voucher Number */}
+                      <td>
+                        <span
+                          onClick={() => handleOpenDisplay(v)}
+                          className="voucher-number-link"
+                          title={v.voucherNumber}
+                        >
+                          {v.voucherNumber}
+                        </span>
+                        {v.referenceNumber && (
+                          <div className="voucher-ref-text" title={`Ref: ${v.referenceNumber}`}>
+                            Ref: {v.referenceNumber}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Branch */}
+                      <td>
+                        {v.branch ? (
+                          <span
+                            className="voucher-branch-badge"
+                            title={`${v.branch.name} (${v.branch.code || 'BR'})`}
+                          >
+                            {v.branch.name}
+                          </span>
+                        ) : (
+                          <span
+                            className="voucher-branch-badge is-legacy"
+                            title="Unassigned (Legacy)"
+                          >
+                            Unassigned (Legacy)
                           </span>
                         )}
-                      </div>
-                      {v.narration && (
-                        <div
-                          style={{
-                            fontSize: '0.75rem',
-                            color: '#94a3b8',
-                            fontStyle: 'italic',
-                            marginTop: '2px',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            maxWidth: '380px',
-                          }}
-                        >
-                          {v.narration}
+                      </td>
+
+                      {/* Particulars Ledgers */}
+                      <td>
+                        <div className="voucher-particulars-ledgers" title={particularsTitle || undefined}>
+                          {drNames ? <span style={{ fontWeight: 600 }}>{drNames}</span> : <span style={{ color: '#94a3b8' }}>-</span>}
+                          {crNames && (
+                            <span style={{ color: '#64748b', fontSize: '0.8rem' }}>
+                              {' '}
+                              / To: {crNames}
+                            </span>
+                          )}
                         </div>
-                      )}
-                    </td>
+                        {v.narration && (
+                          <div className="voucher-narration" title={v.narration}>
+                            {v.narration}
+                          </div>
+                        )}
+                      </td>
 
-                    {/* Total Amount */}
-                    <td
-                      style={{
-                        padding: '0.75rem 1rem',
-                        textAlign: 'right',
-                        fontSize: '0.92rem',
-                        fontWeight: 700,
-                        color: isPosted ? '#0f172a' : isDraft ? '#b45309' : '#94a3b8',
-                      }}
-                    >
-                      ₹{Number(v.totalDebit || v.totalCredit || 0).toLocaleString('en-IN', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </td>
-
-                    {/* Status Badge */}
-                    <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
-                      <span
+                      {/* Total Amount */}
+                      <td
+                        className="voucher-amount-cell"
                         style={{
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          padding: '0.2rem 0.55rem',
-                          borderRadius: '9999px',
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.02em',
-                          background: isPosted ? '#ecfdf5' : isDraft ? '#fffbeb' : '#fef2f2',
-                          color: isPosted ? '#047857' : isDraft ? '#b45309' : '#b91c1c',
-                          border: `1px solid ${isPosted ? '#a7f3d0' : isDraft ? '#fde68a' : '#fecaca'}`,
+                          color: isPosted ? '#0f172a' : isDraft ? '#b45309' : '#94a3b8',
                         }}
+                        title={formattedAmount}
                       >
-                        {v.status}
-                      </span>
-                    </td>
+                        {formattedAmount}
+                      </td>
 
-                    {/* Actions */}
-                    <td style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem' }}>
-                        {/* View Button */}
-                        <button
-                          type="button"
-                          onClick={() => handleOpenDisplay(v)}
+                      {/* Status Badge */}
+                      <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+                        <span
+                          className="voucher-status-pill"
                           style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: '#64748b',
-                            cursor: 'pointer',
-                            padding: '0.25rem',
-                            borderRadius: '4px',
+                            background: isPosted ? '#ecfdf5' : isDraft ? '#fffbeb' : '#fef2f2',
+                            color: isPosted ? '#047857' : isDraft ? '#b45309' : '#b91c1c',
+                            border: `1px solid ${isPosted ? '#a7f3d0' : isDraft ? '#fde68a' : '#fecaca'}`,
                           }}
-                          title="View Voucher"
                         >
-                          <Eye size={16} />
-                        </button>
+                          {v.status}
+                        </span>
+                      </td>
 
-                        {/* Edit Voucher (Super Admin Only) */}
-                        {isSuperAdmin && v.status !== 'cancelled' && (
+                      {/* Actions */}
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div className="voucher-actions-group">
+                          {/* View Button */}
                           <button
                             type="button"
-                            onClick={() => handleOpenEdit(v)}
+                            onClick={() => handleOpenDisplay(v)}
                             style={{
                               border: 'none',
                               background: 'transparent',
-                              color: '#2563eb',
+                              color: '#64748b',
                               cursor: 'pointer',
-                              padding: '0.25rem',
+                              padding: '0.22rem',
                               borderRadius: '4px',
                             }}
-                            title="Edit Voucher (Super Admin)"
+                            title="View Voucher"
                           >
-                            <Edit2 size={16} />
+                            <Eye size={16} />
                           </button>
-                        )}
 
-                        {/* Post Draft Directly */}
-                        {isDraft && canCreate && (
-                          <button
-                            type="button"
-                            onClick={() => handlePostDirect(v)}
-                            style={{
-                              border: 'none',
-                              background: 'transparent',
-                              color: '#047857',
-                              cursor: 'pointer',
-                              padding: '0.25rem',
-                              borderRadius: '4px',
-                            }}
-                            title="Post Draft to Books"
-                          >
-                            <Send size={16} />
-                          </button>
-                        )}
+                          {/* Edit Voucher (Super Admin Only) */}
+                          {isSuperAdmin && v.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEdit(v)}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: '#2563eb',
+                                cursor: 'pointer',
+                                padding: '0.22rem',
+                                borderRadius: '4px',
+                              }}
+                              title="Edit Voucher (Super Admin)"
+                            >
+                              <Edit2 size={16} />
+                            </button>
+                          )}
 
-                        {/* Delete Voucher (Super Admin or authorized draft) */}
-                        {(isSuperAdmin || (isDraft && canDelete)) && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteVoucher(v)}
-                            style={{
-                              border: 'none',
-                              background: 'transparent',
-                              color: '#ef4444',
-                              cursor: 'pointer',
-                              padding: '0.25rem',
-                              borderRadius: '4px',
-                            }}
-                            title={isSuperAdmin ? (isDraft ? 'Delete Draft Voucher' : 'Delete Voucher (Super Admin)') : 'Delete Draft Voucher'}
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                          {/* Post Draft Directly */}
+                          {isDraft && canCreate && (
+                            <button
+                              type="button"
+                              onClick={() => handlePostDirect(v)}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: '#047857',
+                                cursor: 'pointer',
+                                padding: '0.22rem',
+                                borderRadius: '4px',
+                              }}
+                              title="Post Draft to Books"
+                            >
+                              <Send size={16} />
+                            </button>
+                          )}
+
+                          {/* Delete Voucher (Super Admin or authorized draft) */}
+                          {(isSuperAdmin || (isDraft && canDelete)) && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteVoucher(v)}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: '#ef4444',
+                                cursor: 'pointer',
+                                padding: '0.22rem',
+                                borderRadius: '4px',
+                              }}
+                              title={isSuperAdmin ? (isDraft ? 'Delete Draft Voucher' : 'Delete Voucher (Super Admin)') : 'Delete Draft Voucher'}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

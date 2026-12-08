@@ -485,183 +485,250 @@ export default function AccountsReceivablePage() {
       {activeTab !== 'AGING' ? (
         <>
           {/* Filter Toolbar */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', backgroundColor: '#ffffff', padding: '0.85rem 1rem', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flex: 1, minWidth: '240px', flexWrap: 'wrap' }}>
-              <div style={{ position: 'relative', width: '100%', maxWidth: '300px' }}>
-                <Search size={15} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Search customer, invoice #, gst..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  style={{ paddingLeft: '2.25rem', height: '36px', fontSize: '0.83rem' }}
-                />
-              </div>
+          <div className="ar-filter-bar">
+            <div className="ar-filter-search">
+              <Search size={15} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+              <input
+                type="text"
+                className="form-input"
+                placeholder="Search customer, invoice #, gst..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                style={{ paddingLeft: '2.25rem', height: '36px', fontSize: '0.83rem' }}
+              />
+            </div>
 
-              {branches.length > 0 && (
-                <select className="form-select" value={selectedBranch} onChange={(e) => setSelectedBranch(e.target.value)} style={{ height: '36px', fontSize: '0.83rem', width: '170px' }}>
-                  {canAccessAllBranches && <option value="ALL">All Branches</option>}
-                  {branches.map((b) => (
-                    <option key={b._id} value={b._id}>
-                      {b.name} ({b.code})
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              <select className="form-select" value={selectedFinancialYear} onChange={(e) => setSelectedFinancialYear(e.target.value)} style={{ height: '36px', fontSize: '0.83rem', width: '135px' }} aria-label="Filter by Financial Year">
-                <option value="ALL">All FYs</option>
-                {availableFinancialYears.map((fy) => (
-                  <option key={fy} value={fy}>
-                    FY {fy}
+            {branches.length > 0 && (
+              <select
+                className="form-select ar-filter-select"
+                value={selectedBranch}
+                onChange={(e) => setSelectedBranch(e.target.value)}
+                style={{ width: '155px' }}
+                aria-label="Filter by Branch"
+              >
+                {canAccessAllBranches && <option value="ALL">All Branches</option>}
+                {branches.map((b) => (
+                  <option key={b._id} value={b._id}>
+                    {b.name} ({b.code})
                   </option>
                 ))}
               </select>
+            )}
 
-              <select className="form-select" value={selectedStatus} onChange={(e) => setSelectedStatus(e.target.value)} style={{ height: '36px', fontSize: '0.83rem', width: '150px' }}>
-                <option value="ALL">All Statuses</option>
-                <option value="PENDING">Pending Payment</option>
-                <option value="PARTIAL">Partially Paid</option>
-                <option value="OVERDUE">Overdue</option>
-                <option value="PAID">Settled</option>
-                <option value="DRAFT">Draft</option>
-                <option value="CANCELLED">Cancelled</option>
-              </select>
-            </div>
+            <select
+              className="form-select ar-filter-select"
+              value={selectedFinancialYear}
+              onChange={(e) => setSelectedFinancialYear(e.target.value)}
+              style={{ width: '112px' }}
+              aria-label="Filter by Financial Year"
+            >
+              <option value="ALL">All FYs</option>
+              {availableFinancialYears.map((fy) => (
+                <option key={fy} value={fy}>
+                  FY {fy}
+                </option>
+              ))}
+            </select>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem', color: '#64748b' }}>
+            <select
+              className="form-select ar-filter-select"
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+              style={{ width: '136px' }}
+              aria-label="Filter by Status"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="PENDING">Pending Payment</option>
+              <option value="PARTIAL">Partially Paid</option>
+              <option value="OVERDUE">Overdue</option>
+              <option value="PAID">Settled</option>
+              <option value="DRAFT">Draft</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+
+            <div className="ar-filter-dates">
               <Calendar size={14} />
-              <input type="date" className="form-input" value={dateRange.start} onChange={(e) => setDateRange((p) => ({ ...p, start: e.target.value }))} style={{ height: '34px', fontSize: '0.8rem', width: '135px' }} />
+              <input
+                type="date"
+                className="form-input ar-filter-date-input"
+                value={dateRange.start}
+                onChange={(e) => setDateRange((p) => ({ ...p, start: e.target.value }))}
+                aria-label="From Date"
+              />
               <span>to</span>
-              <input type="date" className="form-input" value={dateRange.end} onChange={(e) => setDateRange((p) => ({ ...p, end: e.target.value }))} style={{ height: '34px', fontSize: '0.8rem', width: '135px' }} />
+              <input
+                type="date"
+                className="form-input ar-filter-date-input"
+                value={dateRange.end}
+                onChange={(e) => setDateRange((p) => ({ ...p, end: e.target.value }))}
+                aria-label="To Date"
+              />
             </div>
           </div>
 
           {/* Invoices Table */}
-          <div style={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', overflowX: 'auto' }}>
-            <table className="erp-table">
-              <thead>
-                <tr>
-                  <th>Invoice # & Date</th>
-                  <th>Customer / Debtor Ledger</th>
-                  <th>Branch</th>
-                  <th style={{ textAlign: 'right' }}>Total Amount</th>
-                  <th style={{ textAlign: 'right' }}>Balance Due</th>
-                  <th style={{ textAlign: 'center' }}>Status</th>
-                  <th style={{ textAlign: 'center' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading && invoices.length === 0 ? (
+          <div className="ar-table-card">
+            <div className="ar-table-scroll">
+              <table className="erp-table ar-invoices-table">
+                <colgroup>
+                  <col style={{ width: '205px' }} />
+                  <col />
+                  <col style={{ width: '135px' }} />
+                  <col style={{ width: '162px' }} />
+                  <col style={{ width: '162px' }} />
+                  <col style={{ width: '124px' }} />
+                  <col style={{ width: '208px' }} />
+                </colgroup>
+                <thead>
                   <tr>
-                    <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
-                      Loading receivable invoices...
-                    </td>
+                    <th>Invoice # &amp; Date</th>
+                    <th>Customer / Debtor Ledger</th>
+                    <th>Branch</th>
+                    <th style={{ textAlign: 'right' }}>Total Amount</th>
+                    <th style={{ textAlign: 'right' }}>Balance Due</th>
+                    <th style={{ textAlign: 'center' }}>Status</th>
+                    <th style={{ textAlign: 'center' }}>Actions</th>
                   </tr>
-                ) : invoices.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} style={{ textAlign: 'center', padding: '3rem' }}>
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.65rem' }}>
-                        <Receipt size={32} color="#94a3b8" />
-                        <div style={{ fontWeight: 600, color: '#0f172a' }}>No Receivable Invoices Found</div>
-                        <div style={{ fontSize: '0.83rem', color: '#64748b' }}>
-                          Click &ldquo;New Receivable Invoice&rdquo; to create and post a customer invoice.
+                </thead>
+                <tbody>
+                  {loading && invoices.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
+                        Loading receivable invoices...
+                      </td>
+                    </tr>
+                  ) : invoices.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', padding: '3rem' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.65rem' }}>
+                          <Receipt size={32} color="#94a3b8" />
+                          <div style={{ fontWeight: 600, color: '#0f172a' }}>No Receivable Invoices Found</div>
+                          <div style={{ fontSize: '0.83rem', color: '#64748b' }}>
+                            Click &ldquo;New Receivable Invoice&rdquo; to create and post a customer invoice.
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  invoices.map((inv) => {
-                    const badge = getBadgeStyle(inv.paymentStatus || inv.status);
-                    return (
-                      <tr key={inv._id}>
-                        <td>
-                          <div style={{ fontWeight: 700, fontFamily: 'monospace', color: '#0f172a' }}>{inv.invoiceNumber}</div>
-                          <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                            {new Date(inv.invoiceDate).toLocaleDateString('en-IN')} • Due {new Date(inv.dueDate).toLocaleDateString('en-IN')}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ fontWeight: 600, color: '#0f172a' }}>{inv.customerName || inv.customerLedger?.name}</div>
-                          <div style={{ fontSize: '0.73rem', color: '#64748b' }}>
-                            {inv.customerGstin || 'Unregistered'} • {inv.billingType}
-                          </div>
-                        </td>
-                        <td>{inv.branch?.name || 'Head Office'}</td>
-                        <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 700 }}>{formatINR(inv.totalAmount)}</td>
-                        <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 700, color: inv.balanceDue > 0 ? '#dc2626' : '#059669' }}>
-                          {formatINR(inv.balanceDue)}
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <span style={{ display: 'inline-block', padding: '0.2rem 0.55rem', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: badge.bg, color: badge.color }}>
-                            {inv.paymentStatus === 'Pending'
-                              ? 'Posted'
-                              : inv.paymentStatus === 'Partial'
-                              ? 'Partially Paid'
-                              : inv.paymentStatus || inv.status}
-                          </span>
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
-                            <button type="button" className="btn btn-secondary" style={{ padding: '0.25rem 0.45rem' }} title="View Details" aria-label={`View details for ${inv.invoiceNumber}`} onClick={() => handleOpenView(inv, 'overview')}>
-                              <Eye size={14} />
-                            </button>
-                            {inv.status === 'posted' && (
-                              <button type="button" className="btn btn-secondary" style={{ padding: '0.25rem 0.45rem', color: '#1d4ed8' }} title="View Accounting Impact" aria-label={`View accounting impact for ${inv.invoiceNumber}`} onClick={() => handleOpenView(inv, 'accounting')}>
-                                <BookOpen size={14} />
+                      </td>
+                    </tr>
+                  ) : (
+                    invoices.map((inv) => {
+                      const badge = getBadgeStyle(inv.paymentStatus || inv.status);
+                      const invoiceDateText = new Date(inv.invoiceDate).toLocaleDateString('en-IN');
+                      const dueDateText = new Date(inv.dueDate).toLocaleDateString('en-IN');
+                      const dateLineText = `${invoiceDateText} • Due ${dueDateText}`;
+                      const customerName = inv.customerName || inv.customerLedger?.name || '';
+                      const customerMeta = `${inv.customerGstin || 'Unregistered'} • ${inv.billingType}`;
+                      const branchName = inv.branch?.name || 'Head Office';
+                      const branchTooltip = inv.branch?.name
+                        ? inv.branch.code
+                          ? `${inv.branch.name} (${inv.branch.code})`
+                          : inv.branch.name
+                        : 'Head Office';
+
+                      return (
+                        <tr key={inv._id}>
+                          <td>
+                            <div className="ar-invoice-number" title={inv.invoiceNumber}>
+                              {inv.invoiceNumber}
+                            </div>
+                            <div className="ar-invoice-dates" title={dateLineText}>
+                              {dateLineText}
+                            </div>
+                          </td>
+                          <td>
+                            <div className="ar-customer-name" title={customerName}>
+                              {customerName}
+                            </div>
+                            <div className="ar-customer-meta" title={customerMeta}>
+                              {customerMeta}
+                            </div>
+                          </td>
+                          <td>
+                            <span className="ar-branch-text" title={branchTooltip}>
+                              {branchName}
+                            </span>
+                          </td>
+                          <td className="ar-amount-cell" title={formatINR(inv.totalAmount)}>
+                            {formatINR(inv.totalAmount)}
+                          </td>
+                          <td
+                            className="ar-amount-cell"
+                            style={{ color: inv.balanceDue > 0 ? '#dc2626' : '#059669' }}
+                            title={formatINR(inv.balanceDue)}
+                          >
+                            {formatINR(inv.balanceDue)}
+                          </td>
+                          <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+                            <span
+                              className="ar-status-badge"
+                              style={{ backgroundColor: badge.bg, color: badge.color }}
+                            >
+                              {inv.paymentStatus === 'Pending'
+                                ? 'Posted'
+                                : inv.paymentStatus === 'Partial'
+                                ? 'Partially Paid'
+                                : inv.paymentStatus || inv.status}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+                            <div className="ar-actions-group">
+                              <button type="button" className="btn btn-secondary ar-action-btn" title="View Details" aria-label={`View details for ${inv.invoiceNumber}`} onClick={() => handleOpenView(inv, 'overview')}>
+                                <Eye size={14} />
                               </button>
-                            )}
-                            <button type="button" className="btn btn-secondary" disabled={downloadingId === inv._id} style={{ padding: '0.25rem 0.45rem' }} title="View PDF" aria-label={`View PDF for ${inv.invoiceNumber}`} onClick={() => handleViewPdf(inv)}>
-                              <FileText size={14} />
-                            </button>
-                            <button type="button" className="btn btn-secondary" disabled={downloadingId === inv._id} style={{ padding: '0.25rem 0.45rem' }} title="Download PDF" aria-label={`Download PDF for ${inv.invoiceNumber}`} onClick={() => handleDownloadPdf(inv)}>
-                              <Download size={14} />
-                            </button>
-                            {inv.status === 'draft' && canUpdate && (
-                              <>
+                              {inv.status === 'posted' && (
+                                <button type="button" className="btn btn-secondary ar-action-btn" style={{ color: '#1d4ed8' }} title="View Accounting Impact" aria-label={`View accounting impact for ${inv.invoiceNumber}`} onClick={() => handleOpenView(inv, 'accounting')}>
+                                  <BookOpen size={14} />
+                                </button>
+                              )}
+                              <button type="button" className="btn btn-secondary ar-action-btn" disabled={downloadingId === inv._id} title="View PDF" aria-label={`View PDF for ${inv.invoiceNumber}`} onClick={() => handleViewPdf(inv)}>
+                                <FileText size={14} />
+                              </button>
+                              <button type="button" className="btn btn-secondary ar-action-btn" disabled={downloadingId === inv._id} title="Download PDF" aria-label={`Download PDF for ${inv.invoiceNumber}`} onClick={() => handleDownloadPdf(inv)}>
+                                <Download size={14} />
+                              </button>
+                              {inv.status === 'draft' && canUpdate && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary ar-action-btn"
+                                    title="Edit Draft"
+                                    onClick={() => {
+                                      setEditingInvoice(inv);
+                                      setFormOpen(true);
+                                    }}
+                                  >
+                                    <Edit2 size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary ar-action-btn"
+                                    style={{ color: '#059669' }}
+                                    title="Post Draft"
+                                    onClick={() => handlePostDraft(inv)}
+                                  >
+                                    <Send size={14} />
+                                  </button>
+                                </>
+                              )}
+                              {inv.status === 'draft' && canDelete && (
                                 <button
                                   type="button"
-                                  className="btn btn-secondary"
-                                  style={{ padding: '0.25rem 0.45rem' }}
-                                  title="Edit Draft"
-                                  onClick={() => {
-                                    setEditingInvoice(inv);
-                                    setFormOpen(true);
-                                  }}
+                                  className="btn btn-secondary ar-action-btn"
+                                  style={{ color: '#dc2626' }}
+                                  title="Delete Draft"
+                                  onClick={() => handleDeleteDraft(inv)}
                                 >
-                                  <Edit2 size={14} />
+                                  <Trash2 size={14} />
                                 </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary"
-                                  style={{ padding: '0.25rem 0.45rem', color: '#059669' }}
-                                  title="Post Draft"
-                                  onClick={() => handlePostDraft(inv)}
-                                >
-                                  <Send size={14} />
-                                </button>
-                              </>
-                            )}
-                            {inv.status === 'draft' && canDelete && (
-                              <button
-                                type="button"
-                                className="btn btn-secondary"
-                                style={{ padding: '0.25rem 0.45rem', color: '#dc2626' }}
-                                title="Delete Draft"
-                                onClick={() => handleDeleteDraft(inv)}
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       ) : (

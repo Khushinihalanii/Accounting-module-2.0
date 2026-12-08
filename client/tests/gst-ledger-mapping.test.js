@@ -6,6 +6,8 @@ import {
   filterEligibleGstLedgers,
   getGstLedgersForSlot,
   autoMapGstLedgers,
+  syncSingleOptionGstMappings,
+  resolveGstSlotMappingState,
 } from '../src/utils/gstLedgerMapping.js';
 
 const SAMPLE_LEDGERS = [
@@ -231,5 +233,47 @@ describe('GST Configuration Ledger Extraction, Filtering & Auto-Mapping', () => 
     // Existing manual overrides must not be overwritten unless overwrite: true
     const preserved = autoMapGstLedgers(eligible, { outputCgstLedgerId: 'custom-id' });
     assert.equal(preserved.outputCgstLedgerId, 'custom-id');
+  });
+
+  test('resolveGstSlotMappingState & syncSingleOptionGstMappings cover single, multiple, and empty UI modes', () => {
+    const eligible = filterEligibleGstLedgers(SAMPLE_LEDGERS, { branchId: 'branch-a' });
+
+    // 1. Single eligible ledger -> auto-populates ID and enters 'single' summary mode
+    const synced = syncSingleOptionGstMappings(eligible, {});
+    assert.equal(synced.outputCgstLedgerId, 'l-out-cgst');
+    assert.equal(synced.inputCgstLedgerId, 'l-in-cgst');
+
+    const singleState = resolveGstSlotMappingState(eligible, 'outputCgstLedgerId', synced.outputCgstLedgerId);
+    assert.equal(singleState.mode, 'single');
+    assert.equal(singleState.selectedId, 'l-out-cgst');
+    assert.equal(singleState.selectedLedger?.name, 'Output CGST');
+    assert.equal(singleState.selectedLedger?.code, 'OUT-CGST');
+
+    // 2. Multiple eligible ledgers -> enters 'multiple' dropdown mode and keeps manual selection
+    const multiPool = [
+      ...eligible,
+      {
+        _id: 'l-out-cgst-2',
+        name: 'Output CGST 9%',
+        code: 'OUT-CGST-9',
+        accountType: 'General Ledger',
+        isActive: true,
+        openingBalanceType: 'Cr',
+        branch: null,
+        group: { _id: 'g-dt', name: 'Duties & Taxes', nature: 'Liabilities' },
+        taxDetails: { taxType: 'GST', taxSubtype: 'CGST' },
+      },
+    ];
+    const multiState = resolveGstSlotMappingState(multiPool, 'outputCgstLedgerId', 'l-out-cgst-2');
+    assert.equal(multiState.mode, 'multiple');
+    assert.equal(multiState.options.length, 2);
+    assert.equal(multiState.selectedId, 'l-out-cgst-2');
+    assert.equal(multiState.selectedLedger?.code, 'OUT-CGST-9');
+
+    // 3. No eligible ledger -> enters 'empty' mode for clear empty-state message
+    const emptyState = resolveGstSlotMappingState([], 'inputIgstLedgerId', '');
+    assert.equal(emptyState.mode, 'empty');
+    assert.equal(emptyState.options.length, 0);
+    assert.equal(emptyState.selectedLedger, null);
   });
 });

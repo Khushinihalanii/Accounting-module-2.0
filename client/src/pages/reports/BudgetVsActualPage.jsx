@@ -4,6 +4,7 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { budgetsApi } from '../../api/budgets.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
+import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
 import {
   TrendingUp,
@@ -116,6 +117,7 @@ export default function BudgetVsActualPage({ embedded = false }) {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [activePreset, setActivePreset] = useState('full');
+  const [selectedFYFilter, setSelectedFYFilter] = useState('');
   const [expandedRows, setExpandedRows] = useState(new Set());
 
   // Keep selectedFY synchronized when company changes
@@ -245,16 +247,44 @@ export default function BudgetVsActualPage({ embedded = false }) {
     }
   };
 
+  const handleApplyPreset = useCallback((preset) => {
+    setActivePreset(preset);
+    setSelectedFYFilter('');
+    const { from, to } = computePeriodDates(preset, selectedCompany);
+    setFromDate(from);
+    setToDate(to);
+  }, [selectedCompany]);
+
+  const handleFYChange = useCallback((fyValue) => {
+    if (!fyValue) {
+      setSelectedFYFilter('');
+      return;
+    }
+    const match = FINANCIAL_YEARS.find((f) => f.value === fyValue);
+    if (match) {
+      setSelectedFYFilter(fyValue);
+      setActivePreset('fy_dropdown');
+      setFromDate(match.from);
+      setToDate(match.to);
+      setSelectedFY(`${match.from.slice(0, 4)}-${match.to.slice(0, 4)}`);
+    }
+  }, []);
+
   const handleResetFilters = () => {
     setSelectedBudgetId('all');
     setSelectedFY(currentFYInfo.code);
+    setSelectedFYFilter('');
     setAllocationTypeFilter('all');
     setStatusFilter('all');
     setSearch('');
     setFromDate('');
     setToDate('');
     setActivePreset('full');
-    setSearchParams({});
+    setSearchParams((prev) => {
+      const p = new URLSearchParams(prev);
+      p.delete('budgetId');
+      return p;
+    });
   };
 
   // Print handler
@@ -580,7 +610,6 @@ export default function BudgetVsActualPage({ embedded = false }) {
       {/* 4 Executive KPI Summary Cards */}
       <div
         className="report-summary-grid no-print"
-        className="no-print"
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
@@ -882,6 +911,10 @@ export default function BudgetVsActualPage({ embedded = false }) {
               </option>
               <option value="2025-2026">FY 2025–26 (2025-2026)</option>
               <option value="2027-2028">FY 2027–28 (2027-2028)</option>
+              {selectedFY &&
+                !['all', currentFYInfo.code, '2025-2026', '2027-2028'].includes(selectedFY) && (
+                  <option value={selectedFY}>FY {selectedFY}</option>
+                )}
               <option value="all">All Fiscal Years</option>
             </select>
           </div>

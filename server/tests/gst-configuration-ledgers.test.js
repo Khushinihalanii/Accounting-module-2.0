@@ -14,8 +14,9 @@ import app from '../src/app.js';
 import { connectDB, disconnectDB } from '../src/config/db.js';
 import { env } from '../src/config/env.js';
 import { generateToken } from '../src/utils/token.js';
-import { ensureDefaultRoles } from '../src/services/bootstrapService.js';
+import { ensureCompanyAdminRole } from '../src/services/bootstrapService.js';
 import User from '../src/models/User.js';
+import Role from '../src/models/Role.js';
 import Company from '../src/models/Company.js';
 import Branch from '../src/models/Branch.js';
 import Ledger from '../src/models/Ledger.js';
@@ -37,26 +38,13 @@ describe('GST Configuration Input/Output Ledger Dropdowns E2E API Flow', () => {
   let authToken;
   let testCompanyId;
   let testBranchId;
+  let testUserId;
+  let testRoleId;
 
   before(async () => {
     if (mongoose.connection.readyState === 0) {
       await connectDB(TEST_DB_URI);
     }
-
-    await ensureDefaultRoles();
-    let superAdmin = await User.findOne({ email: 'admin@fids.local' }).populate('roles');
-    if (!superAdmin) {
-      await request(app)
-        .post('/api/auth/setup-admin')
-        .send({
-          name: 'Super Administrator',
-          email: 'admin@fids.local',
-          password: 'AdminPassword123!',
-          setupKey: env.superAdminSetupKey,
-        });
-      superAdmin = await User.findOne({ email: 'admin@fids.local' }).populate('roles');
-    }
-    authToken = generateToken(superAdmin);
 
     const uniqueCode = `GTT-${Date.now()}`;
     const company = await Company.create({
@@ -68,6 +56,20 @@ describe('GST Configuration Input/Output Ledger Dropdowns E2E API Flow', () => {
       status: 'active',
     });
     testCompanyId = company._id;
+
+    const compAdminRole = await ensureCompanyAdminRole(company._id, company.name);
+    testRoleId = compAdminRole._id;
+    const adminUser = await User.create({
+      name: 'GST Config Test Admin',
+      email: `gst_cfg_admin_${Date.now()}@fids.local`,
+      passwordHash: 'hashed_dummy_pw_12345',
+      roles: [compAdminRole._id],
+      assignedCompanies: [company._id],
+      status: 'active',
+      allBranchesAccess: true,
+    });
+    testUserId = adminUser._id;
+    authToken = generateToken(adminUser);
 
     const branch = await Branch.create({
       company: testCompanyId,
@@ -110,6 +112,8 @@ describe('GST Configuration Input/Output Ledger Dropdowns E2E API Flow', () => {
       await MasterSequence.deleteMany({ companyId: testCompanyId });
       await Company.deleteOne({ _id: testCompanyId });
     }
+    if (testUserId) await User.deleteOne({ _id: testUserId });
+    if (testRoleId) await Role.deleteOne({ _id: testRoleId });
     await disconnectDB();
   });
 

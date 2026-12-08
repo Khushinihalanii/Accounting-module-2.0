@@ -513,15 +513,6 @@ export default function DashboardPage() {
             </div>
 
             <div style={{ display: 'flex', gap: '0.5rem' }}>
-              {(hasPermission('reports.read') || hasPermission('vouchers.read')) && (
-                <Link
-                  to="/reports/daybook"
-                  className="btn btn-secondary"
-                  style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-                >
-                  <CalendarDays size={14} /> Open Day Book
-                </Link>
-              )}
               {(hasPermission('companies.read') || hasPermission('companies.update')) && (
                 <Link
                   to="/companies"
@@ -572,15 +563,8 @@ export default function DashboardPage() {
             </div>
 
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '0.78rem', fontWeight: 600 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <Clock size={14} /> LAST ENTRY DATE
-                </div>
-                {lastEntryInfo.date && (hasPermission('reports.read') || hasPermission('vouchers.read')) && (
-                  <Link to="/reports/daybook" style={{ fontSize: '0.72rem', color: '#2563eb', textDecoration: 'none' }}>
-                    View Day Book →
-                  </Link>
-                )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#64748b', fontSize: '0.78rem', fontWeight: 600 }}>
+                <Clock size={14} /> LAST ENTRY DATE
               </div>
               <div
                 style={{

@@ -8,8 +8,9 @@ import { notify } from '../../utils/notificationStore.js';
 import {
   extractLedgersFromResponse,
   filterEligibleGstLedgers,
-  getGstLedgersForSlot,
   autoMapGstLedgers,
+  syncSingleOptionGstMappings,
+  resolveGstSlotMappingState,
 } from '../../utils/gstLedgerMapping.js';
 import {
   BadgePercent,
@@ -21,6 +22,8 @@ import {
   Loader2,
   Sparkles,
   Check,
+  CheckCircle2,
+  Edit3,
 } from 'lucide-react';
 
 const COMMON_SLABS = [
@@ -125,6 +128,7 @@ export default function GstConfigurationModal({
   const [ledgers, setLedgers] = useState([]);
   const [ledgersLoading, setLedgersLoading] = useState(false);
   const [ledgersError, setLedgersError] = useState('');
+  const [manualMappingOverride, setManualMappingOverride] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [touched, setTouched] = useState({});
@@ -170,6 +174,7 @@ export default function GstConfigurationModal({
     if (!isOpen) return;
     setError(null);
     setTouched({});
+    setManualMappingOverride(false);
 
     if (config) {
       setFormData(buildInitialFormState(config));
@@ -218,6 +223,12 @@ export default function GstConfigurationModal({
     formData.inputSgstLedgerId,
     formData.inputIgstLedgerId,
   ]);
+
+  // Automatically select single-option GST ledgers whenever eligible ledgers load or reset
+  useEffect(() => {
+    if (!isOpen || ledgersLoading || eligibleLedgers.length === 0) return;
+    setFormData((prev) => syncSingleOptionGstMappings(eligibleLedgers, prev));
+  }, [isOpen, ledgersLoading, eligibleLedgers]);
 
   // Field-level validations
   const validationErrors = useMemo(() => {
@@ -295,12 +306,13 @@ export default function GstConfigurationModal({
   const handleReset = () => {
     setError(null);
     setTouched({});
+    setManualMappingOverride(false);
     if (isEditing && config) {
-      setFormData(buildInitialFormState(config));
+      setFormData(syncSingleOptionGstMappings(eligibleLedgers, buildInitialFormState(config)));
     } else {
       const fresh = buildInitialFormState(null);
       fresh.taxCode = allocatedCode || '';
-      setFormData(fresh);
+      setFormData(autoMapGstLedgers(eligibleLedgers, fresh, { overwrite: false }));
     }
   };
 
@@ -368,34 +380,72 @@ export default function GstConfigurationModal({
     }
   };
 
-  const renderLedgerSelect = (idSuffix, name, label, value) => {
-    const slotOptions = getGstLedgersForSlot(eligibleLedgers, name, value);
+  const renderLedgerMappingField = (idSuffix, name, label, value, tone = 'output') => {
+    const slotState = resolveGstSlotMappingState(eligibleLedgers, name, value, config?.[name]);
+    const isInputTone = tone === 'input';
+    const accentColor = isInputTone ? '#15803d' : '#2563eb';
+    const badgeBg = isInputTone ? '#dcfce7' : '#dbeafe';
+    const showDropdown =
+      !ledgersLoading &&
+      (slotState.mode === 'multiple' || (manualMappingOverride && slotState.options.length > 0));
+
     return (
       <div className="gst-field">
-        <label htmlFor={`${uid}-${idSuffix}`} className="gst-label">
-          {label}
-        </label>
-        <select
-          id={`${uid}-${idSuffix}`}
-          name={name}
-          value={value ? String(value) : ''}
-          onChange={handleChange}
-          disabled={ledgersLoading}
-          className="gst-select"
-        >
-          <option value="">
-            {ledgersLoading
-              ? 'Loading Duties & Taxes ledgers...'
-              : slotOptions.length === 0
-              ? `No eligible ${label} ledgers found`
-              : 'Select Ledger'}
-          </option>
-          {slotOptions.map((l) => (
-            <option key={l._id} value={String(l._id)}>
-              {l.name} {l.code ? `(${l.code})` : ''}
-            </option>
-          ))}
-        </select>
+        <div className="gst-mapping-label-row">
+          <label htmlFor={`${uid}-${idSuffix}`} className="gst-label" style={{ margin: 0 }}>
+            {label}
+          </label>
+          {!ledgersLoading && slotState.mode === 'single' && slotState.selectedLedger && !manualMappingOverride && (
+            <span
+              className="gst-mapping-badge"
+              style={{ backgroundColor: badgeBg, color: accentColor }}
+            >
+              Auto-mapped
+            </span>
+          )}
+          {!ledgersLoading && slotState.mode === 'multiple' && (
+            <span className="gst-mapping-badge gst-mapping-badge-multi">
+              {slotState.options.length} options
+            </span>
+          )}
+        </div>
+
+        {ledgersLoading ? (
+          <div className="gst-mapping-card gst-mapping-card-loading">
+            <Loader2 size={14} className="spin" color="#64748b" />
+            <span>Loading ledger...</span>
+          </div>
+        ) : showDropdown ? (
+          <select
+            id={`${uid}-${idSuffix}`}
+            name={name}
+            value={slotState.selectedId}
+            onChange={handleChange}
+            className="gst-select"
+          >
+            <option value="">Select Ledger</option>
+            {slotState.options.map((l) => (
+              <option key={l._id} value={String(l._id)}>
+                {l.name} {l.code ? `(${l.code})` : ''}
+              </option>
+            ))}
+          </select>
+        ) : slotState.mode === 'single' && slotState.selectedLedger ? (
+          <div className="gst-mapping-card" title={`${slotState.selectedLedger.name}${slotState.selectedLedger.code ? ` (${slotState.selectedLedger.code})` : ''}`}>
+            <div className="gst-mapping-card-main">
+              <CheckCircle2 size={15} style={{ color: accentColor, flexShrink: 0 }} />
+              <span className="gst-mapping-ledger-name">{slotState.selectedLedger.name}</span>
+            </div>
+            {slotState.selectedLedger.code && (
+              <span className="gst-mapping-code">{slotState.selectedLedger.code}</span>
+            )}
+          </div>
+        ) : (
+          <div className="gst-mapping-empty" role="status">
+            <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+            <span>No eligible GST ledger found. Please create or activate the required ledger.</span>
+          </div>
+        )}
       </div>
     );
   };
@@ -751,15 +801,26 @@ export default function GstConfigurationModal({
                 <span id={`${uid}-sec-ledgers`}>Accounting Ledger Mappings (Duties &amp; Taxes)</span>
               </div>
               {eligibleLedgers.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleAutoMapLedgers}
-                  className="gst-btn gst-btn-secondary"
-                  style={{ padding: '0.3rem 0.65rem', minHeight: '30px', fontSize: '0.76rem' }}
-                >
-                  <Sparkles size={13} color="#2563eb" />
-                  Auto-Map GST Ledgers
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setManualMappingOverride((prev) => !prev)}
+                    className="gst-btn gst-btn-secondary"
+                    style={{ padding: '0.3rem 0.65rem', minHeight: '30px', fontSize: '0.76rem' }}
+                  >
+                    <Edit3 size={13} color="#475569" />
+                    {manualMappingOverride ? 'Done Editing' : 'Edit Mapping'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAutoMapLedgers}
+                    className="gst-btn gst-btn-secondary"
+                    style={{ padding: '0.3rem 0.65rem', minHeight: '30px', fontSize: '0.76rem' }}
+                  >
+                    <Sparkles size={13} color="#2563eb" />
+                    Auto-Map GST Ledgers
+                  </button>
+                </div>
               )}
             </div>
 
@@ -802,9 +863,9 @@ export default function GstConfigurationModal({
               >
                 <AlertCircle size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
                 <span>
-                  No active Duties &amp; Taxes / GST ledgers are available for the selected company
-                  {activeBranchId ? ' and branch' : ''}. Please verify Input/Output CGST, SGST, and IGST
-                  ledgers are Active under the <strong>Duties &amp; Taxes</strong> group in Account/Ledger Master.
+                  No eligible GST ledger found for the selected company
+                  {activeBranchId ? ' and branch' : ''}. Please create or activate the required Input/Output
+                  CGST, SGST, and IGST ledgers under the <strong>Duties &amp; Taxes</strong> group in Account/Ledger Master.
                 </span>
               </div>
             )}
@@ -814,9 +875,9 @@ export default function GstConfigurationModal({
                 Output Tax Ledgers (Sales / Liability)
               </div>
               <div className="gst-grid-ledgers">
-                {renderLedgerSelect('outputCgst', 'outputCgstLedgerId', 'Output CGST', formData.outputCgstLedgerId)}
-                {renderLedgerSelect('outputSgst', 'outputSgstLedgerId', 'Output SGST', formData.outputSgstLedgerId)}
-                {renderLedgerSelect('outputIgst', 'outputIgstLedgerId', 'Output IGST', formData.outputIgstLedgerId)}
+                {renderLedgerMappingField('outputCgst', 'outputCgstLedgerId', 'Output CGST', formData.outputCgstLedgerId, 'output')}
+                {renderLedgerMappingField('outputSgst', 'outputSgstLedgerId', 'Output SGST', formData.outputSgstLedgerId, 'output')}
+                {renderLedgerMappingField('outputIgst', 'outputIgstLedgerId', 'Output IGST', formData.outputIgstLedgerId, 'output')}
               </div>
             </div>
 
@@ -825,9 +886,9 @@ export default function GstConfigurationModal({
                 Input Tax Credit (ITC) Ledgers (Purchase / Asset)
               </div>
               <div className="gst-grid-ledgers">
-                {renderLedgerSelect('inputCgst', 'inputCgstLedgerId', 'Input CGST', formData.inputCgstLedgerId)}
-                {renderLedgerSelect('inputSgst', 'inputSgstLedgerId', 'Input SGST', formData.inputSgstLedgerId)}
-                {renderLedgerSelect('inputIgst', 'inputIgstLedgerId', 'Input IGST', formData.inputIgstLedgerId)}
+                {renderLedgerMappingField('inputCgst', 'inputCgstLedgerId', 'Input CGST', formData.inputCgstLedgerId, 'input')}
+                {renderLedgerMappingField('inputSgst', 'inputSgstLedgerId', 'Input SGST', formData.inputSgstLedgerId, 'input')}
+                {renderLedgerMappingField('inputIgst', 'inputIgstLedgerId', 'Input IGST', formData.inputIgstLedgerId, 'input')}
               </div>
             </div>
           </section>
