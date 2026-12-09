@@ -93,6 +93,15 @@ const voucherEntrySchema = new mongoose.Schema(
       default: 0,
       min: [0, 'RCM amount cannot be negative'],
     },
+    isInterstate: {
+      type: Boolean,
+      default: null,
+    },
+    gstSupplyType: {
+      type: String,
+      enum: ['auto', 'intra', 'inter'],
+      default: 'auto',
+    },
   },
   { _id: true }
 );
@@ -460,6 +469,15 @@ const voucherSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: [0, 'RCM amount cannot be negative'],
+    },
+    isInterstate: {
+      type: Boolean,
+      default: null,
+    },
+    gstSupplyType: {
+      type: String,
+      enum: ['auto', 'intra', 'inter'],
+      default: 'auto',
     },
     status: {
       type: String,

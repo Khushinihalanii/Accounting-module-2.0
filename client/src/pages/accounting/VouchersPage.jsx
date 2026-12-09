@@ -130,9 +130,18 @@ export default function VouchersPage() {
   };
 
     const handleOpenEdit = async (v) => {
+    if (v?.status !== 'draft') {
+      notify.error('Only draft vouchers can be edited. Posted or cancelled vouchers cannot be edited.');
+      return;
+    }
     try {
       const res = await getVoucher(selectedCompany._id, v._id);
-      setEditingVoucher(res.data?.voucher || res.voucher || v);
+      const fresh = res.data?.voucher || res.voucher || v;
+      if (fresh.status !== 'draft') {
+        notify.error('Only draft vouchers can be edited.');
+        return;
+      }
+      setEditingVoucher(fresh);
     } catch {
       setEditingVoucher(v);
     }
@@ -661,8 +670,8 @@ export default function VouchersPage() {
                             <Eye size={16} />
                           </button>
 
-                          {/* Edit Voucher (Super Admin Only) */}
-                          {isSuperAdmin && v.status !== 'cancelled' && (
+                          {/* Edit Draft Voucher */}
+                          {isDraft && canUpdate && (
                             <button
                               type="button"
                               onClick={() => handleOpenEdit(v)}
@@ -674,7 +683,7 @@ export default function VouchersPage() {
                                 padding: '0.22rem',
                                 borderRadius: '4px',
                               }}
-                              title="Edit Voucher (Super Admin)"
+                              title="Edit Draft Voucher"
                             >
                               <Edit2 size={16} />
                             </button>
@@ -761,8 +770,8 @@ export default function VouchersPage() {
           voucher={selectedVoucher}
           companyId={selectedCompany?._id}
           selectedCompany={selectedCompany}
-          canPost={canCreate}
-          canCancel={canDelete}
+          canPost={isSuperAdmin || hasPermission('vouchers.post') || canCreate}
+          canCancel={isSuperAdmin || hasPermission('vouchers.cancel') || canDelete}
           canUpdate={canUpdate}
           onEdit={(v) => {
             setEditingVoucher(v);

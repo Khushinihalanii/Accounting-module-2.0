@@ -7,6 +7,8 @@ import { createLedger, updateLedger, getNextLedgerCode } from '../../api/ledgers
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { branchesApi } from '../../api/branches.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { INDIAN_STATES } from '../../data/indiaLocations.js';
+import { normalizeIndianState } from '../../utils/gstUtils.js';
 import {
   FileText,
   FolderTree,
@@ -148,6 +150,8 @@ export default function AccountMasterModal({
   const [taxType, setTaxType] = useState('Not Applicable');
   const [taxSubtype, setTaxSubtype] = useState('');
   const [taxRate, setTaxRate] = useState('0');
+  const [gstApplicable, setGstApplicable] = useState('Not Applicable');
+  const [supplyType, setSupplyType] = useState('Goods');
 
   // ----------------------------------------------------
   // TAB 6: BANKING DETAILS
@@ -252,7 +256,8 @@ export default function AccountMasterModal({
       setAddress(account.mailingDetails?.address || '');
       setAddressLine2(account.mailingDetails?.addressLine2 || '');
       setCountry(account.mailingDetails?.country || 'India');
-      setState(account.mailingDetails?.state || '');
+      const normState = normalizeIndianState(account.mailingDetails?.state || '', account.taxDetails?.gstin || '');
+      setState(normState.name || account.mailingDetails?.state || '');
       setCity(account.mailingDetails?.city || '');
       setPincode(account.mailingDetails?.pincode || '');
 
@@ -268,6 +273,14 @@ export default function AccountMasterModal({
       setTaxType(account.taxDetails?.taxType || 'Not Applicable');
       setTaxSubtype(account.taxDetails?.taxSubtype || '');
       setTaxRate(String(account.taxDetails?.taxRate ?? 0));
+      const existingTaxSub = (account.taxDetails?.taxSubtype || '').toLowerCase();
+      const hasSupplyGst = Boolean(
+        account.hsnSacCode ||
+        (account.taxDetails?.taxType === 'GST' && !['cgst', 'sgst', 'igst', 'cess'].includes(existingTaxSub)) ||
+        (parseFloat(account.taxDetails?.taxRate) > 0 && !['cgst', 'sgst', 'igst', 'cess'].includes(existingTaxSub))
+      );
+      setGstApplicable(hasSupplyGst ? 'Applicable' : 'Not Applicable');
+      setSupplyType(existingTaxSub === 'services' ? 'Services' : 'Goods');
 
       // Banking
       setBankName(account.bankingDetails?.bankName || '');
@@ -329,6 +342,8 @@ export default function AccountMasterModal({
       setTaxType('Not Applicable');
       setTaxSubtype('');
       setTaxRate('0');
+      setGstApplicable('Not Applicable');
+      setSupplyType('Goods');
 
       setBankName('');
       setAccountHolderName('');
@@ -376,10 +391,16 @@ export default function AccountMasterModal({
     }
   };
 
-  // Auto extract PAN from GSTIN if applicable
+  // Auto extract PAN and State from GSTIN if applicable
   const handleGstinChange = (val) => {
     const formatted = val.toUpperCase().trim();
     setGstin(formatted);
+    if (formatted.length >= 2 && !state) {
+      const inferred = normalizeIndianState('', formatted);
+      if (inferred.name) {
+        setState(inferred.name);
+      }
+    }
     if (formatted.length >= 12 && /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}/.test(formatted)) {
       const extractedPan = formatted.substring(2, 12);
       if (!panNumber || panNumber === formatted.substring(2, 12)) {
@@ -426,6 +447,28 @@ export default function AccountMasterModal({
     );
   }, [group, groups]);
 
+  // Determine if selected parent group is eligible for Purchase/Sales/Expense/Asset GST & HSN setup
+  const isTradeOrExpenseOrAssetGroup = useMemo(() => {
+    if (!group || groups.length === 0 || isTaxGroup) return false;
+    const grp = groups.find((g) => g._id === group || g._id?.toString() === group?.toString());
+    if (!grp) return false;
+    const gName = (grp.name || '').toLowerCase();
+    const gNature = (grp.nature || '').toLowerCase();
+    if (gName.includes('cash') || gName.includes('bank') || gName.includes('debtor') || gName.includes('creditor')) {
+      return false;
+    }
+    return (
+      gNature === 'expenses' ||
+      gNature === 'income' ||
+      gNature === 'assets' ||
+      gName.includes('purchase') ||
+      gName.includes('sales') ||
+      gName.includes('expense') ||
+      gName.includes('income') ||
+      gName.includes('asset')
+    );
+  }, [group, groups, isTaxGroup]);
+
   // Compute visible tabs dynamically according to Account Classification
   const visibleTabs = useMemo(() => {
     return [
@@ -439,11 +482,11 @@ export default function AccountMasterModal({
           : []
       ),
       ...(
-        // Tax & Statutory: Customer, Vendor, Employee, Other. For General Ledger, only if tax group.
+        // Tax & Statutory: Customer, Vendor, Employee, Other; or General Ledger (Duties & Taxes or Purchase/Sales/Expense/Asset)
         ['Customer', 'Vendor', 'Employee', 'Other'].includes(accountType) ||
-        (accountType === 'General Ledger' && isTaxGroup) ||
-        (isEditing && Boolean(gstin || panNumber || (taxType && taxType !== 'Not Applicable') || parseFloat(taxRate) > 0 || tdsSection))
-          ? [{ id: 5, key: 'tax', title: 'Tax & Statutory', icon: Receipt, subtitle: 'GST, PAN & TDS' }]
+        (accountType === 'General Ledger' && (isTaxGroup || isTradeOrExpenseOrAssetGroup)) ||
+        (isEditing && Boolean(gstin || panNumber || hsnSacCode || (taxType && taxType !== 'Not Applicable') || parseFloat(taxRate) > 0 || tdsSection))
+          ? [{ id: 5, key: 'tax', title: 'Tax & Statutory', icon: Receipt, subtitle: 'GST, PAN & HSN' }]
           : []
       ),
       ...(
@@ -464,6 +507,7 @@ export default function AccountMasterModal({
   }, [
     accountType,
     isTaxGroup,
+    isTradeOrExpenseOrAssetGroup,
     isEditing,
     contactPerson,
     mobile,
@@ -474,6 +518,7 @@ export default function AccountMasterModal({
     pincode,
     gstin,
     panNumber,
+    hsnSacCode,
     taxType,
     taxRate,
     tdsSection,
@@ -522,6 +567,18 @@ export default function AccountMasterModal({
     setLoading(true);
     setError('');
 
+    const isGeneralSupplyGst = accountType === 'General Ledger' && !isTaxGroup && isTradeOrExpenseOrAssetGroup;
+    const effectiveTaxType = isGeneralSupplyGst
+      ? (gstApplicable === 'Applicable' ? 'GST' : 'Not Applicable')
+      : taxType;
+    const effectiveTaxSubtype = isGeneralSupplyGst
+      ? (gstApplicable === 'Applicable' ? supplyType : '')
+      : taxSubtype.trim();
+    const effectiveTaxRate = isGeneralSupplyGst
+      ? (gstApplicable === 'Applicable' ? Math.max(0, parseFloat(taxRate) || 0) : 0)
+      : Math.max(0, parseFloat(taxRate) || 0);
+    const effectiveHsnSac = isGeneralSupplyGst && gstApplicable !== 'Applicable' ? '' : hsnSacCode.trim();
+
     const payload = {
       name: name.trim(),
       alias: alias.trim(),
@@ -563,13 +620,13 @@ export default function AccountMasterModal({
         legalName: legalName.trim(),
         tradeName: tradeName.trim(),
         gstRegistrationType,
-        gstin: gstin.trim().toUpperCase(),
+        gstin: gstRegistrationType === 'Unregistered' ? '' : gstin.trim().toUpperCase(),
         panNumber: panNumber.trim().toUpperCase(),
         isTdsApplicable: Boolean(isTdsApplicable),
         tdsSection: tdsSection.trim(),
-        taxType,
-        taxSubtype: taxSubtype.trim(),
-        taxRate: parseFloat(taxRate) || 0,
+        taxType: effectiveTaxType,
+        taxSubtype: effectiveTaxSubtype,
+        taxRate: effectiveTaxRate,
       },
       bankingDetails: {
         bankName: bankName.trim(),
@@ -584,7 +641,7 @@ export default function AccountMasterModal({
         chequeFrom: chequeFrom.trim(),
         chequeTo: chequeTo.trim(),
       },
-      hsnSacCode: hsnSacCode.trim(),
+      hsnSacCode: effectiveHsnSac,
     };
 
     try {
@@ -1106,13 +1163,13 @@ export default function AccountMasterModal({
                 </div>
 
                 <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">State</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. Maharashtra"
+                  <label className="form-label">State / UT</label>
+                  <SearchableSelect
+                    options={INDIAN_STATES}
                     value={state}
-                    onChange={(e) => setState(e.target.value)}
+                    onChange={setState}
+                    placeholder="Select State / UT..."
+                    searchPlaceholder="Search Indian states..."
                   />
                 </div>
 
@@ -1215,6 +1272,7 @@ export default function AccountMasterModal({
                   </div>
                 </div>
               ) : accountType === 'General Ledger' ? (
+                isTaxGroup ? (
                 /* General Ledger: Duties & Taxes Configuration */
                 <div>
                   <div
@@ -1289,16 +1347,129 @@ export default function AccountMasterModal({
                     </div>
                   </div>
                 </div>
+                ) : (
+                /* General Ledger: Purchase / Sales / Expense / Asset GST & HSN/SAC Configuration */
+                <div>
+                  <div
+                    style={{
+                      backgroundColor: '#eff6ff',
+                      border: '1px solid #bfdbfe',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: 6,
+                      color: '#1e40af',
+                      fontSize: '0.8rem',
+                      marginBottom: '1rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <Info size={16} style={{ flexShrink: 0, color: '#2563eb' }} />
+                    <div>
+                      <strong>GST Rate &amp; HSN/SAC Setup:</strong> Configure whether GST applies to this Purchase, Sales, Expense, or Asset account so voucher entry automatically computes Input/Output GST.
+                    </div>
+                  </div>
+
+                  <div className="form-group" style={{ marginBottom: '0.85rem' }}>
+                    <label className="form-label">Is GST Applicable?</label>
+                    <select
+                      className="form-input"
+                      value={gstApplicable}
+                      onChange={(e) => setGstApplicable(e.target.value)}
+                    >
+                      <option value="Not Applicable">Not Applicable (No GST / HSN required)</option>
+                      <option value="Applicable">Applicable (Configure GST Rate &amp; HSN/SAC)</option>
+                    </select>
+                  </div>
+
+                  {gstApplicable === 'Applicable' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Applicable GST Rate (%)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="100"
+                          className="form-input"
+                          placeholder="e.g. 5, 12, 18, 28"
+                          value={taxRate}
+                          onChange={(e) => setTaxRate(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Type of Supply</label>
+                        <select
+                          className="form-input"
+                          value={supplyType}
+                          onChange={(e) => setSupplyType(e.target.value)}
+                        >
+                          <option value="Goods">Goods</option>
+                          <option value="Services">Services</option>
+                        </select>
+                      </div>
+
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">HSN / SAC Code</label>
+                        <input
+                          type="text"
+                          className="form-input"
+                          placeholder="e.g. 3004, 998311"
+                          value={hsnSacCode}
+                          onChange={(e) => setHsnSacCode(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+                )
               ) : (
                 /* Customer, Vendor, and Other */
                 <div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">GST Registration Applicability</label>
+                      <select
+                        className="form-input"
+                        value={gstRegistrationType === 'Unregistered' ? 'Not Applicable' : 'Applicable'}
+                        onChange={(e) => {
+                          if (e.target.value === 'Not Applicable') {
+                            setGstRegistrationType('Unregistered');
+                            setGstin('');
+                          } else if (gstRegistrationType === 'Unregistered') {
+                            setGstRegistrationType('Regular');
+                          }
+                        }}
+                      >
+                        <option value="Applicable">Applicable (GST Registered / Liable)</option>
+                        <option value="Not Applicable">Not Applicable (Unregistered)</option>
+                      </select>
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Party State (Place of Supply)</label>
+                      <SearchableSelect
+                        options={INDIAN_STATES}
+                        value={state}
+                        onChange={setState}
+                        placeholder="Select State / UT..."
+                        searchPlaceholder="Search Indian states..."
+                      />
+                    </div>
+                  </div>
+
                   <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.5fr 1.3fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
                     <div className="form-group" style={{ marginBottom: 0 }}>
                       <label className="form-label">GST Registration Type</label>
                       <select
                         className="form-input"
                         value={gstRegistrationType}
-                        onChange={(e) => setGstRegistrationType(e.target.value)}
+                        onChange={(e) => {
+                          const nextReg = e.target.value;
+                          setGstRegistrationType(nextReg);
+                          if (nextReg === 'Unregistered') setGstin('');
+                        }}
                       >
                         {GST_REG_TYPES.map((t) => (
                           <option key={t} value={t}>
@@ -1315,7 +1486,7 @@ export default function AccountMasterModal({
                         maxLength={15}
                         disabled={gstRegistrationType === 'Unregistered'}
                         className="form-input"
-                        placeholder={gstRegistrationType === 'Unregistered' ? 'Unregistered (Not applicable)' : 'e.g. 27AAAAA0000A1Z5'}
+                        placeholder={gstRegistrationType === 'Unregistered' ? 'Unregistered (Not applicable)' : 'e.g. 24AAAAA0000A1Z5'}
                         value={gstin}
                         onChange={(e) => handleGstinChange(e.target.value)}
                         style={gstRegistrationType === 'Unregistered' ? { backgroundColor: '#f1f5f9' } : {}}

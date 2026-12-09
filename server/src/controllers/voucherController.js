@@ -226,8 +226,14 @@ export async function listVouchers(req, res, next) {
         .limit(limitNum)
         .populate('branch', 'name code city state')
         .populate('voucherType', 'name category nature numberingMethod prefix suffix')
+        .populate('party', 'name code alias accountType gstin pan mailingDetails taxDetails')
+        .populate('linkedInventoryVoucher', 'voucherNumber date')
         .populate('bankAccount', 'name code alias')
-        .populate('entries.ledger', 'name code alias group costCentresApplicable')
+        .populate({
+          path: 'entries.ledger',
+          select: 'name code alias group costCentresApplicable taxDetails hsnSacCode',
+          populate: { path: 'group', select: 'name nature classification' },
+        })
         .populate('entries.costCentreAllocations.costCategory', 'name code')
         .populate('entries.costCentreAllocations.costCentre', 'name code parent')
         .populate('createdBy', 'name email'),
@@ -290,10 +296,12 @@ export async function getVoucher(req, res, next) {
     const voucher = await Voucher.findOne({ _id: id, company: companyId })
       .populate('branch', 'name code city state')
       .populate('voucherType')
+      .populate('party', 'name code alias accountType gstin pan mailingDetails taxDetails')
+      .populate('linkedInventoryVoucher', 'voucherNumber date')
       .populate('bankAccount', 'name code alias')
       .populate({
         path: 'entries.ledger',
-        select: 'name code alias group openingBalance openingBalanceType costCentresApplicable',
+        select: 'name code alias group openingBalance openingBalanceType costCentresApplicable taxDetails hsnSacCode',
         populate: { path: 'group', select: 'name nature classification' },
       })
       .populate('entries.costCentreAllocations.costCategory', 'name code')
@@ -493,7 +501,82 @@ export async function updateVoucher(req, res, next) {
       );
     }
 
-    const voucher = await serviceUpdateVoucher(companyId, id, req.body, req.user._id);
+    // Restrict posted voucher editing to Super Admin; draft vouchers can be updated by authorized users
+    if (existing.status === 'posted' && !req.isSuperAdmin) {
+      return errorResponse(
+        res,
+        'Forbidden. Posted vouchers cannot be edited through the draft-edit workflow; Super Admin authorization is required.',
+        'FORBIDDEN',
+        403
+      );
+    }
+
+    // Keep posting separate unless user has posting/super-admin permission
+    if (existing.status === 'draft' && req.body?.status === 'posted' && !req.isSuperAdmin) {
+      const perms = Array.isArray(req.userPermissions) ? req.userPermissions : [];
+      if (!perms.includes('vouchers.post') && !perms.includes('vouchers.create')) {
+        return errorResponse(
+          res,
+          'Forbidden. Separate voucher posting authorization is required to post a draft.',
+          'FORBIDDEN',
+          403
+        );
+      }
+    }
+
+    // Sanitize ObjectId fields on update payload
+    const sanitizedBody = { ...req.body };
+    if (sanitizedBody.voucherType && typeof sanitizedBody.voucherType === 'object' && sanitizedBody.voucherType._id) {
+      sanitizedBody.voucherType = sanitizedBody.voucherType._id.toString();
+    }
+    if (sanitizedBody.branch !== undefined) {
+      let nextBranch = sanitizedBody.branch && typeof sanitizedBody.branch === 'object' && sanitizedBody.branch._id
+        ? sanitizedBody.branch._id
+        : sanitizedBody.branch;
+      if (nextBranch === '' || nextBranch === 'all' || nextBranch === 'consolidated' || nextBranch === 'undefined' || nextBranch === 'null') {
+        nextBranch = null;
+      } else if (nextBranch && !mongoose.Types.ObjectId.isValid(nextBranch.toString())) {
+        return errorResponse(res, 'Invalid branch ID format.', 'INVALID_ID', 400);
+      } else if (nextBranch && !checkBranchAuthorization(req, nextBranch)) {
+        return errorResponse(
+          res,
+          'Access denied. You do not have permission to assign this branch.',
+          'FORBIDDEN',
+          403
+        );
+      }
+      sanitizedBody.branch = nextBranch ? nextBranch.toString() : null;
+    }
+    if (sanitizedBody.party !== undefined) {
+      let nextParty = sanitizedBody.party && typeof sanitizedBody.party === 'object' && sanitizedBody.party._id
+        ? sanitizedBody.party._id
+        : sanitizedBody.party;
+      if (nextParty === '' || nextParty === 'undefined' || nextParty === 'null') {
+        nextParty = null;
+      } else if (nextParty && !mongoose.Types.ObjectId.isValid(nextParty.toString())) {
+        return errorResponse(res, 'Invalid party ID format.', 'INVALID_ID', 400);
+      }
+      sanitizedBody.party = nextParty ? nextParty.toString() : null;
+    }
+    if (sanitizedBody.bankAccount !== undefined) {
+      let nextBank = sanitizedBody.bankAccount && typeof sanitizedBody.bankAccount === 'object' && sanitizedBody.bankAccount._id
+        ? sanitizedBody.bankAccount._id
+        : sanitizedBody.bankAccount;
+      if (nextBank === '' || nextBank === 'undefined' || nextBank === 'null') {
+        nextBank = null;
+      } else if (nextBank && !mongoose.Types.ObjectId.isValid(nextBank.toString())) {
+        return errorResponse(res, 'Invalid bank account ID format.', 'INVALID_ID', 400);
+      }
+      sanitizedBody.bankAccount = nextBank ? nextBank.toString() : null;
+    }
+    if (Array.isArray(sanitizedBody.entries)) {
+      sanitizedBody.entries = sanitizedBody.entries.map((ent) => {
+        const ledId = ent.ledger && typeof ent.ledger === 'object' ? ent.ledger._id : ent.ledger;
+        return { ...ent, ledger: ledId ? ledId.toString() : ledId };
+      });
+    }
+
+    const voucher = await serviceUpdateVoucher(companyId, id, sanitizedBody, req.user._id);
     return successResponse(res, { voucher });
   } catch (err) {
     next(err);

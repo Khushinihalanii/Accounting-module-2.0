@@ -968,6 +968,8 @@ export async function createVoucher(companyId, data, userId = null) {
     debitNoteNumber: (debitNoteNumber || '').trim(),
     taxAmount: typeof taxAmount === 'number' ? taxAmount : (parseFloat(taxAmount) || 0),
     rcmAmount: typeof rcmAmount === 'number' ? rcmAmount : (parseFloat(rcmAmount) || 0),
+    isInterstate: typeof data.isInterstate === 'boolean' ? data.isInterstate : null,
+    gstSupplyType: ['auto', 'intra', 'inter'].includes(data.gstSupplyType) ? data.gstSupplyType : 'auto',
     status: isDraft ? 'draft' : 'posted',
     entries: processedEntries,
     party: party || null,
@@ -1123,11 +1125,17 @@ export async function createVoucher(companyId, data, userId = null) {
   }
 
   const savedDoc = await Voucher.findById(voucher._id)
+    .populate('branch', 'name code city state')
     .populate('voucherType')
-    .populate('party', 'name code alias accountType gstin pan')
+    .populate('party', 'name code alias accountType gstin pan mailingDetails taxDetails')
+    .populate('linkedInventoryVoucher', 'voucherNumber date')
     .populate('inventoryItems.stockItem', 'name code hsnCode gstRate uom')
     .populate('inventoryItems.warehouse', 'name code')
-    .populate('entries.ledger', 'name code alias group costCentresApplicable')
+    .populate({
+      path: 'entries.ledger',
+      select: 'name code alias group costCentresApplicable taxDetails hsnSacCode',
+      populate: { path: 'group', select: 'name nature classification' },
+    })
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent')
     .populate('createdBy', 'name email');
@@ -1170,6 +1178,13 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
     const err = new Error('Voucher type not found.');
     err.code = 'VOUCHER_TYPE_NOT_FOUND';
     err.statusCode = 404;
+    throw err;
+  }
+
+  if (voucher.status === 'posted' && updateData.status === 'draft') {
+    const err = new Error('Posted vouchers cannot be reverted to draft.');
+    err.code = 'CANNOT_REVERT_POSTED_TO_DRAFT';
+    err.statusCode = 400;
     throw err;
   }
 
@@ -1288,6 +1303,12 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   if (updateData.debitNoteNumber !== undefined) voucher.debitNoteNumber = (updateData.debitNoteNumber || '').trim();
   if (updateData.taxAmount !== undefined) voucher.taxAmount = parseFloat(updateData.taxAmount) || 0;
   if (updateData.rcmAmount !== undefined) voucher.rcmAmount = parseFloat(updateData.rcmAmount) || 0;
+  if (updateData.isInterstate !== undefined) {
+    voucher.isInterstate = typeof updateData.isInterstate === 'boolean' ? updateData.isInterstate : null;
+  }
+  if (updateData.gstSupplyType !== undefined && ['auto', 'intra', 'inter'].includes(updateData.gstSupplyType)) {
+    voucher.gstSupplyType = updateData.gstSupplyType;
+  }
   if (updateData.narration !== undefined) {
     const narrationValidation = validateNarration(updateData.narration);
     if (!narrationValidation.isValid) {
@@ -1420,11 +1441,17 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   }
 
   return await Voucher.findById(voucher._id)
+    .populate('branch', 'name code city state')
     .populate('voucherType')
-    .populate('party', 'name code alias accountType gstin pan')
+    .populate('party', 'name code alias accountType gstin pan mailingDetails taxDetails')
+    .populate('linkedInventoryVoucher', 'voucherNumber date')
     .populate('inventoryItems.stockItem', 'name code hsnCode gstRate uom')
     .populate('inventoryItems.warehouse', 'name code')
-    .populate('entries.ledger', 'name code alias group costCentresApplicable')
+    .populate({
+      path: 'entries.ledger',
+      select: 'name code alias group costCentresApplicable taxDetails hsnSacCode',
+      populate: { path: 'group', select: 'name nature classification' },
+    })
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent')
     .populate('createdBy', 'name email')
@@ -1605,11 +1632,17 @@ export async function postVoucher(companyId, voucherId, userId = null, overrideD
   } catch (e) {}
 
   const savedPostDoc = await Voucher.findById(voucher._id)
+    .populate('branch', 'name code city state')
     .populate('voucherType')
-    .populate('party', 'name code alias accountType gstin pan')
+    .populate('party', 'name code alias accountType gstin pan mailingDetails taxDetails')
+    .populate('linkedInventoryVoucher', 'voucherNumber date')
     .populate('inventoryItems.stockItem', 'name code hsnCode gstRate uom')
     .populate('inventoryItems.warehouse', 'name code')
-    .populate('entries.ledger', 'name code alias group costCentresApplicable')
+    .populate({
+      path: 'entries.ledger',
+      select: 'name code alias group costCentresApplicable taxDetails hsnSacCode',
+      populate: { path: 'group', select: 'name nature classification' },
+    })
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent');
 

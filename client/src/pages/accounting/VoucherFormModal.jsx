@@ -65,6 +65,21 @@ import { getInventoryMasters, calculateInventoryAccountingEntries } from '../../
 // Inventory integration inside accounting vouchers is temporarily on hold; set true to re-enable Section A.
 const INVENTORY_MODULE_ENABLED = false;
 
+function formatDateInputValue(val) {
+  if (!val) return '';
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    if (/^\d{4}-\d{2}-\d{2}T00:00:00/.test(trimmed)) return trimmed.slice(0, 10);
+  }
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 const VOUCHER_SHORTCUTS = [
   { key: 'F4', label: 'Contra', category: 'Contra', color: '#1d4ed8' },
   { key: 'F5', label: 'Payment', category: 'Payment', color: '#b91c1c' },
@@ -116,7 +131,7 @@ export default function VoucherFormModal({
   const [voucherTypeId, setVoucherTypeId] = useState('');
   const [voucherNumber, setVoucherNumber] = useState('');
   const [isManualNumberOverride, setIsManualNumberOverride] = useState(false);
-  const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(() => formatDateInputValue(new Date()));
   const [referenceNumber, setReferenceNumber] = useState('');
   const [referenceDate, setReferenceDate] = useState('');
   const [narration, setNarration] = useState('');
@@ -219,16 +234,22 @@ export default function VoucherFormModal({
         setShowAllAccountGroups(false);
 
         if (initialVoucher) {
-          // Edit mode
+          // Edit mode (Draft vouchers)
           setVoucherTypeId(initialVoucher.voucherType?._id || initialVoucher.voucherType || '');
           setVoucherNumber(initialVoucher.voucherNumber || '');
-          setDate(initialVoucher.date ? new Date(initialVoucher.date).toISOString().split('T')[0] : '');
+          setDate(formatDateInputValue(initialVoucher.date));
           setReferenceNumber(initialVoucher.referenceNumber || '');
-          setReferenceDate(
-            initialVoucher.referenceDate ? new Date(initialVoucher.referenceDate).toISOString().split('T')[0] : ''
-          );
+          setReferenceDate(formatDateInputValue(initialVoucher.referenceDate));
           setNarration(initialVoucher.narration || '');
           setBranchId(initialVoucher.branch?._id || initialVoucher.branch || '');
+          setGstSupplyType(
+            initialVoucher.gstSupplyType ||
+              (initialVoucher.isInterstate === true
+                ? 'inter'
+                : initialVoucher.isInterstate === false
+                ? 'intra'
+                : 'auto')
+          );
 
           setPartyLedgerId(
             typeof initialVoucher.party === 'object'
@@ -305,11 +326,12 @@ export default function VoucherFormModal({
           if (defaultType) {
             setVoucherTypeId(defaultType._id);
           }
-          const today = new Date().toISOString().split('T')[0];
+          const today = formatDateInputValue(new Date());
           setDate(today);
           setReferenceNumber('');
           setReferenceDate('');
           setNarration('');
+          setGstSupplyType('auto');
           let initialBranchId = '';
           if (selectedBranch?._id) {
             initialBranchId = selectedBranch._id;
@@ -1225,22 +1247,29 @@ export default function VoucherFormModal({
     return matchedRow ? ledgers.find((l) => String(l._id) === String(matchedRow.ledger)) || null : null;
   }, [entries, isPurchase, ledgers, isCashOrBankLedger, isTaxLedger]);
 
+  const selectedBranchDoc = useMemo(
+    () => branches.find((b) => String(b._id) === String(branchId)) || null,
+    [branches, branchId]
+  );
+
   const companyState = useMemo(() => {
     return (
       selectedCompany?.state ||
       selectedCompany?.mailingDetails?.state ||
       selectedCompany?.address?.state ||
+      selectedBranchDoc?.state ||
       ''
     ).trim();
-  }, [selectedCompany]);
+  }, [selectedCompany, selectedBranchDoc]);
 
   const companyGstin = useMemo(() => {
     return (
       selectedCompany?.gstin ||
       selectedCompany?.taxDetails?.gstin ||
+      selectedBranchDoc?.gstin ||
       ''
     ).trim();
-  }, [selectedCompany]);
+  }, [selectedCompany, selectedBranchDoc]);
 
   const partyState = useMemo(() => {
     return (
@@ -1434,7 +1463,12 @@ export default function VoucherFormModal({
       }
 
       // Update or create party row with Gross Total
-      const partyRowIdx = newRows.findIndex((r) => r.type === partySide);
+      const partyRowIdx =
+        (partyLedgerDoc?._id
+          ? newRows.findIndex((r) => r.type === partySide && String(r.ledger) === String(partyLedgerDoc._id))
+          : -1) >= 0
+          ? newRows.findIndex((r) => r.type === partySide && String(r.ledger) === String(partyLedgerDoc._id))
+          : newRows.findIndex((r) => r.type === partySide);
       if (partyRowIdx >= 0) {
         newRows[partyRowIdx] = {
           ...newRows[partyRowIdx],
@@ -1779,7 +1813,12 @@ export default function VoucherFormModal({
   const handleSubmit = async (targetStatus, overrideParam = null) => {
     setError(null);
 
-    if (isConsolidated && !branchId) {
+    if (initialVoucher && initialVoucher.status !== 'draft') {
+      setError('Only draft vouchers can be edited. Posted or cancelled vouchers cannot be modified through the draft-edit workflow.');
+      return;
+    }
+
+    if (isConsolidated && !branchId && (branches.length > 0 || authorizedBranches.length > 0)) {
       setError('Voucher creation is not allowed in consolidated view. Please select an operational branch.');
       return;
     }
@@ -2004,6 +2043,19 @@ export default function VoucherFormModal({
 
     setSubmitting(true);
     try {
+      const inferredPartyEntry = entries.find((r) => {
+        if (!r.ledger) return false;
+        const doc = ledgers.find((l) => String(l._id) === String(r.ledger));
+        if (!doc || isCashOrBankLedger(doc) || isTaxLedger(doc)) return false;
+        const grpName = (doc.group?.name || '').toLowerCase();
+        return (
+          doc.accountType === 'Vendor' ||
+          doc.accountType === 'Customer' ||
+          grpName.includes('creditor') ||
+          grpName.includes('debtor')
+        );
+      });
+
       const payload = {
         voucherType: voucherTypeId,
         voucherNumber: voucherNumber.trim(),
@@ -2014,8 +2066,13 @@ export default function VoucherFormModal({
         branch: branchId || null,
         narration: narration.trim(),
         status: targetStatus,
-        party: partyLedgerId || (isGstApplicableVoucher ? partyLedgerDoc?._id : null) || null,
+        party:
+          partyLedgerId ||
+          (isGstApplicableVoucher ? partyLedgerDoc?._id : null) ||
+          inferredPartyEntry?.ledger ||
+          null,
         isInterstate: effectiveSupplyType === 'inter',
+        gstSupplyType,
         ...(INVENTORY_MODULE_ENABLED
           ? {
               inventoryItems: validInventoryItems.map((i) => ({
@@ -2102,7 +2159,7 @@ export default function VoucherFormModal({
             </div>
             <div>
               <div style={{ fontSize: '1.15rem', fontWeight: 700, color: '#0f172a', lineHeight: 1.2 }}>
-                {initialVoucher ? `Edit Voucher (${initialVoucher.voucherNumber})` : 'Voucher Entry'}
+                {initialVoucher ? `Edit Draft Voucher (${initialVoucher.voucherNumber})` : 'Voucher Entry'}
               </div>
               <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px' }}>
                 {selectedCompany?.name || 'Company'} • Standard Double-Entry Accounting
@@ -4442,46 +4499,26 @@ export default function VoucherFormModal({
           </button>
 
 {initialVoucher ? (
-            <>
-              {initialVoucher.status === 'draft' && (
-                <button
-                  type="button"
-                  onClick={() => handleSubmit('draft')}
-                  disabled={submitting}
-                  className="btn btn-secondary"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.45rem',
-                    padding: '0.6rem 1.25rem',
-                    fontWeight: 600,
-                  }}
-                >
-                  <Save size={16} />
-                  <span>{submitting ? 'Saving...' : 'Save Draft Changes'}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => handleSubmit(initialVoucher.status === 'draft' ? 'posted' : initialVoucher.status)}
-                disabled={submitting || !isBalanced}
-                className="btn btn-primary"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.45rem',
-                  padding: '0.6rem 1.5rem',
-                  fontWeight: 700,
-                  opacity: !isBalanced ? 0.6 : 1,
-                  cursor: !isBalanced ? 'not-allowed' : 'pointer',
-                  background: '#2563eb',
-                }}
-                title={!isBalanced ? 'Voucher must be balanced (Debit = Credit) to save changes' : 'Save Changes'}
-              >
-                <Save size={16} />
-                <span>{submitting ? 'Saving Changes...' : 'Save Changes'}</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => handleSubmit('draft')}
+              disabled={submitting || initialVoucher.status !== 'draft'}
+              className="btn btn-primary"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                padding: '0.6rem 1.45rem',
+                fontWeight: 700,
+                background: '#2563eb',
+                opacity: initialVoucher.status !== 'draft' ? 0.6 : 1,
+                cursor: initialVoucher.status !== 'draft' ? 'not-allowed' : 'pointer',
+              }}
+              title="Save updated draft without posting"
+            >
+              <Save size={16} />
+              <span>{submitting ? 'Saving Draft...' : 'Save Draft Changes'}</span>
+            </button>
           ) : (
             <>
               <button
