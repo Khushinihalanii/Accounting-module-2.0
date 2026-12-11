@@ -9,6 +9,7 @@ import {
   allocateNextCode,
   assertCodeImmutable,
 } from './codeGeneratorService.js';
+import { syncPartyToLinkedLedger } from './partySyncService.js';
 
 // Regex constants for statutory and format validation
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -470,6 +471,8 @@ export async function updateVendor(companyId, vendorId, data, userId = null) {
 
   await Vendor.updateOne({ _id: vendorId, companyId }, { $set: updateFields }, { runValidators: true });
 
+  const updatedVendor = await getVendorById(companyId, vendorId);
+  await syncPartyToLinkedLedger(companyId, updatedVendor, 'Vendor');
   return await getVendorById(companyId, vendorId);
 }
 
@@ -485,7 +488,9 @@ export async function toggleVendorStatus(companyId, vendorId, userId = null) {
     { $set: { status: newStatus, updatedBy: userId } }
   );
 
-  return await getVendorById(companyId, vendorId);
+  const updatedVendor = await getVendorById(companyId, vendorId);
+  await syncPartyToLinkedLedger(companyId, updatedVendor, 'Vendor');
+  return updatedVendor;
 }
 
 /**

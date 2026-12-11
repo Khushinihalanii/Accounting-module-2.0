@@ -11,6 +11,7 @@ import {
   previewNextCode,
   allocateNextCode,
 } from './codeGeneratorService.js';
+import { syncLedgerToPartyMaster } from './partySyncService.js';
 
 /**
  * Auto-initialize the 2 predefined system ledgers mandated by Tally.ERP 9:
@@ -1062,6 +1063,10 @@ export async function executeImportLedgers(companyId, previewResult, options = {
             }
           );
           updatedCount++;
+          const syncedDoc = await Ledger.findOne({ _id: existingLedger._id, company: companyId });
+          if (syncedDoc && ['Customer', 'Vendor'].includes(syncedDoc.accountType)) {
+            await syncLedgerToPartyMaster(syncedDoc);
+          }
         } catch (err) {
           failureErrors.push({ row: item.rowIndex, name: parsedData.name, message: err.message });
         }

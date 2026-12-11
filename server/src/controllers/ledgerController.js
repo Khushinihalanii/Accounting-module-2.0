@@ -20,6 +20,11 @@ import {
   syncSequenceFloor,
   assertCodeImmutable,
 } from '../services/codeGeneratorService.js';
+import {
+  validatePartyLedgerConflicts,
+  syncLedgerToPartyMaster,
+  unlinkPartyFromDeletedLedger,
+} from '../services/partySyncService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 /**
@@ -307,6 +312,11 @@ export async function createLedger(req, res, next) {
       });
     }
 
+    await validatePartyLedgerConflicts(companyId, {
+      accountType: normalizedAccountType,
+      gstin: taxDetails?.gstin,
+    });
+
     const ledger = await Ledger.create({
       company: companyId,
       name: name.trim(),
@@ -378,6 +388,16 @@ export async function createLedger(req, res, next) {
       isActive: Boolean(isActive),
     });
 
+    let syncResult = null;
+    try {
+      syncResult = await syncLedgerToPartyMaster(ledger, {
+        userId: req.user?._id || null,
+      });
+    } catch (syncError) {
+      await Ledger.deleteOne({ _id: ledger._id });
+      throw syncError;
+    }
+
     const populated = await Ledger.findById(ledger._id)
       .populate({
         path: 'group',
@@ -389,7 +409,7 @@ export async function createLedger(req, res, next) {
       .populate('groupMapping.consolidationDebitGroup', 'name code')
       .populate('groupMapping.consolidationCreditGroup', 'name code');
 
-    return successResponse(res, { ledger: populated }, 201);
+    return successResponse(res, { ledger: populated, syncedParty: syncResult }, 201);
   } catch (error) {
     if (error.code === 11000) {
       if (error.keyPattern?.code || String(error.message || '').includes('code_1')) {
@@ -480,6 +500,10 @@ export async function createMultipleLedgers(req, res, next) {
         costCentresApplicable: Boolean(item.costCentresApplicable),
       });
 
+      if (['Customer', 'Vendor'].includes(created.accountType)) {
+        await syncLedgerToPartyMaster(created, { userId: req.user?._id || null });
+      }
+
       createdDocs.push(created);
     }
 
@@ -536,6 +560,8 @@ export async function updateLedger(req, res, next) {
     if (!ledger) {
       return errorResponse(res, 'Ledger not found.', 'NOT_FOUND', 404);
     }
+
+    const previousAccountType = ledger.accountType;
 
     // Critical default account protection: preserve core name, accounting group, and active availability
     if (ledger.isSystem && name && name.trim().toLowerCase() !== ledger.name.toLowerCase()) {
@@ -727,7 +753,18 @@ export async function updateLedger(req, res, next) {
       ledger.isActive = Boolean(isActive);
     }
 
+    await validatePartyLedgerConflicts(companyId, {
+      accountType: ledger.accountType,
+      gstin: ledger.taxDetails?.gstin,
+      excludeLedgerId: ledger._id,
+    });
+
     await ledger.save();
+
+    const syncResult = await syncLedgerToPartyMaster(ledger, {
+      previousAccountType,
+      userId: req.user?._id || null,
+    });
 
     const updated = await Ledger.findById(ledger._id)
       .populate({
@@ -740,7 +777,7 @@ export async function updateLedger(req, res, next) {
       .populate('groupMapping.consolidationDebitGroup', 'name code')
       .populate('groupMapping.consolidationCreditGroup', 'name code');
 
-    return successResponse(res, { ledger: updated });
+    return successResponse(res, { ledger: updated, syncedParty: syncResult });
   } catch (error) {
     if (error.code === 11000) {
       if (error.keyPattern?.code || String(error.message || '').includes('code_1')) {
@@ -791,6 +828,7 @@ export async function deleteLedger(req, res, next) {
     const ledger = await validateLedgerDeletion(companyId, id);
 
     await Ledger.deleteOne({ _id: id });
+    await unlinkPartyFromDeletedLedger(companyId, id, req.user?._id || null);
 
     return successResponse(res, { deletedId: id, name: ledger.name });
   } catch (error) {

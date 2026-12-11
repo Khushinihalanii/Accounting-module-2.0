@@ -573,31 +573,6 @@ export default function CustomersPage() {
                           <MapPin size={11} /> {c.territory}
                         </div>
                       )}
-                      {c.isMainBuyer && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedMainBuyerForConsolidated(c);
-                            setIsConsolidatedModalOpen(true);
-                          }}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            color: '#2563eb',
-                            fontSize: '0.72rem',
-                            fontWeight: 600,
-                            padding: 0,
-                            cursor: 'pointer',
-                            textDecoration: 'underline',
-                            marginTop: 3,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 2,
-                          }}
-                        >
-                          <Building2 size={12} /> View Consolidated Balance
-                        </button>
-                      )}
                     </td>
 
                     {/* Customer Type */}

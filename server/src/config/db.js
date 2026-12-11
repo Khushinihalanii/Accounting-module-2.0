@@ -160,6 +160,27 @@ async function runStartupIndexMigrations(targetUri) {
     console.warn('[Database] Default role sync warning:', roleSyncErr.message);
   }
 
+  try {
+    if (process.env.SKIP_PARTY_SYNC_ON_BOOT !== 'true') {
+      const { reconcileExistingPartyAccounts } = await import(
+        '../services/partySyncService.js'
+      );
+      const syncSummary = await reconcileExistingPartyAccounts();
+      const totalChanged =
+        syncSummary.createdCustomers +
+        syncSummary.createdVendors +
+        syncSummary.linkedExistingCustomers +
+        syncSummary.linkedExistingVendors;
+      if (totalChanged > 0) {
+        console.log(
+          `[Party Sync Migration] Reconciled existing accounts -> Created: ${syncSummary.createdCustomers} customer(s), ${syncSummary.createdVendors} vendor(s); Linked: ${syncSummary.linkedExistingCustomers} customer(s), ${syncSummary.linkedExistingVendors} vendor(s).`
+        );
+      }
+    }
+  } catch (partySyncErr) {
+    console.warn('[Database] Existing party-ledger reconciliation warning:', partySyncErr.message);
+  }
+
   startupMigrationsDoneForUri = targetUri;
 }
 
