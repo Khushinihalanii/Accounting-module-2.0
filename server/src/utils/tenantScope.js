@@ -11,7 +11,6 @@ import {
   isModuleEnabledForCompany,
   isComingSoonExecutablePermission,
   expandEffectivePermissions,
-  computeRoleRiskProfile,
 } from '../config/modulesRegistry.js';
 
 const SUPER_ADMIN_PERM_SET = new Set(SUPER_ADMIN_ONLY_PERMISSIONS);
@@ -247,6 +246,8 @@ export function enforceEffectivePermissionsCeiling({
       : null;
 
   return Array.from(new Set(permissions)).filter((perm) => {
+    if (perm === 'companies.manage') return false;
+    if (perm === 'companies.create') return true;
     if (SUPER_ADMIN_PERM_SET.has(perm)) return false;
     const [modId] = perm.split('.');
     if (SUPER_ADMIN_MOD_SET.has(modId)) return false;
@@ -266,7 +267,7 @@ const DATA_SCOPE_PRIORITY = {
 };
 
 /**
- * Deterministic permission, role, data-scope, and risk aggregation for an authenticated user.
+ * Deterministic permission, role, and data-scope aggregation for an authenticated user.
  * Mandatory deny rules (-permission in permissionOverrides) ALWAYS override positive grants.
  */
 export function aggregateUserAuthorization({ user, company = null, systemSettings = null }) {
@@ -292,14 +293,15 @@ export function aggregateUserAuthorization({ user, company = null, systemSetting
       });
       expandedRolePerms.forEach((p) => expandedSet.add(p));
 
-      const rScope = role.dataAccessScope?.type;
+      const rawRoleScope = role.dataAccessScope || role._doc?.dataAccessScope;
+      const rScope = rawRoleScope?.type;
       if (rScope && DATA_SCOPE_PRIORITY[rScope]) {
         if (!resolvedRoleScope || DATA_SCOPE_PRIORITY[rScope] > DATA_SCOPE_PRIORITY[resolvedRoleScope]) {
           resolvedRoleScope = rScope;
         }
       }
-      if (Array.isArray(role.dataAccessScope?.branchIds)) {
-        role.dataAccessScope.branchIds.forEach((bid) => scopedBranchIds.add(bid.toString()));
+      if (Array.isArray(rawRoleScope?.branchIds)) {
+        rawRoleScope.branchIds.forEach((bid) => scopedBranchIds.add(bid.toString()));
       }
     }
   }
@@ -354,8 +356,6 @@ export function aggregateUserAuthorization({ user, company = null, systemSetting
         (effectivePermissions.includes('companies.manage') ||
           effectivePermissions.includes('branches.manage'))));
 
-  const riskProfile = computeRoleRiskProfile(effectivePermissions);
-
   return {
     isSuperAdmin,
     hasActiveRole,
@@ -364,7 +364,6 @@ export function aggregateUserAuthorization({ user, company = null, systemSetting
     dataAccessScope,
     roleScopedBranchIds: Array.from(scopedBranchIds),
     canAccessAllBranches: Boolean(canAccessAllBranches),
-    riskProfile,
   };
 }
 

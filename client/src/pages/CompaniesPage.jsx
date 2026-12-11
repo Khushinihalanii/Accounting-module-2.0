@@ -18,8 +18,12 @@ import CompanyFormModal from './CompanyFormModal.jsx';
 import CompanyDetailsModal from './CompanyDetailsModal.jsx';
 
 export default function CompaniesPage() {
-  const { isSuperAdmin } = useAuth();
+  const { isSuperAdmin, hasPermission, refreshUser } = useAuth();
   const { selectedCompany, setSelectedCompany, refreshCompanies } = useCompany();
+
+  const canCreateCompany = hasPermission('companies.create');
+  const canEditCompany = isSuperAdmin && hasPermission('companies.update');
+  const canArchiveCompany = isSuperAdmin && hasPermission('companies.archive');
 
   const [companies, setCompanies] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -54,17 +58,19 @@ export default function CompaniesPage() {
   }, [fetchCompanies]);
 
   const handleOpenCreate = () => {
+    if (!canCreateCompany) return;
     setEditingCompany(null);
     setModalOpen(true);
   };
 
   const handleOpenEdit = (comp) => {
-    if (!isSuperAdmin) return;
+    if (!canEditCompany) return;
     setEditingCompany(comp);
     setModalOpen(true);
   };
 
   const handleToggleArchive = async (comp) => {
+    if (!canArchiveCompany) return;
     const nextStatus = comp.status === 'active' ? 'archived' : 'active';
     const actionText = nextStatus === 'archived' ? 'archive' : 'restore';
     if (!window.confirm(`Are you sure you want to ${actionText} "${comp.name}"?`)) {
@@ -87,6 +93,7 @@ export default function CompaniesPage() {
         ? `Company "${savedCompany.name}" was ${label} successfully.`
         : `Company ${label} successfully.`
     );
+    await refreshUser?.();
     await fetchCompanies();
     await refreshCompanies();
   };
@@ -97,13 +104,15 @@ export default function CompaniesPage() {
         <div>
           <h1 className="page-title">Company Management</h1>
           <p className="page-subtitle">
-            {isSuperAdmin
-              ? 'Create legal accounting entities and inspect verified company profiles (controlled edits audited via Details).'
+            {canCreateCompany
+              ? isSuperAdmin
+                ? 'Create legal accounting entities and inspect verified company profiles (controlled edits audited via Details).'
+                : 'Create new legal accounting entities and view your assigned company profiles.'
               : 'View your assigned company profile, financial years, branches, and statutory details (read-only).'}
           </p>
         </div>
 
-        {isSuperAdmin && (
+        {canCreateCompany && (
           <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
             <Plus size={16} /> Create Company
           </button>
@@ -190,10 +199,12 @@ export default function CompaniesPage() {
           description={
             search || statusFilter
               ? 'No companies match your search criteria.'
-              : 'No accounting companies have been created yet.'
+              : canCreateCompany
+                ? 'No accounting companies have been created yet.'
+                : 'No companies are assigned to your account.'
           }
           action={
-            isSuperAdmin && (
+            canCreateCompany && (
               <button type="button" className="btn btn-primary" onClick={handleOpenCreate}>
                 <Plus size={16} /> Create First Company
               </button>
@@ -352,7 +363,7 @@ export default function CompaniesPage() {
                           <span>View Details</span>
                         </button>
 
-                        {isSuperAdmin && (
+                        {canArchiveCompany && (
                           <button
                             type="button"
                             className="btn btn-secondary"
@@ -385,15 +396,17 @@ export default function CompaniesPage() {
       />
 
       {/* Create / Controlled Super Admin Edit Company Modal */}
-      <CompanyFormModal
-        isOpen={modalOpen}
-        onClose={() => {
-          setModalOpen(false);
-          setEditingCompany(null);
-        }}
-        company={editingCompany}
-        onSuccess={handleFormSuccess}
-      />
+      {(canCreateCompany || canEditCompany) && (
+        <CompanyFormModal
+          isOpen={modalOpen}
+          onClose={() => {
+            setModalOpen(false);
+            setEditingCompany(null);
+          }}
+          company={editingCompany}
+          onSuccess={handleFormSuccess}
+        />
+      )}
     </div>
   );
 }

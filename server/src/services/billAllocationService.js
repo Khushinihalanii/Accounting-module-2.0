@@ -2,7 +2,28 @@ import mongoose from 'mongoose';
 import Voucher from '../models/Voucher.js';
 import Ledger from '../models/Ledger.js';
 import ManualBillAllocation from '../models/ManualBillAllocation.js';
+import AuditLog from '../models/AuditLog.js';
 import { getPartyOutstanding, determinePartyNature } from './outstandingService.js';
+import {
+  previewNextCode,
+  allocateNextCode,
+  syncSequenceFloor,
+} from './codeGeneratorService.js';
+
+/**
+ * Preview next unique Manual Bill Allocation document number.
+ */
+export async function previewNextManualAllocationNumber(companyId) {
+  return previewNextCode({
+    companyId,
+    entityType: 'ManualBillAllocation',
+    entityPrefix: 'MBA',
+    padLength: 4,
+    model: ManualBillAllocation,
+    companyField: 'company',
+    codeField: 'documentNumber',
+  });
+}
 
 /**
  * Fetch eligible pending bills and available unadjusted advances for a party.
@@ -39,9 +60,12 @@ export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam
     .map((b) => ({
       id: b.id,
       billReference: b.billReference || b.voucherNumber,
+      partyReferenceNumber: b.partyReferenceNumber || b.billReference || b.voucherNumber || '',
+      partyReferenceDate: b.partyReferenceDate || b.billDate || null,
       voucherId: b.voucherId || null,
       voucherNumber: b.voucherNumber || 'Direct Bill',
       voucherType: b.voucherType || 'Bill',
+      entryType: b.entryType || (partyNature === 'receivable' ? 'DEBIT' : 'CREDIT'),
       billDate: b.billDate,
       dueDate: b.dueDate,
       creditPeriod: b.creditPeriod || 0,
@@ -63,38 +87,63 @@ export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam
     isAdvance: true,
     advanceRemaining: { $gt: 0 },
   })
-    .select('voucherNumber date referenceNumber referenceType docValue totalDebit totalCredit advanceRemaining tdsDeductedOnAdvance tdsSection tdsRate tdsCalculationMode')
+    .select('voucherNumber date referenceNumber referenceDate referenceType docValue totalDebit totalCredit advanceRemaining totalAllocated tdsDeductedOnAdvance tdsSection tdsRate tdsCalculationMode grossAdvanceAmount netDisbursedAmount tdsAct tdsFinancialYear tdsVendorPan postedAt createdBy postedBy billAllocations')
+    .populate('createdBy', 'name email')
+    .populate('postedBy', 'name email')
     .sort({ date: 1 })
     .lean();
 
   const formattedAdvances = [];
   const registeredIds = new Set();
+  const advEntryType = partyNature === 'receivable' ? 'CREDIT' : 'DEBIT';
 
   for (const adv of registeredAdvances) {
     registeredIds.add(adv._id.toString());
+    const grossAmt = adv.grossAdvanceAmount || adv.docValue || adv.totalDebit || adv.totalCredit || 0;
+    const availAmt = Math.round(adv.advanceRemaining * 100) / 100;
+    const prevAllocated = Math.max(0, Math.round((grossAmt - availAmt) * 100) / 100);
     formattedAdvances.push({
       voucherId: adv._id,
       voucherNumber: adv.voucherNumber,
       date: adv.date,
-      originalAmount: adv.docValue || adv.totalDebit || adv.totalCredit || 0,
-      availableAdvance: Math.round(adv.advanceRemaining * 100) / 100,
+      partyReferenceNumber: adv.referenceNumber || adv.referenceType || '',
+      partyReferenceDate: adv.referenceDate || adv.date,
+      entryType: advEntryType,
+      originalAmount: grossAmt,
+      grossAdvanceAmount: grossAmt,
+      previouslyAllocatedAmount: prevAllocated,
+      netDisbursedAmount: adv.netDisbursedAmount || Math.max(0, Math.round((grossAmt - (adv.tdsDeductedOnAdvance || 0)) * 100) / 100),
+      availableAdvance: availAmt,
       reference: adv.referenceNumber || adv.referenceType || 'Advance',
       tdsDeductedOnAdvance: adv.tdsDeductedOnAdvance || 0,
       tdsSection: adv.tdsSection || '',
       tdsRate: adv.tdsRate || 0,
       tdsCalculationMode: adv.tdsCalculationMode || 'None',
+      tdsAct: adv.tdsAct || '',
+      tdsFinancialYear: adv.tdsFinancialYear || '',
+      tdsVendorPan: adv.tdsVendorPan || '',
+      postedAt: adv.postedAt || null,
+      createdBy: adv.createdBy || null,
+      postedBy: adv.postedBy || null,
+      billAllocations: adv.billAllocations || [],
     });
   }
 
   // Also include any unadjusted advances from outstanding service not tracked in registeredAdvances
   for (const uAdv of (outstandingData.unadjustedAdvances || [])) {
     if (uAdv.voucherId && registeredIds.has(uAdv.voucherId.toString())) continue;
+    const origAmt = Math.round((uAdv.originalAmount || uAdv.amount) * 100) / 100;
+    const availAmt = Math.round(uAdv.amount * 100) / 100;
     formattedAdvances.push({
       voucherId: uAdv.voucherId || null,
       voucherNumber: uAdv.voucherNumber || 'Advance',
       date: uAdv.date,
-      originalAmount: uAdv.amount,
-      availableAdvance: Math.round(uAdv.amount * 100) / 100,
+      partyReferenceNumber: uAdv.partyReferenceNumber || uAdv.reference || '',
+      partyReferenceDate: uAdv.partyReferenceDate || uAdv.date,
+      entryType: uAdv.entryType || advEntryType,
+      originalAmount: origAmt,
+      previouslyAllocatedAmount: Math.max(0, Math.round((origAmt - availAmt) * 100) / 100),
+      availableAdvance: availAmt,
       reference: uAdv.reference || 'On Account',
     });
   }
@@ -421,6 +470,23 @@ export async function toggleBillPaymentHold({ companyId, voucherId, isHold, reas
 
   await voucher.save();
 
+  try {
+    await AuditLog.create({
+      company: companyId,
+      performedBy: userId || null,
+      action: 'BILL_HOLD_UPDATED',
+      targetType: 'VOUCHER',
+      targetId: voucher._id,
+      targetName: voucher.voucherNumber,
+      details: {
+        isPaymentHold: voucher.isPaymentHold,
+        holdReason: voucher.holdReason,
+      },
+    });
+  } catch (auditErr) {
+    console.warn('Failed to write AuditLog for bill hold toggle:', auditErr.message);
+  }
+
   return {
     voucherId: voucher._id,
     voucherNumber: voucher.voucherNumber,
@@ -445,6 +511,11 @@ export async function toggleBillPaymentHold({ companyId, voucherId, isHold, reas
 export async function executeManualBillAllocation({
   companyId,
   partyId,
+  documentNumber = '',
+  allocationDate = null,
+  billType = '',
+  partyType = '',
+  sourceBill = null,
   allocations = [],
   advanceAdjustments = [],
   remarks = '',
@@ -463,10 +534,16 @@ export async function executeManualBillAllocation({
   );
 
   if (validAllocations.length === 0) {
-    throw new Error('At least one bill allocation with amount > 0 is required.');
+    const err = new Error('At least one bill allocation with amount > 0 is required.');
+    err.statusCode = 400;
+    err.code = 'VALIDATION_ERROR';
+    throw err;
   }
   if (validAdvances.length === 0) {
-    throw new Error('At least one advance adjustment with amount > 0 is required.');
+    const err = new Error('At least one advance adjustment with amount > 0 is required.');
+    err.statusCode = 400;
+    err.code = 'VALIDATION_ERROR';
+    throw err;
   }
 
   const totalAllocated = Math.round(
@@ -477,9 +554,12 @@ export async function executeManualBillAllocation({
   ) / 100;
 
   if (Math.abs(totalAllocated - totalAdjusted) > 0.01) {
-    throw new Error(
+    const err = new Error(
       `Total allocated amount (₹${totalAllocated}) must exactly match total advances applied (₹${totalAdjusted}).`
     );
+    err.statusCode = 400;
+    err.code = 'UNBALANCED_ALLOCATION';
+    throw err;
   }
 
   // Fetch current open bills and available advances for strict real-time validation
@@ -488,6 +568,7 @@ export async function executeManualBillAllocation({
   const availableAdvances = context.unadjustedAdvances || [];
 
   const processedBillItems = [];
+  const seenBillKeys = new Set();
   for (const item of validAllocations) {
     const allocAmt = Math.round((parseFloat(item.allocatedAmount) || 0) * 100) / 100;
 
@@ -499,8 +580,24 @@ export async function executeManualBillAllocation({
     });
 
     if (!matchedBill) {
-      throw new Error(`Open bill "${item.billReference}" not found for this party.`);
+      const err = new Error(`Open bill "${item.billReference}" not found for this party.`);
+      err.statusCode = 400;
+      err.code = 'BILL_NOT_FOUND';
+      throw err;
     }
+
+    const billDedupeKey = matchedBill.voucherId
+      ? `v:${matchedBill.voucherId.toString()}`
+      : `r:${matchedBill.billReference.toLowerCase()}`;
+    if (seenBillKeys.has(billDedupeKey)) {
+      const err = new Error(
+        `Duplicate bill entry "${matchedBill.billReference}" in allocation request. Combine amounts into a single line.`
+      );
+      err.statusCode = 400;
+      err.code = 'DUPLICATE_BILL_IN_BATCH';
+      throw err;
+    }
+    seenBillKeys.add(billDedupeKey);
 
     if (matchedBill.isPaymentHold) {
       const err = new Error(
@@ -512,38 +609,83 @@ export async function executeManualBillAllocation({
     }
 
     if (allocAmt > matchedBill.remainingAmount + 0.01) {
-      throw new Error(
+      const err = new Error(
         `Allocated amount (₹${allocAmt}) for bill "${matchedBill.billReference}" exceeds current outstanding balance (₹${matchedBill.remainingAmount}).`
       );
+      err.statusCode = 400;
+      err.code = 'ALLOCATION_EXCEEDS_BALANCE';
+      throw err;
+    }
+
+    // Verify bill belongs to same party ledger when linked to a posted Voucher
+    if (matchedBill.voucherId) {
+      const bVoucher = await Voucher.findOne({ _id: matchedBill.voucherId, company: companyId })
+        .select('party entries')
+        .lean();
+      const belongsToParty =
+        bVoucher &&
+        ((bVoucher.party && bVoucher.party.toString() === partyId.toString()) ||
+          (bVoucher.entries || []).some((e) => (e.ledger?._id || e.ledger)?.toString() === partyId.toString()));
+      if (!belongsToParty) {
+        const err = new Error(`Bill "${matchedBill.billReference}" does not belong to the selected party ledger.`);
+        err.statusCode = 400;
+        err.code = 'CROSS_PARTY_ALLOCATION_FORBIDDEN';
+        throw err;
+      }
     }
 
     processedBillItems.push({
       billVoucher: matchedBill.voucherId || null,
       billReference: matchedBill.billReference,
-      billDate: matchedBill.billDate,
+      billDate: item.billDate ? new Date(item.billDate) : matchedBill.billDate,
+      partyReferenceNumber:
+        item.partyReferenceNumber !== undefined
+          ? String(item.partyReferenceNumber || '').trim()
+          : (matchedBill.partyReferenceNumber || matchedBill.billReference || ''),
+      partyReferenceDate: item.partyReferenceDate
+        ? new Date(item.partyReferenceDate)
+        : (matchedBill.partyReferenceDate || matchedBill.billDate || null),
       originalAmount: matchedBill.originalAmount,
       previousOutstanding: matchedBill.remainingAmount,
       allocatedAmount: allocAmt,
       remainingOutstanding: Math.max(0, Math.round((matchedBill.remainingAmount - allocAmt) * 100) / 100),
+      narration: String(item.narration || '').trim(),
+      entryNature: matchedBill.entryType || (context.party?.nature === 'receivable' ? 'DEBIT' : 'CREDIT'),
       isOpening: Boolean(matchedBill.isOpening),
     });
   }
 
   const processedAdvanceItems = [];
+  const seenAdvanceIds = new Set();
   for (const adv of validAdvances) {
     const adjAmt = Math.round((parseFloat(adv.adjustedAmount) || 0) * 100) / 100;
+    const advIdStr = String(adv.advanceVoucher || '');
+    if (!advIdStr || seenAdvanceIds.has(advIdStr)) {
+      const err = new Error('Duplicate advance voucher in adjustment batch. Duplicate adjustment is prevented.');
+      err.statusCode = 400;
+      err.code = 'DUPLICATE_ADVANCE_IN_BATCH';
+      throw err;
+    }
+    seenAdvanceIds.add(advIdStr);
+
     const matchedAdv = availableAdvances.find(
-      (a) => a.voucherId && a.voucherId.toString() === adv.advanceVoucher.toString()
+      (a) => a.voucherId && a.voucherId.toString() === advIdStr
     );
 
     if (!matchedAdv) {
-      throw new Error(`Advance voucher not found or has no available balance.`);
+      const err = new Error(`Advance voucher not found or has no available balance.`);
+      err.statusCode = 400;
+      err.code = 'ADVANCE_NOT_AVAILABLE';
+      throw err;
     }
 
     if (adjAmt > matchedAdv.availableAdvance + 0.01) {
-      throw new Error(
+      const err = new Error(
         `Adjusted amount (₹${adjAmt}) exceeds available advance remaining (₹${matchedAdv.availableAdvance}) on voucher ${matchedAdv.voucherNumber}.`
       );
+      err.statusCode = 400;
+      err.code = 'INSUFFICIENT_ADVANCE_BALANCE';
+      throw err;
     }
 
     processedAdvanceItems.push({
@@ -555,11 +697,77 @@ export async function executeManualBillAllocation({
     });
   }
 
+  // Resolve or atomically generate unique Allocation Document Number (MBA-XXXX)
+  const resolvedBillType =
+    billType && ['CREDIT', 'DEBIT'].includes(String(billType).toUpperCase())
+      ? String(billType).toUpperCase()
+      : (context.party?.nature === 'receivable' ? 'CREDIT' : 'DEBIT');
+
+  const resolvedPartyType =
+    partyType?.trim() ||
+    context.party?.accountType ||
+    (context.party?.nature === 'receivable' ? 'Customer' : 'Vendor');
+
+  let finalDocNumber = documentNumber ? String(documentNumber).trim().toUpperCase() : '';
+  if (finalDocNumber) {
+    const dupDoc = await ManualBillAllocation.findOne({ company: companyId, documentNumber: finalDocNumber }).lean();
+    if (dupDoc) {
+      const err = new Error(`Allocation Document Number "${finalDocNumber}" already exists.`);
+      err.statusCode = 409;
+      err.code = 'DUPLICATE_ALLOCATION_DOCUMENT_NUMBER';
+      throw err;
+    }
+    await syncSequenceFloor({
+      companyId,
+      entityType: 'ManualBillAllocation',
+      entityPrefix: 'MBA',
+      codeValue: finalDocNumber,
+    });
+  } else {
+    const allocCode = await allocateNextCode({
+      companyId,
+      entityType: 'ManualBillAllocation',
+      entityPrefix: 'MBA',
+      padLength: 4,
+      model: ManualBillAllocation,
+      companyField: 'company',
+      codeField: 'documentNumber',
+    });
+    finalDocNumber = allocCode.code;
+  }
+
+  const parsedAllocDate = allocationDate ? new Date(allocationDate) : new Date();
+  const safeAllocDate = isNaN(parsedAllocDate.getTime()) ? new Date() : parsedAllocDate;
+
+  const normalizedSourceBill = sourceBill && typeof sourceBill === 'object'
+    ? {
+        voucherId: sourceBill.voucherId && mongoose.Types.ObjectId.isValid(sourceBill.voucherId) ? sourceBill.voucherId : null,
+        billNumber: String(sourceBill.billNumber || '').trim(),
+        billDate: sourceBill.billDate ? new Date(sourceBill.billDate) : null,
+        billAmount: Math.round((parseFloat(sourceBill.billAmount) || 0) * 100) / 100,
+        previouslyAllocatedAmount: Math.round((parseFloat(sourceBill.previouslyAllocatedAmount) || 0) * 100) / 100,
+        balanceBefore: Math.round((parseFloat(sourceBill.balanceBefore) || 0) * 100) / 100,
+        allocationAmount: Math.round((parseFloat(sourceBill.allocationAmount) || totalAllocated) * 100) / 100,
+        balanceAllocationAmount: Math.max(
+          0,
+          Math.round(
+            ((parseFloat(sourceBill.balanceBefore) || 0) -
+              (parseFloat(sourceBill.allocationAmount) || totalAllocated)) *
+              100
+          ) / 100
+        ),
+      }
+    : undefined;
+
   // Record the ManualBillAllocation audit document
   const allocationDoc = new ManualBillAllocation({
     company: companyId,
+    documentNumber: finalDocNumber,
     party: partyId,
-    allocationDate: new Date(),
+    partyType: resolvedPartyType,
+    billType: resolvedBillType,
+    allocationDate: safeAllocDate,
+    ...(normalizedSourceBill ? { sourceBill: normalizedSourceBill } : {}),
     allocations: processedBillItems,
     advanceAdjustments: processedAdvanceItems,
     totalAllocatedAmount: totalAllocated,
@@ -570,7 +778,7 @@ export async function executeManualBillAllocation({
 
   await allocationDoc.save();
 
-  // Apply advance reduction on each advance voucher and attach billAllocations
+  // Apply advance reduction on each advance/credit/debit voucher and attach billAllocations
   let billIndex = 0;
   let currentBill = processedBillItems[billIndex];
   let billRemToAllocate = currentBill ? currentBill.allocatedAmount : 0;
@@ -587,6 +795,10 @@ export async function executeManualBillAllocation({
         billVoucher: currentBill.billVoucher,
         billReference: currentBill.billReference,
         billDate: currentBill.billDate,
+        partyReferenceNumber: currentBill.partyReferenceNumber || '',
+        partyReferenceDate: currentBill.partyReferenceDate || null,
+        narration: currentBill.narration || '',
+        allocationBatchId: allocationDoc._id,
         originalAmount: currentBill.originalAmount,
         previousOutstanding: currentBill.previousOutstanding,
         allocatedAmount: slice,
@@ -605,25 +817,106 @@ export async function executeManualBillAllocation({
       }
     }
 
-    // Update the advance voucher document
+    // Atomically decrement remaining unadjusted balance on the posted voucher (advance / credit / debit)
     const advVoucher = await Voucher.findOne({
       _id: advItem.advanceVoucher,
       company: companyId,
+      status: 'posted',
     });
 
-    if (advVoucher) {
-      const currentRem = advVoucher.advanceRemaining !== undefined
-        ? advVoucher.advanceRemaining
-        : advItem.availableBefore;
-      const newRem = Math.max(0, Math.round((currentRem - advItem.adjustedAmount) * 100) / 100);
+    const advBelongsToParty =
+      advVoucher &&
+      ((advVoucher.party && advVoucher.party.toString() === partyId.toString()) ||
+        (advVoucher.entries || []).some((e) => (e.ledger?._id || e.ledger)?.toString() === partyId.toString()));
 
-      advVoucher.advanceRemaining = newRem;
-      advVoucher.totalAllocated = Math.round(((advVoucher.totalAllocated || 0) + advItem.adjustedAmount) * 100) / 100;
-      advVoucher.billAllocations = advVoucher.billAllocations || [];
-      advVoucher.billAllocations.push(...advAllocationsToAdd);
-
-      await advVoucher.save();
+    if (!advVoucher || !advBelongsToParty) {
+      await ManualBillAllocation.deleteOne({ _id: allocationDoc._id });
+      const err = new Error(
+        `Advance/credit voucher ${advItem.advanceVoucherNumber} does not belong to this party or is not posted.`
+      );
+      err.statusCode = 400;
+      err.code = 'CROSS_PARTY_ALLOCATION_FORBIDDEN';
+      throw err;
     }
+
+    const currentRem = advVoucher.isAdvance
+      ? Number(advVoucher.advanceRemaining || 0)
+      : Number(advItem.availableBefore || 0);
+
+    if (currentRem + 0.005 < advItem.adjustedAmount) {
+      await ManualBillAllocation.deleteOne({ _id: allocationDoc._id });
+      const err = new Error(
+        `Advance voucher ${advItem.advanceVoucherNumber} has insufficient unadjusted balance or was already adjusted.`
+      );
+      err.statusCode = 409;
+      err.code = 'DUPLICATE_OR_EXCESS_ADVANCE_ADJUSTMENT';
+      throw err;
+    }
+
+    const newRem = Math.max(0, Math.round((currentRem - advItem.adjustedAmount) * 100) / 100);
+    const optimisticFilter = {
+      _id: advVoucher._id,
+      company: companyId,
+      status: 'posted',
+      advanceRemaining: advVoucher.isAdvance
+        ? { $gte: Math.max(0, advItem.adjustedAmount - 0.005) }
+        : (advVoucher.advanceRemaining || 0),
+    };
+
+    const updatedAdv = await Voucher.findOneAndUpdate(
+      optimisticFilter,
+      {
+        $set: {
+          isAdvance: newRem > 0 ? true : Boolean(advVoucher.isAdvance),
+          advanceRemaining: newRem,
+          totalAllocated: Math.round(((advVoucher.totalAllocated || 0) + advItem.adjustedAmount) * 100) / 100,
+        },
+        $push: {
+          billAllocations: { $each: advAllocationsToAdd },
+        },
+      },
+      { new: true }
+    );
+
+    if (!updatedAdv) {
+      await ManualBillAllocation.deleteOne({ _id: allocationDoc._id });
+      const err = new Error(
+        `Concurrent or duplicate adjustment prevented for advance voucher ${advItem.advanceVoucherNumber}.`
+      );
+      err.statusCode = 409;
+      err.code = 'DUPLICATE_OR_EXCESS_ADVANCE_ADJUSTMENT';
+      throw err;
+    }
+  }
+
+  try {
+    await AuditLog.create({
+      company: companyId,
+      performedBy: userId || null,
+      action: 'BILL_ALLOCATION_CREATED',
+      targetType: 'MANUAL_BILL_ALLOCATION',
+      targetId: allocationDoc._id,
+      targetName: `${finalDocNumber} (${processedAdvanceItems.map((a) => a.advanceVoucherNumber).join(', ')})`,
+      details: {
+        documentNumber: finalDocNumber,
+        billType: resolvedBillType,
+        partyType: resolvedPartyType,
+        partyId,
+        totalAllocatedAmount: totalAllocated,
+        bills: processedBillItems.map((b) => ({
+          billReference: b.billReference,
+          partyReferenceNumber: b.partyReferenceNumber,
+          allocatedAmount: b.allocatedAmount,
+          narration: b.narration,
+        })),
+        advances: processedAdvanceItems.map((a) => ({
+          advanceVoucherNumber: a.advanceVoucherNumber,
+          adjustedAmount: a.adjustedAmount,
+        })),
+      },
+    });
+  } catch (auditErr) {
+    console.warn('Failed to write AuditLog on bill allocation:', auditErr.message);
   }
 
   return allocationDoc;
@@ -665,13 +958,20 @@ export async function revertManualBillAllocation({ companyId, allocationId, reas
     if (advVoucher) {
       const restored = Math.round(((advVoucher.advanceRemaining || 0) + adv.adjustedAmount) * 100) / 100;
       advVoucher.advanceRemaining = restored;
+      if (restored > 0 && advVoucher.isAdvance) {
+        advVoucher.isAdvance = true;
+      }
       advVoucher.totalAllocated = Math.max(0, Math.round(((advVoucher.totalAllocated || 0) - adv.adjustedAmount) * 100) / 100);
 
-      // Remove the allocated bill references mapped in this allocation batch
+      // Remove only the bill allocations mapped in this allocation batch
       const allocRefs = new Set(allocation.allocations.map((a) => a.billReference.toLowerCase()));
-      advVoucher.billAllocations = (advVoucher.billAllocations || []).filter(
-        (b) => !allocRefs.has((b.billReference || '').toLowerCase())
-      );
+      const batchIdStr = allocation._id.toString();
+      advVoucher.billAllocations = (advVoucher.billAllocations || []).filter((b) => {
+        if (b.allocationBatchId) {
+          return b.allocationBatchId.toString() !== batchIdStr;
+        }
+        return !allocRefs.has((b.billReference || '').toLowerCase());
+      });
 
       await advVoucher.save();
     }
@@ -683,6 +983,24 @@ export async function revertManualBillAllocation({ companyId, allocationId, reas
   allocation.revertReason = reason?.trim() || 'Manual reversal by user';
 
   await allocation.save();
+
+  try {
+    await AuditLog.create({
+      company: companyId,
+      performedBy: userId || null,
+      action: 'BILL_ALLOCATION_REVERTED',
+      targetType: 'MANUAL_BILL_ALLOCATION',
+      targetId: allocation._id,
+      targetName: allocation.documentNumber || allocation._id.toString(),
+      reason: allocation.revertReason,
+      details: {
+        partyId: allocation.party,
+        totalAllocatedAmount: allocation.totalAllocatedAmount,
+      },
+    });
+  } catch (auditErr) {
+    console.warn('Failed to write AuditLog on bill allocation revert:', auditErr.message);
+  }
 
   return allocation;
 }

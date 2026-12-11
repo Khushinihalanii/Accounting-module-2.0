@@ -79,7 +79,8 @@ export default function EmployeeFinancialProfilesPage() {
     if (!companyId) return;
     listBranches(companyId)
       .then((res) => {
-        if (res?.success) setBranches(res.data || []);
+        const list = Array.isArray(res) ? res : res?.branches || res?.data?.branches || res?.data || [];
+        setBranches(Array.isArray(list) ? list : []);
       })
       .catch((err) => console.warn('Could not load branches:', err));
   }, [companyId]);
@@ -100,11 +101,19 @@ export default function EmployeeFinancialProfilesPage() {
       params.limit = 100;
 
       const res = await employeeFinancialProfilesApi.list(companyId, params);
-      if (res?.success) {
-        setProfiles(res.data || []);
-        if (res.stats) setStats(res.stats);
+      const list = Array.isArray(res) ? res : res?.profiles || res?.data?.profiles || res?.data || [];
+      setProfiles(Array.isArray(list) ? list : []);
+      if (res?.stats) {
+        setStats(res.stats);
       } else {
-        setError(res?.error?.message || 'Failed to load employee financial profiles.');
+        setStats({
+          total: list.length,
+          active: list.filter((p) => p.status === 'Active').length,
+          inactive: list.filter((p) => p.status === 'Inactive').length,
+          totalMonthlySalary: list
+            .filter((p) => p.status === 'Active')
+            .reduce((sum, p) => sum + (Number(p.netSalary) || 0), 0),
+        });
       }
     } catch (err) {
       setError(err?.message || 'Network error fetching employee financial profiles.');
@@ -122,13 +131,9 @@ export default function EmployeeFinancialProfilesPage() {
     if (!canUpdate) return;
     const newStatus = profile.status === 'Active' ? 'Inactive' : 'Active';
     try {
-      const res = await employeeFinancialProfilesApi.toggleStatus(companyId, profile._id, newStatus);
-      if (res?.success) {
-        setSuccessToast(`Profile "${profile.profileCode}" status updated to ${newStatus}.`);
-        fetchProfiles();
-      } else {
-        alert(res?.error?.message || 'Failed to update status.');
-      }
+      await employeeFinancialProfilesApi.toggleStatus(companyId, profile._id, newStatus);
+      setSuccessToast(`Profile "${profile.profileCode}" status updated to ${newStatus}.`);
+      fetchProfiles();
     } catch (err) {
       alert(err?.message || 'Network error updating status.');
     }
@@ -139,14 +144,10 @@ export default function EmployeeFinancialProfilesPage() {
     if (!profileToDelete || !canDelete) return;
     setDeleting(true);
     try {
-      const res = await employeeFinancialProfilesApi.delete(companyId, profileToDelete._id);
-      if (res?.success) {
-        setSuccessToast(`Financial Profile "${profileToDelete.profileCode}" was deleted.`);
-        setProfileToDelete(null);
-        fetchProfiles();
-      } else {
-        alert(res?.error?.message || 'Failed to delete profile.');
-      }
+      await employeeFinancialProfilesApi.delete(companyId, profileToDelete._id);
+      setSuccessToast(`Financial Profile "${profileToDelete.profileCode}" was deleted.`);
+      setProfileToDelete(null);
+      fetchProfiles();
     } catch (err) {
       alert(err?.message || 'Network error deleting profile.');
     } finally {
@@ -896,8 +897,8 @@ export default function EmployeeFinancialProfilesPage() {
             setEditingProfile(null);
             setSuccessToast(
               editingProfile
-                ? `Financial Profile ${savedProfile.profileCode} updated successfully.`
-                : `Financial Profile ${savedProfile.profileCode} configured successfully.`
+                ? `Financial Profile ${savedProfile?.profileCode || editingProfile.profileCode || ''} updated successfully.`
+                : `Financial Profile ${savedProfile?.profileCode || ''} configured successfully.`
             );
             fetchProfiles();
           }}

@@ -53,7 +53,43 @@ import {
   calculateVoucherTotals,
   parseAmount,
 } from '../../utils/voucherBalancing.js';
-import { numberToWords } from '../../utils/numberToWords.js';
+
+// Common Indian number-to-words helper for official receipt printing
+function numberToWords(amount) {
+  if (amount === 0 || !amount) return 'Zero Rupees Only';
+  const a = [
+    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+    'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'
+  ];
+  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+  const num = Math.floor(Math.abs(amount));
+  const paise = Math.round((Math.abs(amount) - num) * 100);
+
+  function convertLessThanOneThousand(n) {
+    if (n === 0) return '';
+    if (n < 20) return a[n] + ' ';
+    if (n < 100) return b[Math.floor(n / 10)] + ' ' + (n % 10 !== 0 ? a[n % 10] + ' ' : '');
+    return a[Math.floor(n / 100)] + ' Hundred ' + (n % 100 !== 0 ? convertLessThanOneThousand(n % 100) : '');
+  }
+
+  let words = '';
+  let crore = Math.floor(num / 10000000);
+  let lakh = Math.floor((num % 10000000) / 100000);
+  let thousand = Math.floor((num % 100000) / 1000);
+  let remainder = num % 1000;
+
+  if (crore > 0) words += convertLessThanOneThousand(crore) + 'Crore ';
+  if (lakh > 0) words += convertLessThanOneThousand(lakh) + 'Lakh ';
+  if (thousand > 0) words += convertLessThanOneThousand(thousand) + 'Thousand ';
+  if (remainder > 0) words += convertLessThanOneThousand(remainder);
+
+  words = words.trim() + ' Rupees';
+  if (paise > 0) {
+    words += ' and ' + convertLessThanOneThousand(paise).trim() + ' Paise';
+  }
+  return words + ' Only';
+}
 
 const REFERENCE_PURPOSES = [
   'Direct Cash Receipt',
@@ -79,7 +115,6 @@ export default function CashReceiptPage() {
   const submitLockRef = useRef(false);
   const handleSaveRef = useRef(null);
   const [message, setMessage] = useState(null); // { type: 'success' | 'error', text: '' }
-  useSyncNotification(message?.text || '', message?.type || 'info');
 
   // Auto-dismiss inline banner after 4s so repeat actions stay clean
   useEffect(() => {
@@ -319,7 +354,7 @@ export default function CashReceiptPage() {
       const next = [...prev];
       const match = ledgers.find(
         (l) => (l.code && l.code.toLowerCase() === codeTyped.trim().toLowerCase()) ||
-               (l.alias && l.alias.toLowerCase() === codeTyped.trim().toLowerCase())
+          (l.alias && l.alias.toLowerCase() === codeTyped.trim().toLowerCase())
       );
       next[index] = {
         ...next[index],
@@ -1166,6 +1201,25 @@ export default function CashReceiptPage() {
                           }}
                           className="form-input"
                         />
+                        {row.type === 'Dr' && row.isAutoBalanced && parseAmount(row.debit) > 0 && (
+                          <span
+                            title="Auto-balanced amount"
+                            style={{
+                              position: 'absolute',
+                              left: '6px',
+                              fontSize: '0.65rem',
+                              padding: '1px 4px',
+                              borderRadius: '3px',
+                              background: '#ecfdf5',
+                              color: '#047857',
+                              border: '1px solid #a7f3d0',
+                              fontWeight: 600,
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            ✨ Auto
+                          </span>
+                        )}
                       </div>
                     </td>
 
@@ -1191,6 +1245,25 @@ export default function CashReceiptPage() {
                           }}
                           className="form-input"
                         />
+                        {row.type === 'Cr' && row.isAutoBalanced && parseAmount(row.credit) > 0 && (
+                          <span
+                            title="Auto-balanced amount"
+                            style={{
+                              position: 'absolute',
+                              left: '6px',
+                              fontSize: '0.65rem',
+                              padding: '1px 4px',
+                              borderRadius: '3px',
+                              background: '#ecfdf5',
+                              color: '#047857',
+                              border: '1px solid #a7f3d0',
+                              fontWeight: 600,
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            ✨ Auto
+                          </span>
+                        )}
                       </div>
                     </td>
 
@@ -1274,13 +1347,6 @@ export default function CashReceiptPage() {
                   </td>
                   <td></td>
                 </tr>
-                {(totalDebit > 0 || totalCredit > 0) && (
-                  <tr style={{ backgroundColor: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
-                    <td colSpan={6} style={{ padding: '0.45rem 0.75rem', textAlign: 'right', fontSize: '0.78rem', color: '#475569', fontStyle: 'italic' }}>
-                      Amount in Words: {numberToWords(isBalanced ? totalDebit : totalDebit > 0 ? totalDebit : totalCredit)}
-                    </td>
-                  </tr>
-                )}
               </tfoot>
             </table>
           </div>

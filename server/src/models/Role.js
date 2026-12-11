@@ -66,41 +66,6 @@ const roleSchema = new mongoose.Schema(
       ],
       default: () => [...SAFE_DEFAULT_PERMISSIONS],
     },
-    specialPermissions: {
-      type: [
-        {
-          type: String,
-          trim: true,
-        },
-      ],
-      default: () => [],
-    },
-    dataAccessScope: {
-      type: {
-        type: String,
-        enum: ['own_records', 'assigned_records', 'own_branch', 'selected_branches', 'all_branches'],
-        default: 'own_branch',
-      },
-      branchIds: [
-        {
-          type: mongoose.Schema.Types.ObjectId,
-          ref: 'Branch',
-        },
-      ],
-    },
-    riskLevel: {
-      type: String,
-      enum: ['LOW', 'MEDIUM', 'HIGH'],
-      default: 'LOW',
-    },
-    highRiskCount: {
-      type: Number,
-      default: 0,
-    },
-    highRiskAcknowledged: {
-      type: Boolean,
-      default: false,
-    },
     moduleTreeSelections: {
       type: mongoose.Schema.Types.Mixed,
       default: null,
@@ -141,7 +106,6 @@ const roleSchema = new mongoose.Schema(
 // Compound and auxiliary indexes
 roleSchema.index({ company: 1, name: 1 });
 roleSchema.index({ company: 1, status: 1 });
-roleSchema.index({ company: 1, riskLevel: 1 });
 roleSchema.index(
   { company: 1, code: 1 },
   { unique: true, partialFilterExpression: { code: { $type: 'string', $gt: '' } } }

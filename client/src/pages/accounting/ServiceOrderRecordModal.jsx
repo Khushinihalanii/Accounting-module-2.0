@@ -105,21 +105,21 @@ export default function ServiceOrderRecordModal({
     const fetchDependencies = async () => {
       try {
         const [branchRes, ledgersRes, ccRes, catRes] = await Promise.all([
-          branchesApi.getAll(companyId).catch(() => ({ data: [] })),
-          listLedgers(companyId, { limit: 1000 }).catch(() => ({ data: [] })),
-          costCentresApi.getAll(companyId).catch(() => ({ data: [] })),
-          costCategoriesApi.getAll(companyId).catch(() => ({ data: [] })),
+          branchesApi.listByCompany(companyId).catch(() => ({ branches: [] })),
+          listLedgers(companyId, { limit: 1000 }).catch(() => ({ ledgers: [] })),
+          costCentresApi.list(companyId, { status: 'active' }).catch(() => ({ centres: [] })),
+          costCategoriesApi.list(companyId, { status: 'active' }).catch(() => ({ categories: [] })),
         ]);
 
         if (!isMounted) return;
 
-        const bList = branchRes?.data || branchRes?.branches || [];
-        setBranches(bList);
+        const bList = branchRes?.branches || branchRes?.data?.branches || branchRes?.data || [];
+        setBranches(Array.isArray(bList) ? bList : []);
         if (!branch && bList.length > 0) {
           setBranch(selectedBranchId || bList[0]._id || bList[0].id);
         }
 
-        const lList = ledgersRes?.data || ledgersRes?.ledgers || [];
+        const lList = ledgersRes?.ledgers || ledgersRes?.data || [];
         const vendorList = lList.filter(
           (l) =>
             l.group?.code === 'SUNDRY_CREDITORS' ||
@@ -139,8 +139,8 @@ export default function ServiceOrderRecordModal({
         setVendors(vendorList.length > 0 ? vendorList : lList);
         setExpenseLedgers(expList.length > 0 ? expList : lList);
 
-        setCostCentres(ccRes?.data || []);
-        setCostCategories(catRes?.data || []);
+        setCostCentres(ccRes?.centres || ccRes?.data || []);
+        setCostCategories(catRes?.categories || catRes?.data || []);
       } catch (err) {
         console.error('Error loading SOR dependencies:', err);
       }
@@ -159,8 +159,9 @@ export default function ServiceOrderRecordModal({
     const generateNextSor = async () => {
       try {
         const res = await serviceOrderRecordsApi.getNextNumber(companyId, branch);
-        if (res?.data?.nextNumber) {
-          setSorNumber(res.data.nextNumber);
+        const nextNum = res?.nextNumber || res?.data?.nextNumber;
+        if (nextNum) {
+          setSorNumber(nextNum);
         } else {
           setSorNumber(`SOR-${Date.now().toString().slice(-6)}`);
         }

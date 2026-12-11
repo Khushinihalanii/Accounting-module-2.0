@@ -18,16 +18,24 @@ import { listLedgers } from '../../api/ledgers.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 
 export const TDS_NATURE_OPTIONS = [
-  { value: '194Q', label: '194Q - Purchase of Goods exceeding ₹50 Lakhs', defaultRate: 0.1, defaultThreshold: 5000000, type: 'Purchase' },
-  { value: '194C', label: '194C - Contractor Payments', defaultRate: 1.0, defaultThreshold: 100000, type: 'Contract' },
-  { value: '194J', label: '194J - Professional & Technical Services', defaultRate: 10.0, defaultThreshold: 30000, type: 'Professional Fees' },
-  { value: '194I', label: '194I - Rent of Land, Building or Furniture', defaultRate: 10.0, defaultThreshold: 240000, type: 'Rent' },
-  { value: '194H', label: '194H - Commission or Brokerage', defaultRate: 5.0, defaultThreshold: 15000, type: 'Commission' },
-  { value: '194A', label: '194A - Interest other than Securities', defaultRate: 10.0, defaultThreshold: 40000, type: 'Interest' },
-  { value: '192', label: '192 - Salary Payments', defaultRate: 10.0, defaultThreshold: 250000, type: 'Service' },
-  { value: '194R', label: '194R - Benefit or Perquisite in respect of Business', defaultRate: 10.0, defaultThreshold: 20000, type: 'Other' },
-  { value: '194S', label: '194S - Transfer of Virtual Digital Asset', defaultRate: 1.0, defaultThreshold: 50000, type: 'Purchase' },
-  { value: 'Other', label: 'Other TDS Section', defaultRate: 1.0, defaultThreshold: 0, type: 'Other' },
+  // Income-tax Act, 2025 (Effective 01-Apr-2026)
+  { value: '393(1) Table Sl. No. 6(i)', label: 'Sec 393(1) Sl. 6(i) - Contractor Payments (IT Act 2025)', defaultRate: 2.0, defaultSingleThreshold: 30000, defaultThreshold: 100000, type: 'Contract', actFramework: 'IT_ACT_2025' },
+  { value: '393(1) Table Sl. No. 6(iii)', label: 'Sec 393(1) Sl. 6(iii) - Professional / Technical Services (IT Act 2025)', defaultRate: 10.0, defaultSingleThreshold: 0, defaultThreshold: 50000, type: 'Professional Fees', actFramework: 'IT_ACT_2025' },
+  { value: '393(1) Table Sl. No. 1(ii)', label: 'Sec 393(1) Sl. 1(ii) - Commission or Brokerage (IT Act 2025)', defaultRate: 2.0, defaultSingleThreshold: 0, defaultThreshold: 20000, type: 'Commission', actFramework: 'IT_ACT_2025' },
+  { value: '393(1) Table Sl. No. 2', label: 'Sec 393(1) Sl. 2 - Rent (IT Act 2025)', defaultRate: 10.0, defaultSingleThreshold: 50000, defaultThreshold: 240000, type: 'Rent', actFramework: 'IT_ACT_2025' },
+  { value: '393(1) Table Sl. No. 8(ii)', label: 'Sec 393(1) Sl. 8(ii) - Purchase of Goods (IT Act 2025)', defaultRate: 0.1, defaultSingleThreshold: 0, defaultThreshold: 5000000, type: 'Purchase', actFramework: 'IT_ACT_2025' },
+  { value: '393(1) Table Sl. No. 5', label: 'Sec 393(1) Sl. 5 - Interest other than Securities (IT Act 2025)', defaultRate: 10.0, defaultSingleThreshold: 0, defaultThreshold: 40000, type: 'Interest', actFramework: 'IT_ACT_2025' },
+  // Income-tax Act, 1961 (Pre-01-Apr-2026)
+  { value: '194Q', label: '194Q - Purchase of Goods exceeding ₹50 Lakhs (IT Act 1961)', defaultRate: 0.1, defaultSingleThreshold: 0, defaultThreshold: 5000000, type: 'Purchase', actFramework: 'IT_ACT_1961' },
+  { value: '194C', label: '194C - Contractor Payments (IT Act 1961)', defaultRate: 1.0, defaultSingleThreshold: 30000, defaultThreshold: 100000, type: 'Contract', actFramework: 'IT_ACT_1961' },
+  { value: '194J', label: '194J - Professional & Technical Services (IT Act 1961)', defaultRate: 10.0, defaultSingleThreshold: 0, defaultThreshold: 30000, type: 'Professional Fees', actFramework: 'IT_ACT_1961' },
+  { value: '194I', label: '194I - Rent of Land, Building or Furniture (IT Act 1961)', defaultRate: 10.0, defaultSingleThreshold: 0, defaultThreshold: 240000, type: 'Rent', actFramework: 'IT_ACT_1961' },
+  { value: '194H', label: '194H - Commission or Brokerage (IT Act 1961)', defaultRate: 5.0, defaultSingleThreshold: 0, defaultThreshold: 15000, type: 'Commission', actFramework: 'IT_ACT_1961' },
+  { value: '194A', label: '194A - Interest other than Securities (IT Act 1961)', defaultRate: 10.0, defaultSingleThreshold: 0, defaultThreshold: 40000, type: 'Interest', actFramework: 'IT_ACT_1961' },
+  { value: '192', label: '192 - Salary Payments (IT Act 1961)', defaultRate: 10.0, defaultSingleThreshold: 0, defaultThreshold: 250000, type: 'Service', actFramework: 'IT_ACT_1961' },
+  { value: '194R', label: '194R - Benefit or Perquisite in respect of Business', defaultRate: 10.0, defaultSingleThreshold: 0, defaultThreshold: 20000, type: 'Other', actFramework: 'IT_ACT_1961' },
+  { value: '194S', label: '194S - Transfer of Virtual Digital Asset', defaultRate: 1.0, defaultSingleThreshold: 0, defaultThreshold: 50000, type: 'Purchase', actFramework: 'IT_ACT_1961' },
+  { value: 'Other', label: 'Other TDS Section', defaultRate: 1.0, defaultSingleThreshold: 0, defaultThreshold: 0, type: 'Other', actFramework: 'BOTH' },
 ];
 
 export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule = null, onSuccess }) {
@@ -58,6 +66,8 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
   // Section B: Threshold Configuration
   const [thresholdType, setThresholdType] = useState('Financial Year Aggregate');
   const [thresholdAmount, setThresholdAmount] = useState('5000000');
+  const [singleTransactionThreshold, setSingleTransactionThreshold] = useState('0');
+  const [nonPanTdsPercentage, setNonPanTdsPercentage] = useState('20');
   const [thresholdBasis, setThresholdBasis] = useState('Invoice Amount');
   const [deductionRule, setDeductionRule] = useState('Exceeding Threshold');
   const [vendorWiseTracking, setVendorWiseTracking] = useState(true);
@@ -152,6 +162,8 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
 
       setThresholdType(rule.thresholdType || 'Financial Year Aggregate');
       setThresholdAmount(String(rule.thresholdAmount ?? '5000000'));
+      setSingleTransactionThreshold(String(rule.singleTransactionThreshold ?? '0'));
+      setNonPanTdsPercentage(String(rule.nonPanTdsPercentage ?? '20'));
       setThresholdBasis(rule.thresholdBasis || 'Invoice Amount');
       setDeductionRule(rule.deductionRule || 'Exceeding Threshold');
       setVendorWiseTracking(rule.thresholdTracking?.vendorWise ?? true);
@@ -383,6 +395,8 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
       description,
       thresholdType,
       thresholdAmount: numThreshold,
+      singleTransactionThreshold: parseFloat(singleTransactionThreshold) || 0,
+      nonPanTdsPercentage: parseFloat(nonPanTdsPercentage) || 20,
       thresholdBasis,
       deductionRule,
       thresholdTracking: {
@@ -796,6 +810,34 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
                   <div style={{ fontSize: '0.73rem', color: '#64748b', marginTop: 3 }}>
                     Configured: <strong>{formatCurrency(parseFloat(thresholdAmount) || 0)}</strong>
                   </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Single Transaction Threshold (₹)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    className="form-input"
+                    value={singleTransactionThreshold}
+                    onChange={(e) => setSingleTransactionThreshold(e.target.value)}
+                    placeholder="e.g. 30000 (Contractor single payment limit)"
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Higher Non-PAN / Inoperative PAN Rate (%)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="100"
+                    className="form-input"
+                    value={nonPanTdsPercentage}
+                    onChange={(e) => setNonPanTdsPercentage(e.target.value)}
+                    placeholder="20"
+                  />
                 </div>
               </div>
 

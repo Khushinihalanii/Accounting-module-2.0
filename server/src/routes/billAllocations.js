@@ -5,6 +5,7 @@ import {
   allocateBills,
   revertAllocation,
   getAllocationHistory,
+  getNextDocumentNumber,
 } from '../controllers/billAllocationController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
@@ -19,6 +20,13 @@ router.use((req, res, next) => {
   }
   next();
 });
+
+// Preview next auto-generated Allocation Document Number
+router.get(
+  '/next-document-number',
+  requirePermission('bill_allocations.read', 'vouchers.read', 'ledgers.read'),
+  getNextDocumentNumber
+);
 
 // Get bills and advances for a party ledger
 router.get(

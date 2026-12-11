@@ -452,26 +452,64 @@ export default function BranchesPage() {
                   {branches.map((branch) => (
                     <tr key={branch._id}>
                       <td>
-                        <span style={{ fontWeight: 600, color: '#0f172a' }}>{branch.name}</span>
-                        {branch.isPrimary && (
-                          <span
-                            style={{
-                              marginLeft: '0.45rem',
-                              fontSize: '0.65rem',
-                              fontWeight: 700,
-                              padding: '0.1rem 0.35rem',
-                              borderRadius: '3px',
-                              backgroundColor: '#eff6ff',
-                              color: '#2563eb',
-                              border: '1px solid #bfdbfe',
-                            }}
-                          >
-                            Primary
-                          </span>
-                        )}
-                        {branch.address && (
-                          <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{branch.address}</div>
-                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                          {(branch.effectiveLogo || branch.logo) && (
+                            <img
+                              src={branch.effectiveLogo || branch.logo}
+                              alt={`${branch.name} logo`}
+                              style={{
+                                width: 30,
+                                height: 30,
+                                objectFit: 'contain',
+                                borderRadius: 6,
+                                border: '1px solid #e2e8f0',
+                                backgroundColor: '#fff',
+                                flexShrink: 0,
+                              }}
+                            />
+                          )}
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 600, color: '#0f172a' }}>{branch.name}</span>
+                              {branch.isPrimary && (
+                                <span
+                                  style={{
+                                    fontSize: '0.65rem',
+                                    fontWeight: 700,
+                                    padding: '0.1rem 0.35rem',
+                                    borderRadius: '3px',
+                                    backgroundColor: '#eff6ff',
+                                    color: '#2563eb',
+                                    border: '1px solid #bfdbfe',
+                                  }}
+                                >
+                                  Primary
+                                </span>
+                              )}
+                              {branch.fpoCode && (
+                                <span
+                                  style={{
+                                    fontSize: '0.65rem',
+                                    fontWeight: 700,
+                                    padding: '0.1rem 0.35rem',
+                                    borderRadius: '3px',
+                                    backgroundColor: '#f1f5f9',
+                                    color: '#475569',
+                                    fontFamily: 'monospace',
+                                  }}
+                                  title={branch.fpoName || 'Parent FPO'}
+                                >
+                                  {branch.fpoCode}
+                                </span>
+                              )}
+                            </div>
+                            {(branch.officeAddress || branch.address) && (
+                              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                                {branch.officeAddress || branch.address}
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td>
                         <code
@@ -488,7 +526,9 @@ export default function BranchesPage() {
                         </code>
                       </td>
                       <td style={{ fontSize: '0.85rem' }}>
-                        {branch.city ? `${branch.city}, ${branch.state || branch.country}` : '—'}
+                        {branch.district || branch.city
+                          ? `${branch.district || branch.city}${branch.state ? `, ${branch.state}` : ''}${branch.pinCode ? ` - ${branch.pinCode}` : ''}`
+                          : '—'}
                       </td>
                       <td>
                         {branch.branchGroups && branch.branchGroups.length > 0 ? (
@@ -572,7 +612,10 @@ export default function BranchesPage() {
                         )}
                       </td>
                       <td style={{ fontSize: '0.85rem' }}>
-                        {branch.phone || branch.email || '—'}
+                        <div>{branch.mobile || branch.phone || '—'}</div>
+                        {branch.email && (
+                          <div style={{ fontSize: '0.74rem', color: '#64748b' }}>{branch.email}</div>
+                        )}
                       </td>
                       <td>
                         <Badge status={branch.status} />
@@ -1183,7 +1226,21 @@ export default function BranchesPage() {
         onClose={() => setModalOpen(false)}
         companyId={selectedCompany._id}
         branch={editingBranch}
-        onSuccess={fetchBranches}
+        onSuccess={(savedBranch) => {
+          const savedCompanyId = savedBranch?.company?._id || savedBranch?.company;
+          if (savedCompanyId && savedCompanyId !== selectedCompany._id) {
+            const matchedCompany = (companies || []).find((c) => c._id === savedCompanyId);
+            if (matchedCompany) {
+              setSelectedCompany(matchedCompany);
+              setSuccessMessage(`Branch '${savedBranch.name}' (${savedBranch.code}) saved under ${matchedCompany.name}.`);
+              return;
+            }
+          }
+          if (savedBranch?.name) {
+            setSuccessMessage(`Branch '${savedBranch.name}' (${savedBranch.code}) saved successfully.`);
+          }
+          fetchBranches();
+        }}
       />
 
       {/* Configure Branch Voucher Numbering Modal */}

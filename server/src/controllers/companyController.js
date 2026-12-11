@@ -12,6 +12,27 @@ import { seedCompanyPredefinedGroups } from '../services/accountingGroupService.
 import { seedCompanyPredefinedLedgers } from '../services/ledgerService.js';
 import { getClientIp, isUserDocSuperAdmin } from '../utils/tenantScope.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import {
+  PAN_REGEX,
+  TAN_REGEX,
+  GSTIN_REGEX,
+  parseOptionalDate,
+  validateLogoInput,
+  resolveFpoCode,
+} from '../utils/branchProfileUtils.js';
+
+async function generateNextFpoCode() {
+  const companies = await Company.find({ fpoCode: /^FPO-\d+$/i }).select('fpoCode').lean();
+  let maxSeq = 0;
+  for (const c of companies) {
+    const m = /^FPO-(\d+)$/i.exec(String(c.fpoCode || ''));
+    if (m) {
+      const seq = Number.parseInt(m[1], 10);
+      if (seq > maxSeq) maxSeq = seq;
+    }
+  }
+  return `FPO-${String(maxSeq + 1).padStart(3, '0')}`;
+}
 
 export async function listCompanies(req, res, next) {
   try {
@@ -51,6 +72,7 @@ export async function listCompanies(req, res, next) {
     const enhancedCompanies = await Promise.all(
       companies.map(async (company) => {
         const compObj = company.toObject();
+        compObj.fpoCode = resolveFpoCode(compObj);
         if (req.isSuperAdmin) {
           const compAdminRole = await Role.findOne({
             company: company._id,
@@ -97,11 +119,23 @@ export async function listCompanies(req, res, next) {
   }
 }
 
-const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
-const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
-
 export async function createCompany(req, res, next) {
   try {
+    const hasCreatePerm =
+      req.isSuperAdmin ||
+      (Array.isArray(req.userPermissions) &&
+        req.userPermissions.includes('companies.create') &&
+        !(req.revokedPermissions instanceof Set && req.revokedPermissions.has('companies.create')));
+
+    if (!hasCreatePerm) {
+      return errorResponse(
+        res,
+        'Forbidden. Required permission: companies.create.',
+        'FORBIDDEN',
+        403
+      );
+    }
+
     const {
       name,
       mailingName,
@@ -125,6 +159,16 @@ export async function createCompany(req, res, next) {
       pan,
       gstRegistrationType,
       gstin,
+      fpoCode,
+      registeredUnder,
+      dateOfIncorporation,
+      cinNumber,
+      tanNumber,
+      pfRegistrationCode,
+      esicRegistrationCode,
+      ptOrganizationNo,
+      ptEmployerNo,
+      logo,
     } = req.body;
 
     if (!name) {
@@ -186,6 +230,23 @@ export async function createCompany(req, res, next) {
       }
     }
 
+    const cleanTan = tanNumber ? String(tanNumber).trim().toUpperCase() : '';
+    if (cleanTan && !TAN_REGEX.test(cleanTan)) {
+      return errorResponse(res, 'Invalid TAN format. Must be 10 alphanumeric characters (e.g. ABCD12345E).', 'VALIDATION_ERROR', 400);
+    }
+
+    const parsedIncorp = parseOptionalDate(dateOfIncorporation);
+    if (!parsedIncorp.valid) {
+      return errorResponse(res, 'Invalid Date of Incorporation format.', 'VALIDATION_ERROR', 400);
+    }
+
+    const logoCheck = validateLogoInput(logo);
+    if (!logoCheck.valid) {
+      return errorResponse(res, logoCheck.message, 'VALIDATION_ERROR', 400);
+    }
+
+    const resolvedFpoCode = fpoCode && String(fpoCode).trim() ? String(fpoCode).trim().toUpperCase() : await generateNextFpoCode();
+
     // Validate group if assigned
     if (group) {
       const groupDoc = await Group.findById(group);
@@ -203,6 +264,15 @@ export async function createCompany(req, res, next) {
 
     const wantsNewInitialAdmin = Boolean(initAdminEmail || initAdminPassword || initAdminName);
     let existingAssignAdmin = null;
+
+    if (!req.isSuperAdmin && (initAdminUserId || wantsNewInitialAdmin)) {
+      return errorResponse(
+        res,
+        'Forbidden. Only Super Admin can provision initial Company Admin accounts.',
+        'FORBIDDEN',
+        403
+      );
+    }
 
     if (initAdminUserId) {
       if (!mongoose.Types.ObjectId.isValid(initAdminUserId)) {
@@ -255,6 +325,16 @@ export async function createCompany(req, res, next) {
       pan: cleanPan,
       gstRegistrationType: cleanGstType,
       gstin: cleanGstin,
+      fpoCode: resolvedFpoCode,
+      registeredUnder: registeredUnder ? String(registeredUnder).trim() : '',
+      dateOfIncorporation: parsedIncorp.value,
+      cinNumber: cinNumber ? String(cinNumber).trim().toUpperCase() : '',
+      tanNumber: cleanTan,
+      pfRegistrationCode: pfRegistrationCode ? String(pfRegistrationCode).trim() : '',
+      esicRegistrationCode: esicRegistrationCode ? String(esicRegistrationCode).trim() : '',
+      ptOrganizationNo: ptOrganizationNo ? String(ptOrganizationNo).trim() : '',
+      ptEmployerNo: ptEmployerNo ? String(ptEmployerNo).trim() : '',
+      logo: logoCheck.value,
       address: address || '',
       country: country || 'India',
       state: state || '',
@@ -377,6 +457,14 @@ export async function createCompany(req, res, next) {
       });
     }
 
+    // Grant the creating non-SuperAdmin user access to the newly created company
+    if (!req.isSuperAdmin) {
+      await User.updateOne(
+        { _id: req.user._id },
+        { $addToSet: { assignedCompanies: company._id } }
+      );
+    }
+
     const populated = await Company.findById(company._id).populate('group', 'name');
     const compObj = populated.toObject();
     compObj.branchCount = req.isSuperAdmin ? null : 0;
@@ -416,6 +504,7 @@ export async function getCompany(req, res, next) {
     }
 
     const compObj = company.toObject();
+    compObj.fpoCode = resolveFpoCode(compObj);
     if (req.isSuperAdmin) {
       compObj.branchCount = null;
       compObj.lastEntryDate = null;
@@ -471,6 +560,15 @@ export async function updateCompany(req, res, next) {
       'name',
       'mailingName',
       'legalName',
+      'fpoCode',
+      'registeredUnder',
+      'dateOfIncorporation',
+      'cinNumber',
+      'tanNumber',
+      'pfRegistrationCode',
+      'esicRegistrationCode',
+      'ptOrganizationNo',
+      'ptEmployerNo',
       'pan',
       'gstRegistrationType',
       'gstin',
@@ -520,6 +618,16 @@ export async function updateCompany(req, res, next) {
       pan,
       gstRegistrationType,
       gstin,
+      fpoCode,
+      registeredUnder,
+      dateOfIncorporation,
+      cinNumber,
+      tanNumber,
+      pfRegistrationCode,
+      esicRegistrationCode,
+      ptOrganizationNo,
+      ptEmployerNo,
+      logo,
     } = req.body;
 
     if (name !== undefined && !String(name).trim()) {
@@ -559,6 +667,40 @@ export async function updateCompany(req, res, next) {
     if (pan !== undefined || targetPan) company.pan = targetPan;
     if (gstRegistrationType !== undefined) company.gstRegistrationType = targetGstType;
     if (gstin !== undefined || targetGstType === 'Unregistered') company.gstin = targetGstin;
+
+    if (tanNumber !== undefined) {
+      const cleanTan = String(tanNumber || '').trim().toUpperCase();
+      if (cleanTan && !TAN_REGEX.test(cleanTan)) {
+        return errorResponse(res, 'Invalid TAN format. Must be 10 alphanumeric characters (e.g. ABCD12345E).', 'VALIDATION_ERROR', 400);
+      }
+      company.tanNumber = cleanTan;
+    }
+    if (dateOfIncorporation !== undefined) {
+      const parsedIncorp = parseOptionalDate(dateOfIncorporation);
+      if (!parsedIncorp.valid) {
+        return errorResponse(res, 'Invalid Date of Incorporation format.', 'VALIDATION_ERROR', 400);
+      }
+      company.dateOfIncorporation = parsedIncorp.value;
+    }
+    if (logo !== undefined) {
+      const logoCheck = validateLogoInput(logo);
+      if (!logoCheck.valid) {
+        return errorResponse(res, logoCheck.message, 'VALIDATION_ERROR', 400);
+      }
+      company.logo = logoCheck.value;
+    }
+    if (fpoCode !== undefined) {
+      const cleanFpoCode = String(fpoCode || '').trim().toUpperCase();
+      company.fpoCode = cleanFpoCode || (await generateNextFpoCode());
+    } else if (!company.fpoCode) {
+      company.fpoCode = await generateNextFpoCode();
+    }
+    if (registeredUnder !== undefined) company.registeredUnder = String(registeredUnder || '').trim();
+    if (cinNumber !== undefined) company.cinNumber = String(cinNumber || '').trim().toUpperCase();
+    if (pfRegistrationCode !== undefined) company.pfRegistrationCode = String(pfRegistrationCode || '').trim();
+    if (esicRegistrationCode !== undefined) company.esicRegistrationCode = String(esicRegistrationCode || '').trim();
+    if (ptOrganizationNo !== undefined) company.ptOrganizationNo = String(ptOrganizationNo || '').trim();
+    if (ptEmployerNo !== undefined) company.ptEmployerNo = String(ptEmployerNo || '').trim();
 
     if (name) company.name = name.trim();
     if (mailingName !== undefined) company.mailingName = mailingName.trim();
@@ -651,7 +793,9 @@ export async function updateCompany(req, res, next) {
     });
 
     const populated = await Company.findById(company._id).populate('group', 'name');
-    return successResponse(res, { company: populated, changes });
+    const compObj = populated.toObject();
+    compObj.fpoCode = resolveFpoCode(compObj);
+    return successResponse(res, { company: compObj, changes });
   } catch (err) {
     next(err);
   }

@@ -183,7 +183,7 @@ describe('FIDS ERP Enterprise RBAC End-to-End Security & Persistence Suite', () 
     await disconnectDB();
   });
 
-  test('1. Super Admin receives full 4-level Module Tree, Special Operations & Coming Soon separation', async () => {
+  test('1. Super Admin receives full 4-level Module Tree & Coming Soon separation without Special Ops', async () => {
     const res = await request(app)
       .get(`/api/roles/permissions-registry?companyId=${companyAId}`)
       .set('Authorization', `Bearer ${superAdminToken}`);
@@ -191,7 +191,7 @@ describe('FIDS ERP Enterprise RBAC End-to-End Security & Persistence Suite', () 
     assert.equal(res.status, 200);
     const { moduleTree, specialOperations, companyBranches } = res.body.data;
     assert.ok(Array.isArray(moduleTree) && moduleTree.length >= 10);
-    assert.ok(Array.isArray(specialOperations) && specialOperations.length >= 10);
+    assert.equal(specialOperations, undefined);
     assert.equal(companyBranches.length, 2);
 
     const finMod = moduleTree.find((m) => m.id === 'financial_accounting');
@@ -206,7 +206,7 @@ describe('FIDS ERP Enterprise RBAC End-to-End Security & Persistence Suite', () 
     assert.equal(invCreateOp.executable, false);
   });
 
-  test('2. Multi-tenant custom role creation enforces Coming Soon block, high-risk acknowledgment & unique company codes', async () => {
+  test('2. Multi-tenant custom role creation enforces Coming Soon block, Data Scope & unique company codes', async () => {
     // 2a. Reject Coming Soon executable operation
     const comingSoonRes = await request(app)
       .post('/api/roles')
@@ -220,20 +220,7 @@ describe('FIDS ERP Enterprise RBAC End-to-End Security & Persistence Suite', () 
     assert.equal(comingSoonRes.status, 403);
     assert.equal(comingSoonRes.body.error.code, 'MODULE_UNAVAILABLE');
 
-    // 2b. Reject HIGH-risk v2 role when highRiskAcknowledged is explicitly false
-    const unackRes = await request(app)
-      .post('/api/roles')
-      .set('Authorization', `Bearer ${companyAdminAToken}`)
-      .send({
-        name: 'Unacknowledged High Risk',
-        code: 'HR_UNACK',
-        permissions: ['ledgers.read', 'vouchers.delete'],
-        highRiskAcknowledged: false,
-        schemaVersion: 2,
-      });
-    assert.equal(unackRes.status, 400);
-
-    // 2c. Create valid v2 Draft Voucher Clerk role in Company A (ONLY vouchers.read + vouchers.create, NO vouchers.post or vouchers.cancel)
+    // 2b. Create valid v2 Draft Voucher Clerk role in Company A (ONLY vouchers.read + vouchers.create, NO vouchers.post or vouchers.cancel)
     const createRes = await request(app)
       .post('/api/roles')
       .set('Authorization', `Bearer ${companyAdminAToken}`)
@@ -244,7 +231,6 @@ describe('FIDS ERP Enterprise RBAC End-to-End Security & Persistence Suite', () 
         description: 'Can create draft vouchers & view reports within North branch',
         permissions: ['companies.read', 'ledgers.read', 'voucher_types.read', 'vouchers.read', 'vouchers.create', 'reports.read'],
         dataAccessScope: { type: 'selected_branches', branchIds: [branchNorthAId] },
-        highRiskAcknowledged: true,
         schemaVersion: 2,
         reason: 'Onboarding branch voucher entry clerks',
       });
@@ -252,7 +238,7 @@ describe('FIDS ERP Enterprise RBAC End-to-End Security & Persistence Suite', () 
     customRoleAId = createRes.body.data.role._id;
     assert.equal(createRes.body.data.role.code, 'VCH_CLERK');
     assert.equal(createRes.body.data.role.company._id.toString(), companyAId.toString());
-    assert.equal(createRes.body.data.role.riskLevel, 'MEDIUM');
+    assert.equal(createRes.body.data.role.dataAccessScope.type, 'selected_branches');
 
     // 2d. Company B Admin can independently create a role with the SAME name and code in Company B
     const createBRes = await request(app)
@@ -451,12 +437,11 @@ describe('FIDS ERP Enterprise RBAC End-to-End Security & Persistence Suite', () 
       .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({
         permissions: ['companies.read', 'ledgers.read', 'voucher_types.read', 'vouchers.read', 'vouchers.create', 'vouchers.post', 'vouchers.delete', 'reports.read'],
-        highRiskAcknowledged: true,
         schemaVersion: 2,
         reason: 'Grant voucher posting temporarily',
       });
     assert.equal(editAddRes.status, 200);
-    assert.equal(editAddRes.body.data.role.riskLevel, 'HIGH');
+    assert.ok(editAddRes.body.data.role.permissions.includes('vouchers.delete'));
 
     // Clerk active session NOW immediately gains `vouchers.post` and can post their draft voucher!
     const postNowRes = await request(app)

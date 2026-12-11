@@ -2,7 +2,7 @@ import http from 'node:http';
 import { execSync } from 'node:child_process';
 
 import app from './app.js';
-import { env, validateEnv } from './config/env.js';
+import { env, validateEnv, getMongoTargetSummary } from './config/env.js';
 import { connectDB, scheduleReconnect, classifyDbError } from './config/db.js';
 
 function killProcessOnPort(port) {
@@ -107,10 +107,12 @@ async function startServer() {
     // 4. Start HTTP server (ensureDbReady strictly rejects /api/auth/* with 503 if DB is still recovering)
     const server = await listenWithRetry(app, env.port);
 
+    const dbTarget = getMongoTargetSummary(env.mongodbUri);
     console.log(`====================================================`);
     console.log(` FIDS Accounting ERP Server running on port ${env.port}`);
     console.log(` Environment: ${env.nodeEnv}`);
     console.log(` Database Ready: ${dbReadyAtStartup ? 'YES' : 'NO (background reconnection active; auth routes gated with 503)'}`);
+    console.log(` Database Host: ${dbTarget.host} | Database Name: ${dbTarget.databaseName}`);
     console.log(` Health Check: http://localhost:${env.port}/api/health`);
     console.log(` Database Check: http://localhost:${env.port}/api/health/db`);
     console.log(`====================================================`);

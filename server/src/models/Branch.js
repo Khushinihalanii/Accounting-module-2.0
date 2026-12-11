@@ -20,12 +20,29 @@ const branchSchema = new mongoose.Schema(
       uppercase: true,
       maxlength: [20, 'Branch code cannot exceed 20 characters'],
     },
+    // Operational Address (officeAddress mirrors address for backward compatibility)
     address: {
       type: String,
       trim: true,
       default: '',
     },
+    officeAddress: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    communicationAddress: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    // District (district mirrors city for backward compatibility)
     city: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    district: {
       type: String,
       trim: true,
       default: '',
@@ -45,7 +62,13 @@ const branchSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    // Contact (mobile mirrors phone for backward compatibility)
     phone: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    mobile: {
       type: String,
       trim: true,
       default: '',
@@ -55,6 +78,87 @@ const branchSchema = new mongoose.Schema(
       trim: true,
       lowercase: true,
       default: '',
+    },
+    personalEmail: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: '',
+    },
+    // Parent FPO Master reference & read-only auto-filled profile snapshot
+    fpoId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Company',
+      default: null,
+    },
+    fpoCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    fpoName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    registeredUnder: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    dateOfIncorporation: {
+      type: Date,
+      default: null,
+    },
+    cinNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    tanNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    pfRegistrationCode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    esicRegistrationCode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    ptOrganizationNo: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    ptEmployerNo: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    registeredAddress: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    hasSeparateGstin: {
+      type: Boolean,
+      default: false,
+    },
+    logo: {
+      type: String,
+      default: '',
+    },
+    useFpoLogo: {
+      type: Boolean,
+      default: true,
     },
     gstRegistrationType: {
       type: String,
@@ -125,6 +229,7 @@ const branchSchema = new mongoose.Schema(
 branchSchema.index({ company: 1, code: 1 }, { unique: true });
 branchSchema.index({ company: 1, status: 1 });
 branchSchema.index({ company: 1, gstin: 1 });
+branchSchema.index({ fpoId: 1 });
 
 const Branch = mongoose.model('Branch', branchSchema);
 export default Branch;

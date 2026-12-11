@@ -5,6 +5,7 @@ import {
   executeManualBillAllocation,
   revertManualBillAllocation,
   getPartyAllocationHistory,
+  previewNextManualAllocationNumber,
 } from '../services/billAllocationService.js';
 
 function resolveCompanyId(req) {
@@ -15,6 +16,22 @@ function resolveCompanyId(req) {
     req.headers['x-company-id'] ||
     null
   );
+}
+
+/**
+ * Preview next unique auto-generated Allocation Document Number
+ */
+export async function getNextDocumentNumber(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) {
+      return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    }
+    const data = await previewNextManualAllocationNumber(companyId);
+    return successResponse(res, data);
+  } catch (error) {
+    next(error);
+  }
 }
 
 /**
@@ -73,7 +90,17 @@ export async function toggleHold(req, res, next) {
 export async function allocateBills(req, res, next) {
   try {
     const companyId = resolveCompanyId(req);
-    const { partyId, allocations, advanceAdjustments, remarks } = req.body;
+    const {
+      partyId,
+      documentNumber,
+      allocationDate,
+      billType,
+      partyType,
+      sourceBill,
+      allocations,
+      advanceAdjustments,
+      remarks,
+    } = req.body;
 
     if (!companyId || !partyId) {
       return errorResponse(res, 'Company ID and Party ID are required.', 'VALIDATION_ERROR', 400);
@@ -82,6 +109,11 @@ export async function allocateBills(req, res, next) {
     const result = await executeManualBillAllocation({
       companyId,
       partyId,
+      documentNumber,
+      allocationDate,
+      billType,
+      partyType,
+      sourceBill,
       allocations,
       advanceAdjustments,
       remarks,

@@ -134,9 +134,12 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
         openBills.push({
           id: `bill_${v._id}_${billRef}`,
           billReference: billRef,
+          partyReferenceNumber: v.referenceNumber ? v.referenceNumber.trim() : billRef,
+          partyReferenceDate: v.referenceDate ? new Date(v.referenceDate) : vDate,
           voucherId: v._id,
           voucherNumber: v.voucherNumber,
           voucherType: v.voucherType?.name || 'Voucher',
+          entryType: invoiceEntryType === 'Dr' ? 'DEBIT' : 'CREDIT',
           billDate: refDate,
           dueDate,
           creditPeriod: creditDays,
@@ -154,12 +157,17 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
         const pRef = (v.referenceNumber && v.referenceNumber.trim()) ? v.referenceNumber.trim() : null;
         payments.push({
           date: vDate,
+          partyReferenceDate: v.referenceDate ? new Date(v.referenceDate) : vDate,
           amount: amt,
           reference: pRef,
           voucherNumber: v.voucherNumber,
           voucherId: v._id,
           voucherType: v.voucherType?.name || 'Voucher',
+          entryType: paymentEntryType === 'Dr' ? 'DEBIT' : 'CREDIT',
           billAllocations: v.billAllocations || [],
+          isAdvance: Boolean(v.isAdvance),
+          allocationMethod: v.allocationMethod || 'None',
+          referenceType: v.referenceType || '',
           isOpening: false,
         });
       }
@@ -220,8 +228,9 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
       }
     }
 
-    // B. Chronological FIFO settlement for remaining amount (Skipping held bills)
-    if (unapplied > 0) {
+    // B. Chronological FIFO settlement for remaining amount (Skipping held bills & explicit unlinked advances)
+    const skipAutoFifo = p.isAdvance || p.referenceType === 'ADVANCE TO SUPPLIER';
+    if (unapplied > 0 && !skipAutoFifo) {
       for (const bill of openBills) {
         if (bill.isPaymentHold) continue; // Skip bills on Payment Hold
         if (bill.remainingAmount > 0 && unapplied > 0) {
@@ -245,9 +254,14 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
     if (unapplied > 0) {
       unadjustedAdvances.push({
         date: p.date,
+        partyReferenceDate: p.partyReferenceDate || p.date,
+        partyReferenceNumber: p.reference || '',
         amount: Math.round(unapplied * 100) / 100,
+        originalAmount: Math.round(p.amount * 100) / 100,
         voucherNumber: p.voucherNumber,
         voucherId: p.voucherId || null,
+        voucherType: p.voucherType || '',
+        entryType: p.entryType || '',
         reference: p.reference || 'On Account',
       });
     }

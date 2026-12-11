@@ -38,6 +38,9 @@ export function CompanyProvider({ children }) {
       }
     } catch (err) {
       console.warn('[CompanyContext] Failed to load accessible companies:', err.message);
+      setCompanies([]);
+      setSelectedCompany(null);
+      localStorage.removeItem('fids_active_company_id');
     } finally {
       setLoading(false);
     }

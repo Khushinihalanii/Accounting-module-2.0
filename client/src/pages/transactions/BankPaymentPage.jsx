@@ -16,6 +16,7 @@ import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
 import BillAllocationSection from '../../components/common/BillAllocationSection.jsx';
+import AdvanceTdsCalculatorModal from '../../components/accounting/AdvanceTdsCalculatorModal.jsx';
 import { formatCurrency, formatINR, DEFAULT_CURRENCY_SYMBOL } from '../../utils/currency.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
@@ -48,6 +49,7 @@ import {
   UserCheck,
   Lock,
   Unlock,
+  Calculator,
 } from 'lucide-react';
 import {
   applySmartAutoBalance,
@@ -102,6 +104,8 @@ export default function BankPaymentPage() {
   const [loadedVoucherId, setLoadedVoucherId] = useState(null);
   const [loadedVoucherStatus, setLoadedVoucherStatus] = useState(null);
   const [billAllocationData, setBillAllocationData] = useState(null);
+  const [isAdvanceTdsOpen, setIsAdvanceTdsOpen] = useState(false);
+  const [advanceTdsMeta, setAdvanceTdsMeta] = useState(null);
 
   // Accounting Rows: In Bank Payment, Row 1 is typically Dr (Vendor/Expense) and Row 2 is Cr (Bank Account)
   const [rows, setRows] = useState([
@@ -532,6 +536,7 @@ export default function BankPaymentPage() {
   const handleResetForm = () => {
     setLoadedVoucherId(null);
     setLoadedVoucherStatus(null);
+    setAdvanceTdsMeta(null);
     setInstrumentNo('');
     setPayFavour('');
     setDocValue('');
@@ -629,9 +634,31 @@ export default function BankPaymentPage() {
         payFavour: payFavour.trim(),
         bankAccount: bankAccId || null,
         party: partyLedgerId || null,
-        allocationMethod: billAllocationData?.allocationMethod || 'None',
-        billAllocations: billAllocationData?.billAllocations || [],
+        allocationMethod: advanceTdsMeta ? 'On Account (FIFO)' : (billAllocationData?.allocationMethod || 'None'),
+        billAllocations: advanceTdsMeta ? [] : (billAllocationData?.billAllocations || []),
         advanceAdjustments: billAllocationData?.advanceAdjustments || [],
+        ...(advanceTdsMeta
+          ? {
+              isAdvance: true,
+              tdsDeductedOnAdvance: advanceTdsMeta.tdsAmount || 0,
+              tdsSection: advanceTdsMeta.tdsSection || '',
+              tdsRate: advanceTdsMeta.tdsRate || 0,
+              tdsCalculationMode: advanceTdsMeta.calculationMode || 'Normal',
+              grossAdvanceAmount: advanceTdsMeta.grossAmount || totals.totalDebit,
+              netDisbursedAmount: advanceTdsMeta.netDisbursedAmount || 0,
+              tdsLedger: advanceTdsMeta.tdsPayableLedgerId || null,
+              tdsConfiguration: advanceTdsMeta.tdsConfigurationId || null,
+              tdsAct: advanceTdsMeta.tdsAct || '',
+              tdsFinancialYear: advanceTdsMeta.tdsFinancialYear || '',
+              tdsPartyType: advanceTdsMeta.tdsPartyType || '',
+              tdsVendorPan: advanceTdsMeta.tdsVendorPan || '',
+              tdsPanAvailable: advanceTdsMeta.tdsPanAvailable !== false,
+              tdsThresholdAmount: advanceTdsMeta.tdsThresholdAmount || 0,
+              tdsPriorCumulativeAmount: advanceTdsMeta.tdsPriorCumulativeAmount || 0,
+              tdsThresholdCrossed: Boolean(advanceTdsMeta.tdsThresholdCrossed),
+              tdsCalculationDetails: advanceTdsMeta.tdsCalculationDetails || null,
+            }
+          : {}),
         status: isDraft ? 'draft' : 'posted',
         entries: processedEntries,
         narration: narration.trim(),
@@ -892,6 +919,24 @@ export default function BankPaymentPage() {
             <Calendar size={14} />
             <span>{fyString}</span>
           </div>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setIsAdvanceTdsOpen(true)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              padding: '0.35rem 0.75rem',
+              fontSize: '0.8rem',
+              backgroundColor: '#4f46e5',
+              borderColor: '#4f46e5',
+            }}
+          >
+            <Calculator size={14} />
+            <span>TDS Advance Payment</span>
+          </button>
 
           <button
             type="button"
@@ -2162,6 +2207,69 @@ export default function BankPaymentPage() {
           </div>
         </div>
       )}
+      <AdvanceTdsCalculatorModal
+        isOpen={isAdvanceTdsOpen}
+        onClose={() => setIsAdvanceTdsOpen(false)}
+        companyId={selectedCompany?._id}
+        partyId={selectedParty?._id || null}
+        initialDate={voucherDate}
+        initialBankLedgerId={selectedBankLedgerId}
+        paymentMode="Bank"
+        branchId={effectiveBranchId}
+        onTransactionSuccess={() => {
+          fetchNextNumber?.();
+        }}
+        onApply={(applied) => {
+          setReference('ADVANCE TO SUPPLIER');
+          if (applied.date) setVoucherDate(applied.date);
+          setDocValue(String(applied.grossAmount || ''));
+          setAdvanceTdsMeta(applied);
+
+          const vendorObj = ledgers.find((l) => l._id === applied.vendorLedgerId);
+          const bankObj = ledgers.find((l) => l._id === selectedBankLedgerId);
+          const tdsObj = ledgers.find((l) => l._id === applied.tdsPayableLedgerId);
+
+          const nextRows = [
+            {
+              id: 1,
+              type: 'Dr',
+              ledgerId: applied.vendorLedgerId || partyRow?.ledgerId || '',
+              accountCode: vendorObj?.code || partyRow?.accountCode || '',
+              accountHead: vendorObj?.name || partyRow?.accountHead || '',
+              debit: String(applied.grossAmount || 0),
+              credit: '',
+            },
+            {
+              id: 2,
+              type: 'Cr',
+              ledgerId: selectedBankLedgerId || '',
+              accountCode: bankObj?.code || '',
+              accountHead: bankObj?.name || '',
+              debit: '',
+              credit: String(applied.netDisbursedAmount || 0),
+            },
+          ];
+
+          if (applied.tdsAmount > 0 && applied.tdsPayableLedgerId) {
+            nextRows.push({
+              id: 3,
+              type: 'Cr',
+              ledgerId: applied.tdsPayableLedgerId,
+              accountCode: tdsObj?.code || '',
+              accountHead: tdsObj?.name || 'TDS Payable A/c',
+              debit: '',
+              credit: String(applied.tdsAmount),
+            });
+          }
+
+          setRows(nextRows);
+          if (!narration) {
+            setNarration(
+              `Advance payment u/s ${applied.tdsSection} (${applied.calculationMode}, Gross ₹${applied.grossAmount}, TDS ₹${applied.tdsAmount}, Net ₹${applied.netDisbursedAmount})`
+            );
+          }
+        }}
+      />
     </div>
   );
 }

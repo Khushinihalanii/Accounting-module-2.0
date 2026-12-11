@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import {
   getNextEmployeeCode,
   createEmployee as serviceCreateEmployee,
@@ -11,18 +12,25 @@ import {
 import { successResponse, errorResponse } from '../utils/response.js';
 
 function getCompanyId(req) {
-  return (
-    req.params.companyId ||
-    req.company?._id?.toString() ||
-    req.headers['x-company-id'] ||
-    req.query.companyId
-  );
+  const candidates = [
+    req.params.companyId,
+    req.company?._id?.toString(),
+    req.headers['x-company-id'],
+    req.body?.companyId,
+    req.query.companyId,
+  ];
+  for (const val of candidates) {
+    if (val && val !== 'undefined' && val !== 'null') {
+      return val.toString();
+    }
+  }
+  return null;
 }
 
 export async function getNextCode(req, res, next) {
   try {
     const companyId = getCompanyId(req);
-    if (!companyId) {
+    if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) {
       return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
     }
     const branchId = req.query.branchId || req.query.branch || null;
@@ -41,7 +49,8 @@ export async function listEmployees(req, res, next) {
     }
 
     const result = await serviceListEmployees(companyId, req.query);
-    return successResponse(res, result.employees, 200, {
+    return successResponse(res, {
+      employees: result.employees,
       total: result.total,
       page: result.page,
       limit: result.limit,

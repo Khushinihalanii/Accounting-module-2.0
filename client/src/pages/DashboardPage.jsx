@@ -98,6 +98,7 @@ export default function DashboardPage() {
   const [selectedVoucher, setSelectedVoucher] = useState(null);
   const [displayModalOpen, setDisplayModalOpen] = useState(false);
 
+  const canCreateCompany = hasPermission('companies.create');
   const canViewFinancialSummary =
     !isSuperAdmin && (hasPermission('reports.read') || hasPermission('ledgers.read'));
   const canViewLastEntry =
@@ -466,7 +467,7 @@ export default function DashboardPage() {
             </Link>
           )}
 
-          {hasPermission('companies.create') && (
+          {canCreateCompany && (
             <Link
               to="/companies"
               className="btn btn-primary"
@@ -519,7 +520,8 @@ export default function DashboardPage() {
                   className="btn btn-secondary"
                   style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
                 >
-                  Alter Company Details <ArrowUpRight size={14} />
+                  {hasPermission('companies.update') ? 'Alter Company Details' : 'View Company Details'}{' '}
+                  <ArrowUpRight size={14} />
                 </Link>
               )}
             </div>
@@ -579,7 +581,7 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
-      ) : (
+      ) : canCreateCompany ? (
         <div className="card" style={{ textAlign: 'center', padding: '2.5rem', marginBottom: '1.75rem' }}>
           <Building2 size={40} color="#94a3b8" style={{ margin: '0 auto 0.75rem' }} />
           <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: '#0f172a' }}>No Active Company Selected</h3>
@@ -589,6 +591,26 @@ export default function DashboardPage() {
           <Link to="/companies" className="btn btn-primary">
             Create First Company
           </Link>
+        </div>
+      ) : companies.length > 0 ? (
+        <div className="card" style={{ textAlign: 'center', padding: '2.5rem', marginBottom: '1.75rem' }}>
+          <Building2 size={40} color="#94a3b8" style={{ margin: '0 auto 0.75rem' }} />
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: '#0f172a' }}>Select a Company</h3>
+          <p style={{ fontSize: '0.85rem', color: '#64748b', margin: '0.5rem auto 0', maxWidth: '420px' }}>
+            Choose an assigned company from the company switcher in the top bar to view its dashboard.
+          </p>
+        </div>
+      ) : (
+        <div className="card" style={{ padding: '2rem', marginBottom: '1.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
+            <Building2 size={24} color="#64748b" />
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 600, color: '#0f172a', margin: 0 }}>
+              No Company Assigned
+            </h3>
+          </div>
+          <p style={{ fontSize: '0.875rem', color: '#64748b', margin: 0 }}>
+            No company is currently assigned to your account. Please contact your administrator for company access.
+          </p>
         </div>
       )}
 

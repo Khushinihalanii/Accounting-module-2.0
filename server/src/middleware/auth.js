@@ -103,16 +103,8 @@ export async function authenticate(req, res, next) {
       systemSettings,
     });
 
-    // Ensure non-Super Admin accounts have at least one active assigned company
-    if (!authContext.isSuperAdmin) {
-      if (assignedCompanyIds.length === 0) {
-        return errorResponse(
-          res,
-          'Access denied: User is not assigned to any active company.',
-          'COMPANY_INACTIVE',
-          403
-        );
-      }
+    // Ensure non-Super Admin accounts with assigned companies have at least one active assigned company
+    if (!authContext.isSuperAdmin && assignedCompanyIds.length > 0) {
       const activeCompCount =
         activeCompany && assignedCompanyIds.includes(activeCompany._id.toString()) && activeCompany.status === 'active'
           ? 1
@@ -135,7 +127,6 @@ export async function authenticate(req, res, next) {
     req.canAccessAllBranches = authContext.canAccessAllBranches;
     req.dataAccessScope = authContext.dataAccessScope;
     req.roleScopedBranchIds = authContext.roleScopedBranchIds;
-    req.userRiskLevel = authContext.riskProfile.riskLevel;
     req.activeCompanyPolicy = activeCompany;
     req.systemSettings = systemSettings;
     req.assignedCompanyIds = assignedCompanyIds;

@@ -61,10 +61,10 @@ export default function ServiceOrderRecordsPage() {
   useEffect(() => {
     if (!companyId) return;
     branchesApi
-      .list(companyId)
+      .listByCompany(companyId)
       .then((res) => {
-        const bList = res.data?.branches || res.data || [];
-        setBranches(bList);
+        const bList = res?.branches || res?.data?.branches || res?.data || [];
+        setBranches(Array.isArray(bList) ? bList : []);
       })
       .catch(() => {});
   }, [companyId]);
@@ -86,9 +86,17 @@ export default function ServiceOrderRecordsPage() {
           endDate,
         });
 
-        setRecords(res.data || []);
-        if (res.meta?.pagination) {
+        const list = Array.isArray(res) ? res : res?.records || res?.data || [];
+        setRecords(list);
+        if (res?.meta?.pagination) {
           setPagination(res.meta.pagination);
+        } else {
+          setPagination((prev) => ({
+            ...prev,
+            page,
+            total: list.length,
+            pages: Math.max(1, Math.ceil(list.length / prev.limit)),
+          }));
         }
       } catch (err) {
         setError(err.message || 'Failed to fetch Service Order Records');

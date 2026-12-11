@@ -80,7 +80,8 @@ export default function EmployeesPage() {
     if (!companyId) return;
     listBranches(companyId)
       .then((res) => {
-        if (res?.success) setBranches(res.data || []);
+        const list = Array.isArray(res) ? res : res?.branches || res?.data?.branches || res?.data || [];
+        setBranches(Array.isArray(list) ? list : []);
       })
       .catch((err) => console.warn('Could not load branches:', err));
   }, [companyId]);
@@ -103,12 +104,22 @@ export default function EmployeesPage() {
       params.limit = 100;
 
       const res = await employeesApi.list(companyId, params);
-      if (res?.success) {
-        setEmployees(res.data || []);
-        if (res.stats) setStats(res.stats);
-        if (res.departments) setDepartments(res.departments);
+      const list = Array.isArray(res) ? res : res?.employees || res?.data?.employees || res?.data || [];
+      setEmployees(Array.isArray(list) ? list : []);
+      if (res?.stats) {
+        setStats(res.stats);
       } else {
-        setError(res?.error?.message || 'Failed to load employees.');
+        setStats({
+          total: list.length,
+          active: list.filter((e) => e.employmentStatus === 'Active').length,
+          probation: list.filter((e) => e.employmentStatus === 'Probation').length,
+          inactive: list.filter((e) => ['Suspended', 'Resigned', 'Terminated'].includes(e.employmentStatus)).length,
+        });
+      }
+      if (Array.isArray(res?.departments)) {
+        setDepartments(res.departments);
+      } else {
+        setDepartments(Array.from(new Set(list.map((e) => e.department).filter(Boolean))));
       }
     } catch (err) {
       setError(err?.message || 'Network error fetching employees.');
@@ -126,13 +137,9 @@ export default function EmployeesPage() {
     if (!canUpdate) return;
     const newStatus = employee.employmentStatus === 'Active' ? 'Suspended' : 'Active';
     try {
-      const res = await employeesApi.toggleStatus(companyId, employee._id, newStatus);
-      if (res?.success) {
-        setSuccessToast(`Employee "${employee.fullName}" status updated to ${newStatus}.`);
-        fetchEmployees();
-      } else {
-        alert(res?.error?.message || 'Failed to update status.');
-      }
+      await employeesApi.toggleStatus(companyId, employee._id, newStatus);
+      setSuccessToast(`Employee "${employee.fullName}" status updated to ${newStatus}.`);
+      fetchEmployees();
     } catch (err) {
       alert(err?.message || 'Network error updating status.');
     }
@@ -143,14 +150,10 @@ export default function EmployeesPage() {
     if (!employeeToDelete || !canDelete) return;
     setDeleting(true);
     try {
-      const res = await employeesApi.delete(companyId, employeeToDelete._id);
-      if (res?.success) {
-        setSuccessToast(`Employee "${employeeToDelete.fullName}" was deleted.`);
-        setEmployeeToDelete(null);
-        fetchEmployees();
-      } else {
-        alert(res?.error?.message || 'Failed to delete employee.');
-      }
+      await employeesApi.delete(companyId, employeeToDelete._id);
+      setSuccessToast(`Employee "${employeeToDelete.fullName}" was deleted.`);
+      setEmployeeToDelete(null);
+      fetchEmployees();
     } catch (err) {
       alert(err?.message || 'Network error deleting employee.');
     } finally {
@@ -728,6 +731,8 @@ export default function EmployeesPage() {
           setIsFormModalOpen(false);
           setSelectedEmployee(null);
         }}
+        companyId={companyId}
+        selectedCompany={selectedCompany}
         employee={selectedEmployee}
         onSuccess={() => {
           setSuccessToast(

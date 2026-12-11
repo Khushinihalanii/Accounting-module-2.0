@@ -98,10 +98,23 @@ export default function CompanyDetailsModal({ isOpen, onClose, companyId, onSupe
             >
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-                  <Building2 size={20} color="#2563eb" />
+                  {company.logo ? (
+                    <img
+                      src={company.logo}
+                      alt={`${company.name} logo`}
+                      style={{ width: 32, height: 32, objectFit: 'contain', borderRadius: 6, border: '1px solid #cbd5e1', backgroundColor: '#fff' }}
+                    />
+                  ) : (
+                    <Building2 size={20} color="#2563eb" />
+                  )}
                   <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-main, #0f172a)' }}>
                     {company.name}
                   </h3>
+                  {company.fpoCode && (
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '2px 7px', borderRadius: 999, backgroundColor: '#dbeafe', color: '#1d4ed8', fontFamily: 'monospace' }}>
+                      {company.fpoCode}
+                    </span>
+                  )}
                   <Badge status={company.status || 'active'} />
                 </div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-muted, #64748b)', marginTop: '0.35rem' }}>
@@ -187,6 +200,34 @@ export default function CompanyDetailsModal({ isOpen, onClose, companyId, onSupe
                 <div>
                   <div style={{ color: '#64748b', fontSize: '0.74rem' }}>PAN Number</div>
                   <div style={{ fontWeight: 600, fontFamily: 'monospace' }}>{company.pan || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ color: '#64748b', fontSize: '0.74rem' }}>FPO Code</div>
+                  <div style={{ fontWeight: 600, fontFamily: 'monospace' }}>{company.fpoCode || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ color: '#64748b', fontSize: '0.74rem' }}>Registered Under</div>
+                  <div style={{ fontWeight: 600 }}>{company.registeredUnder || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ color: '#64748b', fontSize: '0.74rem' }}>Date of Incorporation</div>
+                  <div style={{ fontWeight: 600 }}>{company.dateOfIncorporation ? formatDate(company.dateOfIncorporation) : '—'}</div>
+                </div>
+                <div>
+                  <div style={{ color: '#64748b', fontSize: '0.74rem' }}>CIN / Registration No.</div>
+                  <div style={{ fontWeight: 600, fontFamily: 'monospace' }}>{company.cinNumber || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ color: '#64748b', fontSize: '0.74rem' }}>TAN No.</div>
+                  <div style={{ fontWeight: 600, fontFamily: 'monospace' }}>{company.tanNumber || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ color: '#64748b', fontSize: '0.74rem' }}>PF / ESIC Code</div>
+                  <div style={{ fontWeight: 600 }}>{[company.pfRegistrationCode, company.esicRegistrationCode].filter(Boolean).join(' / ') || '—'}</div>
+                </div>
+                <div>
+                  <div style={{ color: '#64748b', fontSize: '0.74rem' }}>PT No. (Org / Employer)</div>
+                  <div style={{ fontWeight: 600 }}>{[company.ptOrganizationNo, company.ptEmployerNo].filter(Boolean).join(' / ') || '—'}</div>
                 </div>
               </div>
             </div>

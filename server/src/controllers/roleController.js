@@ -13,7 +13,6 @@ import {
   getModuleTreeRegistryPayload,
   resolveModuleAssignmentsToPermissions,
   getAllRegisteredPermissions,
-  computeRoleRiskProfile,
 } from '../config/modulesRegistry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import {
@@ -25,14 +24,6 @@ import {
   clipPermissionsForContext,
   getClientIp,
 } from '../utils/tenantScope.js';
-
-const VALID_DATA_SCOPES = [
-  'own_records',
-  'assigned_records',
-  'own_branch',
-  'selected_branches',
-  'all_branches',
-];
 
 async function runWithTransactionIfSupported(fn) {
   let session = null;
@@ -59,58 +50,6 @@ async function runWithTransactionIfSupported(fn) {
       await session.endSession().catch(() => { });
     }
   }
-}
-
-async function normalizeAndValidateDataScope(rawScope, targetCompanyId, req) {
-  if (!rawScope) {
-    return { valid: true, value: { type: 'own_branch', branchIds: [] } };
-  }
-  const scopeType =
-    typeof rawScope === 'string' ? rawScope : rawScope.type || 'own_branch';
-  if (!VALID_DATA_SCOPES.includes(scopeType)) {
-    return { valid: false, status: 400, code: 'VALIDATION_ERROR', message: `Invalid dataAccessScope: ${scopeType}` };
-  }
-
-  if (scopeType === 'all_branches' && !req.isSuperAdmin && !req.canAccessAllBranches) {
-    return {
-      valid: false,
-      status: 403,
-      code: 'FORBIDDEN',
-      message: 'Privilege escalation detected: You cannot grant all-branches scope without all-branches authority.',
-    };
-  }
-
-  const branchIds = Array.isArray(rawScope.branchIds)
-    ? Array.from(new Set(rawScope.branchIds.map((b) => String((b && b._id) || b)).filter(Boolean)))
-    : [];
-
-  if (scopeType === 'selected_branches' && branchIds.length > 0) {
-    for (const bid of branchIds) {
-      if (!mongoose.Types.ObjectId.isValid(bid)) {
-        return { valid: false, status: 400, code: 'VALIDATION_ERROR', message: `Invalid branch ID in scope: ${bid}` };
-      }
-    }
-    const branches = await Branch.find({ _id: { $in: branchIds } }).select('company').lean();
-    if (branches.length !== branchIds.length) {
-      return { valid: false, status: 400, code: 'VALIDATION_ERROR', message: 'One or more branches in dataAccessScope do not exist.' };
-    }
-    if (targetCompanyId && branches.some((b) => b.company.toString() !== targetCompanyId.toString())) {
-      return {
-        valid: false,
-        status: 403,
-        code: 'FORBIDDEN',
-        message: 'Cross-company branch denied: Scoped branches must belong to the role company.',
-      };
-    }
-  }
-
-  return {
-    valid: true,
-    value: {
-      type: scopeType,
-      branchIds: scopeType === 'selected_branches' ? branchIds : [],
-    },
-  };
 }
 
 function escapeRegex(string) {
@@ -227,7 +166,6 @@ export async function getPermissionsRegistry(req, res, next) {
       modules,
       highLevelModules,
       moduleTree: treePayload.moduleTree,
-      specialOperations: treePayload.specialOperations,
       companyBranches,
       allPermissions,
       totalModules: highLevelModules.length,
@@ -281,7 +219,7 @@ export async function getRoleTemplates(req, res, next) {
  */
 export async function listRoles(req, res, next) {
   try {
-    const { search, status, roleType, riskLevel, department, companyId } = req.query;
+    const { search, status, roleType, department, companyId } = req.query;
     const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
 
     if (!req.isSuperAdmin && companyId && !assignedCompanyIds.includes(String(companyId))) {
@@ -303,10 +241,6 @@ export async function listRoles(req, res, next) {
       andConditions.push({ isSystem: true });
     } else if (roleType === 'custom') {
       andConditions.push({ isSystem: false });
-    }
-
-    if (riskLevel && ['LOW', 'MEDIUM', 'HIGH'].includes(riskLevel.toUpperCase())) {
-      andConditions.push({ riskLevel: riskLevel.toUpperCase() });
     }
 
     if (department && department.trim()) {
@@ -388,13 +322,6 @@ export async function listRoles(req, res, next) {
       const doc = role.toObject();
       doc.tier = getRoleTier(role);
       doc.assignedUserCount = countMap.get(role._id.toString()) || 0;
-      const risk = computeRoleRiskProfile(doc.permissions || []);
-      doc.riskLevel = doc.riskLevel || risk.riskLevel;
-      doc.highRiskCount =
-        typeof doc.highRiskCount === 'number' && doc.highRiskCount > 0
-          ? doc.highRiskCount
-          : risk.highRiskCount;
-      doc.highRiskPermissions = risk.highRiskPermissions;
       return doc;
     });
 
@@ -415,8 +342,6 @@ export async function listRoles(req, res, next) {
       Role.countDocuments({ ...baseStatsFilter, isSystem: false }),
       User.countDocuments(userStatsFilter),
     ]);
-
-    const highRiskRoles = enrichedRoles.filter((r) => r.riskLevel === 'HIGH' || (r.highRiskCount || 0) > 0).length;
 
     const ctx = await resolveContextCompanyAndSettings(req, companyId || null);
     const scopedModules = req.isSuperAdmin
@@ -458,13 +383,11 @@ export async function listRoles(req, res, next) {
       modules: scopedModules,
       highLevelModules,
       moduleTree: treePayload.moduleTree,
-      specialOperations: treePayload.specialOperations,
       stats: {
         totalRoles,
         activeRoles,
         inactiveRoles,
         customRoles,
-        highRiskRoles,
         totalAssignedUsers,
       },
     });
@@ -549,9 +472,6 @@ export async function createRole(req, res, next) {
       template,
       roleTemplate,
       permissions,
-      specialPermissions = [],
-      dataAccessScope,
-      highRiskAcknowledged,
       moduleTreeSelections,
       schemaVersion = 1,
       reason = '',
@@ -674,11 +594,6 @@ export async function createRole(req, res, next) {
       }
     }
 
-    const scopeCheck = await normalizeAndValidateDataScope(dataAccessScope, targetCompanyId, req);
-    if (!scopeCheck.valid) {
-      return errorResponse(res, scopeCheck.message, scopeCheck.code, scopeCheck.status);
-    }
-
     // Generate unique company-prefixed key so identical role names across Company A & B never collide
     let baseSlug = slugifyRoleName(trimmedName) || 'role';
     if (!req.isSuperAdmin && baseSlug === 'super_admin') {
@@ -752,46 +667,6 @@ export async function createRole(req, res, next) {
       }
     }
 
-    const combinedRequestedPermissions = Array.isArray(candidatePermissions)
-      ? Array.from(
-        new Set([
-          ...candidatePermissions,
-          ...(Array.isArray(specialPermissions) ? specialPermissions : []),
-        ])
-      )
-      : candidatePermissions;
-
-    // Validate specialPermissions if supplied alongside permissions
-    let finalPermissions = combinedRequestedPermissions;
-    if (Array.isArray(specialPermissions) && specialPermissions.length > 0) {
-      const spCheck = validateAndFilterPermissionsForActor({
-        permissions: finalPermissions,
-        isSuperAdmin: req.isSuperAdmin,
-        userPermissions: req.userPermissions,
-        company: companyDoc,
-        systemSettings: settings,
-      });
-      if (!spCheck.valid) {
-        return errorResponse(
-          res,
-          spCheck.message,
-          spCheck.code || 'FORBIDDEN',
-          spCheck.code === 'VALIDATION_ERROR' ? 400 : 403
-        );
-      }
-      finalPermissions = spCheck.cleaned;
-    }
-
-    const riskProfile = computeRoleRiskProfile(finalPermissions);
-    if (Number(schemaVersion) >= 2 && riskProfile.highRiskCount > 0 && highRiskAcknowledged === false) {
-      return errorResponse(
-        res,
-        'High-risk permissions require explicit risk acknowledgment before saving.',
-        'VALIDATION_ERROR',
-        400
-      );
-    }
-
     const role = new Role({
       name: trimmedName,
       key: uniqueKey,
@@ -799,14 +674,7 @@ export async function createRole(req, res, next) {
       department: department ? String(department).trim() : '',
       description: description ? description.trim() : '',
       status: ['active', 'inactive'].includes(status) ? status : 'active',
-      permissions: finalPermissions,
-      specialPermissions: Array.isArray(specialPermissions)
-        ? specialPermissions.filter((p) => finalPermissions.includes(p))
-        : riskProfile.highRiskPermissions,
-      dataAccessScope: scopeCheck.value,
-      riskLevel: riskProfile.riskLevel,
-      highRiskCount: riskProfile.highRiskCount,
-      highRiskAcknowledged: Boolean(highRiskAcknowledged || riskProfile.highRiskCount === 0),
+      permissions: candidatePermissions,
       moduleTreeSelections: moduleTreeSelections || null,
       schemaVersion: Number(schemaVersion) >= 2 ? 2 : 1,
       isSystem: false,
@@ -844,8 +712,6 @@ export async function createRole(req, res, next) {
               code: role.code,
               department: role.department,
               status: role.status,
-              dataAccessScope: role.dataAccessScope,
-              riskLevel: role.riskLevel,
               permissions: role.permissions,
             },
             reason: String(reason || '').trim(),
@@ -854,7 +720,6 @@ export async function createRole(req, res, next) {
               key: role.key,
               code: role.code,
               status: role.status,
-              riskLevel: role.riskLevel,
               permissionsCount: role.permissions.length,
               initialAssignedUsers: assignedCount,
             },
@@ -887,9 +752,6 @@ export async function updateRole(req, res, next) {
       department,
       description,
       permissions,
-      specialPermissions,
-      dataAccessScope,
-      highRiskAcknowledged,
       moduleTreeSelections,
       schemaVersion,
       reason = '',
@@ -908,8 +770,6 @@ export async function updateRole(req, res, next) {
       department: role.department || '',
       description: role.description || '',
       status: role.status,
-      dataAccessScope: role.dataAccessScope,
-      riskLevel: role.riskLevel || 'LOW',
       permissions: [...(role.permissions || [])],
     };
 
@@ -1013,18 +873,6 @@ export async function updateRole(req, res, next) {
       role.status = status;
     }
 
-    if (dataAccessScope !== undefined) {
-      const scopeCheck = await normalizeAndValidateDataScope(
-        dataAccessScope,
-        role.company ? role.company.toString() : null,
-        req
-      );
-      if (!scopeCheck.valid) {
-        return errorResponse(res, scopeCheck.message, scopeCheck.code, scopeCheck.status);
-      }
-      role.dataAccessScope = scopeCheck.value;
-    }
-
     const settings = await getOrCreateGlobalSettings();
     const companyDoc = role.company
       ? await Company.findById(role.company).select('name enabledModules permissionCeilings').lean()
@@ -1046,14 +894,8 @@ export async function updateRole(req, res, next) {
     }
 
     if (resolvedUpdatedPermissions !== undefined && Array.isArray(resolvedUpdatedPermissions)) {
-      const mergedUpdated = Array.from(
-        new Set([
-          ...resolvedUpdatedPermissions,
-          ...(Array.isArray(specialPermissions) ? specialPermissions : []),
-        ])
-      );
       const check = validateAndFilterPermissionsForActor({
-        permissions: mergedUpdated,
+        permissions: resolvedUpdatedPermissions,
         isSuperAdmin: req.isSuperAdmin,
         userPermissions: req.userPermissions,
         company: companyDoc,
@@ -1080,28 +922,6 @@ export async function updateRole(req, res, next) {
       role.permissions = templatePerms;
     }
 
-    const updatedRisk = computeRoleRiskProfile(role.permissions || []);
-    if (Number(schemaVersion) >= 2 && updatedRisk.highRiskCount > 0 && highRiskAcknowledged === false) {
-      return errorResponse(
-        res,
-        'High-risk permissions require explicit risk acknowledgment before saving.',
-        'VALIDATION_ERROR',
-        400
-      );
-    }
-
-    role.riskLevel = updatedRisk.riskLevel;
-    role.highRiskCount = updatedRisk.highRiskCount;
-    if (specialPermissions !== undefined) {
-      role.specialPermissions = Array.isArray(specialPermissions)
-        ? specialPermissions.filter((p) => (role.permissions || []).includes(p))
-        : updatedRisk.highRiskPermissions;
-    } else {
-      role.specialPermissions = updatedRisk.highRiskPermissions;
-    }
-    if (highRiskAcknowledged !== undefined) {
-      role.highRiskAcknowledged = Boolean(highRiskAcknowledged);
-    }
     if (moduleTreeSelections !== undefined) {
       role.moduleTreeSelections = moduleTreeSelections;
     }
@@ -1144,13 +964,12 @@ export async function updateRole(req, res, next) {
     const newPermsSet = new Set(role.permissions || []);
     const addedPermissions = (role.permissions || []).filter((p) => !oldPermsSet.has(p));
     const removedPermissions = (oldSnapshot.permissions || []).filter((p) => !newPermsSet.has(p));
-    const permissionsOrScopeChanged =
+    const permissionsChanged =
       addedPermissions.length > 0 ||
       removedPermissions.length > 0 ||
-      role.status !== oldSnapshot.status ||
-      JSON.stringify(role.dataAccessScope) !== JSON.stringify(oldSnapshot.dataAccessScope);
+      role.status !== oldSnapshot.status;
 
-    if (permissionsOrScopeChanged) {
+    if (permissionsChanged) {
       role.permissionsVersion = Number(role.permissionsVersion || 0) + 1;
     }
 
@@ -1158,7 +977,7 @@ export async function updateRole(req, res, next) {
       const opts = session ? { session } : undefined;
       await role.save(opts);
 
-      if (permissionsOrScopeChanged) {
+      if (permissionsChanged) {
         await User.updateMany(
           { roles: role._id },
           { $inc: { tokenVersion: 1 } },
@@ -1195,8 +1014,6 @@ export async function updateRole(req, res, next) {
             department: role.department || '',
             description: role.description || '',
             status: role.status,
-            dataAccessScope: role.dataAccessScope,
-            riskLevel: role.riskLevel,
             permissions: role.permissions,
           },
           reason: String(reason || '').trim(),
@@ -1342,7 +1159,6 @@ export async function duplicateRole(req, res, next) {
       systemSettings: settings,
     });
 
-    const cloneRisk = computeRoleRiskProfile(allowedPermissions);
     const clonedCode = req.body.code && typeof req.body.code === 'string'
       ? req.body.code.trim().toUpperCase()
       : '';
@@ -1360,11 +1176,6 @@ export async function duplicateRole(req, res, next) {
             : `Cloned from ${sourceRole.name}.`,
       status: 'active',
       permissions: allowedPermissions,
-      specialPermissions: cloneRisk.highRiskPermissions,
-      dataAccessScope: sourceRole.dataAccessScope || { type: 'own_branch', branchIds: [] },
-      riskLevel: cloneRisk.riskLevel,
-      highRiskCount: cloneRisk.highRiskCount,
-      highRiskAcknowledged: Boolean(req.body.highRiskAcknowledged ?? sourceRole.highRiskAcknowledged),
       moduleTreeSelections: sourceRole.moduleTreeSelections || null,
       schemaVersion: sourceRole.schemaVersion || 1,
       isSystem: false,
@@ -1387,7 +1198,6 @@ export async function duplicateRole(req, res, next) {
         name: newRole.name,
         code: newRole.code,
         permissionsCount: allowedPermissions.length,
-        riskLevel: newRole.riskLevel,
       },
       reason: String(req.body.reason || '').trim(),
       ipAddress: getClientIp(req),

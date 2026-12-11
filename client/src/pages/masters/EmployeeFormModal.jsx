@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
+import { useCompany } from '../../context/CompanyContext.jsx';
+import { useBranch } from '../../context/BranchContext.jsx';
 import { employeesApi } from '../../api/employees.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { listBranches } from '../../api/branches.js';
@@ -79,9 +81,16 @@ export default function EmployeeFormModal({
   employee = null,
   onSuccess,
 }) {
+  const { selectedCompany: contextCompany } = useCompany() || {};
+  const { selectedBranch: activeBranchContext, canAccessAllBranches = true } = useBranch() || {};
   const activeEmployee = initialEmployee || employee;
   const isEditing = Boolean(activeEmployee?._id);
-  const effectiveCompanyId = companyId || selectedCompany?._id;
+  const resolvedCompany = selectedCompany || contextCompany || null;
+  const effectiveCompanyId =
+    companyId ||
+    resolvedCompany?._id ||
+    (typeof window !== 'undefined' ? localStorage.getItem('fids_active_company_id') : '') ||
+    '';
 
   // Stepper State
   const [currentStep, setCurrentStep] = useState(1);
@@ -132,22 +141,33 @@ export default function EmployeeFormModal({
   const [managers, setManagers] = useState([]);
   const [loadingCode, setLoadingCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const codeRequestSeqRef = useRef(0);
 
-  // Fetch Next Code for new employee (unit-wise when branchId is selected)
-  const fetchNextCode = async (targetBranchId = formData.branchId) => {
-    if (!effectiveCompanyId || isEditing) return;
-    setLoadingCode(true);
-    try {
-      const res = await employeesApi.getNextCode(effectiveCompanyId, targetBranchId || null);
-      if (res?.success && res?.data?.nextCode) {
-        setFormData((prev) => ({ ...prev, employeeCode: res.data.nextCode }));
+  // Fetch Next Code for new employee (company-wise / unit-wise when branchId is selected)
+  const fetchNextCode = useCallback(
+    async (targetBranchId = null) => {
+      if (!effectiveCompanyId || isEditing) return;
+      const reqSeq = ++codeRequestSeqRef.current;
+      setLoadingCode(true);
+      try {
+        const res = await employeesApi.getNextCode(effectiveCompanyId, targetBranchId || null);
+        if (reqSeq !== codeRequestSeqRef.current) return;
+        const nextCode = res?.nextCode || res?.data?.nextCode || '';
+        if (nextCode) {
+          setFormData((prev) => ({ ...prev, employeeCode: nextCode }));
+        }
+      } catch (err) {
+        if (reqSeq === codeRequestSeqRef.current) {
+          console.warn('Could not auto-fetch employee code:', err);
+        }
+      } finally {
+        if (reqSeq === codeRequestSeqRef.current) {
+          setLoadingCode(false);
+        }
       }
-    } catch (err) {
-      console.warn('Could not auto-fetch employee code:', err);
-    } finally {
-      setLoadingCode(false);
-    }
-  };
+    },
+    [effectiveCompanyId, isEditing]
+  );
 
   // Load Dropdowns
   useEffect(() => {
@@ -166,18 +186,25 @@ export default function EmployeeFormModal({
 
         if (!mounted) return;
 
-        if (branchRes.status === 'fulfilled' && branchRes.value?.success) {
-          const bData = branchRes.value.data;
-          setBranches(Array.isArray(bData) ? bData : (bData?.branches || []));
+        if (branchRes.status === 'fulfilled') {
+          const val = branchRes.value;
+          const bList = Array.isArray(val) ? val : val?.branches || val?.data?.branches || val?.data || [];
+          setBranches(Array.isArray(bList) ? bList : []);
         }
-        if (ledgerRes.status === 'fulfilled' && ledgerRes.value?.success) {
-          setLedgers(ledgerRes.value.data || []);
+        if (ledgerRes.status === 'fulfilled') {
+          const val = ledgerRes.value;
+          const lList = Array.isArray(val) ? val : val?.ledgers || val?.data?.ledgers || val?.data || [];
+          setLedgers(Array.isArray(lList) ? lList : []);
         }
-        if (ccRes.status === 'fulfilled' && ccRes.value?.success) {
-          setCostCentres(ccRes.value.data || []);
+        if (ccRes.status === 'fulfilled') {
+          const val = ccRes.value;
+          const ccList = Array.isArray(val) ? val : val?.centres || val?.data?.centres || val?.data || [];
+          setCostCentres(Array.isArray(ccList) ? ccList : []);
         }
-        if (mgrRes.status === 'fulfilled' && mgrRes.value?.success) {
-          setManagers(mgrRes.value.data || []);
+        if (mgrRes.status === 'fulfilled') {
+          const val = mgrRes.value;
+          const mList = Array.isArray(val) ? val : val?.data || [];
+          setManagers(Array.isArray(mList) ? mList : []);
         }
       } catch (err) {
         console.error('Error loading employee form options:', err);
@@ -234,6 +261,7 @@ export default function EmployeeFormModal({
         financialProfileStatus: activeEmployee.financialProfileStatus || 'Pending',
       });
     } else {
+      const defaultBranch = !canAccessAllBranches && activeBranchContext?._id ? activeBranchContext._id : '';
       setFormData({
         employeeCode: '',
         fullName: '',
@@ -249,7 +277,7 @@ export default function EmployeeFormModal({
         employmentType: 'Full-time',
         employmentStatus: 'Active',
         workLocation: 'Office',
-        branchId: '',
+        branchId: defaultBranch,
         address: '',
         city: '',
         state: '',
@@ -263,7 +291,7 @@ export default function EmployeeFormModal({
         costCentreId: '',
         financialProfileStatus: 'Pending',
       });
-      fetchNextCode('');
+      fetchNextCode(defaultBranch);
     }
 
     setCurrentStep(1);
@@ -272,14 +300,11 @@ export default function EmployeeFormModal({
     return () => {
       mounted = false;
     };
-  }, [isOpen, effectiveCompanyId, activeEmployee]);
+  }, [isOpen, effectiveCompanyId, activeEmployee, canAccessAllBranches, activeBranchContext?._id, fetchNextCode]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
-    if (name === 'branchId' && !isEditing) {
-      fetchNextCode(value);
-    }
     setStepError(null);
     if (name === 'branchId' && !isEditing) {
       fetchNextCode(value || null);
@@ -358,6 +383,10 @@ export default function EmployeeFormModal({
   // Form Submit
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
+    if (!effectiveCompanyId) {
+      setStepError('Please select an active company before saving an employee.');
+      return;
+    }
     if (!validateStep(1) || !validateStep(2) || !validateStep(3) || !validateStep(4)) {
       return;
     }
@@ -402,12 +431,9 @@ export default function EmployeeFormModal({
         res = await employeesApi.create(effectiveCompanyId, payload);
       }
 
-      if (res?.success) {
-        onSuccess?.(res.data);
-        onClose();
-      } else {
-        setStepError(res?.error?.message || 'Failed to save employee.');
-      }
+      const savedEmployee = res?.data || res?.employee || res;
+      onSuccess?.(savedEmployee);
+      onClose();
     } catch (err) {
       setStepError(err?.message || 'Network error saving employee.');
     } finally {
@@ -540,14 +566,16 @@ export default function EmployeeFormModal({
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <input
                     type="text"
-                    value={formData.employeeCode}
+                    value={loadingCode ? 'Generating code...' : formData.employeeCode}
+                    placeholder={loadingCode ? 'Generating code...' : 'Auto-generated'}
                     readOnly
                     disabled
                     className="form-input"
+                    aria-busy={loadingCode}
                     style={{
                       flex: 1,
                       backgroundColor: '#f1f5f9',
-                      color: '#475569',
+                      color: loadingCode ? '#64748b' : '#0f172a',
                       fontFamily: 'monospace',
                       fontWeight: 600,
                       cursor: 'not-allowed',
@@ -557,17 +585,20 @@ export default function EmployeeFormModal({
                     <button
                       type="button"
                       onClick={() => fetchNextCode(formData.branchId)}
-                      disabled={loadingCode}
+                      disabled={loadingCode || !effectiveCompanyId}
                       title="Refresh next sequential code"
+                      aria-label="Refresh next sequential employee code"
                       className="btn btn-secondary"
                       style={{ padding: '0.45rem 0.65rem' }}
                     >
-                      <RefreshCw size={14} className={loadingCode ? 'spinner' : ''} />
+                      <RefreshCw size={14} className={loadingCode ? 'spin' : ''} />
                     </button>
                   )}
                 </div>
                 <span className="form-hint" style={{ display: 'block' }}>
-                  Auto-sequenced permanently locked identifier.
+                  {loadingCode
+                    ? 'Fetching next sequential company code...'
+                    : 'Auto-sequenced permanently locked identifier.'}
                 </span>
               </div>
 

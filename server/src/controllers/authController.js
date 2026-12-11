@@ -133,7 +133,7 @@ export async function login(req, res, next) {
       ? { $or: [{ email: trimmedInput }, { email: 'admin@fids.local' }, { email: 'admin@fits.local' }] }
       : { email: trimmedInput };
 
-    const user = await User.findOne(query)
+    const candidates = await User.find(query)
       .select('+passwordHash')
       .populate('roles')
       .populate('assignedBranches', 'name code city isPrimary company')
@@ -143,12 +143,30 @@ export async function login(req, res, next) {
     const dbHost = mongoose.connection.host || 'unknown';
     const maskedEmail = maskEmail(trimmedInput);
 
-    if (!user) {
+    if (candidates.length === 0) {
       console.warn(`[Auth] Login rejected: User not found for '${maskedEmail}' [DB: ${dbName} @ ${dbHost}]`);
       return errorResponse(res, 'Invalid email or password.', 'INVALID_CREDENTIALS', 401);
     }
 
-    const isMatch = await user.comparePassword(password);
+    const exactCandidate = candidates.find((c) => c.email === trimmedInput);
+    let user = null;
+    let isMatch = false;
+
+    if (exactCandidate) {
+      user = exactCandidate;
+      isMatch = await exactCandidate.comparePassword(password);
+    } else {
+      for (const candidate of candidates) {
+        if (await candidate.comparePassword(password)) {
+          user = candidate;
+          isMatch = true;
+          break;
+        }
+      }
+      if (!user) {
+        user = candidates[0];
+      }
+    }
 
     if (!isMatch) {
       console.warn(`[Auth] Login rejected: Password mismatch for user '${maskedEmail}' [ID: ${user._id}, DB: ${dbName} @ ${dbHost}]`);
@@ -163,17 +181,9 @@ export async function login(req, res, next) {
     const isSuperAdmin = (user.roles || []).some((r) => r.key === 'super_admin' && r.status !== 'inactive');
     const assignedCompanyIds = resolveAssignedCompanyIds(user);
 
-    // Non-Super Admin accounts must belong to at least one active company
+    // Non-Super Admin accounts with assigned companies must have at least one active company
     let activeAssignedCompanies = [];
-    if (!isSuperAdmin) {
-      if (assignedCompanyIds.length === 0) {
-        return errorResponse(
-          res,
-          'Access denied: Your account has no company assigned. Please contact your administrator.',
-          'COMPANY_INACTIVE',
-          403
-        );
-      }
+    if (!isSuperAdmin && assignedCompanyIds.length > 0) {
       activeAssignedCompanies = await Company.find({
         _id: { $in: assignedCompanyIds },
         status: 'active',
@@ -240,7 +250,6 @@ export async function login(req, res, next) {
         employeeCode: user.employeeCode || '',
         department: user.department || '',
         dataAccessScope: authContext.dataAccessScope,
-        riskLevel: authContext.riskProfile.riskLevel,
         status: user.status,
         isSuperAdmin: authContext.isSuperAdmin,
         isCompanyAdmin,
@@ -312,7 +321,6 @@ export async function getCurrentUser(req, res, next) {
         employeeCode: req.user.employeeCode || '',
         department: req.user.department || '',
         dataAccessScope: req.dataAccessScope || 'own_branch',
-        riskLevel: req.userRiskLevel || 'LOW',
         status: req.user.status,
         isSuperAdmin: req.isSuperAdmin,
         isCompanyAdmin,

@@ -24,9 +24,6 @@ export const DEFAULT_ROLES = [
     description:
       'Fixed platform-level administrator: manages companies, company groups, initial Company Admins, platform users, CRM, and System Settings. Restricted from company financial and operational modules.',
     permissions: SUPER_ADMIN_PLATFORM_PERMISSIONS,
-    dataAccessScope: { type: 'all_branches', branchIds: [] },
-    riskLevel: 'HIGH',
-    highRiskAcknowledged: true,
     schemaVersion: 2,
     isSystem: true,
     company: null,
@@ -108,9 +105,6 @@ export async function ensureCompanyAdminRole(companyId, companyName = '', actorI
     existing.name = 'Company Admin';
     existing.code = 'COMP_ADMIN';
     existing.permissions = expectedPerms;
-    existing.dataAccessScope = { type: 'all_branches', branchIds: [] };
-    existing.riskLevel = 'HIGH';
-    existing.highRiskAcknowledged = true;
     existing.schemaVersion = 2;
     existing.status = 'active';
     await existing.save();
@@ -129,9 +123,6 @@ export async function ensureCompanyAdminRole(companyId, companyName = '', actorI
     department: 'Administration',
     description: `Fixed Company Admin role for ${companyName || 'company'} with full operational control within this company.`,
     permissions: expectedPerms,
-    dataAccessScope: { type: 'all_branches', branchIds: [] },
-    riskLevel: 'HIGH',
-    highRiskAcknowledged: true,
     schemaVersion: 2,
     isSystem: true,
     status: 'active',

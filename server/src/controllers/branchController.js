@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Branch from '../models/Branch.js';
 import BranchGroup from '../models/BranchGroup.js';
 import Company from '../models/Company.js';
@@ -13,6 +14,220 @@ import {
   saveWithCodeRetry,
   deriveBranchPrefix,
 } from '../services/codeGeneratorService.js';
+import {
+  PIN_CODE_REGEX,
+  MOBILE_REGEX,
+  EMAIL_REGEX,
+  validateLogoInput,
+  resolveFpoCode,
+  extractFpoProfileSnapshot,
+  enrichBranchResponse,
+} from '../utils/branchProfileUtils.js';
+
+const FPO_POPULATE_FIELDS =
+  'name fpoCode registeredUnder dateOfIncorporation cinNumber pan tanNumber gstRegistrationType gstin pfRegistrationCode esicRegistrationCode ptOrganizationNo ptEmployerNo address logo';
+
+async function resolveFpoCompany(req, fallbackCompany, fpoId, fpoCode) {
+  if (fpoId && String(fpoId).trim()) {
+    const cleanId = String(fpoId).trim();
+    if (!mongoose.Types.ObjectId.isValid(cleanId)) {
+      return { error: 'Invalid FPO ID.', code: 'VALIDATION_ERROR', status: 400 };
+    }
+    if (fallbackCompany && fallbackCompany._id.toString() === cleanId) {
+      return { fpoCompany: fallbackCompany };
+    }
+    const found = await Company.findById(cleanId);
+    if (!found) {
+      return { error: 'Selected FPO does not exist.', code: 'NOT_FOUND', status: 404 };
+    }
+    if (!req.isSuperAdmin) {
+      const assigned = (req.user.assignedCompanies || []).map((id) => id.toString());
+      if (!assigned.includes(found._id.toString())) {
+        return { error: 'Access denied to selected FPO.', code: 'FORBIDDEN', status: 403 };
+      }
+    }
+    return { fpoCompany: found };
+  }
+
+  if (fpoCode && String(fpoCode).trim()) {
+    const cleanCode = String(fpoCode).trim().toUpperCase();
+    if (fallbackCompany && resolveFpoCode(fallbackCompany) === cleanCode) {
+      return { fpoCompany: fallbackCompany };
+    }
+    const found = await Company.findOne({ fpoCode: cleanCode });
+    if (!found) {
+      return { error: `FPO with code '${cleanCode}' does not exist.`, code: 'NOT_FOUND', status: 404 };
+    }
+    if (!req.isSuperAdmin) {
+      const assigned = (req.user.assignedCompanies || []).map((id) => id.toString());
+      if (!assigned.includes(found._id.toString())) {
+        return { error: 'Access denied to selected FPO.', code: 'FORBIDDEN', status: 403 };
+      }
+    }
+    return { fpoCompany: found };
+  }
+
+  return { fpoCompany: fallbackCompany };
+}
+
+function validateBranchProfileInputs({
+  isCreate,
+  isProfileFlow,
+  body,
+  existingBranch = null,
+}) {
+  const hasKey = (k) => Object.prototype.hasOwnProperty.call(body, k) && body[k] !== undefined;
+
+  const rawOfficeAddress = hasKey('officeAddress')
+    ? body.officeAddress
+    : hasKey('address')
+      ? body.address
+      : isCreate
+        ? ''
+        : existingBranch?.officeAddress || existingBranch?.address || '';
+  const officeAddress = String(rawOfficeAddress || '').trim();
+
+  const rawCommAddress = hasKey('communicationAddress')
+    ? body.communicationAddress
+    : isCreate
+      ? ''
+      : existingBranch?.communicationAddress || '';
+  const communicationAddress = String(rawCommAddress || '').trim();
+
+  const rawCountry = hasKey('country')
+    ? body.country
+    : isCreate
+      ? 'India'
+      : existingBranch?.country || 'India';
+  const country = String(rawCountry || '').trim();
+
+  const rawState = hasKey('state')
+    ? body.state
+    : isCreate
+      ? ''
+      : existingBranch?.state || '';
+  const state = String(rawState || '').trim();
+
+  const rawDistrict = hasKey('district')
+    ? body.district
+    : hasKey('city')
+      ? body.city
+      : isCreate
+        ? ''
+        : existingBranch?.district || existingBranch?.city || '';
+  const district = String(rawDistrict || '').trim();
+
+  const rawPinCode = hasKey('pinCode')
+    ? body.pinCode
+    : isCreate
+      ? ''
+      : existingBranch?.pinCode || '';
+  const pinCode = String(rawPinCode || '').trim();
+
+  const rawMobile = hasKey('mobile')
+    ? body.mobile
+    : isCreate
+      ? ''
+      : existingBranch?.mobile || '';
+  const mobile = String(rawMobile || '').trim();
+
+  const rawPhone = hasKey('phone')
+    ? body.phone
+    : hasKey('mobile')
+      ? mobile
+      : isCreate
+        ? mobile
+        : existingBranch?.phone || existingBranch?.mobile || '';
+  const phone = String(rawPhone || '').trim();
+
+  const rawEmail = hasKey('email')
+    ? body.email
+    : isCreate
+      ? ''
+      : existingBranch?.email || '';
+  const email = String(rawEmail || '').trim().toLowerCase();
+
+  const rawPersonalEmail = hasKey('personalEmail')
+    ? body.personalEmail
+    : isCreate
+      ? ''
+      : existingBranch?.personalEmail || '';
+  const personalEmail = String(rawPersonalEmail || '').trim().toLowerCase();
+
+  // Format validations whenever explicitly provided (or in profile flow)
+  if ((hasKey('pinCode') || isProfileFlow) && pinCode && !PIN_CODE_REGEX.test(pinCode)) {
+    return { error: 'Pin Code must be exactly 6 numeric digits.' };
+  }
+  if ((hasKey('mobile') || isProfileFlow) && mobile && !MOBILE_REGEX.test(mobile)) {
+    return { error: 'Mobile No. must be exactly 10 numeric digits.' };
+  }
+  if ((hasKey('email') || isProfileFlow) && email && !EMAIL_REGEX.test(email)) {
+    return { error: 'Official Email ID must be a valid email address.' };
+  }
+  if (personalEmail && !EMAIL_REGEX.test(personalEmail)) {
+    return { error: 'Personal Email ID must be a valid email address.' };
+  }
+
+  // Strict mandatory checks for the 25-field Branch Profile flow
+  if (isProfileFlow) {
+    if (!officeAddress) return { error: 'Office Address is mandatory.' };
+    if (!communicationAddress) return { error: 'Communication Address is mandatory.' };
+    if (!country) return { error: 'Country is mandatory.' };
+    if (!state) return { error: 'State Name is mandatory.' };
+    if (!district) return { error: 'District is mandatory.' };
+    if (!pinCode || !PIN_CODE_REGEX.test(pinCode)) {
+      return { error: 'Pin Code is mandatory and must be exactly 6 digits.' };
+    }
+    if (!mobile || !MOBILE_REGEX.test(mobile)) {
+      return { error: 'Mobile No. is mandatory and must be exactly 10 digits.' };
+    }
+    if (!email || !EMAIL_REGEX.test(email)) {
+      return { error: 'Email ID (Official) is mandatory and must be a valid email address.' };
+    }
+  }
+
+  let validatedLogo = existingBranch?.logo || '';
+  let resolvedUseFpoLogo = existingBranch ? existingBranch.useFpoLogo !== false : true;
+
+  if (hasKey('logo') || hasKey('useFpoLogo')) {
+    const requestedUseFpo = hasKey('useFpoLogo') ? Boolean(body.useFpoLogo) : !String(body.logo || '').trim();
+    if (requestedUseFpo) {
+      validatedLogo = '';
+      resolvedUseFpoLogo = true;
+    } else {
+      const logoCheck = validateLogoInput(body.logo);
+      if (!logoCheck.valid) {
+        return { error: logoCheck.message };
+      }
+      if (logoCheck.value) {
+        validatedLogo = logoCheck.value;
+        resolvedUseFpoLogo = false;
+      } else {
+        validatedLogo = '';
+        resolvedUseFpoLogo = true;
+      }
+    }
+  }
+
+  return {
+    data: {
+      officeAddress,
+      address: officeAddress,
+      communicationAddress,
+      country,
+      state,
+      district,
+      city: district,
+      pinCode,
+      mobile,
+      phone: phone || mobile,
+      email,
+      personalEmail,
+      logo: validatedLogo,
+      useFpoLogo: resolvedUseFpoLogo,
+    },
+  };
+}
 
 const VALID_GST_TYPES = ['Regular', 'Composition', 'Consumer', 'Unregistered', 'SEZ'];
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
@@ -186,6 +401,11 @@ export async function listBranches(req, res, next) {
         { name: { $regex: search, $options: 'i' } },
         { code: { $regex: search, $options: 'i' } },
         { city: { $regex: search, $options: 'i' } },
+        { district: { $regex: search, $options: 'i' } },
+        { officeAddress: { $regex: search, $options: 'i' } },
+        { fpoCode: { $regex: search, $options: 'i' } },
+        { fpoName: { $regex: search, $options: 'i' } },
+        { mobile: { $regex: search, $options: 'i' } },
         { gstin: { $regex: search, $options: 'i' } },
       ];
     }
@@ -196,7 +416,10 @@ export async function listBranches(req, res, next) {
       query._id = { $in: userAssignedBranchIds };
     }
 
-    const branches = await Branch.find(query).sort({ isPrimary: -1, code: 1 }).lean();
+    const branches = await Branch.find(query)
+      .populate('fpoId', FPO_POPULATE_FIELDS)
+      .sort({ isPrimary: -1, code: 1 })
+      .lean();
 
     // Query active branch groups for this company to attach associated groups
     const branchGroups = await BranchGroup.find({ company: companyId, status: 'active' })
@@ -222,7 +445,7 @@ export async function listBranches(req, res, next) {
     }
 
     const branchesWithGroups = branches.map((b) => ({
-      ...b,
+      ...enrichBranchResponse(b, b.fpoId || company),
       branchGroups: branchToGroupsMap.get(b._id.toString()) || [],
     }));
 
@@ -257,7 +480,8 @@ export async function getNextBranchCode(req, res, next) {
       }
     }
 
-    const entityPrefix = deriveBranchPrefix(req.query.name || '');
+    const requestedPrefix = String(req.query.prefix || req.query.codeFormat || '').trim().toUpperCase();
+    const entityPrefix = requestedPrefix === 'BRN' ? 'BRN' : deriveBranchPrefix(req.query.name || '');
     const result = await previewNextCode({
       companyId,
       branchId: null,
@@ -300,18 +524,30 @@ export async function createBranch(req, res, next) {
       name,
       code,
       autoGenerateCode,
+      codeFormat,
+      strictProfileValidation,
+      fpoId,
+      fpoCode,
+      hasSeparateGstin,
       address,
+      officeAddress,
+      communicationAddress,
       city,
+      district,
       state,
       country,
       pinCode,
       phone,
+      mobile,
       email,
+      personalEmail,
       gstRegistrationType,
       gstin,
       stateCode,
       pan,
       gstRegistrationDate,
+      logo,
+      useFpoLogo,
       isPrimary,
       isDefault,
     } = req.body;
@@ -320,34 +556,127 @@ export async function createBranch(req, res, next) {
       return errorResponse(res, 'Branch name is required.', 'VALIDATION_ERROR', 400);
     }
 
-    const statValidation = validateBranchStatutoryDetails({
-      gstRegistrationType,
-      gstin,
-      stateCode,
-      pan,
-      gstRegistrationDate,
-      state,
+    const isProfileFlow =
+      strictProfileValidation === true ||
+      String(codeFormat || '').toUpperCase() === 'BRN' ||
+      fpoId !== undefined ||
+      fpoCode !== undefined ||
+      officeAddress !== undefined ||
+      communicationAddress !== undefined ||
+      district !== undefined ||
+      mobile !== undefined ||
+      personalEmail !== undefined ||
+      hasSeparateGstin !== undefined ||
+      useFpoLogo !== undefined ||
+      logo !== undefined;
+
+    const useBrnFormat =
+      String(codeFormat || '').toUpperCase() === 'BRN' || isProfileFlow;
+
+    if (useBrnFormat && code && String(code).trim() && autoGenerateCode !== true) {
+      return errorResponse(
+        res,
+        'Branch Code is auto-generated by the backend and cannot be manually specified.',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const fpoResolution = await resolveFpoCompany(req, company, fpoId, fpoCode);
+    if (fpoResolution.error) {
+      return errorResponse(res, fpoResolution.error, fpoResolution.code, fpoResolution.status);
+    }
+    const fpoCompany = fpoResolution.fpoCompany;
+    const targetCompanyId = fpoCompany._id;
+    const fpoSnapshot = extractFpoProfileSnapshot(fpoCompany);
+
+    const profileValidation = validateBranchProfileInputs({
+      isCreate: true,
+      isProfileFlow,
+      body: req.body,
     });
-    if (statValidation.error) {
-      return errorResponse(res, statValidation.error, 'VALIDATION_ERROR', 400);
+    if (profileValidation.error) {
+      return errorResponse(res, profileValidation.error, 'VALIDATION_ERROR', 400);
+    }
+    const normalizedProfile = profileValidation.data;
+
+    const separateGstinFlag = Boolean(hasSeparateGstin);
+    let statData = {};
+
+    if (isProfileFlow && !separateGstinFlag) {
+      // Inherit GSTIN & PAN from FPO Master when branch does not have a separate state-specific GSTIN
+      const inheritedGstin = fpoSnapshot.gstin || '';
+      const inheritedPan = fpoSnapshot.pan || (pan ? String(pan).trim().toUpperCase() : '');
+      const inheritedGstType = fpoSnapshot.gstRegistrationType || (inheritedGstin ? 'Regular' : 'Unregistered');
+      statData = {
+        gstRegistrationType: inheritedGstType,
+        gstin: inheritedGstin,
+        stateCode: inheritedGstin ? inheritedGstin.slice(0, 2) : normalizeIndianState(normalizedProfile.state).code || '',
+        pan: inheritedPan,
+        gstRegistrationDate: null,
+      };
+    } else {
+      if (isProfileFlow && separateGstinFlag && (!gstin || !String(gstin).trim())) {
+        return errorResponse(
+          res,
+          'Separate state-specific GSTIN is required when separate GSTIN option is enabled.',
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+      const effectivePanForCheck =
+        isProfileFlow && fpoSnapshot.pan ? fpoSnapshot.pan : pan;
+      const statValidation = validateBranchStatutoryDetails({
+        gstRegistrationType:
+          gstRegistrationType || (separateGstinFlag && gstin ? 'Regular' : undefined),
+        gstin,
+        stateCode,
+        pan: effectivePanForCheck,
+        gstRegistrationDate,
+        state: normalizedProfile.state || state,
+      });
+      if (statValidation.error) {
+        return errorResponse(res, statValidation.error, 'VALIDATION_ERROR', 400);
+      }
+      statData = statValidation.data;
     }
 
     const buildBranchPayload = (assignedCode) => ({
-      company: companyId,
+      company: targetCompanyId,
+      fpoId: fpoCompany._id,
+      fpoCode: fpoSnapshot.fpoCode,
+      fpoName: fpoSnapshot.fpoName,
+      registeredUnder: fpoSnapshot.registeredUnder,
+      dateOfIncorporation: fpoSnapshot.dateOfIncorporation,
+      cinNumber: fpoSnapshot.cinNumber,
+      tanNumber: fpoSnapshot.tanNumber,
+      pfRegistrationCode: fpoSnapshot.pfRegistrationCode,
+      esicRegistrationCode: fpoSnapshot.esicRegistrationCode,
+      ptOrganizationNo: fpoSnapshot.ptOrganizationNo,
+      ptEmployerNo: fpoSnapshot.ptEmployerNo,
+      registeredAddress: fpoSnapshot.registeredAddress,
+      hasSeparateGstin: separateGstinFlag,
       name: name.trim(),
       code: assignedCode,
-      address: address || '',
-      city: city || '',
-      state: state || '',
-      country: country || 'India',
-      pinCode: pinCode || '',
-      phone: phone || '',
-      email: email ? email.trim().toLowerCase() : '',
-      gstRegistrationType: statValidation.data.gstRegistrationType || 'Unregistered',
-      gstin: statValidation.data.gstin || '',
-      stateCode: statValidation.data.stateCode || '',
-      pan: statValidation.data.pan || '',
-      gstRegistrationDate: statValidation.data.gstRegistrationDate || null,
+      address: normalizedProfile.address,
+      officeAddress: normalizedProfile.officeAddress,
+      communicationAddress: normalizedProfile.communicationAddress,
+      city: normalizedProfile.city,
+      district: normalizedProfile.district,
+      state: normalizedProfile.state,
+      country: normalizedProfile.country || 'India',
+      pinCode: normalizedProfile.pinCode,
+      phone: normalizedProfile.phone,
+      mobile: normalizedProfile.mobile,
+      email: normalizedProfile.email,
+      personalEmail: normalizedProfile.personalEmail,
+      logo: normalizedProfile.logo,
+      useFpoLogo: normalizedProfile.useFpoLogo,
+      gstRegistrationType: statData.gstRegistrationType || 'Unregistered',
+      gstin: statData.gstin || '',
+      stateCode: statData.stateCode || '',
+      pan: statData.pan || fpoSnapshot.pan || '',
+      gstRegistrationDate: statData.gstRegistrationDate || null,
       status: 'active',
       isPrimary: !!isPrimary,
       isDefault: !!isDefault,
@@ -355,8 +684,9 @@ export async function createBranch(req, res, next) {
       updatedBy: req.user._id,
     });
 
-    const entityPrefix = deriveBranchPrefix(name);
-    const shouldAutoGenerate = autoGenerateCode === true || !code || !String(code).trim();
+    const entityPrefix = useBrnFormat ? 'BRN' : deriveBranchPrefix(name);
+    const shouldAutoGenerate =
+      useBrnFormat || autoGenerateCode === true || !code || !String(code).trim();
 
     let branch;
     if (shouldAutoGenerate) {
@@ -364,7 +694,7 @@ export async function createBranch(req, res, next) {
         async (assignedCode) => new Branch(buildBranchPayload(assignedCode)).save(),
         () =>
           allocateNextCode({
-            companyId,
+            companyId: targetCompanyId,
             branchId: null,
             entityType: 'Branch',
             entityPrefix,
@@ -377,7 +707,7 @@ export async function createBranch(req, res, next) {
     } else {
       const normalizedCode = String(code).trim().toUpperCase();
       const existingCode = await Branch.findOne({
-        company: companyId,
+        company: targetCompanyId,
         code: normalizedCode,
       });
       if (existingCode) {
@@ -393,7 +723,7 @@ export async function createBranch(req, res, next) {
       await branch.save();
 
       await syncSequenceFloor({
-        companyId,
+        companyId: targetCompanyId,
         branchId: null,
         entityType: 'Branch',
         entityPrefix,
@@ -401,7 +731,11 @@ export async function createBranch(req, res, next) {
       });
     }
 
-    return successResponse(res, { branch }, 201);
+    return successResponse(
+      res,
+      { branch: enrichBranchResponse(branch.toObject(), fpoCompany) },
+      201
+    );
   } catch (err) {
     next(err);
   }
@@ -410,7 +744,9 @@ export async function createBranch(req, res, next) {
 export async function getBranch(req, res, next) {
   try {
     const { id } = req.params;
-    const branch = await Branch.findById(id).populate('company', 'name mailingName');
+    const branch = await Branch.findById(id)
+      .populate('company', `name mailingName ${FPO_POPULATE_FIELDS}`)
+      .populate('fpoId', FPO_POPULATE_FIELDS);
 
     if (!branch) {
       return errorResponse(res, 'Branch not found.', 'NOT_FOUND', 404);
@@ -442,7 +778,8 @@ export async function getBranch(req, res, next) {
       }
     }
 
-    return successResponse(res, { branch });
+    const enriched = enrichBranchResponse(branch.toObject(), branch.fpoId || branch.company);
+    return successResponse(res, { branch: enriched });
   } catch (err) {
     next(err);
   }
@@ -486,68 +823,214 @@ export async function updateBranch(req, res, next) {
     const {
       name,
       code,
+      strictProfileValidation,
+      fpoId,
+      fpoCode,
+      reSyncFpo,
+      hasSeparateGstin,
       address,
+      officeAddress,
+      communicationAddress,
       city,
+      district,
       state,
       country,
       pinCode,
       phone,
+      mobile,
       email,
+      personalEmail,
       gstRegistrationType,
       gstin,
       stateCode,
       pan,
       gstRegistrationDate,
+      logo,
+      useFpoLogo,
       isPrimary,
       isDefault,
     } = req.body;
 
     assertCodeImmutable(branch.code, code, 'Branch');
 
-    const effectiveState = state !== undefined ? state : branch.state;
-    const statValidation = validateBranchStatutoryDetails({
-      gstRegistrationType: gstRegistrationType !== undefined ? gstRegistrationType : branch.gstRegistrationType,
-      gstin: gstin !== undefined ? gstin : branch.gstin,
-      stateCode: stateCode !== undefined ? stateCode : branch.stateCode,
-      pan: pan !== undefined ? pan : branch.pan,
-      gstRegistrationDate: gstRegistrationDate !== undefined ? gstRegistrationDate : branch.gstRegistrationDate,
-      state: effectiveState,
-    });
-    if (statValidation.error) {
-      return errorResponse(res, statValidation.error, 'VALIDATION_ERROR', 400);
+    const parentCompany = await Company.findById(branch.company);
+    const fpoResolution = await resolveFpoCompany(
+      req,
+      parentCompany,
+      fpoId !== undefined ? fpoId : branch.fpoId || branch.company,
+      fpoCode
+    );
+    if (fpoResolution.error) {
+      return errorResponse(res, fpoResolution.error, fpoResolution.code, fpoResolution.status);
+    }
+    const fpoCompany = fpoResolution.fpoCompany;
+
+    // Prevent moving branch across tenant companies if financial transactions already exist
+    if (fpoCompany && fpoCompany._id.toString() !== branch.company.toString()) {
+      const [vCount, txCount] = await Promise.all([
+        Voucher.countDocuments({ branch: branch._id }),
+        Transaction.countDocuments({ branch: branch._id }),
+      ]);
+      if (vCount > 0 || txCount > 0) {
+        return errorResponse(
+          res,
+          'Cannot change FPO linkage after vouchers or transactions have been recorded for this branch.',
+          'FPO_LINK_LOCKED',
+          400
+        );
+      }
+      branch.company = fpoCompany._id;
     }
 
-    if (name) branch.name = name.trim();
-    if (address !== undefined) branch.address = address;
-    if (city !== undefined) branch.city = city;
-    if (state !== undefined) branch.state = state;
-    if (country !== undefined) branch.country = country;
-    if (pinCode !== undefined) branch.pinCode = pinCode;
-    if (phone !== undefined) branch.phone = phone;
-    if (email !== undefined) branch.email = email ? email.trim().toLowerCase() : '';
+    const fpoSnapshot = extractFpoProfileSnapshot(fpoCompany);
+    const isProfileBranch = Boolean(
+      branch.communicationAddress && branch.district && branch.mobile
+    );
+    const isProfileFlow =
+      strictProfileValidation === true ||
+      isProfileBranch ||
+      fpoId !== undefined ||
+      fpoCode !== undefined ||
+      officeAddress !== undefined ||
+      communicationAddress !== undefined ||
+      district !== undefined ||
+      mobile !== undefined ||
+      personalEmail !== undefined ||
+      hasSeparateGstin !== undefined ||
+      useFpoLogo !== undefined ||
+      logo !== undefined;
+
+    const profileValidation = validateBranchProfileInputs({
+      isCreate: false,
+      isProfileFlow,
+      body: req.body,
+      existingBranch: branch,
+    });
+    if (profileValidation.error) {
+      return errorResponse(res, profileValidation.error, 'VALIDATION_ERROR', 400);
+    }
+    const normalizedProfile = profileValidation.data;
+
+    const nextSeparateGstin =
+      hasSeparateGstin !== undefined ? Boolean(hasSeparateGstin) : Boolean(branch.hasSeparateGstin);
+    const effectiveState = normalizedProfile.state || branch.state;
+
+    if (isProfileFlow && !nextSeparateGstin) {
+      branch.hasSeparateGstin = false;
+      branch.gstRegistrationType =
+        fpoSnapshot?.gstRegistrationType || (fpoSnapshot?.gstin ? 'Regular' : 'Unregistered');
+      branch.gstin = fpoSnapshot?.gstin || '';
+      branch.stateCode = fpoSnapshot?.gstin
+        ? fpoSnapshot.gstin.slice(0, 2)
+        : normalizeIndianState(effectiveState).code || '';
+      branch.pan = fpoSnapshot?.pan || branch.pan || '';
+      branch.gstRegistrationDate = null;
+    } else {
+      const targetGstin = gstin !== undefined ? gstin : branch.gstin;
+      if (isProfileFlow && nextSeparateGstin && (!targetGstin || !String(targetGstin).trim())) {
+        return errorResponse(
+          res,
+          'Separate state-specific GSTIN is required when separate GSTIN option is enabled.',
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+      const effectivePan =
+        isProfileFlow && fpoSnapshot?.pan ? fpoSnapshot.pan : pan !== undefined ? pan : branch.pan;
+      const statValidation = validateBranchStatutoryDetails({
+        gstRegistrationType:
+          gstRegistrationType !== undefined
+            ? gstRegistrationType
+            : nextSeparateGstin && targetGstin
+              ? 'Regular'
+              : branch.gstRegistrationType,
+        gstin: targetGstin,
+        stateCode: stateCode !== undefined ? stateCode : branch.stateCode,
+        pan: effectivePan,
+        gstRegistrationDate:
+          gstRegistrationDate !== undefined ? gstRegistrationDate : branch.gstRegistrationDate,
+        state: effectiveState,
+      });
+      if (statValidation.error) {
+        return errorResponse(res, statValidation.error, 'VALIDATION_ERROR', 400);
+      }
+
+      branch.hasSeparateGstin = nextSeparateGstin;
+      if (gstRegistrationType !== undefined || statValidation.data.gstRegistrationType !== undefined) {
+        branch.gstRegistrationType = statValidation.data.gstRegistrationType || 'Unregistered';
+      }
+      if (gstin !== undefined || statValidation.data.gstin !== undefined) {
+        branch.gstin = statValidation.data.gstin || '';
+      }
+      if (stateCode !== undefined || statValidation.data.stateCode !== undefined) {
+        branch.stateCode = statValidation.data.stateCode || '';
+      }
+      if (pan !== undefined || statValidation.data.pan !== undefined) {
+        branch.pan = statValidation.data.pan || '';
+      }
+      if (gstRegistrationDate !== undefined) {
+        branch.gstRegistrationDate = statValidation.data.gstRegistrationDate;
+      }
+    }
+
+    if (name !== undefined) {
+      if (!String(name).trim()) {
+        return errorResponse(res, 'Branch name cannot be empty.', 'VALIDATION_ERROR', 400);
+      }
+      branch.name = String(name).trim();
+    }
+
+    // Apply FPO-derived snapshot when FPO changed, branch lacks snapshot, or reSyncFpo is requested
+    const fpoChanged = fpoCompany && (!branch.fpoId || fpoCompany._id.toString() !== branch.fpoId.toString());
+    if (fpoSnapshot && (fpoChanged || reSyncFpo === true || !branch.fpoCode)) {
+      branch.fpoId = fpoCompany._id;
+      branch.fpoCode = fpoSnapshot.fpoCode;
+      branch.fpoName = fpoSnapshot.fpoName;
+      branch.registeredUnder = fpoSnapshot.registeredUnder;
+      branch.dateOfIncorporation = fpoSnapshot.dateOfIncorporation;
+      branch.cinNumber = fpoSnapshot.cinNumber;
+      branch.tanNumber = fpoSnapshot.tanNumber;
+      branch.pfRegistrationCode = fpoSnapshot.pfRegistrationCode;
+      branch.esicRegistrationCode = fpoSnapshot.esicRegistrationCode;
+      branch.ptOrganizationNo = fpoSnapshot.ptOrganizationNo;
+      branch.ptEmployerNo = fpoSnapshot.ptEmployerNo;
+      branch.registeredAddress = fpoSnapshot.registeredAddress;
+      if (!branch.pan && fpoSnapshot.pan) {
+        branch.pan = fpoSnapshot.pan;
+      }
+    }
+
+    if (officeAddress !== undefined || address !== undefined) {
+      branch.officeAddress = normalizedProfile.officeAddress;
+      branch.address = normalizedProfile.address;
+    }
+    if (communicationAddress !== undefined) {
+      branch.communicationAddress = normalizedProfile.communicationAddress;
+    }
+    if (district !== undefined || city !== undefined) {
+      branch.district = normalizedProfile.district;
+      branch.city = normalizedProfile.city;
+    }
+    if (state !== undefined) branch.state = normalizedProfile.state;
+    if (country !== undefined) branch.country = normalizedProfile.country || 'India';
+    if (pinCode !== undefined) branch.pinCode = normalizedProfile.pinCode;
+    if (mobile !== undefined || phone !== undefined) {
+      branch.mobile = normalizedProfile.mobile;
+      branch.phone = normalizedProfile.phone;
+    }
+    if (email !== undefined) branch.email = normalizedProfile.email;
+    if (personalEmail !== undefined) branch.personalEmail = normalizedProfile.personalEmail;
+    if (logo !== undefined || useFpoLogo !== undefined) {
+      branch.logo = normalizedProfile.logo;
+      branch.useFpoLogo = normalizedProfile.useFpoLogo;
+    }
     if (isPrimary !== undefined) branch.isPrimary = !!isPrimary;
     if (isDefault !== undefined) branch.isDefault = !!isDefault;
-
-    if (gstRegistrationType !== undefined || statValidation.data.gstRegistrationType !== undefined) {
-      branch.gstRegistrationType = statValidation.data.gstRegistrationType || 'Unregistered';
-    }
-    if (gstin !== undefined || statValidation.data.gstin !== undefined) {
-      branch.gstin = statValidation.data.gstin || '';
-    }
-    if (stateCode !== undefined || statValidation.data.stateCode !== undefined) {
-      branch.stateCode = statValidation.data.stateCode || '';
-    }
-    if (pan !== undefined || statValidation.data.pan !== undefined) {
-      branch.pan = statValidation.data.pan || '';
-    }
-    if (gstRegistrationDate !== undefined) {
-      branch.gstRegistrationDate = statValidation.data.gstRegistrationDate;
-    }
 
     branch.updatedBy = req.user._id;
     await branch.save();
 
-    return successResponse(res, { branch });
+    return successResponse(res, { branch: enrichBranchResponse(branch.toObject(), fpoCompany) });
   } catch (err) {
     next(err);
   }

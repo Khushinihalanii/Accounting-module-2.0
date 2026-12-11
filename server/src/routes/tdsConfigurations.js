@@ -8,9 +8,15 @@ import {
   updateRule,
   deleteRule,
   simulateCalculation,
+  getAdvanceTdsSections,
   calculateAdvancePaymentTds,
+  createAdvancePayment,
+  postAdvancePayment,
+  listAdvancePayments,
+  getAdvancePaymentById,
   calculateFinalBillTds,
   getPartyAdvancesWithTds,
+  linkPartyAdvanceToBills,
 } from '../controllers/tdsConfigurationController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
 
@@ -39,11 +45,45 @@ router.post(
   simulateCalculation
 );
 
-// TDS on Advance Payment (Gross-up & Normal modes)
+// Financial-year-aware TDS sections & rules for Advance Payments
+router.get(
+  '/advance-sections',
+  requirePermission('companies.read', 'ledgers.read', 'tds_configuration.read', 'vouchers.read'),
+  getAdvanceTdsSections
+);
+
+// TDS on Advance Payment (Gross-up & Normal modes + PAN/Threshold validation)
 router.post(
   '/calculate-advance-tds',
-  requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read', 'vouchers.read'),
+  requirePermission('companies.read', 'ledgers.read', 'tds_configuration.read', 'vouchers.read'),
   calculateAdvancePaymentTds
+);
+
+// Advance Payment Workflow (Create Draft / Post Payment / History / Details)
+router.get(
+  '/advance-payments',
+  requirePermission('vouchers.read', 'ledgers.read'),
+  listAdvancePayments
+);
+
+router.get(
+  '/advance-payments/:voucherId',
+  requirePermission('vouchers.read', 'ledgers.read'),
+  getAdvancePaymentById
+);
+
+router.post(
+  '/advance-payments',
+  requirePermission('vouchers.create'),
+  (req, res, next) =>
+    req.body?.status === 'posted' ? requirePermission('vouchers.post')(req, res, next) : next(),
+  createAdvancePayment
+);
+
+router.post(
+  '/advance-payments/:voucherId/post',
+  requirePermission('vouchers.post'),
+  postAdvancePayment
 );
 
 // TDS Final Bill Adjustment (prevents double deduction on advances)
@@ -53,11 +93,17 @@ router.post(
   calculateFinalBillTds
 );
 
-// Party unadjusted advances with prior TDS info
+// Party unadjusted advances with prior TDS info & linking to purchase invoices
 router.get(
   '/parties/:partyId/advances',
   requirePermission('companies.read', 'ledgers.read', 'vouchers.read'),
   getPartyAdvancesWithTds
+);
+
+router.post(
+  '/parties/:partyId/link-advance',
+  requirePermission('bill_allocations.allocate', 'vouchers.create', 'vouchers.update'),
+  linkPartyAdvanceToBills
 );
 
 // Listing & Details

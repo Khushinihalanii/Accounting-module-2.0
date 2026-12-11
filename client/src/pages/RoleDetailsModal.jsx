@@ -9,18 +9,10 @@ import {
   Edit2,
   Lock,
   History,
-  ShieldAlert,
-  GitBranch,
 } from 'lucide-react';
 import { rolesApi } from '../api/roles.js';
 import { LoadingState } from '../components/common/Feedback.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
-
-const RISK_BADGE = {
-  HIGH: { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' },
-  MEDIUM: { bg: '#fffbeb', color: '#b45309', border: '#fde68a' },
-  LOW: { bg: '#f0f9ff', color: '#0369a1', border: '#bae6fd' },
-};
 
 export default function RoleDetailsModal({
   isOpen,
@@ -143,10 +135,6 @@ export default function RoleDetailsModal({
                       <strong>Department:</strong> {role.department}
                     </span>
                   )}
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                    <GitBranch size={12} /> <strong>Data Scope:</strong>{' '}
-                    {(role.dataAccessScope?.type || 'own_branch').replace(/_/g, ' ')}
-                  </span>
                   {role.createdBy?.name && (
                     <span>
                       <strong>By:</strong> {role.createdBy.name}

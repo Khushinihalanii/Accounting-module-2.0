@@ -478,7 +478,6 @@ export async function getUser(req, res, next) {
     const userDoc = user.toObject();
     userDoc.effectivePermissions = authCtx.effectivePermissions;
     userDoc.effectiveDataScope = authCtx.dataAccessScope;
-    userDoc.riskLevel = authCtx.riskProfile.riskLevel;
 
     return successResponse(res, { user: userDoc });
   } catch (err) {

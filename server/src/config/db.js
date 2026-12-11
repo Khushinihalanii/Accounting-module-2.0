@@ -1,7 +1,7 @@
 import dns from 'node:dns';
 import mongoose from 'mongoose';
 import { execSync } from 'child_process';
-import { env } from './env.js';
+import { env, getMongoTargetSummary } from './env.js';
 
 try {
   dns.setDefaultResultOrder('ipv4first');
@@ -324,9 +324,11 @@ export async function connectDB(uri = getEffectiveUri()) {
   };
 
   connectionPromise = (async () => {
+    const target = getMongoTargetSummary(uri);
     try {
-      const maskedUri = maskMongoUri(uri);
-      console.log(`[Database] Connecting to MongoDB (${maskedUri})...`);
+      console.log(
+        `[Database] Connecting to MongoDB [Host: ${target.host}, Database: ${target.databaseName}, TLS: ${target.isTls ? 'enabled' : 'disabled'}, Atlas: ${target.isAtlas ? 'yes' : 'no'}]...`
+      );
 
       await mongoose.connect(uri, connectOptions);
 
@@ -337,7 +339,7 @@ export async function connectDB(uri = getEffectiveUri()) {
       dbState.lastErrorMessage = null;
 
       console.log(
-        `[Database] MongoDB connection established successfully [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`
+        `[Database] Connection status: CONNECTED | Host: ${mongoose.connection.host} | Database: ${mongoose.connection.name}`
       );
 
       await runStartupIndexMigrations(uri);
@@ -356,7 +358,7 @@ export async function connectDB(uri = getEffectiveUri()) {
             dbState.lastErrorMessage = null;
 
             console.log(
-              `[Database] MongoDB connection established via fallback replica set URI [Cluster/Host: ${mongoose.connection.host}, Database: ${mongoose.connection.name}].`
+              `[Database] Connection status: CONNECTED (SRV resolved) | Host: ${mongoose.connection.host} | Database: ${mongoose.connection.name}`
             );
             await runStartupIndexMigrations(uri);
             return mongoose.connection;
@@ -364,7 +366,9 @@ export async function connectDB(uri = getEffectiveUri()) {
             const classifiedFallback = classifyDbError(fallbackError);
             dbState.lastErrorCategory = classifiedFallback.category;
             dbState.lastErrorMessage = classifiedFallback.message;
-            console.error('[Database] Fallback MongoDB connection also failed:', fallbackError.message);
+            console.error(
+              `[Database] Connection status: ERROR (${classifiedFallback.category}) | Host: ${target.host} | Database: ${target.databaseName} | Error: ${fallbackError.message}`
+            );
           }
         }
       }
@@ -373,7 +377,9 @@ export async function connectDB(uri = getEffectiveUri()) {
       dbState.lastPingAt = 0;
       dbState.lastErrorCategory = classified.category;
       dbState.lastErrorMessage = classified.message;
-      console.error(`[Database] MongoDB connection error (${classified.category}): ${error.message}`);
+      console.error(
+        `[Database] Connection status: ERROR (${classified.category}) | Host: ${target.host} | Database: ${target.databaseName} | Error: ${error.message}`
+      );
       throw error;
     }
   })().finally(() => {

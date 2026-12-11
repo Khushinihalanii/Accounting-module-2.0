@@ -867,7 +867,7 @@ export default function AppRoutes() {
         <Route
           path="companies"
           element={
-            <ProtectedRoute permission="companies.read" allowSuperAdmin>
+            <ProtectedRoute permission={['companies.read', 'companies.create']} allowSuperAdmin>
               <CompaniesPage />
             </ProtectedRoute>
           }

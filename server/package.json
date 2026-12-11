@@ -6,7 +6,7 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch-path=src src/server.js",
+    "dev": "node --watch-path=src --watch-path=.env src/server.js",
     "setup:admin": "node scripts/initAdmin.js",
     "test": "node --test --test-concurrency=1 tests/**/*.test.js"
   },

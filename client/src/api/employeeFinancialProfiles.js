@@ -27,7 +27,7 @@ export const employeeFinancialProfilesApi = {
   },
 
   /**
-   * Get next available sequential profile code (e.g. EFP-0001)
+   * Get next available sequential profile code (e.g. EMP-FIN-0001)
    */
   getNextCode: (companyId) => {
     return apiRequest(`/companies/${companyId}/employee-financial-profiles/next-code`);

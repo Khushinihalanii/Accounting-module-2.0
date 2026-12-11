@@ -1,5 +1,6 @@
+import mongoose from 'mongoose';
 import {
-  allocateNextProfileCode,
+  previewNextProfileCode,
   createFinancialProfile as serviceCreateProfile,
   getFinancialProfileById as serviceGetProfileById,
   listFinancialProfiles as serviceListProfiles,
@@ -10,21 +11,28 @@ import {
 import { successResponse, errorResponse } from '../utils/response.js';
 
 function getCompanyId(req) {
-  return (
-    req.params.companyId ||
-    req.company?._id?.toString() ||
-    req.headers['x-company-id'] ||
-    req.query.companyId
-  );
+  const candidates = [
+    req.params.companyId,
+    req.company?._id?.toString(),
+    req.headers['x-company-id'],
+    req.body?.companyId,
+    req.query.companyId,
+  ];
+  for (const val of candidates) {
+    if (val && val !== 'undefined' && val !== 'null') {
+      return val.toString();
+    }
+  }
+  return null;
 }
 
 export async function getNextCode(req, res, next) {
   try {
     const companyId = getCompanyId(req);
-    if (!companyId) {
+    if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) {
       return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
     }
-    const nextCode = await allocateNextProfileCode(companyId);
+    const nextCode = await previewNextProfileCode(companyId);
     return successResponse(res, { nextCode });
   } catch (err) {
     next(err);
@@ -39,7 +47,8 @@ export async function listFinancialProfiles(req, res, next) {
     }
 
     const result = await serviceListProfiles(companyId, req.query);
-    return successResponse(res, result.profiles, 200, {
+    return successResponse(res, {
+      profiles: result.profiles,
       total: result.total,
       page: result.page,
       limit: result.limit,

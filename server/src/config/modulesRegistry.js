@@ -1049,79 +1049,6 @@ export function getPermissionsRegistryPayload(context = null) {
 }
 
 /**
- * Risk classification per operation / permission key.
- * LOW: View, Print, Export, Download
- * MEDIUM: Create, Edit/Update, Post, Import, Calculate, Reconcile, Configure
- * HIGH: Delete, Cancel, Reverse, Unmatch, Approve, Reject, Override, Close Financial Year, Manage Settings, Disable/Archive
- */
-const HIGH_RISK_ACTIONS = new Set([
-  'delete',
-  'cancel',
-  'reverse',
-  'unmatch',
-  'approve',
-  'reject',
-  'override',
-  'close_fy',
-  'archive',
-  'disable',
-  'manage',
-  'manage_settings',
-]);
-
-const MEDIUM_RISK_ACTIONS = new Set([
-  'create',
-  'update',
-  'post',
-  'import',
-  'import_statement',
-  'calculate',
-  'reconcile',
-  'configure',
-  'allocate',
-  'hold',
-]);
-
-export function classifyPermissionRisk(permissionKey = '') {
-  if (!permissionKey || typeof permissionKey !== 'string') return 'LOW';
-  if (permissionKey === '*') return 'HIGH';
-  if (SUPER_ADMIN_ONLY_PERMISSIONS.includes(permissionKey)) return 'HIGH';
-  const parts = permissionKey.split('.');
-  const action = parts[parts.length - 1];
-  if (HIGH_RISK_ACTIONS.has(action)) return 'HIGH';
-  if (MEDIUM_RISK_ACTIONS.has(action)) return 'MEDIUM';
-  return 'LOW';
-}
-
-export function computeRoleRiskProfile(permissions = []) {
-  const highRiskPermissions = [];
-  const mediumRiskPermissions = [];
-  const lowRiskPermissions = [];
-
-  for (const perm of Array.from(new Set(permissions || []))) {
-    const risk = classifyPermissionRisk(perm);
-    if (risk === 'HIGH') highRiskPermissions.push(perm);
-    else if (risk === 'MEDIUM') mediumRiskPermissions.push(perm);
-    else lowRiskPermissions.push(perm);
-  }
-
-  const riskLevel =
-    highRiskPermissions.length > 0
-      ? 'HIGH'
-      : mediumRiskPermissions.length > 0
-      ? 'MEDIUM'
-      : 'LOW';
-
-  return {
-    riskLevel,
-    highRiskCount: highRiskPermissions.length,
-    highRiskPermissions,
-    mediumRiskPermissions,
-    lowRiskPermissions,
-  };
-}
-
-/**
  * Returns true if a permission represents an executable write/transactional operation
  * on a Coming Soon module (which must remain disabled/non-grantable).
  */
@@ -1142,7 +1069,6 @@ function op(opType, permissionKey, label, comingSoon = false) {
     opType,
     permissionKey,
     label,
-    risk: classifyPermissionRisk(permissionKey),
     comingSoon,
     executable: !comingSoon || opType === 'view',
   };
@@ -1562,114 +1488,6 @@ export const ERP_MODULE_TREE = [
   })),
 ];
 
-export const SPECIAL_OPERATIONS_CATALOG = [
-  {
-    permissionKey: 'vouchers.approve',
-    label: 'Approve Pending Vouchers & SORs',
-    module: 'Financial Accounting — Voucher Operations',
-    risk: 'HIGH',
-    warning: 'Allows formal approval of accounting vouchers and service orders into posted books.',
-  },
-  {
-    permissionKey: 'vouchers.reject',
-    label: 'Reject Submitted Vouchers',
-    module: 'Financial Accounting — Voucher Operations',
-    risk: 'HIGH',
-    warning: 'Allows rejecting submitted transactions back to draft or cancelled states.',
-  },
-  {
-    permissionKey: 'vouchers.cancel',
-    label: 'Cancel Posted Vouchers & Invoices',
-    module: 'Financial Accounting — Voucher Operations',
-    risk: 'HIGH',
-    warning: 'Cancelling posted entries alters ledger closing balances and statutory registers.',
-  },
-  {
-    permissionKey: 'vouchers.reverse',
-    label: 'Reverse Posted Vouchers',
-    module: 'Financial Accounting — Voucher Operations',
-    risk: 'HIGH',
-    warning: 'Permits creating reversal / undo entries on finalized vouchers.',
-  },
-  {
-    permissionKey: 'vouchers.delete',
-    label: 'Delete Vouchers',
-    module: 'Financial Accounting — Voucher Operations',
-    risk: 'HIGH',
-    warning: 'Permanent removal of voucher records.',
-  },
-  {
-    permissionKey: 'banking.unmatch',
-    label: 'Unmatch / Reverse Bank Reconciliation',
-    module: 'Financial Accounting — Banking & BRS',
-    risk: 'HIGH',
-    warning: 'Reverts reconciled bank statement clearance dates.',
-  },
-  {
-    permissionKey: 'credit_limits.override',
-    label: 'Override Party Credit Limits',
-    module: 'Financial Accounting — Credit Control',
-    risk: 'HIGH',
-    warning: 'Allows bypassing enforced debtor/creditor credit caps during voucher posting.',
-  },
-  {
-    permissionKey: 'bill_allocations.revert',
-    label: 'Revert Settled Bill Allocations',
-    module: 'Financial Accounting — Bill Allocation',
-    risk: 'HIGH',
-    warning: 'Reopens settled receivable/payable bill knock-offs.',
-  },
-  {
-    permissionKey: 'ledgers.delete',
-    label: 'Delete Account Ledgers & Masters',
-    module: 'Financial Accounting — Master Records',
-    risk: 'HIGH',
-    warning: 'Destructive action on Chart of Accounts / Master Records.',
-  },
-  {
-    permissionKey: 'budgets.approve',
-    label: 'Approve Financial Budgets',
-    module: 'Financial Accounting — Budgets',
-    risk: 'HIGH',
-    warning: 'Approves departmental and company-wide budget caps.',
-  },
-  {
-    permissionKey: 'branches.manage',
-    label: 'Administer Branch Scope & Numbering',
-    module: 'Company Management — Branches',
-    risk: 'HIGH',
-    warning: 'Grants branch structure & branch-level administration privileges.',
-  },
-  {
-    permissionKey: 'roles.delete',
-    label: 'Delete Custom RBAC Roles',
-    module: 'Administration — Roles',
-    risk: 'HIGH',
-    warning: 'Allows permanently deleting RBAC roles.',
-  },
-  {
-    permissionKey: 'users.disable',
-    label: 'Activate / Disable User Accounts',
-    module: 'Administration — Users',
-    risk: 'HIGH',
-    warning: 'Allows suspending employee ERP access.',
-  },
-  {
-    permissionKey: 'companies.close_fy',
-    label: 'Close Financial Year (Super Admin)',
-    module: 'Company Management',
-    risk: 'HIGH',
-    warning: 'Locks historical fiscal periods against posting. Restricted to Super Admin.',
-  },
-  {
-    permissionKey: 'system_settings.update',
-    label: 'Modify Global Security & Company Ceilings',
-    module: 'Administration — System Settings',
-    risk: 'HIGH',
-    warning: 'Global security policy configuration. Restricted to Super Admin.',
-  },
-];
-
 /**
  * Returns the 4-level ERP Module Tree filtered by company enabledModules, permission ceilings, and actor permissions.
  */
@@ -1758,26 +1576,7 @@ export function getModuleTreeRegistryPayload(context = null) {
     }
   }
 
-  const eligiblePermSet = new Set();
-  moduleTree.forEach((m) =>
-    (m.submodules || []).forEach((s) =>
-      (s.features || []).forEach((f) =>
-        (f.operations || []).forEach((o) => {
-          if (o.executable !== false && (!o.comingSoon || o.opType === 'view')) {
-            eligiblePermSet.add(o.permissionKey);
-          }
-        })
-      )
-    )
-  );
-
-  const specialOperations = SPECIAL_OPERATIONS_CATALOG.filter((sp) => {
-    if (!filterByContext || isSuperAdmin) return true;
-    return eligiblePermSet.has(sp.permissionKey);
-  });
-
   return {
     moduleTree,
-    specialOperations,
   };
 }

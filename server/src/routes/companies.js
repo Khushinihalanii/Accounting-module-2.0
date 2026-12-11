@@ -26,9 +26,9 @@ const router = Router();
 router.use(authenticate);
 
 // Company routes
-router.get('/', requirePermission('companies.read'), listCompanies);
-router.post('/', requireSuperAdmin, createCompany);
-router.get('/:id', requirePermission('companies.read'), getCompany);
+router.get('/', requirePermission('companies.read', 'companies.create', 'branches.manage'), listCompanies);
+router.post('/', requirePermission('companies.create'), createCompany);
+router.get('/:id', requirePermission('companies.read', 'branches.manage'), getCompany);
 router.patch('/:id', requireSuperAdmin, updateCompany);
 router.put('/:id', requireSuperAdmin, updateCompany);
 router.patch('/:id/status', requireSuperAdmin, updateCompanyStatus);

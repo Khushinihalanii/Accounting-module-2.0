@@ -3,7 +3,6 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ShieldCheck,
   Shield,
-  ShieldAlert,
   Key,
   Lock,
   Plus,
@@ -49,7 +48,6 @@ export default function RolesPage() {
     activeRoles: 0,
     inactiveRoles: 0,
     customRoles: 0,
-    highRiskRoles: 0,
     totalAssignedUsers: 0,
   });
 
@@ -390,19 +388,6 @@ export default function RolesPage() {
         <div className="card" style={{ padding: '0.9rem 1.1rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>
-              High-Risk Roles
-            </span>
-            <ShieldAlert size={17} color="#dc2626" />
-          </div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#dc2626', marginTop: '0.3rem' }}>
-            {stats.highRiskRoles || 0}
-          </div>
-          <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>With critical operations</div>
-        </div>
-
-        <div className="card" style={{ padding: '0.9rem 1.1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>
               Custom Roles
             </span>
             <Layers size={17} color="#0284c7" />
@@ -574,7 +559,6 @@ export default function RolesPage() {
                   <th style={{ minWidth: '185px' }}>Role Name</th>
                   <th style={{ minWidth: '125px' }}>Code</th>
                   <th style={{ minWidth: '220px' }}>Description</th>
-                  <th style={{ minWidth: '140px' }}>Data Scope</th>
                   <th style={{ minWidth: '110px' }}>Permissions</th>
                   <th style={{ minWidth: '125px' }}>Assigned Users</th>
                   <th style={{ minWidth: '90px' }}>Status</th>
@@ -589,9 +573,6 @@ export default function RolesPage() {
                   const permissionsCount = role.permissions?.length || 0;
                   const assignedCount = role.assignedUserCount || 0;
                   const lastUpdated = role.updatedAt || role.createdAt;
-                  const dataScopeLabel = (role.dataAccessScope?.type || 'own_branch')
-                    .replace(/_/g, ' ')
-                    .replace(/\b\w/g, (c) => c.toUpperCase());
 
                   return (
                     <tr
@@ -673,11 +654,6 @@ export default function RolesPage() {
                             Dept: {role.department}
                           </span>
                         )}
-                      </td>
-
-                      {/* Data Scope */}
-                      <td style={{ fontSize: '0.8rem', color: '#334155', fontWeight: 500 }}>
-                        {dataScopeLabel}
                       </td>
 
                       {/* Permissions */}

@@ -23,6 +23,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import tdsConfigurationsApi from '../../api/tdsConfigurations.js';
 import TdsConfigurationModal, { TDS_NATURE_OPTIONS } from './TdsConfigurationModal.jsx';
 import TdsConfigurationDisplayModal from './TdsConfigurationDisplayModal.jsx';
+import AdvanceTdsCalculatorModal from '../../components/accounting/AdvanceTdsCalculatorModal.jsx';
 
 export default function TdsConfigurationPage() {
   const { selectedCompany } = useCompany();
@@ -61,6 +62,7 @@ export default function TdsConfigurationPage() {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [ruleToDelete, setRuleToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [isAdvanceWorkflowOpen, setIsAdvanceWorkflowOpen] = useState(false);
 
   // Fetch rules from API
   const fetchRules = useCallback(async () => {
@@ -185,6 +187,16 @@ export default function TdsConfigurationPage() {
         </div>
 
         <div style={{ display: 'flex', gap: 10 }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setIsAdvanceWorkflowOpen(true)}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', backgroundColor: '#eef2ff', borderColor: '#c7d2fe', color: '#4338ca', fontWeight: 600 }}
+          >
+            <Calculator size={15} />
+            TDS on Advance Payment
+          </button>
+
           <button
             type="button"
             className="btn btn-secondary"
@@ -746,6 +758,12 @@ export default function TdsConfigurationPage() {
           </div>
         </div>
       )}
+      <AdvanceTdsCalculatorModal
+        isOpen={isAdvanceWorkflowOpen}
+        onClose={() => setIsAdvanceWorkflowOpen(false)}
+        companyId={companyId}
+        onTransactionSuccess={fetchRules}
+      />
     </div>
   );
 }

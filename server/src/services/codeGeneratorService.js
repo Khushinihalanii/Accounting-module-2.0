@@ -22,6 +22,14 @@ export const MASTER_CODE_CONFIG = {
     companyField: 'companyId',
     codeField: 'employeeCode',
   },
+  EmployeeFinancialProfile: {
+    entityType: 'EmployeeFinancialProfile',
+    entityPrefix: 'EMP-FIN',
+    unitScoped: false,
+    padLength: 4,
+    companyField: 'companyId',
+    codeField: 'profileCode',
+  },
   Party: {
     entityType: 'Party',
     entityPrefix: 'PTY',
@@ -121,6 +129,14 @@ export const MASTER_CODE_CONFIG = {
   TdsConfiguration: {
     entityType: 'TdsConfiguration',
     entityPrefix: 'TDS',
+    unitScoped: false,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'documentNumber',
+  },
+  ManualBillAllocation: {
+    entityType: 'ManualBillAllocation',
+    entityPrefix: 'MBA',
     unitScoped: false,
     padLength: 4,
     companyField: 'company',
@@ -605,6 +621,7 @@ export async function saveWithCodeRetry(createFn, allocateFn, maxAttempts = 4) {
         err.keyPattern &&
         (err.keyPattern.code ||
           err.keyPattern.employeeCode ||
+          err.keyPattern.profileCode ||
           err.keyPattern.vendorCode ||
           err.keyPattern.serviceCode ||
           err.keyPattern.documentNumber);

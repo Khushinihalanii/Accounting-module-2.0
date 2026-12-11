@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../components/common/Modal.jsx';
 import {
   ShieldCheck,
-  ShieldAlert,
   Check,
   ArrowLeft,
   ArrowRight,
@@ -16,8 +15,6 @@ import {
   ChevronRight,
   ChevronsDown,
   ChevronsUp,
-  Lock,
-  GitBranch,
   CheckCircle2,
   FolderTree,
 } from 'lucide-react';
@@ -29,9 +26,7 @@ const WIZARD_STEPS = [
   { id: 1, title: 'Role Details' },
   { id: 2, title: 'Modules & Submodules' },
   { id: 3, title: 'CRUD Matrix' },
-  { id: 4, title: 'Special Ops & Risk' },
-  { id: 5, title: 'Data Scope' },
-  { id: 6, title: 'Review & Save' },
+  { id: 4, title: 'Review & Save' },
 ];
 
 const MATRIX_COLUMNS = [
@@ -52,41 +47,6 @@ const MODE_LABELS = {
   custom: { label: 'Custom', bg: '#fef3c7', color: '#b45309', border: '#fde68a' },
   full: { label: 'Full Access', bg: '#dcfce7', color: '#15803d', border: '#bbf7d0' },
 };
-
-const RISK_STYLES = {
-  HIGH: { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca', dot: '#dc2626' },
-  MEDIUM: { bg: '#fffbeb', color: '#b45309', border: '#fde68a', dot: '#d97706' },
-  LOW: { bg: '#f0f9ff', color: '#0369a1', border: '#bae6fd', dot: '#0284c7' },
-};
-
-const DATA_SCOPE_OPTIONS = [
-  {
-    id: 'own_records',
-    title: 'Own Records',
-    description: 'Restrict data visibility to records created by the user.',
-  },
-  {
-    id: 'assigned_records',
-    title: 'Assigned Records',
-    description: 'User can view and act on records assigned to them or their team.',
-  },
-  {
-    id: 'own_branch',
-    title: 'Own Branch',
-    description: 'Scoped strictly to the user default / assigned branch only.',
-  },
-  {
-    id: 'selected_branches',
-    title: 'Selected Branches',
-    description: 'Grant access only to explicitly selected operational branches below.',
-  },
-  {
-    id: 'all_branches',
-    title: 'All Branches (Consolidated)',
-    description: 'Company-wide consolidated view across every active branch.',
-    requiresAllBranches: true,
-  },
-];
 
 const DEPARTMENT_SUGGESTIONS = [
   'Finance & Accounts',
@@ -120,9 +80,8 @@ function collectModuleExecutableKeys(mod) {
 }
 
 export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, onSuccess }) {
-  const { isSuperAdmin, user } = useAuth();
+  const { isSuperAdmin } = useAuth();
   const { companies, selectedCompany } = useCompany();
-  const canGrantAllBranches = isSuperAdmin || Boolean(user?.canAccessAllBranches || user?.allBranchesAccess);
 
   const isEditing = !!role;
   const isDuplicating = !!duplicateFrom;
@@ -144,19 +103,12 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
   const [expandedSubmodules, setExpandedSubmodules] = useState(new Set());
   const [expandedFeatures, setExpandedFeatures] = useState(new Set());
   const [expandedMatrixModules, setExpandedMatrixModules] = useState(new Set());
-  const [highRiskAcknowledged, setHighRiskAcknowledged] = useState(false);
 
-  // Step 5: Data Access Scope
-  const [dataScopeType, setDataScopeType] = useState('own_branch');
-  const [scopedBranchIds, setScopedBranchIds] = useState([]);
-
-  // Step 6: Reason
+  // Step 4: Reason
   const [auditReason, setAuditReason] = useState('');
 
   // Registry from Backend
   const [moduleTree, setModuleTree] = useState([]);
-  const [specialOperations, setSpecialOperations] = useState([]);
-  const [companyBranches, setCompanyBranches] = useState([]);
   const [allEligiblePerms, setAllEligiblePerms] = useState(new Set());
   const [companyPolicy, setCompanyPolicy] = useState(null);
   const [loadingRegistry, setLoadingRegistry] = useState(false);
@@ -189,8 +141,6 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
       .then((res) => {
         const tree = res.moduleTree || [];
         setModuleTree(tree);
-        setSpecialOperations(res.specialOperations || []);
-        setCompanyBranches(res.companyBranches || []);
         const eligible = new Set(res.allPermissions || []);
         setAllEligiblePerms(eligible);
         if (!isSuperAdmin && eligible.size > 0) {
@@ -200,7 +150,6 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
       })
       .catch(() => {
         setModuleTree([]);
-        setSpecialOperations([]);
       })
       .finally(() => setLoadingRegistry(false));
   }, [isOpen, targetCompanyId, isSuperAdmin]);
@@ -227,9 +176,6 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
       setDescription(role.description || '');
       setStatus(role.status || 'active');
       setSelectedPermissions(new Set(role.permissions || []));
-      setDataScopeType(role.dataAccessScope?.type || 'own_branch');
-      setScopedBranchIds((role.dataAccessScope?.branchIds || []).map((b) => String(b._id || b)));
-      setHighRiskAcknowledged(Boolean(role.highRiskAcknowledged));
     } else if (duplicateFrom) {
       const copyName = `${duplicateFrom.name} (Copy)`;
       setName(copyName);
@@ -239,11 +185,6 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
       setDescription(duplicateFrom.description || '');
       setStatus('active');
       setSelectedPermissions(new Set(duplicateFrom.permissions || []));
-      setDataScopeType(duplicateFrom.dataAccessScope?.type || 'own_branch');
-      setScopedBranchIds(
-        (duplicateFrom.dataAccessScope?.branchIds || []).map((b) => String(b._id || b))
-      );
-      setHighRiskAcknowledged(false);
     } else {
       setName('');
       setCode('');
@@ -252,9 +193,6 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
       setDescription('');
       setStatus('active');
       setSelectedPermissions(new Set());
-      setDataScopeType('own_branch');
-      setScopedBranchIds([]);
-      setHighRiskAcknowledged(false);
     }
   }, [isOpen, role, duplicateFrom]);
 
@@ -295,7 +233,7 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
   const filteredTree = useMemo(() => filterTreeByQuery(treeSearch), [moduleTree, treeSearch]);
   const filteredMatrixTree = useMemo(() => filterTreeByQuery(matrixSearch), [moduleTree, matrixSearch]);
 
-  // Risk calculation from currently selected permissions
+  // Operation lookup from module tree
   const operationLookup = useMemo(() => {
     const map = new Map();
     moduleTree.forEach((m) =>
@@ -316,26 +254,6 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
     );
     return map;
   }, [moduleTree]);
-
-  const riskBreakdown = useMemo(() => {
-    const high = [];
-    const medium = [];
-    const low = [];
-    Array.from(selectedPermissions).forEach((perm) => {
-      const meta = operationLookup.get(perm);
-      const risk = meta?.risk || (perm.endsWith('.delete') || perm.endsWith('.approve') || perm.endsWith('.cancel') || perm.endsWith('.reverse') || perm.endsWith('.override') || perm.endsWith('.manage') ? 'HIGH' : perm.endsWith('.create') || perm.endsWith('.update') || perm.endsWith('.post') ? 'MEDIUM' : 'LOW');
-      const entry = {
-        permissionKey: perm,
-        label: meta?.label || perm,
-        moduleName: meta?.moduleName || perm.split('.')[0],
-        risk,
-      };
-      if (risk === 'HIGH') high.push(entry);
-      else if (risk === 'MEDIUM') medium.push(entry);
-      else low.push(entry);
-    });
-    return { high, medium, low };
-  }, [selectedPermissions, operationLookup]);
 
   // Toggle helpers
   const togglePermissionKeys = (keys, shouldEnable) => {
@@ -429,19 +347,13 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
     if (step === 3 && selectedPermissions.size === 0) {
       errors.permissions = 'Please assign at least one module or operation permission before proceeding.';
     }
-    if (step === 4 && riskBreakdown.high.length > 0 && !highRiskAcknowledged) {
-      errors.risk = 'Please acknowledge the high-risk permission security warning to proceed.';
-    }
-    if (step === 5 && dataScopeType === 'selected_branches' && scopedBranchIds.length === 0) {
-      errors.dataScope = 'Please select at least one branch for Selected Branches scope.';
-    }
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
   };
 
   const handleNext = () => {
     if (validateStep(currentStep)) {
-      setCurrentStep((prev) => Math.min(6, prev + 1));
+      setCurrentStep((prev) => Math.min(4, prev + 1));
     }
   };
 
@@ -457,14 +369,11 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
 
   const handleSubmit = async () => {
     if (selectedPermissions.size === 0) {
-      setError('At least one permission must be granted.');
-      return;
-    }
-    if (riskBreakdown.high.length > 0 && !highRiskAcknowledged) {
-      setCurrentStep(4);
+      setCurrentStep(3);
       setValidationErrors({
-        risk: 'Please acknowledge the high-risk permissions warning before saving.',
+        permissions: 'Please assign at least one module or operation permission before saving.',
       });
+      setError('At least one permission must be granted.');
       return;
     }
 
@@ -491,12 +400,6 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
         description: description.trim(),
         status,
         permissions: permsArray,
-        specialPermissions: riskBreakdown.high.map((h) => h.permissionKey),
-        dataAccessScope: {
-          type: dataScopeType,
-          branchIds: dataScopeType === 'selected_branches' ? scopedBranchIds : [],
-        },
-        highRiskAcknowledged: riskBreakdown.high.length === 0 ? true : highRiskAcknowledged,
         moduleTreeSelections: {
           modules: selectedModulesList,
           submodules: selectedSubmodulesList,
@@ -555,9 +458,8 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
       selectedModules,
       selectedSubmodules,
       totalPermissions: selectedPermissions.size,
-      highRiskCount: riskBreakdown.high.length,
     };
-  }, [moduleTree, selectedPermissions, riskBreakdown.high.length]);
+  }, [moduleTree, selectedPermissions]);
 
   if (!isOpen) return null;
 
@@ -575,7 +477,7 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
       maxWidth="1180px"
     >
       <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '86vh', overflow: 'hidden' }}>
-        {/* 6-Step Progress Stepper */}
+        {/* 4-Step Progress Stepper */}
         <div
           style={{
             padding: '0.85rem 1.5rem',
@@ -640,8 +542,7 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
           </div>
 
           <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#2563eb', backgroundColor: '#eff6ff', padding: '0.25rem 0.65rem', borderRadius: '9999px', border: '1px solid #bfdbfe' }}>
-            {selectedPermissions.size} Permissions • Risk:{' '}
-            {riskBreakdown.high.length > 0 ? 'HIGH' : riskBreakdown.medium.length > 0 ? 'MEDIUM' : 'LOW'}
+            {selectedPermissions.size} Permissions
           </div>
         </div>
 
@@ -1447,219 +1348,8 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
             </div>
           )}
 
-          {/* STEP 4: Special Operations & Risk Classification */}
+          {/* STEP 4: Review & Save Policy */}
           {currentStep === 4 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.85rem' }}>
-                <div style={{ padding: '0.9rem 1rem', borderRadius: '8px', border: `1px solid ${RISK_STYLES.LOW.border}`, backgroundColor: RISK_STYLES.LOW.bg }}>
-                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: RISK_STYLES.LOW.color }}>LOW RISK OPERATIONS</div>
-                  <div style={{ fontSize: '1.4rem', fontWeight: 800, color: RISK_STYLES.LOW.color, marginTop: 4 }}>{riskBreakdown.low.length}</div>
-                  <div style={{ fontSize: '0.72rem', color: '#475569' }}>View, Print, Export, Download</div>
-                </div>
-                <div style={{ padding: '0.9rem 1rem', borderRadius: '8px', border: `1px solid ${RISK_STYLES.MEDIUM.border}`, backgroundColor: RISK_STYLES.MEDIUM.bg }}>
-                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: RISK_STYLES.MEDIUM.color }}>MEDIUM RISK OPERATIONS</div>
-                  <div style={{ fontSize: '1.4rem', fontWeight: 800, color: RISK_STYLES.MEDIUM.color, marginTop: 4 }}>{riskBreakdown.medium.length}</div>
-                  <div style={{ fontSize: '0.72rem', color: '#475569' }}>Create, Edit, Post, Reconcile, Import</div>
-                </div>
-                <div style={{ padding: '0.9rem 1rem', borderRadius: '8px', border: `1px solid ${RISK_STYLES.HIGH.border}`, backgroundColor: RISK_STYLES.HIGH.bg }}>
-                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: RISK_STYLES.HIGH.color }}>HIGH RISK OPERATIONS</div>
-                  <div style={{ fontSize: '1.4rem', fontWeight: 800, color: RISK_STYLES.HIGH.color, marginTop: 4 }}>{riskBreakdown.high.length}</div>
-                  <div style={{ fontSize: '0.72rem', color: '#475569' }}>Delete, Cancel, Reverse, Approve, Override, Admin</div>
-                </div>
-              </div>
-
-              {/* High-Risk Warning & Authorization Acknowledgment */}
-              {riskBreakdown.high.length > 0 && (
-                <div
-                  style={{
-                    padding: '1rem 1.15rem',
-                    borderRadius: '8px',
-                    backgroundColor: '#fef2f2',
-                    border: '1px solid #fecaca',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#b91c1c', fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.35rem' }}>
-                    <ShieldAlert size={18} />
-                    High-Risk Security Warning ({riskBreakdown.high.length} Critical Permissions Selected)
-                  </div>
-                  <p style={{ margin: '0 0 0.7rem', fontSize: '0.8rem', color: '#7f1d1d' }}>
-                    This role grants high-impact accounting or administrative actions (such as deleting ledgers, cancelling/reversing vouchers, overriding credit limits, or managing security access). Every execution is permanently logged in the audit trail.
-                  </p>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 700, fontSize: '0.82rem', color: '#991b1b' }}>
-                    <input
-                      type="checkbox"
-                      checked={highRiskAcknowledged}
-                      onChange={(e) => {
-                        setHighRiskAcknowledged(e.target.checked);
-                        if (validationErrors.risk) setValidationErrors((p) => ({ ...p, risk: null }));
-                      }}
-                      style={{ width: '16px', height: '16px', accentColor: '#dc2626' }}
-                    />
-                    I confirm these high-risk privileges are authorized under company internal control policy.
-                  </label>
-                  {validationErrors.risk && (
-                    <div style={{ color: '#dc2626', fontSize: '0.76rem', marginTop: '0.35rem' }}>
-                      {validationErrors.risk}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Special Operations Interactive Controls */}
-              <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden' }}>
-                <div style={{ padding: '0.75rem 1rem', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', fontWeight: 700, fontSize: '0.85rem', color: '#0f172a' }}>
-                  Special & High-Risk Workflow Permissions
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '0.65rem', padding: '0.85rem' }}>
-                  {specialOperations.map((sp) => {
-                    const checked = selectedPermissions.has(sp.permissionKey);
-                    const rs = RISK_STYLES[sp.risk] || RISK_STYLES.HIGH;
-                    return (
-                      <label
-                        key={sp.permissionKey}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: '0.6rem',
-                          padding: '0.7rem 0.85rem',
-                          borderRadius: '6px',
-                          border: `1px solid ${checked ? rs.border : '#e2e8f0'}`,
-                          backgroundColor: checked ? rs.bg : '#ffffff',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => togglePermissionKeys([sp.permissionKey], e.target.checked)}
-                          style={{ marginTop: 3, accentColor: '#dc2626' }}
-                        />
-                        <div style={{ flex: 1 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontWeight: 700, fontSize: '0.82rem', color: '#0f172a' }}>{sp.label}</span>
-                            <span style={{ fontSize: '0.64rem', fontWeight: 800, padding: '1px 6px', borderRadius: '4px', backgroundColor: rs.bg, color: rs.color, border: `1px solid ${rs.border}` }}>
-                              {sp.risk}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>{sp.module}</div>
-                          <div style={{ fontSize: '0.72rem', color: '#475569', marginTop: 3 }}>{sp.warning}</div>
-                        </div>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* STEP 5: Data Access Scope */}
-          {currentStep === 5 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-              <div style={{ fontSize: '0.85rem', color: '#475569' }}>
-                Define default record-level and branch-level visibility boundaries enforced across ERP APIs for this role.
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
-                {DATA_SCOPE_OPTIONS.map((opt) => {
-                  const locked = opt.requiresAllBranches && !canGrantAllBranches;
-                  const active = dataScopeType === opt.id;
-                  return (
-                    <label
-                      key={opt.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: '0.6rem',
-                        padding: '0.9rem 1rem',
-                        borderRadius: '8px',
-                        border: `1.5px solid ${active ? '#2563eb' : '#e2e8f0'}`,
-                        backgroundColor: locked ? '#f8fafc' : active ? '#eff6ff' : '#ffffff',
-                        cursor: locked ? 'not-allowed' : 'pointer',
-                        opacity: locked ? 0.65 : 1,
-                      }}
-                    >
-                      <input
-                        type="radio"
-                        name="dataScopeType"
-                        checked={active}
-                        disabled={locked}
-                        onChange={() => {
-                          setDataScopeType(opt.id);
-                          if (validationErrors.dataScope) setValidationErrors((p) => ({ ...p, dataScope: null }));
-                        }}
-                        style={{ marginTop: 3, accentColor: '#2563eb' }}
-                      />
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: '0.86rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
-                          {opt.title}
-                          {locked && <Lock size={12} color="#94a3b8" />}
-                        </div>
-                        <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: 3 }}>{opt.description}</div>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-
-              {dataScopeType === 'selected_branches' && (
-                <div style={{ border: '1px solid #bfdbfe', borderRadius: '8px', padding: '1rem', backgroundColor: '#f8fafc' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.84rem', color: '#1e40af', marginBottom: '0.6rem' }}>
-                    <GitBranch size={15} /> Select Authorized Branches
-                  </div>
-                  {companyBranches.length === 0 ? (
-                    <div style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                      No branches configured for the selected company yet.
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                      {companyBranches.map((b) => {
-                        const checked = scopedBranchIds.includes(b._id);
-                        return (
-                          <label
-                            key={b._id}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              padding: '0.4rem 0.7rem',
-                              borderRadius: '6px',
-                              border: `1px solid ${checked ? '#2563eb' : '#cbd5e1'}`,
-                              backgroundColor: checked ? '#eff6ff' : '#ffffff',
-                              fontSize: '0.8rem',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setScopedBranchIds((prev) => [...prev, b._id]);
-                                } else {
-                                  setScopedBranchIds((prev) => prev.filter((id) => id !== b._id));
-                                }
-                              }}
-                              style={{ accentColor: '#2563eb' }}
-                            />
-                            {b.name} ({b.code})
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {validationErrors.dataScope && (
-                    <div style={{ color: '#dc2626', fontSize: '0.76rem', marginTop: '0.4rem' }}>
-                      {validationErrors.dataScope}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* STEP 6: Review & Save Policy */}
-          {currentStep === 6 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div
                 style={{
@@ -1705,7 +1395,7 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
               </div>
 
               {/* KPI Summary Strip */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.7rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.7rem' }}>
                 <div style={{ padding: '0.75rem', borderRadius: '6px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
                   <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>SELECTED MODULES</div>
                   <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#0f172a' }}>{summaryStats.selectedModules.length}</div>
@@ -1717,12 +1407,6 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                 <div style={{ padding: '0.75rem', borderRadius: '6px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
                   <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>TOTAL PERMISSIONS</div>
                   <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#2563eb' }}>{summaryStats.totalPermissions}</div>
-                </div>
-                <div style={{ padding: '0.75rem', borderRadius: '6px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
-                  <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>DATA SCOPE</div>
-                  <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#1e40af', marginTop: 4 }}>
-                    {DATA_SCOPE_OPTIONS.find((d) => d.id === dataScopeType)?.title}
-                  </div>
                 </div>
               </div>
 
@@ -1781,7 +1465,7 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                 <input
                   type="text"
                   className="form-input"
-                  placeholder={isEditing ? 'Reason for modifying permissions or scope...' : 'Reason for creating this role...'}
+                  placeholder={isEditing ? 'Reason for modifying permissions...' : 'Reason for creating this role...'}
                   value={auditReason}
                   onChange={(e) => setAuditReason(e.target.value)}
                 />
@@ -1819,7 +1503,7 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
             <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
               Cancel
             </button>
-            {currentStep < 6 ? (
+            {currentStep < 4 ? (
               <button type="button" className="btn btn-primary" onClick={handleNext}>
                 Next Step <ArrowRight size={15} />
               </button>

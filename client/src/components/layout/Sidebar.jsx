@@ -44,13 +44,14 @@ import {
   Building,
   MapPin,
   Settings,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
 import EnterpriseModulesMenu from './EnterpriseModulesMenu.jsx';
 
-export default function Sidebar() {
+export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   const { user, isSuperAdmin, hasPermission, logout } = useAuth();
   const { settings } = useSystemSettings();
   const location = useLocation();
@@ -151,7 +152,7 @@ export default function Sidebar() {
 
   // Company-Level Management
   const companyNavItems = [
-    { label: 'Company Profile', path: '/companies', icon: Building2, permission: 'companies.read' },
+    { label: 'Company Profile', path: '/companies', icon: Building2, permission: ['companies.read', 'companies.create'] },
     { label: 'Group Management', path: '/groups', icon: Network, permission: 'groups.manage' },
     { label: 'Branch Management', path: '/branches', icon: GitBranch, permission: 'branches.manage' },
   ];
@@ -425,36 +426,38 @@ export default function Sidebar() {
   const visibleAdminNav = filterNav(adminNavItems);
 
   return (
-    <aside className="sidebar">
-      <div className="sidebar-header" style={{ padding: '0.9rem 1.15rem' }}>
+    <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`} aria-label="Primary Navigation">
+      <div className="sidebar-header">
         {settings?.branding?.logoUrl ? (
           <img
             src={settings.branding.logoUrl}
             alt={settings.branding.erpName || 'ERP Logo'}
-            style={{
-              width: '36px',
-              height: '36px',
-              objectFit: 'contain',
-              borderRadius: '6px',
-              backgroundColor: 'rgba(255,255,255,0.08)',
-              padding: '2px',
-              flexShrink: 0,
-            }}
+            className="brand-logo-img"
           />
         ) : (
           <div className="brand-badge">{settings?.branding?.erpName || 'FIDS'}</div>
         )}
-        <div style={{ minWidth: 0 }}>
-          <div className="brand-title" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <div className="brand-text-wrap">
+          <div className="brand-title">
             {settings?.branding?.logoUrl
               ? `${settings?.branding?.erpName || 'FIDS'} ${settings?.branding?.erpSubtitle || ''}`.trim()
               : settings?.branding?.erpSubtitle || 'Accounting ERP'}
           </div>
           <div className="brand-subtitle">Enterprise Edition</div>
         </div>
+        {typeof onCloseMobile === 'function' && (
+          <button
+            type="button"
+            className="sidebar-close-btn"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+          >
+            <X size={18} />
+          </button>
+        )}
       </div>
 
-      <nav className="sidebar-nav" style={{ padding: '0.65rem 0.6rem', gap: '0.2rem' }}>
+      <nav className="sidebar-nav" aria-label="Main Modules">
         {/* General / Dashboard */}
         {visibleGeneralNav.map((item) => {
           const Icon = item.icon;
@@ -558,52 +561,27 @@ export default function Sidebar() {
 
                 {/* 1. Master Records Sub-group (First submenu under Financial Accounting) */}
                 {hasMasterRecordsVisible && (
-                  <div style={{ marginBottom: '0.15rem' }}>
+                  <div className="nav-subblock">
                     <button
                       type="button"
                       aria-expanded={isOpen('master_records')}
                       onClick={() => toggle('master_records')}
-                      className={`nav-item ${isMasterRecordsActive ? 'active' : ''}`}
-                      style={{
-                        width: '100%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        border: 'none',
-                        background: isMasterRecordsActive ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        padding: '0.42rem 0.65rem',
-                        fontSize: '0.83rem',
-                      }}
+                      className={`nav-item nav-group-toggle nav-group-toggle--level1 ${isMasterRecordsActive ? 'is-parent-active' : ''}`}
                       title="Expand or collapse Master Records"
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                        <FolderKanban
-                          size={16}
-                          style={{ color: isMasterRecordsActive ? '#4f46e5' : '#64748b' }}
-                        />
-                        <span style={{ fontWeight: 600 }}>Master Records</span>
+                      <div className="nav-item-main">
+                        <FolderKanban size={15} aria-hidden="true" />
+                        <span className="nav-item-label">Master Records</span>
                       </div>
                       {isOpen('master_records') ? (
-                        <ChevronDown size={13} style={{ color: '#64748b' }} />
+                        <ChevronDown size={13} className="nav-chevron" aria-hidden="true" />
                       ) : (
-                        <ChevronRight size={13} style={{ color: '#64748b' }} />
+                        <ChevronRight size={13} className="nav-chevron" aria-hidden="true" />
                       )}
                     </button>
 
                     {isOpen('master_records') && (
-                      <div
-                        style={{
-                          paddingLeft: '0.85rem',
-                          marginTop: '0.1rem',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '0.1rem',
-                          borderLeft: '1px solid rgba(255, 255, 255, 0.08)',
-                          marginLeft: '0.75rem',
-                        }}
-                      >
+                      <div className="nav-subtree">
                         {/* A. Accounting Masters Sub-group */}
                         {visibleAccountingMastersNav.length > 0 && (
                           <div style={{ marginBottom: '0.1rem' }}>
@@ -933,99 +911,49 @@ export default function Sidebar() {
 
                 {/* Transaction - Expandable Sub-group */}
                 {visibleTransactionNav.length > 0 && (
-                  <div style={{ marginBottom: '0.15rem' }}>
+                  <div className="nav-subblock">
                     <button
                       type="button"
                       aria-expanded={isOpen('transactions')}
                       onClick={() => toggle('transactions')}
-                      className={`nav-item ${isTransactionActive ? 'active' : ''}`}
-                      style={{
-                        width: '100%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        border: 'none',
-                        background: isTransactionActive ? 'rgba(79, 70, 229, 0.12)' : 'transparent',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        padding: '0.42rem 0.65rem',
-                        fontSize: '0.83rem',
-                      }}
+                      className={`nav-item nav-group-toggle nav-group-toggle--level1 ${isTransactionActive ? 'is-parent-active' : ''}`}
                       title="Expand or collapse Transaction"
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                        <ArrowLeftRight
-                          size={16}
-                          style={{ color: isTransactionActive ? '#4f46e5' : '#64748b' }}
-                        />
-                        <span style={{ fontWeight: 600 }}>Transaction</span>
+                      <div className="nav-item-main">
+                        <ArrowLeftRight size={15} aria-hidden="true" />
+                        <span className="nav-item-label">Transaction</span>
                       </div>
                       {isOpen('transactions') ? (
-                        <ChevronDown size={13} style={{ color: '#64748b' }} />
+                        <ChevronDown size={13} className="nav-chevron" aria-hidden="true" />
                       ) : (
-                        <ChevronRight size={13} style={{ color: '#64748b' }} />
+                        <ChevronRight size={13} className="nav-chevron" aria-hidden="true" />
                       )}
                     </button>
 
                     {isOpen('transactions') && (
-                      <div
-                        style={{
-                          paddingLeft: '1rem',
-                          marginTop: '0.1rem',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '0.1rem',
-                          borderLeft: '1px solid rgba(255, 255, 255, 0.08)',
-                          marginLeft: '0.75rem',
-                        }}
-                      >
+                      <div className="nav-subtree">
                         {/* Accounts Receivable nested expandable */}
-                        <div style={{ marginBottom: '0.1rem' }}>
+                        <div className="nav-subblock">
                           <button
                             type="button"
                             aria-expanded={isOpen('accounts_receivable')}
                             onClick={() => toggle('accounts_receivable')}
-                            className={`nav-item ${isArActive ? 'active' : ''}`}
-                            style={{
-                              width: '100%',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              border: 'none',
-                              background: isArActive ? 'rgba(79, 70, 229, 0.08)' : 'transparent',
-                              cursor: 'pointer',
-                              textAlign: 'left',
-                              padding: '0.35rem 0.55rem',
-                              fontSize: '0.8rem',
-                            }}
+                            className={`nav-item nav-group-toggle ${isArActive ? 'is-parent-active' : ''}`}
                             title="Expand or collapse Accounts Receivable"
                           >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                              <ArrowDownLeft
-                                size={14}
-                                style={{ color: isArActive ? '#4f46e5' : '#64748b' }}
-                              />
-                              <span style={{ fontWeight: 500 }}>Accounts Receivable</span>
+                            <div className="nav-item-main">
+                              <ArrowDownLeft size={14} aria-hidden="true" />
+                              <span className="nav-item-label">Accounts Receivable</span>
                             </div>
                             {isOpen('accounts_receivable') ? (
-                              <ChevronDown size={12} style={{ color: '#64748b' }} />
+                              <ChevronDown size={13} className="nav-chevron" aria-hidden="true" />
                             ) : (
-                              <ChevronRight size={12} style={{ color: '#64748b' }} />
+                              <ChevronRight size={13} className="nav-chevron" aria-hidden="true" />
                             )}
                           </button>
 
                           {isOpen('accounts_receivable') && (
-                            <div
-                              style={{
-                                paddingLeft: '0.85rem',
-                                marginTop: '0.1rem',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '0.1rem',
-                                borderLeft: '1px solid rgba(255, 255, 255, 0.06)',
-                                marginLeft: '0.65rem',
-                              }}
-                            >
+                            <div className="nav-subtree nav-subtree--leaf">
                               {visibleArNav.map((subItem) => {
                                 const SubIcon = subItem.icon;
                                 return (
@@ -1033,11 +961,11 @@ export default function Sidebar() {
                                     key={subItem.path}
                                     to={subItem.path}
                                     end={subItem.path === '/transaction/accounts-receivable'}
-                                    className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                                    style={{ fontSize: '0.78rem', padding: '0.32rem 0.5rem' }}
+                                    className={({ isActive }) => `nav-item nav-item--sub ${isActive ? 'active' : ''}`}
+                                    title={subItem.label}
                                   >
-                                    <SubIcon size={13} />
-                                    <span>{subItem.label}</span>
+                                    <SubIcon size={14} aria-hidden="true" />
+                                    <span className="nav-item-label">{subItem.label}</span>
                                   </NavLink>
                                 );
                               })}
@@ -1047,52 +975,27 @@ export default function Sidebar() {
 
                         {/* Accounts Payable nested expandable */}
                         {visibleApNav.length > 0 && (
-                          <div style={{ marginBottom: '0.1rem', marginTop: '0.15rem' }}>
+                          <div className="nav-subblock">
                             <button
                               type="button"
                               aria-expanded={isOpen('accounts_payable')}
                               onClick={() => toggle('accounts_payable')}
-                              className={`nav-item ${isApActive ? 'active' : ''}`}
-                              style={{
-                                width: '100%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                border: 'none',
-                                background: isApActive ? 'rgba(79, 70, 229, 0.08)' : 'transparent',
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                                padding: '0.35rem 0.55rem',
-                                fontSize: '0.8rem',
-                              }}
+                              className={`nav-item nav-group-toggle ${isApActive ? 'is-parent-active' : ''}`}
                               title="Expand or collapse Accounts Payable"
                             >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                                <ArrowUpRight
-                                  size={14}
-                                  style={{ color: isApActive ? '#4f46e5' : '#64748b' }}
-                                />
-                                <span style={{ fontWeight: 500 }}>Accounts Payable</span>
+                              <div className="nav-item-main">
+                                <ArrowUpRight size={14} aria-hidden="true" />
+                                <span className="nav-item-label">Accounts Payable</span>
                               </div>
                               {isOpen('accounts_payable') ? (
-                                <ChevronDown size={12} style={{ color: '#64748b' }} />
+                                <ChevronDown size={13} className="nav-chevron" aria-hidden="true" />
                               ) : (
-                                <ChevronRight size={12} style={{ color: '#64748b' }} />
+                                <ChevronRight size={13} className="nav-chevron" aria-hidden="true" />
                               )}
                             </button>
 
                             {isOpen('accounts_payable') && (
-                              <div
-                                style={{
-                                  paddingLeft: '0.85rem',
-                                  marginTop: '0.1rem',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '0.1rem',
-                                  borderLeft: '1px solid rgba(255, 255, 255, 0.06)',
-                                  marginLeft: '0.65rem',
-                                }}
-                              >
+                              <div className="nav-subtree nav-subtree--leaf">
                                 {visibleApNav.map((subItem) => {
                                   const SubIcon = subItem.icon;
                                   return (
@@ -1100,11 +1003,11 @@ export default function Sidebar() {
                                       key={subItem.path}
                                       to={subItem.path}
                                       end={subItem.path === '/transaction/accounts-payable'}
-                                      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                                      style={{ fontSize: '0.78rem', padding: '0.32rem 0.5rem' }}
+                                      className={({ isActive }) => `nav-item nav-item--sub ${isActive ? 'active' : ''}`}
+                                      title={subItem.label}
                                     >
-                                      <SubIcon size={13} />
-                                      <span>{subItem.label}</span>
+                                      <SubIcon size={14} aria-hidden="true" />
+                                      <span className="nav-item-label">{subItem.label}</span>
                                     </NavLink>
                                   );
                                 })}
@@ -1244,9 +1147,9 @@ export default function Sidebar() {
       </nav>
 
       {/* Footer Profile */}
-      <div className="sidebar-footer" style={{ padding: '0.75rem 1rem' }}>
+      <div className="sidebar-footer">
         <div className="user-profile-badge">
-          <div className="user-avatar" style={{ width: '28px', height: '28px', fontSize: '0.75rem' }}>
+          <div className="user-avatar">
             {(user?.name || 'U').charAt(0).toUpperCase()}
           </div>
           <div className="user-info">
@@ -1259,11 +1162,11 @@ export default function Sidebar() {
         <button
           type="button"
           onClick={logout}
-          className="btn btn-secondary"
-          style={{ padding: '0.4rem', border: 'none', background: 'transparent', color: '#94a3b8' }}
+          className="sidebar-logout-btn"
           title="Sign out"
+          aria-label="Sign out"
         >
-          <LogOut size={16} />
+          <LogOut size={16} aria-hidden="true" />
         </button>
       </div>
     </aside>

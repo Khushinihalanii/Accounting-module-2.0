@@ -15,6 +15,7 @@ import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
 import BillAllocationSection from '../../components/common/BillAllocationSection.jsx';
+import AdvanceTdsCalculatorModal from '../../components/accounting/AdvanceTdsCalculatorModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Wallet,
@@ -45,6 +46,7 @@ import {
   ArrowUpRight,
   Lock,
   Unlock,
+  Calculator,
 } from 'lucide-react';
 import {
   applySmartAutoBalance,
@@ -97,6 +99,8 @@ export default function CashPaymentPage() {
   const [loadedVoucherId, setLoadedVoucherId] = useState(null);
   const [loadedVoucherStatus, setLoadedVoucherStatus] = useState(null);
   const [billAllocationData, setBillAllocationData] = useState(null);
+  const [isAdvanceTdsOpen, setIsAdvanceTdsOpen] = useState(false);
+  const [advanceTdsMeta, setAdvanceTdsMeta] = useState(null);
 
   // Accounting Rows: In Cash Payment, Row 1 is typically Dr (Vendor/Expense) and Row 2 is Cr (Cash in Hand)
   const [rows, setRows] = useState([
@@ -427,6 +431,7 @@ export default function CashPaymentPage() {
     if (window.confirm('Reset Cash Payment form? Any unsaved edits will be lost.')) {
       setLoadedVoucherId(null);
       setLoadedVoucherStatus(null);
+      setAdvanceTdsMeta(null);
       setRefNo('');
       setRefDate(new Date().toISOString().split('T')[0]);
       setDocValue('');
@@ -578,9 +583,31 @@ export default function CashPaymentPage() {
         referenceType: reference,
         docValue: docValue ? parseFloat(docValue) || 0 : totalDebit,
         party: debitEntry ? debitEntry.ledgerId : null,
-        allocationMethod: billAllocationData?.allocationMethod || 'None',
-        billAllocations: billAllocationData?.billAllocations || [],
+        allocationMethod: advanceTdsMeta ? 'On Account (FIFO)' : (billAllocationData?.allocationMethod || 'None'),
+        billAllocations: advanceTdsMeta ? [] : (billAllocationData?.billAllocations || []),
         advanceAdjustments: billAllocationData?.advanceAdjustments || [],
+        ...(advanceTdsMeta
+          ? {
+              isAdvance: true,
+              tdsDeductedOnAdvance: advanceTdsMeta.tdsAmount || 0,
+              tdsSection: advanceTdsMeta.tdsSection || '',
+              tdsRate: advanceTdsMeta.tdsRate || 0,
+              tdsCalculationMode: advanceTdsMeta.calculationMode || 'Normal',
+              grossAdvanceAmount: advanceTdsMeta.grossAmount || totalDebit,
+              netDisbursedAmount: advanceTdsMeta.netDisbursedAmount || 0,
+              tdsLedger: advanceTdsMeta.tdsPayableLedgerId || null,
+              tdsConfiguration: advanceTdsMeta.tdsConfigurationId || null,
+              tdsAct: advanceTdsMeta.tdsAct || '',
+              tdsFinancialYear: advanceTdsMeta.tdsFinancialYear || '',
+              tdsPartyType: advanceTdsMeta.tdsPartyType || '',
+              tdsVendorPan: advanceTdsMeta.tdsVendorPan || '',
+              tdsPanAvailable: advanceTdsMeta.tdsPanAvailable !== false,
+              tdsThresholdAmount: advanceTdsMeta.tdsThresholdAmount || 0,
+              tdsPriorCumulativeAmount: advanceTdsMeta.tdsPriorCumulativeAmount || 0,
+              tdsThresholdCrossed: Boolean(advanceTdsMeta.tdsThresholdCrossed),
+              tdsCalculationDetails: advanceTdsMeta.tdsCalculationDetails || null,
+            }
+          : {}),
         status: isDraft ? 'draft' : 'posted',
         entries: entriesPayload,
         narration: narration.trim(),
@@ -606,6 +633,7 @@ export default function CashPaymentPage() {
 
       setLoadedVoucherId(null);
       setLoadedVoucherStatus(null);
+      setAdvanceTdsMeta(null);
       setRefNo('');
       setRefDate(new Date().toISOString().split('T')[0]);
       setDocValue('');
@@ -688,6 +716,16 @@ export default function CashPaymentPage() {
             <Building2 size={13} />
             <span>{selectedCompany?.name || 'No Company Selected'}</span>
           </span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setIsAdvanceTdsOpen(true)}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.45rem 0.75rem', fontSize: '0.8rem', backgroundColor: '#4f46e5', borderColor: '#4f46e5' }}
+            title="Calculate & Create TDS Advance Payment"
+          >
+            <Calculator size={14} />
+            <span>TDS Advance Payment</span>
+          </button>
           <button
             type="button"
             className="btn btn-secondary"
@@ -1893,6 +1931,69 @@ export default function CashPaymentPage() {
           </div>
         </div>
       )}
+      <AdvanceTdsCalculatorModal
+        isOpen={isAdvanceTdsOpen}
+        onClose={() => setIsAdvanceTdsOpen(false)}
+        companyId={selectedCompany?._id}
+        partyId={selectedParty?._id || null}
+        initialDate={voucherDate}
+        initialBankLedgerId={selectedCashLedgerId}
+        paymentMode="Cash"
+        branchId={effectiveBranchId}
+        onTransactionSuccess={() => {
+          fetchNextNumber?.();
+        }}
+        onApply={(applied) => {
+          setReference('ADVANCE TO SUPPLIER');
+          if (applied.date) setVoucherDate(applied.date);
+          setDocValue(String(applied.grossAmount || ''));
+          setAdvanceTdsMeta(applied);
+
+          const vendorObj = ledgers.find((l) => l._id === applied.vendorLedgerId);
+          const cashObj = ledgers.find((l) => l._id === selectedCashLedgerId);
+          const tdsObj = ledgers.find((l) => l._id === applied.tdsPayableLedgerId);
+
+          const nextRows = [
+            {
+              id: 1,
+              type: 'Dr',
+              ledgerId: applied.vendorLedgerId || partyRow?.ledgerId || '',
+              accountCode: vendorObj?.code || partyRow?.accountCode || '',
+              accountHead: vendorObj?.name || partyRow?.accountHead || '',
+              debit: String(applied.grossAmount || 0),
+              credit: '',
+            },
+            {
+              id: 2,
+              type: 'Cr',
+              ledgerId: selectedCashLedgerId || '',
+              accountCode: cashObj?.code || '',
+              accountHead: cashObj?.name || '',
+              debit: '',
+              credit: String(applied.netDisbursedAmount || 0),
+            },
+          ];
+
+          if (applied.tdsAmount > 0 && applied.tdsPayableLedgerId) {
+            nextRows.push({
+              id: 3,
+              type: 'Cr',
+              ledgerId: applied.tdsPayableLedgerId,
+              accountCode: tdsObj?.code || '',
+              accountHead: tdsObj?.name || 'TDS Payable A/c',
+              debit: '',
+              credit: String(applied.tdsAmount),
+            });
+          }
+
+          setRows(nextRows);
+          if (!narration) {
+            setNarration(
+              `Cash advance payment u/s ${applied.tdsSection} (${applied.calculationMode}, Gross ₹${applied.grossAmount}, TDS ₹${applied.tdsAmount}, Net ₹${applied.netDisbursedAmount})`
+            );
+          }
+        }}
+      />
     </div>
   );
 }
