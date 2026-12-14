@@ -1,0 +1,225 @@
+import * as breederMasterService from '../services/breederMasterService.js';
+import { successResponse, errorResponse } from '../utils/response.js';
+
+function handleControllerError(res, err, next) {
+  if (err?.statusCode) {
+    return errorResponse(res, err.message, err.code || 'BREEDER_ERROR', err.statusCode, err.details || null);
+  }
+  if (err?.code === 11000) {
+    const duplicateKey = Object.keys(err.keyPattern || {})[0] || 'record';
+    return errorResponse(res, `Duplicate ${duplicateKey} already exists.`, 'DUPLICATE_KEY', 409);
+  }
+  if (err?.name === 'ValidationError') {
+    const firstMsg = Object.values(err.errors || {})[0]?.message || err.message;
+    return errorResponse(res, firstMsg, 'VALIDATION_ERROR', 400);
+  }
+  return next(err);
+}
+
+// --- Lookup Masters for Breeder Dropdowns ---
+
+export async function getLookupMasters(req, res, next) {
+  try {
+    const data = await breederMasterService.getBreederLookupMasters(req.params.companyId);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+// --- Singleton Global Breeder Unit ---
+
+export async function getUnitConfig(req, res, next) {
+  try {
+    const data = await breederMasterService.getOrInitSingletonUnitConfig(req.params.companyId, req.user?._id);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function updateUnitConfig(req, res, next) {
+  try {
+    const data = await breederMasterService.updateSingletonUnitConfig(req.params.companyId, req.body, req.user?._id);
+    return successResponse(res, data, 'Breeder Unit configuration updated successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+// --- Breeds ---
+
+export async function previewBreedCode(req, res, next) {
+  try {
+    const data = await breederMasterService.getNextBreedCode(req.params.companyId);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function listBreeds(req, res, next) {
+  try {
+    const data = await breederMasterService.listBreeds(req.params.companyId, req.query);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function getBreed(req, res, next) {
+  try {
+    const data = await breederMasterService.getBreedById(req.params.companyId, req.params.id);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function createBreed(req, res, next) {
+  try {
+    const data = await breederMasterService.createBreed(req.params.companyId, req.body, req.user?._id);
+    return successResponse(res, data, 'Breed created successfully', 201);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function updateBreed(req, res, next) {
+  try {
+    const data = await breederMasterService.updateBreed(req.params.companyId, req.params.id, req.body, req.user?._id);
+    return successResponse(res, data, 'Breed updated successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function deleteBreed(req, res, next) {
+  try {
+    const data = await breederMasterService.deleteBreed(req.params.companyId, req.params.id, req.user?._id);
+    return successResponse(res, data, 'Breed deleted successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+// --- Sheds ---
+
+export async function previewShedCode(req, res, next) {
+  try {
+    const data = await breederMasterService.getNextShedCode(req.params.companyId);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function listSheds(req, res, next) {
+  try {
+    const data = await breederMasterService.listSheds(req.params.companyId, req.query);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function getShed(req, res, next) {
+  try {
+    const data = await breederMasterService.getShedById(req.params.companyId, req.params.id);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function createShed(req, res, next) {
+  try {
+    const data = await breederMasterService.createShed(req.params.companyId, req.body, req.user?._id);
+    return successResponse(res, data, 'Breeder shed created successfully', 201);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function updateShed(req, res, next) {
+  try {
+    const data = await breederMasterService.updateShed(req.params.companyId, req.params.id, req.body, req.user?._id);
+    return successResponse(res, data, 'Breeder shed updated successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function deleteShed(req, res, next) {
+  try {
+    const data = await breederMasterService.deleteShed(req.params.companyId, req.params.id, req.user?._id);
+    return successResponse(res, data, 'Breeder shed deleted successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+// --- Flocks ---
+
+export async function previewFlockCode(req, res, next) {
+  try {
+    const data = await breederMasterService.getNextFlockCode(req.params.companyId);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function listFlocks(req, res, next) {
+  try {
+    const data = await breederMasterService.listFlocks(req.params.companyId, req.query);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function getFlock(req, res, next) {
+  try {
+    const data = await breederMasterService.getFlockById(req.params.companyId, req.params.id);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function createFlock(req, res, next) {
+  try {
+    const data = await breederMasterService.createFlock(req.params.companyId, req.body, req.user?._id);
+    return successResponse(res, data, 'Breeder flock created successfully', 201);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function updateFlock(req, res, next) {
+  try {
+    const data = await breederMasterService.updateFlock(req.params.companyId, req.params.id, req.body, req.user?._id);
+    return successResponse(res, data, 'Breeder flock updated successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function closeFlock(req, res, next) {
+  try {
+    const data = await breederMasterService.closeFlock(req.params.companyId, req.params.id, req.body, req.user?._id);
+    return successResponse(res, data, 'Breeder flock closed successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function deleteFlock(req, res, next) {
+  try {
+    const data = await breederMasterService.deleteFlock(req.params.companyId, req.params.id, req.user?._id);
+    return successResponse(res, data, 'Breeder flock deleted successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}

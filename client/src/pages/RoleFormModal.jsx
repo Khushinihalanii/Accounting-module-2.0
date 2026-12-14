@@ -21,6 +21,8 @@ import {
 import { rolesApi } from '../api/roles.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useCompany } from '../context/CompanyContext.jsx';
+import { useNotification } from '../context/NotificationContext.jsx';
+import ToggleSwitch from '../components/common/ToggleSwitch.jsx';
 
 const WIZARD_STEPS = [
   { id: 1, title: 'Role Details' },
@@ -82,6 +84,7 @@ function collectModuleExecutableKeys(mod) {
 export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, onSuccess }) {
   const { isSuperAdmin } = useAuth();
   const { companies, selectedCompany } = useCompany();
+  const { notify } = useNotification();
 
   const isEditing = !!role;
   const isDuplicating = !!duplicateFrom;
@@ -195,6 +198,22 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
       setSelectedPermissions(new Set());
     }
   }, [isOpen, role, duplicateFrom]);
+
+  // Refresh latest saved permissions from backend whenever editing an existing role
+  useEffect(() => {
+    if (!isOpen || !role?._id) return undefined;
+    let active = true;
+    rolesApi
+      .get(role._id)
+      .then((res) => {
+        if (!active || !res?.role) return;
+        setSelectedPermissions(new Set(res.role.permissions || []));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen, role?._id]);
 
   // Auto-generate suggested uppercase role code as admin types Role Name
   const handleNameChange = (val) => {
@@ -368,12 +387,13 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
   };
 
   const handleSubmit = async () => {
+    if (saving) return;
     if (selectedPermissions.size === 0) {
-      setCurrentStep(3);
+      setCurrentStep(2);
       setValidationErrors({
-        permissions: 'Please assign at least one module or operation permission before saving.',
+        permissions: 'Please enable at least one module or operation permission before saving.',
       });
-      setError('At least one permission must be granted.');
+      setError('At least one permission must be enabled.');
       return;
     }
 
@@ -410,17 +430,23 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
 
       if (isEditing) {
         await rolesApi.update(role._id, payload);
+        notify.success(`Permissions updated for role "${name.trim()}".`);
       } else {
         await rolesApi.create({
           ...payload,
           company: targetCompanyId || (!isSuperAdmin ? selectedCompany?._id : null) || null,
         });
+        notify.success(`Role "${name.trim()}" created successfully.`);
       }
 
-      onSuccess();
+      if (onSuccess) {
+        await onSuccess();
+      }
       onClose();
     } catch (err) {
-      setError(err.message || 'Failed to save role.');
+      const msg = err.message || 'Failed to save role.';
+      setError(msg);
+      notify.error(msg);
     } finally {
       setSaving(false);
     }
@@ -808,7 +834,7 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                       <div
                         key={mod.id}
                         style={{
-                          border: `1px solid ${modState.checked || modState.partial ? '#bfdbfe' : '#e2e8f0'}`,
+                          border: `1px solid ${modState.checked ? '#86efac' : modState.partial ? '#bfdbfe' : '#e2e8f0'}`,
                           borderRadius: '8px',
                           backgroundColor: '#ffffff',
                           overflow: 'hidden',
@@ -822,7 +848,7 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                             alignItems: 'center',
                             justifyContent: 'space-between',
                             gap: '0.75rem',
-                            backgroundColor: '#f8fafc',
+                            backgroundColor: modState.checked ? '#f0fdf4' : '#f8fafc',
                             borderBottom: isExpanded ? '1px solid #e2e8f0' : 'none',
                           }}
                         >
@@ -843,14 +869,6 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                               {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                             </button>
 
-                            <input
-                              type="checkbox"
-                              checked={modState.checked}
-                              disabled={modKeys.length === 0}
-                              onChange={(e) => togglePermissionKeys(modKeys, e.target.checked)}
-                              style={{ width: '16px', height: '16px', accentColor: '#2563eb', cursor: 'pointer' }}
-                            />
-
                             <div
                               onClick={() =>
                                 setExpandedModules((prev) => {
@@ -869,8 +887,19 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                             </div>
                           </div>
 
-                          <div style={{ fontSize: '0.75rem', fontWeight: 600, color: modState.count > 0 ? '#2563eb' : '#94a3b8' }}>
-                            {modState.count} / {modKeys.length} selected
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: modState.count > 0 ? '#15803d' : '#94a3b8' }}>
+                              {modState.count} / {modKeys.length} enabled
+                            </span>
+                            <ToggleSwitch
+                              checked={modState.checked}
+                              partial={modState.partial}
+                              disabled={modKeys.length === 0 || saving}
+                              showStateLabel
+                              onChange={(nextChecked) => togglePermissionKeys(modKeys, nextChecked)}
+                              ariaLabel={`Toggle all permissions for ${mod.name}`}
+                              title={`Enable or disable all permissions in ${mod.name}`}
+                            />
                           </div>
                         </div>
 
@@ -886,7 +915,7 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                                 <div
                                   key={sub.id}
                                   style={{
-                                    border: '1px solid #e2e8f0',
+                                    border: `1px solid ${subState.checked ? '#86efac' : '#e2e8f0'}`,
                                     borderRadius: '6px',
                                     backgroundColor: '#ffffff',
                                     overflow: 'hidden',
@@ -899,11 +928,11 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                                       justifyContent: 'space-between',
                                       gap: '0.5rem',
                                       padding: '0.55rem 0.85rem',
-                                      backgroundColor: '#f8fafc',
+                                      backgroundColor: subState.checked ? '#f0fdf4' : '#f8fafc',
                                       borderBottom: subExpanded ? '1px solid #e2e8f0' : 'none',
                                     }}
                                   >
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1 }}>
                                       <button
                                         type="button"
                                         onClick={() =>
@@ -919,13 +948,6 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                                       >
                                         {subExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                                       </button>
-                                      <input
-                                        type="checkbox"
-                                        checked={subState.checked}
-                                        disabled={subKeys.length === 0}
-                                        onChange={(e) => togglePermissionKeys(subKeys, e.target.checked)}
-                                        style={{ accentColor: '#2563eb', cursor: 'pointer' }}
-                                      />
                                       <span
                                         onClick={() =>
                                           setExpandedSubmodules((prev) => {
@@ -940,9 +962,21 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                                         {sub.name}
                                       </span>
                                     </div>
-                                    <span style={{ fontSize: '0.72rem', color: subState.count > 0 ? '#2563eb' : '#64748b', fontWeight: 600 }}>
-                                      {subState.count}/{subKeys.length} selected
-                                    </span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                                      <span style={{ fontSize: '0.72rem', color: subState.count > 0 ? '#15803d' : '#64748b', fontWeight: 600 }}>
+                                        {subState.count}/{subKeys.length} enabled
+                                      </span>
+                                      <ToggleSwitch
+                                        size="sm"
+                                        checked={subState.checked}
+                                        partial={subState.partial}
+                                        disabled={subKeys.length === 0 || saving}
+                                        showStateLabel
+                                        onChange={(nextChecked) => togglePermissionKeys(subKeys, nextChecked)}
+                                        ariaLabel={`Toggle submodule ${sub.name}`}
+                                        title={`Enable or disable ${sub.name}`}
+                                      />
+                                    </div>
                                   </div>
 
                                   {/* Level 3: Features / Screens */}
@@ -959,7 +993,7 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                                           <div
                                             key={feat.id}
                                             style={{
-                                              border: `1px solid ${fState.checked ? '#93c5fd' : '#e2e8f0'}`,
+                                              border: `1px solid ${fState.checked ? '#86efac' : '#e2e8f0'}`,
                                               borderRadius: '6px',
                                               backgroundColor: '#ffffff',
                                             }}
@@ -971,11 +1005,11 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                                                 justifyContent: 'space-between',
                                                 gap: '0.5rem',
                                                 padding: '0.45rem 0.7rem',
-                                                backgroundColor: fState.checked ? '#eff6ff' : '#fafafa',
+                                                backgroundColor: fState.checked ? '#f0fdf4' : '#fafafa',
                                                 borderBottom: featExpanded ? '1px solid #e2e8f0' : 'none',
                                               }}
                                             >
-                                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flex: 1 }}>
                                                 <button
                                                   type="button"
                                                   onClick={() =>
@@ -987,17 +1021,10 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                                                     })
                                                   }
                                                   style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', display: 'flex', padding: 1 }}
-                                                  title={featExpanded ? 'Hide Operations' : 'Expand Feature to select Operations'}
+                                                  title={featExpanded ? 'Hide Permissions' : 'Expand Feature to toggle individual Permissions'}
                                                 >
                                                   {featExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                                                 </button>
-                                                <input
-                                                  type="checkbox"
-                                                  checked={fState.checked}
-                                                  disabled={fKeys.length === 0}
-                                                  onChange={(e) => togglePermissionKeys(fKeys, e.target.checked)}
-                                                  style={{ accentColor: '#2563eb', cursor: 'pointer' }}
-                                                />
                                                 <span
                                                   onClick={() =>
                                                     setExpandedFeatures((prev) => {
@@ -1012,49 +1039,89 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                                                   {feat.name}
                                                 </span>
                                               </div>
-                                              <span style={{ fontSize: '0.7rem', color: '#64748b' }}>
-                                                {fState.count}/{fKeys.length} actions
-                                              </span>
+                                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                                                <span style={{ fontSize: '0.7rem', color: fState.count > 0 ? '#15803d' : '#64748b', fontWeight: 600 }}>
+                                                  {fState.count}/{fKeys.length} actions
+                                                </span>
+                                                <ToggleSwitch
+                                                  size="sm"
+                                                  checked={fState.checked}
+                                                  partial={fState.partial}
+                                                  disabled={fKeys.length === 0 || saving}
+                                                  showStateLabel
+                                                  onChange={(nextChecked) => togglePermissionKeys(fKeys, nextChecked)}
+                                                  ariaLabel={`Toggle feature ${feat.name}`}
+                                                  title={`Enable or disable all actions for ${feat.name}`}
+                                                />
+                                              </div>
                                             </div>
 
                                             {/* Level 4: Applicable Operations / Actions */}
                                             {featExpanded && (
                                               <div
                                                 style={{
-                                                  padding: '0.55rem 0.8rem 0.6rem 2rem',
-                                                  display: 'flex',
-                                                  flexWrap: 'wrap',
-                                                  gap: '0.5rem 0.9rem',
+                                                  padding: '0.6rem 0.85rem',
+                                                  display: 'grid',
+                                                  gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+                                                  gap: '0.5rem',
                                                   backgroundColor: '#ffffff',
                                                 }}
                                               >
                                                 {ops.map((op) => {
                                                   const checked = selectedPermissions.has(op.permissionKey);
                                                   return (
-                                                    <label
+                                                    <div
                                                       key={op.permissionKey}
+                                                      onClick={() => {
+                                                        if (!saving) togglePermissionKeys([op.permissionKey], !checked);
+                                                      }}
                                                       style={{
-                                                        display: 'inline-flex',
+                                                        display: 'flex',
                                                         alignItems: 'center',
-                                                        gap: '0.38rem',
-                                                        fontSize: '0.76rem',
-                                                        fontWeight: checked ? 600 : 500,
-                                                        color: checked ? '#1e40af' : '#475569',
-                                                        cursor: 'pointer',
-                                                        padding: '0.2rem 0.5rem',
-                                                        borderRadius: '4px',
-                                                        backgroundColor: checked ? '#eff6ff' : '#f8fafc',
-                                                        border: `1px solid ${checked ? '#93c5fd' : '#e2e8f0'}`,
+                                                        justifyContent: 'space-between',
+                                                        gap: '0.65rem',
+                                                        cursor: saving ? 'not-allowed' : 'pointer',
+                                                        padding: '0.45rem 0.65rem',
+                                                        borderRadius: '6px',
+                                                        backgroundColor: checked ? '#f0fdf4' : '#f8fafc',
+                                                        border: `1px solid ${checked ? '#86efac' : '#e2e8f0'}`,
+                                                        transition: 'background-color 0.15s ease, border-color 0.15s ease',
                                                       }}
                                                     >
-                                                      <input
-                                                        type="checkbox"
+                                                      <div style={{ minWidth: 0 }}>
+                                                        <div
+                                                          style={{
+                                                            fontSize: '0.77rem',
+                                                            fontWeight: checked ? 600 : 500,
+                                                            color: checked ? '#14532d' : '#334155',
+                                                            whiteSpace: 'nowrap',
+                                                            overflow: 'hidden',
+                                                            textOverflow: 'ellipsis',
+                                                          }}
+                                                        >
+                                                          {op.label}
+                                                        </div>
+                                                        <div
+                                                          style={{
+                                                            fontSize: '0.67rem',
+                                                            fontFamily: 'monospace',
+                                                            color: '#64748b',
+                                                          }}
+                                                        >
+                                                          {op.permissionKey}
+                                                        </div>
+                                                      </div>
+                                                      <ToggleSwitch
+                                                        size="sm"
                                                         checked={checked}
-                                                        onChange={(e) => togglePermissionKeys([op.permissionKey], e.target.checked)}
-                                                        style={{ accentColor: '#2563eb' }}
+                                                        disabled={saving}
+                                                        showStateLabel
+                                                        onChange={(nextChecked) =>
+                                                          togglePermissionKeys([op.permissionKey], nextChecked)
+                                                        }
+                                                        ariaLabel={`${op.label} (${op.permissionKey})`}
                                                       />
-                                                      <span>{op.label}</span>
-                                                    </label>
+                                                    </div>
                                                   );
                                                 })}
                                               </div>
@@ -1197,16 +1264,17 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                             {MATRIX_COLUMNS.map((col) => {
                               const colKeys = getColumnKeysForList(modOps, col);
                               const colState = getKeysSelectionState(colKeys);
-                              const disabled = colKeys.length === 0 || (mod.comingSoon && col.key !== 'view');
+                              const disabled = colKeys.length === 0 || (mod.comingSoon && col.key !== 'view') || saving;
                               return (
                                 <td key={col.key} style={{ textAlign: 'center' }}>
                                   {colKeys.length > 0 ? (
-                                    <input
-                                      type="checkbox"
+                                    <ToggleSwitch
+                                      size="sm"
                                       checked={colState.checked}
+                                      partial={colState.partial}
                                       disabled={disabled}
-                                      onChange={(e) => togglePermissionKeys(colKeys, e.target.checked)}
-                                      style={{ accentColor: '#2563eb', cursor: disabled ? 'not-allowed' : 'pointer' }}
+                                      onChange={(nextChecked) => togglePermissionKeys(colKeys, nextChecked)}
+                                      ariaLabel={`Toggle ${col.label} across ${mod.name}`}
                                       title={disabled ? 'Coming Soon (Unavailable)' : `Toggle ${col.label} across ${mod.name}`}
                                     />
                                   ) : (
@@ -1260,16 +1328,18 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                                     {MATRIX_COLUMNS.map((col) => {
                                       const colKeys = getColumnKeysForList(subOps, col);
                                       const colState = getKeysSelectionState(colKeys);
-                                      const disabled = colKeys.length === 0 || (mod.comingSoon && col.key !== 'view');
+                                      const disabled = colKeys.length === 0 || (mod.comingSoon && col.key !== 'view') || saving;
                                       return (
                                         <td key={col.key} style={{ textAlign: 'center' }}>
                                           {colKeys.length > 0 ? (
-                                            <input
-                                              type="checkbox"
+                                            <ToggleSwitch
+                                              size="sm"
                                               checked={colState.checked}
+                                              partial={colState.partial}
                                               disabled={disabled}
-                                              onChange={(e) => togglePermissionKeys(colKeys, e.target.checked)}
-                                              style={{ accentColor: '#2563eb' }}
+                                              onChange={(nextChecked) => togglePermissionKeys(colKeys, nextChecked)}
+                                              ariaLabel={`Toggle ${col.label} for ${sub.name}`}
+                                              title={`Toggle ${col.label} for ${sub.name}`}
                                             />
                                           ) : (
                                             <span style={{ color: '#cbd5e1' }}>—</span>
@@ -1312,16 +1382,17 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
                                         {MATRIX_COLUMNS.map((col) => {
                                           const colKeys = getColumnKeysForList(featOps, col);
                                           const colState = getKeysSelectionState(colKeys);
-                                          const disabled = colKeys.length === 0 || (mod.comingSoon && col.key !== 'view');
+                                          const disabled = colKeys.length === 0 || (mod.comingSoon && col.key !== 'view') || saving;
                                           return (
                                             <td key={col.key} style={{ textAlign: 'center' }}>
                                               {colKeys.length > 0 ? (
-                                                <input
-                                                  type="checkbox"
+                                                <ToggleSwitch
+                                                  size="sm"
                                                   checked={colState.checked}
+                                                  partial={colState.partial}
                                                   disabled={disabled}
-                                                  onChange={(e) => togglePermissionKeys(colKeys, e.target.checked)}
-                                                  style={{ accentColor: '#2563eb' }}
+                                                  onChange={(nextChecked) => togglePermissionKeys(colKeys, nextChecked)}
+                                                  ariaLabel={`Toggle ${col.label} for ${feat.name}`}
                                                   title={colKeys.join(', ')}
                                                 />
                                               ) : (
@@ -1503,8 +1574,19 @@ export default function RoleFormModal({ isOpen, onClose, role, duplicateFrom, on
             <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
               Cancel
             </button>
+            {isEditing && currentStep < 4 && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleSubmit}
+                disabled={saving || selectedPermissions.size === 0}
+                style={{ color: '#15803d', borderColor: '#86efac', backgroundColor: '#f0fdf4' }}
+              >
+                <CheckCircle2 size={15} /> {saving ? 'Saving Policy...' : 'Save Changes'}
+              </button>
+            )}
             {currentStep < 4 ? (
-              <button type="button" className="btn btn-primary" onClick={handleNext}>
+              <button type="button" className="btn btn-primary" onClick={handleNext} disabled={saving}>
                 Next Step <ArrowRight size={15} />
               </button>
             ) : (

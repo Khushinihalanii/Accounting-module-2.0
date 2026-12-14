@@ -40,6 +40,17 @@
   color: var(--sidebar-text-hover, #f8fafc);
 }
 
+.enterprise-nav-btn.active {
+  background-color: rgba(37, 99, 235, 0.18);
+  color: #f8fafc;
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 #38bdf8;
+}
+
+.enterprise-nav-btn.active .enterprise-nav-label-wrap svg {
+  color: var(--sidebar-active-text, #38bdf8);
+}
+
 .enterprise-nav-btn:focus-visible {
   outline: 2px solid var(--sidebar-active-text, #38bdf8);
   outline-offset: -2px;

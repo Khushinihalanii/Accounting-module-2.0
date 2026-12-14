@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Boxes,
   ShoppingCart,
@@ -79,6 +79,17 @@ export default function EnterpriseModulesMenu({ accordion = null }) {
   const { isOpen, toggle } = accordion || localAccordion;
 
   const [activeComingSoonModule, setActiveComingSoonModule] = useState(null);
+
+  useEffect(() => {
+    if (!activeComingSoonModule) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setActiveComingSoonModule(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeComingSoonModule]);
 
   if (settings?.modules?.showComingSoonModules === false && !isSuperAdmin) {
     return null;
@@ -161,7 +172,7 @@ export default function EnterpriseModulesMenu({ accordion = null }) {
         key={mod.id}
         type="button"
         onClick={() => setActiveComingSoonModule(mod)}
-        className={`nav-item enterprise-nav-btn ${depth > 0 ? 'enterprise-submenu-item' : ''}`}
+        className={`nav-item enterprise-nav-btn ${activeComingSoonModule?.id === mod.id ? 'active' : ''} ${depth > 0 ? 'enterprise-submenu-item' : ''}`}
         title={`${mod.label} (Coming Soon)`}
       >
         <span className="enterprise-nav-label-wrap">

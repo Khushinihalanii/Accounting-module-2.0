@@ -7,6 +7,7 @@ import VoucherType from '../models/VoucherType.js';
 import { getProfitLoss } from './profitLossService.js';
 import { calculateClosingBalance } from './ledgerService.js';
 import { getOutstandingReport } from './outstandingService.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
 
@@ -158,9 +159,18 @@ export async function getDashboardSummary(companyId, query = {}) {
     throw err;
   }
 
-  // 2. Resolve date boundaries
+  // 2. Resolve date boundaries and branch filter
   const { period = 'this_fy', fromDate: qFrom, toDate: qTo } = query;
   const dateConfig = resolvePeriodDates(company, period, qFrom, qTo);
+  const branchFilter = await resolveReportBranchFilter(companyId, query);
+  const sharedBranchFilterParams = {
+    branchId: query.branchId,
+    branch: query.branch,
+    branchGroupId: query.branchGroupId,
+    branchGroup: query.branchGroup,
+    branchGroupIds: query.branchGroupIds,
+    _authBranchScope: query._authBranchScope || null,
+  };
 
   const fromDateStr = dateConfig.fromDate ? dateConfig.fromDate.toISOString().split('T')[0] : null;
   const toDateStr = dateConfig.toDate ? dateConfig.toDate.toISOString().split('T')[0] : null;
@@ -169,9 +179,9 @@ export async function getDashboardSummary(companyId, query = {}) {
 
   // 3. Profit & Loss calculations (current & previous period)
   const [currentPnl, prevPnl] = await Promise.all([
-    getProfitLoss(companyId, { fromDate: fromDateStr, toDate: toDateStr }).catch(() => null),
+    getProfitLoss(companyId, { fromDate: fromDateStr, toDate: toDateStr, ...sharedBranchFilterParams }).catch(() => null),
     prevFromDateStr && prevToDateStr
-      ? getProfitLoss(companyId, { fromDate: prevFromDateStr, toDate: prevToDateStr }).catch(() => null)
+      ? getProfitLoss(companyId, { fromDate: prevFromDateStr, toDate: prevToDateStr, ...sharedBranchFilterParams }).catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -228,6 +238,9 @@ export async function getDashboardSummary(companyId, query = {}) {
       status: 'posted',
       'entries.ledger': l._id,
     };
+    if (branchFilter.isFiltered) {
+      matchFilter.branch = { $in: branchFilter.branchIds };
+    }
     if (dateConfig.toDate) {
       matchFilter.date = { $lte: dateConfig.toDate };
     }
@@ -288,10 +301,12 @@ export async function getDashboardSummary(companyId, query = {}) {
       getOutstandingReport(companyId, {
         type: 'receivable',
         asOfDate: dateConfig.toDate ? dateConfig.toDate.toISOString() : undefined,
+        ...sharedBranchFilterParams,
       }).catch(() => null),
       getOutstandingReport(companyId, {
         type: 'payable',
         asOfDate: dateConfig.toDate ? dateConfig.toDate.toISOString() : undefined,
+        ...sharedBranchFilterParams,
       }).catch(() => null),
     ]);
 
@@ -369,13 +384,17 @@ export async function getDashboardSummary(companyId, query = {}) {
     const overallChartEnd = monthBuckets[monthBuckets.length - 1].monthEnd;
 
     // Fast aggregation for nominal accounts
+    const monthlyMatch = {
+      company: companyObjectId,
+      status: 'posted',
+      date: { $gte: overallChartStart, $lte: overallChartEnd },
+    };
+    if (branchFilter.isFiltered) {
+      monthlyMatch.branch = { $in: branchFilter.branchIds };
+    }
     const monthlyMovements = await Voucher.aggregate([
       {
-        $match: {
-          company: companyObjectId,
-          status: 'posted',
-          date: { $gte: overallChartStart, $lte: overallChartEnd },
-        },
+        $match: monthlyMatch,
       },
       { $unwind: '$entries' },
       {

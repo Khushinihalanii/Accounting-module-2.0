@@ -4,6 +4,7 @@ import Ledger from '../models/Ledger.js';
 import Company from '../models/Company.js';
 import { calculateClosingBalance } from './ledgerService.js';
 import { parseDateBounds } from './dayBookService.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 
 /**
  * Extract counter (opposite) particulars for a ledger in a voucher.
@@ -108,6 +109,7 @@ export async function getLedgerReport(companyId, ledgerId, query = {}) {
   }
 
   const { from, to } = parseDateBounds(effectiveFrom, effectiveTo);
+  const branchFilter = await resolveReportBranchFilter(companyId, query);
 
   // 2. Calculate Opening Balance as of period start:
   // If `from` is specified, calculate all posted movements strictly before `from`.
@@ -116,14 +118,18 @@ export async function getLedgerReport(companyId, ledgerId, query = {}) {
   let prePeriodCredit = 0;
 
   if (from) {
+    const preMatch = {
+      company: new mongoose.Types.ObjectId(companyId),
+      status: 'posted',
+      date: { $lt: from },
+      'entries.ledger': new mongoose.Types.ObjectId(ledgerId),
+    };
+    if (branchFilter.isFiltered) {
+      preMatch.branch = { $in: branchFilter.branchIds };
+    }
     const prePeriodAggregation = await Voucher.aggregate([
       {
-        $match: {
-          company: new mongoose.Types.ObjectId(companyId),
-          status: 'posted',
-          date: { $lt: from },
-          'entries.ledger': new mongoose.Types.ObjectId(ledgerId),
-        },
+        $match: preMatch,
       },
       { $unwind: '$entries' },
       {
@@ -172,6 +178,9 @@ export async function getLedgerReport(companyId, ledgerId, query = {}) {
     status: 'posted',
     'entries.ledger': new mongoose.Types.ObjectId(ledgerId),
   };
+  if (branchFilter.isFiltered) {
+    matchFilter.branch = { $in: branchFilter.branchIds };
+  }
 
   if (from || to) {
     matchFilter.date = {};

@@ -28,11 +28,27 @@ let startupMigrationsDoneForUri = null;
 const dbState = {
   lastErrorCategory: null,
   lastErrorMessage: null,
+  lastErrorAt: 0,
   lastConnectedAt: null,
   lastDisconnectedAt: null,
   lastPingAt: 0,
   reconnectAttempts: 0,
 };
+
+/**
+ * Extracts nested error messages from MongooseServerSelectionError server topology maps safely.
+ */
+function extractTopologyErrors(err) {
+  const parts = [err?.message, err?.cause?.message];
+  const servers = err?.reason?.servers;
+  if (servers && typeof servers.values === 'function') {
+    for (const desc of servers.values()) {
+      if (desc?.error?.message) parts.push(desc.error.message);
+      if (desc?.error?.cause?.message) parts.push(desc.error.cause.message);
+    }
+  }
+  return parts.filter(Boolean).join(' | ');
+}
 
 /**
  * Masks username and password in MongoDB connection strings before logging.
@@ -46,7 +62,7 @@ export function maskMongoUri(uri) {
  * Classifies Mongoose/driver errors into safe operational diagnostic categories without exposing secrets.
  */
 export function classifyDbError(err) {
-  const msg = String(err?.message || err?.cause?.message || err || '');
+  const msg = extractTopologyErrors(err) || String(err || '');
   const code = String(err?.code || err?.cause?.code || '');
   const lower = msg.toLowerCase();
 
@@ -83,6 +99,14 @@ export function classifyDbError(err) {
     };
   }
 
+  if (lower.includes('econnrefused') || code === 'ECONNREFUSED') {
+    return {
+      category: 'CONNECTION_REFUSED',
+      message:
+        'Database connection refused by target MongoDB host. Ensure MongoDB is running or configured to point to MongoDB Atlas.',
+    };
+  }
+
   if (
     lower.includes('timed out') ||
     lower.includes('etimedout') ||
@@ -99,6 +123,24 @@ export function classifyDbError(err) {
   return {
     category: 'CONNECTION_ERROR',
     message: 'Database connection is temporarily unavailable. Reconnection is in progress.',
+  };
+}
+
+function recordDbError(err) {
+  const classified = classifyDbError(err);
+  const preserveRecentAtlasBlock =
+    dbState.lastErrorCategory === 'ATLAS_IP_NOT_WHITELISTED' &&
+    Date.now() - dbState.lastErrorAt < 20000 &&
+    (classified.category === 'DATABASE_TIMEOUT' || classified.category === 'CONNECTION_ERROR');
+
+  if (!preserveRecentAtlasBlock) {
+    dbState.lastErrorCategory = classified.category;
+    dbState.lastErrorMessage = classified.message;
+  }
+  dbState.lastErrorAt = Date.now();
+  return {
+    category: dbState.lastErrorCategory || classified.category,
+    message: dbState.lastErrorMessage || classified.message,
   };
 }
 
@@ -384,9 +426,7 @@ export async function connectDB(uri = getEffectiveUri()) {
             await runStartupIndexMigrations(uri);
             return mongoose.connection;
           } catch (fallbackError) {
-            const classifiedFallback = classifyDbError(fallbackError);
-            dbState.lastErrorCategory = classifiedFallback.category;
-            dbState.lastErrorMessage = classifiedFallback.message;
+            const classifiedFallback = recordDbError(fallbackError);
             console.error(
               `[Database] Connection status: ERROR (${classifiedFallback.category}) | Host: ${target.host} | Database: ${target.databaseName} | Error: ${fallbackError.message}`
             );
@@ -394,10 +434,8 @@ export async function connectDB(uri = getEffectiveUri()) {
         }
       }
 
-      const classified = classifyDbError(error);
+      const classified = recordDbError(error);
       dbState.lastPingAt = 0;
-      dbState.lastErrorCategory = classified.category;
-      dbState.lastErrorMessage = classified.message;
       console.error(
         `[Database] Connection status: ERROR (${classified.category}) | Host: ${target.host} | Database: ${target.databaseName} | Error: ${error.message}`
       );
@@ -489,9 +527,7 @@ mongoose.connection.on('disconnecting', () => {
 });
 
 mongoose.connection.on('error', (err) => {
-  const classified = classifyDbError(err);
-  dbState.lastErrorCategory = classified.category;
-  dbState.lastErrorMessage = classified.message;
+  const classified = recordDbError(err);
   console.error(`[Database] Mongoose event: Connection error (${classified.category}):`, err.message);
 });
 

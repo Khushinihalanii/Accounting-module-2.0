@@ -4,6 +4,7 @@ import AccountingGroup from '../models/AccountingGroup.js';
 import Voucher from '../models/Voucher.js';
 import VoucherType from '../models/VoucherType.js';
 import BankReconciliation from '../models/BankReconciliation.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 import BankStatement from '../models/BankStatement.js';
 import BankStatementEntry from '../models/BankStatementEntry.js';
 import { formatLedgerParticulars } from './ledgerReportService.js';
@@ -424,12 +425,15 @@ export async function getBankReconciliation(companyId, query = {}) {
   // 1. Calculate opening book balance at fromDate
   const opBal = Number(bankLedger.openingBalance) || 0;
   const initialBal = bankLedger.openingBalanceType === 'Dr' ? opBal : -opBal;
+  const branchResolved = await resolveReportBranchFilter(companyId, query);
+  const brsBranchFilter = branchResolved.isFiltered ? { branch: { $in: branchResolved.branchIds } } : {};
 
   const priorVouchers = await Voucher.find({
     company: compId,
     status: 'posted',
     date: { $lt: fromDate },
     'entries.ledger': bId,
+    ...brsBranchFilter,
   })
     .select('entries date')
     .lean();
@@ -453,6 +457,7 @@ export async function getBankReconciliation(companyId, query = {}) {
     status: 'posted',
     date: { $gte: fromDate, $lte: toDate },
     'entries.ledger': bId,
+    ...brsBranchFilter,
   })
     .populate('voucherType', 'name category')
     .populate('entries.ledger', 'name code accountType')
@@ -1690,7 +1695,7 @@ export async function getBankStatementEntries(companyId, query = {}) {
 /**
  * 3. Bank Statement Import: Candidate vouchers for manual matching
  */
-export async function getCandidateVouchersForMatching(companyId, statementEntryId) {
+export async function getCandidateVouchersForMatching(companyId, statementEntryId, query = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const seId = new mongoose.Types.ObjectId(statementEntryId);
 
@@ -1726,12 +1731,17 @@ export async function getCandidateVouchersForMatching(companyId, statementEntryI
     alreadyMatched.map((m) => `${m.matchedVoucher.toString()}_${m.matchedEntryId.toString()}`)
   );
 
-  // Fetch candidate posted vouchers for this bank ledger
-  const vouchers = await Voucher.find({
+  // Fetch candidate posted vouchers for this bank ledger (branch-scoped)
+  const branchResolved = await resolveReportBranchFilter(companyId, query);
+  const candidateVoucherQuery = {
     company: compId,
     status: 'posted',
     'entries.ledger': bankLedgerId,
-  })
+  };
+  if (branchResolved.isFiltered) {
+    candidateVoucherQuery.branch = { $in: branchResolved.branchIds };
+  }
+  const vouchers = await Voucher.find(candidateVoucherQuery)
     .populate('voucherType', 'name category')
     .sort({ date: -1 })
     .lean();
@@ -2185,15 +2195,11 @@ export async function getCashOrBankBook(companyId, type = 'bank', query = {}) {
     if (toDate < fromDate) fromDate = new Date(toDate.getFullYear() - 1, 3, 1);
   }
 
-  // Branch filtering
-  const effectiveBranch = branchId || branch;
+  // Branch filtering (authorized via resolveReportBranchFilter)
+  const branchResolved = await resolveReportBranchFilter(companyId, query);
   const branchFilter = {};
-  if (effectiveBranch) {
-    if (effectiveBranch === 'legacy' || effectiveBranch === 'unassigned') {
-      branchFilter.branch = null;
-    } else if (effectiveBranch !== 'all' && effectiveBranch !== 'consolidated' && mongoose.Types.ObjectId.isValid(effectiveBranch)) {
-      branchFilter.branch = new mongoose.Types.ObjectId(effectiveBranch);
-    }
+  if (branchResolved.isFiltered) {
+    branchFilter.branch = { $in: branchResolved.branchIds };
   }
 
   // Find candidate ledgers

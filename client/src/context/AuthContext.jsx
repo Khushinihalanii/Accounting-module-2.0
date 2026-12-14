@@ -48,6 +48,7 @@ export function AuthProvider({ children }) {
         'ATLAS_IP_NOT_WHITELISTED',
         'DNS_RESOLUTION_FAILED',
         'DATABASE_TIMEOUT',
+        'CONNECTION_REFUSED',
         'CONNECTION_ERROR',
         'BACKEND_RESTARTING',
       ]);
@@ -114,6 +115,7 @@ export function AuthProvider({ children }) {
         isAuthenticated: !!user,
         isSuperAdmin: !!user?.isSuperAdmin,
         isCompanyAdmin: !!user?.isCompanyAdmin,
+        isBreederSupervisor: !!user?.isBreederSupervisor,
         loading,
         setupRequired,
         setSetupRequired,

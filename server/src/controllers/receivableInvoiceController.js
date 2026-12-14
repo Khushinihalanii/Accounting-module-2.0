@@ -9,39 +9,29 @@ import {
   getReceivableInvoiceById,
 } from '../services/receivableInvoiceService.js';
 import { generateReceivableInvoicePdf } from '../services/invoicePdfService.js';
+import {
+  extractRawBranchParam,
+  resolveAuthorizedBranchReadFilter,
+  resolveAuthorizedWritableBranch,
+  validateAndAuthorizeBranch,
+  assertDocumentBranchAccess,
+} from '../utils/branchAccess.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 function resolveCompanyId(req) {
   return req.params.companyId || req.headers['x-company-id'] || req.body?.companyId || req.query?.companyId;
 }
 
-function assertInvoiceBranchAccess(req, doc) {
-  if (!doc) return;
-  const canAccessAll =
-    Boolean(req.isSuperAdmin) ||
-    req.user?.allBranchesAccess === true ||
-    (req.user?.allBranchesAccess !== false &&
-      ((req.userPermissions || []).includes('branches.manage') ||
-        (req.userPermissions || []).includes('companies.manage')));
-  if (canAccessAll) return;
-
-  const docBranchId = (doc.branch?._id || doc.branch || '').toString();
-  if (!docBranchId) return;
-  const assigned = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
-  if (!assigned.includes(docBranchId)) {
-    const err = new Error('Access denied. You do not have permission to access invoices for this branch.');
-    err.code = 'FORBIDDEN';
-    err.statusCode = 403;
-    throw err;
-  }
-}
-
 export async function getNextNumber(req, res, next) {
   try {
     const companyId = resolveCompanyId(req);
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
-    const { branch, date } = req.query;
-    const data = await getNextReceivableInvoiceNumber(companyId, branch || null, date || new Date());
+    const { branch, branchId, date } = req.query;
+    const rawBranch = branchId || branch || req.headers['x-branch-id'] || '';
+    const branchScope = await resolveAuthorizedBranchReadFilter(req, companyId, rawBranch);
+    const effectiveBranch =
+      branchScope.mode === 'specific' ? branchScope.branch._id.toString() : null;
+    const data = await getNextReceivableInvoiceNumber(companyId, effectiveBranch, date || new Date());
     return successResponse(res, data, 'Next invoice number generated');
   } catch (err) {
     next(err);
@@ -52,9 +42,15 @@ export async function list(req, res, next) {
   try {
     const companyId = resolveCompanyId(req);
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const rawBranch =
+      req.branchId || extractRawBranchParam(req) || (req.isConsolidated ? 'consolidated' : '');
+    const branchScope = await resolveAuthorizedBranchReadFilter(req, companyId, rawBranch, {
+      strictConsolidatedPermission: true,
+    });
     const result = await listReceivableInvoices(companyId, req.query, {
-      branchId: req.branchId || null,
-      isConsolidated: req.isConsolidated !== false,
+      branchId: branchScope.mode === 'specific' ? branchScope.branch._id.toString() : null,
+      isConsolidated: branchScope.canAccessAllBranches && !branchScope.isFiltered,
+      branchScope,
     });
     return successResponse(res, result, 'Receivable invoices retrieved successfully');
   } catch (err) {
@@ -67,7 +63,7 @@ export async function getById(req, res, next) {
     const companyId = resolveCompanyId(req);
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     const doc = await getReceivableInvoiceById(companyId, req.params.id);
-    assertInvoiceBranchAccess(req, doc);
+    assertDocumentBranchAccess(req, doc, 'view invoices for');
     return successResponse(res, { invoice: doc }, 'Receivable invoice retrieved successfully');
   } catch (err) {
     next(err);
@@ -78,7 +74,17 @@ export async function create(req, res, next) {
   try {
     const companyId = resolveCompanyId(req);
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
-    const invoice = await createReceivableInvoice(companyId, req.body, req.user?._id || null);
+    const rawBranch =
+      req.branchId || req.body?.branchId || req.body?.branch || req.headers['x-branch-id'] || '';
+    const verifiedBranch = await resolveAuthorizedWritableBranch(req, companyId, rawBranch, {
+      required: false,
+      actionLabel: 'create invoices for',
+    });
+    const payload = {
+      ...(req.body || {}),
+      branch: verifiedBranch ? verifiedBranch._id.toString() : req.body?.branch || null,
+    };
+    const invoice = await createReceivableInvoice(companyId, payload, req.user?._id || null);
     const statusCode = invoice.status === 'posted' ? 201 : 201;
     return successResponse(
       res,
@@ -95,6 +101,14 @@ export async function update(req, res, next) {
   try {
     const companyId = resolveCompanyId(req);
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const existing = await getReceivableInvoiceById(companyId, req.params.id);
+    assertDocumentBranchAccess(req, existing, 'update invoices for');
+    if (req.body?.branch !== undefined && req.body.branch) {
+      await validateAndAuthorizeBranch(req, companyId, req.body.branch, {
+        requireActive: true,
+        actionLabel: 'assign invoices to',
+      });
+    }
     const invoice = await updateReceivableInvoice(companyId, req.params.id, req.body, req.user?._id || null);
     return successResponse(res, { invoice }, 'Receivable invoice updated successfully');
   } catch (err) {
@@ -106,6 +120,8 @@ export async function postInvoice(req, res, next) {
   try {
     const companyId = resolveCompanyId(req);
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const existing = await getReceivableInvoiceById(companyId, req.params.id);
+    assertDocumentBranchAccess(req, existing, 'post invoices for');
     const invoice = await postReceivableInvoice(companyId, req.params.id, req.user?._id || null, req.body || {});
     return successResponse(res, { invoice }, 'Receivable invoice posted successfully');
   } catch (err) {
@@ -117,6 +133,8 @@ export async function cancel(req, res, next) {
   try {
     const companyId = resolveCompanyId(req);
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const existing = await getReceivableInvoiceById(companyId, req.params.id);
+    assertDocumentBranchAccess(req, existing, 'cancel invoices for');
     const reason = req.body?.reason || req.body?.cancellationReason || '';
     const invoice = await cancelReceivableInvoice(companyId, req.params.id, reason, req.user?._id || null);
     return successResponse(res, { invoice }, 'Receivable invoice cancelled successfully');
@@ -129,6 +147,8 @@ export async function remove(req, res, next) {
   try {
     const companyId = resolveCompanyId(req);
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const existing = await getReceivableInvoiceById(companyId, req.params.id);
+    assertDocumentBranchAccess(req, existing, 'delete invoices for');
     const result = await deleteReceivableInvoice(companyId, req.params.id, Boolean(req.isSuperAdmin));
     return successResponse(res, result, 'Receivable invoice deleted successfully');
   } catch (err) {
@@ -141,7 +161,7 @@ export async function downloadPdf(req, res, next) {
     const companyId = resolveCompanyId(req);
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     const doc = await getReceivableInvoiceById(companyId, req.params.id);
-    assertInvoiceBranchAccess(req, doc);
+    assertDocumentBranchAccess(req, doc, 'download invoice PDFs for');
     const pdfBuffer = await generateReceivableInvoicePdf(companyId, req.params.id);
 
     const disposition = String(req.query.disposition || 'attachment').toLowerCase() === 'inline' ? 'inline' : 'attachment';

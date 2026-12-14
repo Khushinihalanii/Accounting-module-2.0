@@ -10,7 +10,7 @@ export default function SetupAdminPage() {
 
   const [form, setForm] = useState({
     name: 'Super Administrator',
-    email: 'admin@fids.local',
+    email: 'Admin@fids.local',
     password: '',
     confirmPassword: '',
     setupKey: '',
@@ -151,13 +151,14 @@ export default function SetupAdminPage() {
               <input
                 type="email"
                 required
+                readOnly
                 className="form-input"
-                style={{ paddingLeft: '2.5rem' }}
+                style={{ paddingLeft: '2.5rem', backgroundColor: '#f8fafc', cursor: 'not-allowed' }}
                 value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
               />
               <Mail size={16} color="#94a3b8" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
             </div>
+            <p className="form-hint">Fixed single canonical Super Admin account: Admin@fids.local</p>
           </div>
 
           <div className="form-group">

@@ -3,6 +3,7 @@ import Ledger from '../models/Ledger.js';
 import Voucher from '../models/Voucher.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import CreditLimitOverride from '../models/CreditLimitOverride.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 
 /**
  * Determine if a ledger represents a Receivable (Customer/Debtor) or Payable (Vendor/Creditor)
@@ -39,7 +40,7 @@ export async function determinePartyNature(companyId, ledgerDoc) {
 /**
  * Calculate dynamic outstanding balance, bill breakdown, and credit limit status for a single party
  */
-export async function getPartyOutstanding(companyId, partyLedgerId, asOfDateParam = new Date()) {
+export async function getPartyOutstanding(companyId, partyLedgerId, asOfDateParam = new Date(), branchQuery = null) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const pId = new mongoose.Types.ObjectId(partyLedgerId);
   const asOfDate = new Date(asOfDateParam);
@@ -103,13 +104,18 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
     }
   }
 
-  // 2. Fetch all posted vouchers for this party up to asOfDate
-  const vouchers = await Voucher.find({
+  // 2. Fetch all posted vouchers for this party up to asOfDate (scoped to authorized branches when provided)
+  const branchFilter = branchQuery ? await resolveReportBranchFilter(companyId, branchQuery) : { isFiltered: false };
+  const voucherQuery = {
     company: compId,
     status: 'posted',
     date: { $lte: asOfDate },
     'entries.ledger': pId,
-  })
+  };
+  if (branchFilter.isFiltered) {
+    voucherQuery.branch = { $in: branchFilter.branchIds };
+  }
+  const vouchers = await Voucher.find(voucherQuery)
     .populate('voucherType', 'name category')
     .sort({ date: 1, createdAt: 1 })
     .lean();
@@ -545,7 +551,7 @@ export async function getOutstandingReport(companyId, query = {}) {
   const overduePartiesSet = new Set();
 
   for (const party of candidateLedgers) {
-    const partyData = await getPartyOutstanding(companyId, party._id, asOfDate);
+    const partyData = await getPartyOutstanding(companyId, party._id, asOfDate, query);
 
     // If requested type filter doesn't match this party's nature, skip
     if (type !== 'all' && partyData.party.nature !== type) {
@@ -719,7 +725,7 @@ export async function getCreditLimitUtilizationReport(companyId, query = {}) {
   const items = [];
 
   for (const party of ledgers) {
-    const summary = await getPartyOutstanding(companyId, party._id);
+    const summary = await getPartyOutstanding(companyId, party._id, new Date(), query);
 
     totalCreditExtended += summary.party.creditLimit;
     totalCreditUtilized += summary.netOutstanding;

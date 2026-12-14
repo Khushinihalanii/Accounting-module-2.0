@@ -4,6 +4,7 @@ import {
 import {
   ERP_MODULES,
   FINANCIAL_ACCOUNTING_MODULE_IDS,
+  BREEDER_MODULE_IDS,
   PLANNED_MODULE_IDS,
   SUPER_ADMIN_ONLY_MODULES,
   SUPER_ADMIN_ONLY_PERMISSIONS,
@@ -51,6 +52,27 @@ export function isRoleDocCompanyAdmin(roleDoc) {
 export function isUserDocSuperAdmin(userDoc) {
   if (!userDoc || !Array.isArray(userDoc.roles)) return false;
   return userDoc.roles.some((r) => r && r.key === 'super_admin' && r.status !== 'inactive');
+}
+
+export function isRoleDocSupervisor(roleDoc) {
+  if (!roleDoc || roleDoc.status === 'inactive') return false;
+  const key = String(roleDoc.key || '').trim().toLowerCase();
+  const code = String(roleDoc.code || '').trim().toUpperCase();
+  const name = String(roleDoc.name || '').trim();
+  return (
+    key === 'supervisor' ||
+    key.startsWith('supervisor_') ||
+    key.endsWith('_supervisor') ||
+    code === 'SUPERVISOR' ||
+    /\bsupervisor\b/i.test(name)
+  );
+}
+
+export function isUserDocBreederSupervisor(userDoc) {
+  if (!userDoc || userDoc.status !== 'active' || isUserDocSuperAdmin(userDoc)) {
+    return false;
+  }
+  return (userDoc.roles || []).some((r) => isRoleDocSupervisor(r));
 }
 
 export function isUserDocCompanyAdmin(userDoc, permissions = []) {
@@ -378,6 +400,7 @@ export function getClientIp(req) {
 
 export function buildNavigationModuleAccess({
   isSuperAdmin = false,
+  isBreederSupervisor = false,
   userPermissions = [],
   company = null,
   systemSettings = null,
@@ -396,10 +419,25 @@ export function buildNavigationModuleAccess({
     !isSuperAdmin &&
     isModuleEnabledForCompany('financial_accounting', company, systemSettings);
 
+  const hasAnyBreederPerm =
+    !isSuperAdmin &&
+    isBreederSupervisor &&
+    BREEDER_MODULE_IDS.some((modId) =>
+      Array.from(permSet).some((p) => p.startsWith(`${modId}.`))
+    );
+  const breederEnabled =
+    !isSuperAdmin &&
+    isModuleEnabledForCompany('breeder', company, systemSettings);
+
   const result = {
     financial_accounting: {
       visible: finEnabled && hasAnyFinPerm,
       enabled: finEnabled,
+      comingSoon: false,
+    },
+    breeder: {
+      visible: breederEnabled && hasAnyBreederPerm,
+      enabled: breederEnabled,
       comingSoon: false,
     },
     system_settings: {

@@ -16,6 +16,10 @@ import {
 } from '../config/modulesRegistry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import {
+  CANONICAL_SUPER_ADMIN_EMAIL,
+  CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL,
+} from '../services/bootstrapService.js';
+import {
   resolveAssignedCompanyIds,
   getRequestedCompanyId,
   isUserDocSuperAdmin,
@@ -1501,6 +1505,14 @@ export async function assignUsersToRole(req, res, next) {
     }
 
     if (role.key === 'super_admin') {
+      if (userIds.length !== 1) {
+        return errorResponse(
+          res,
+          `Only one canonical Super Admin account (${CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL}) is permitted.`,
+          'SINGLE_SUPER_ADMIN_ENFORCED',
+          400
+        );
+      }
       const activeUsersCount = await User.countDocuments({
         _id: { $in: userIds },
         status: 'active',
@@ -1512,6 +1524,17 @@ export async function assignUsersToRole(req, res, next) {
 
     // Validate selected users belong within company scope & are not super_admin
     const targetUsers = await User.find({ _id: { $in: userIds } }).populate('roles', 'key');
+    if (
+      role.key === 'super_admin' &&
+      (targetUsers.length !== 1 || targetUsers[0].email !== CANONICAL_SUPER_ADMIN_EMAIL)
+    ) {
+      return errorResponse(
+        res,
+        `Super Admin role can only be assigned to the canonical account (${CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL}).`,
+        'SINGLE_SUPER_ADMIN_ENFORCED',
+        400
+      );
+    }
     for (const u of targetUsers) {
       if (!req.isSuperAdmin && isUserDocSuperAdmin(u)) {
         return errorResponse(res, 'Cannot assign Super Admin accounts to other roles without Super Admin privileges.', 'FORBIDDEN', 403);

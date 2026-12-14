@@ -7,11 +7,17 @@ async function testFullFlow() {
   console.log(' Testing Bank Payment Voucher Entry & Full Reports Flow');
   console.log('====================================================');
 
+  const email = process.env.ERP_LOGIN_EMAIL || 'Admin@fids.local';
+  const password = process.env.ERP_LOGIN_PASSWORD;
+  if (!password) {
+    throw new Error('Set ERP_LOGIN_PASSWORD environment variable before running this script.');
+  }
+
   // 1. Authenticate
   const loginRes = await fetch(`${BASE_URL}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'admin@fits.local', password: 'Admin@1234' }),
+    body: JSON.stringify({ email, password }),
   });
   const loginJson = await loginRes.json();
   if (!loginJson.success || !loginJson.data?.token) {

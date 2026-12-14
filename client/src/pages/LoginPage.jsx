@@ -143,14 +143,14 @@ export default function LoginPage() {
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label required">Email Address or Username</label>
+            <label className="form-label required">Email Address</label>
             <div style={{ position: 'relative' }}>
               <input
                 type="text"
                 required
                 className="form-input"
                 style={{ paddingLeft: '2.5rem' }}
-                placeholder="admin or admin@fids.local"
+                placeholder="Admin@fids.local"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />

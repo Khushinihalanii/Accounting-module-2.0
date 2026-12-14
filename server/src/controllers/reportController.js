@@ -8,12 +8,43 @@ import { getDashboardSummary as serviceGetDashboardSummary } from '../services/d
 import { getCashFlowStatement as serviceGetCashFlowStatement } from '../services/cashFlowService.js';
 import { getGstSummaryReport as serviceGetGstSummaryReport } from '../services/gstReportService.js';
 import { getAgeingReport as serviceGetAgeingReport } from '../services/ageingReportService.js';
+import {
+  extractRawBranchParam,
+  resolveAuthorizedBranchReadFilter,
+  getCompanyAuthorizedBranchObjectIds,
+} from '../utils/branchAccess.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+
+/**
+ * Validates and builds the server-verified report branch authorization scope
+ * before executing any financial statement or analytical report query.
+ */
+async function buildScopedReportQuery(req, companyId) {
+  const rawBranchParam = extractRawBranchParam(req);
+  const resolved = await resolveAuthorizedBranchReadFilter(req, companyId, rawBranchParam, {
+    strictConsolidatedPermission: true,
+  });
+  const authorizedBranchIds = resolved.canAccessAllBranches
+    ? null
+    : await getCompanyAuthorizedBranchObjectIds(req, companyId);
+
+  // Strip any client-supplied internal fields before attaching trusted server auth scope
+  const cleanQuery = { ...(req.query || {}) };
+  delete cleanQuery._authBranchScope;
+  delete cleanQuery._authReq;
+
+  cleanQuery._authBranchScope = {
+    ...resolved,
+    authorizedBranchIds,
+  };
+  return cleanQuery;
+}
 
 export async function getDayBookReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const reportData = await serviceGetDayBook(companyId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const reportData = await serviceGetDayBook(companyId, scopedQuery);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);
@@ -29,7 +60,8 @@ export async function getLedgerReport(req, res, next) {
       return errorResponse(res, 'Ledger ID is required for the ledger report.', 'VALIDATION_ERROR', 400);
     }
 
-    const reportData = await serviceGetLedgerReport(companyId, effectiveLedgerId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const reportData = await serviceGetLedgerReport(companyId, effectiveLedgerId, scopedQuery);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);
@@ -39,7 +71,8 @@ export async function getLedgerReport(req, res, next) {
 export async function getTrialBalanceReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const reportData = await serviceGetTrialBalance(companyId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const reportData = await serviceGetTrialBalance(companyId, scopedQuery);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);
@@ -49,7 +82,8 @@ export async function getTrialBalanceReport(req, res, next) {
 export async function getProfitLossReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const reportData = await serviceGetProfitLoss(companyId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const reportData = await serviceGetProfitLoss(companyId, scopedQuery);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);
@@ -59,7 +93,8 @@ export async function getProfitLossReport(req, res, next) {
 export async function getBalanceSheetReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const reportData = await serviceGetBalanceSheet(companyId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const reportData = await serviceGetBalanceSheet(companyId, scopedQuery);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);
@@ -69,7 +104,8 @@ export async function getBalanceSheetReport(req, res, next) {
 export async function getBudgetVsActualReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const reportData = await serviceGetBudgetVsActual(companyId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const reportData = await serviceGetBudgetVsActual(companyId, scopedQuery);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);
@@ -79,7 +115,8 @@ export async function getBudgetVsActualReport(req, res, next) {
 export async function getDashboardSummaryReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const summaryData = await serviceGetDashboardSummary(companyId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const summaryData = await serviceGetDashboardSummary(companyId, scopedQuery);
     return successResponse(res, summaryData);
   } catch (err) {
     next(err);
@@ -89,7 +126,8 @@ export async function getDashboardSummaryReport(req, res, next) {
 export async function getCashFlowReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const reportData = await serviceGetCashFlowStatement(companyId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const reportData = await serviceGetCashFlowStatement(companyId, scopedQuery);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);
@@ -99,7 +137,8 @@ export async function getCashFlowReport(req, res, next) {
 export async function getGstReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const reportData = await serviceGetGstSummaryReport(companyId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const reportData = await serviceGetGstSummaryReport(companyId, scopedQuery);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);
@@ -109,10 +148,10 @@ export async function getGstReport(req, res, next) {
 export async function getAgeingReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const reportData = await serviceGetAgeingReport(companyId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const reportData = await serviceGetAgeingReport(companyId, scopedQuery);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);
   }
 }
-

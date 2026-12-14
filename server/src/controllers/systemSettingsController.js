@@ -38,6 +38,7 @@ export async function getUserSystemContext(req, res, next) {
     const publicSettings = serializePublicSettings(settingsDoc);
     const moduleAccess = buildNavigationModuleAccess({
       isSuperAdmin: req.isSuperAdmin,
+      isBreederSupervisor: Boolean(req.isBreederSupervisor),
       userPermissions: req.userPermissions,
       company,
       systemSettings: settingsDoc,

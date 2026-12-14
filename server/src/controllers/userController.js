@@ -8,6 +8,11 @@ import { getOrCreateGlobalSettings } from '../models/SystemSettings.js';
 import { expandEffectivePermissions } from '../config/modulesRegistry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import {
+  CANONICAL_SUPER_ADMIN_EMAIL,
+  CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL,
+  hasSuperAdmin,
+} from '../services/bootstrapService.js';
+import {
   resolveAssignedCompanyIds,
   isUserDocSuperAdmin,
   isRoleDocCompanyAdmin,
@@ -256,6 +261,17 @@ export async function createUser(req, res, next) {
           'FORBIDDEN',
           403
         );
+      }
+      if (hasSuperAdminRole) {
+        const superExists = await hasSuperAdmin();
+        if (superExists || normalizedEmail !== CANONICAL_SUPER_ADMIN_EMAIL) {
+          return errorResponse(
+            res,
+            `Only one canonical Super Admin account (${CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL}) is permitted in the ERP.`,
+            'SINGLE_SUPER_ADMIN_ENFORCED',
+            400
+          );
+        }
       }
 
       if (req.isSuperAdmin) {
@@ -522,6 +538,18 @@ export async function updateUser(req, res, next) {
     };
 
     const isTargetSuperAdmin = isUserDocSuperAdmin(user);
+    if (
+      isTargetSuperAdmin &&
+      req.body?.email !== undefined &&
+      String(req.body.email).trim().toLowerCase() !== CANONICAL_SUPER_ADMIN_EMAIL
+    ) {
+      return errorResponse(
+        res,
+        `Canonical Super Admin login email (${CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL}) cannot be modified.`,
+        'CANONICAL_EMAIL_LOCKED',
+        400
+      );
+    }
     const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
     const existingTargetCompanies = resolveAssignedCompanyIds(user);
 
@@ -591,6 +619,17 @@ export async function updateUser(req, res, next) {
       const willBeSuperAdmin = roleDocs.some((r) => r.key === 'super_admin');
       if (willBeSuperAdmin && !req.isSuperAdmin) {
         return errorResponse(res, 'Only a Super Admin can assign the Super Admin role.', 'FORBIDDEN', 403);
+      }
+      if (willBeSuperAdmin && !isTargetSuperAdmin) {
+        const superExists = await hasSuperAdmin();
+        if (superExists || user.email !== CANONICAL_SUPER_ADMIN_EMAIL) {
+          return errorResponse(
+            res,
+            `Only one canonical Super Admin account (${CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL}) is permitted in the ERP.`,
+            'SINGLE_SUPER_ADMIN_ENFORCED',
+            400
+          );
+        }
       }
 
       if (isTargetSuperAdmin && !willBeSuperAdmin) {

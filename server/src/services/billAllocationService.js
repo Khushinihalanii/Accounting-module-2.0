@@ -31,7 +31,7 @@ export async function previewNextManualAllocationNumber(companyId) {
  * @param {string|ObjectId} partyId
  * @param {Date|string} asOfDateParam
  */
-export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam = new Date()) {
+export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam = new Date(), branchScope = null) {
   if (!companyId || !partyId) {
     throw new Error('Both companyId and partyId are required to fetch party bills.');
   }
@@ -51,7 +51,8 @@ export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam
   }
 
   const partyNature = await determinePartyNature(compId, party);
-  const outstandingData = await getPartyOutstanding(compId, pId, asOfDateParam);
+  const branchQuery = branchScope?.isFiltered ? { _authBranchScope: branchScope } : null;
+  const outstandingData = await getPartyOutstanding(compId, pId, asOfDateParam, branchQuery);
 
   // Filter open bills with positive remaining amount, sorted chronologically
   const eligibleBills = (outstandingData.openBills || [])
@@ -80,13 +81,17 @@ export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam
     }));
 
   // Fetch registered advance vouchers from Voucher collection where advanceRemaining > 0
-  const registeredAdvances = await Voucher.find({
+  const advFilter = {
     company: compId,
     party: pId,
     status: 'posted',
     isAdvance: true,
     advanceRemaining: { $gt: 0 },
-  })
+  };
+  if (branchScope?.isFiltered) {
+    advFilter.branch = branchScope.mongoFilter;
+  }
+  const registeredAdvances = await Voucher.find(advFilter)
     .select('voucherNumber date referenceNumber referenceDate referenceType docValue totalDebit totalCredit advanceRemaining totalAllocated tdsDeductedOnAdvance tdsSection tdsRate tdsCalculationMode grossAdvanceAmount netDisbursedAmount tdsAct tdsFinancialYear tdsVendorPan postedAt createdBy postedBy billAllocations')
     .populate('createdBy', 'name email')
     .populate('postedBy', 'name email')

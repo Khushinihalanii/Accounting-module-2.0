@@ -1,4 +1,11 @@
 import { successResponse, errorResponse } from '../utils/response.js';
+import Voucher from '../models/Voucher.js';
+import ManualBillAllocation from '../models/ManualBillAllocation.js';
+import {
+  extractRawBranchParam,
+  resolveAuthorizedBranchReadFilter,
+  assertDocumentBranchAccess,
+} from '../utils/branchAccess.js';
 import {
   getPartyBillsAndAdvances,
   toggleBillPaymentHold,
@@ -44,7 +51,11 @@ export async function getPartyBills(req, res, next) {
     if (!companyId || !partyId) {
       return errorResponse(res, 'Company ID and Party ID are required.', 'VALIDATION_ERROR', 400);
     }
-    const data = await getPartyBillsAndAdvances(companyId, partyId, req.query.asOfDate);
+    const rawBranch = extractRawBranchParam(req);
+    const branchScope = await resolveAuthorizedBranchReadFilter(req, companyId, rawBranch, {
+      strictConsolidatedPermission: true,
+    });
+    const data = await getPartyBillsAndAdvances(companyId, partyId, req.query.asOfDate, branchScope);
     return successResponse(res, data);
   } catch (error) {
     next(error);
@@ -62,6 +73,11 @@ export async function toggleHold(req, res, next) {
 
     if (!companyId || !voucherId) {
       return errorResponse(res, 'Company ID and Voucher ID are required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const voucherDoc = await Voucher.findOne({ _id: voucherId, company: companyId }).select('branch').lean();
+    if (voucherDoc) {
+      assertDocumentBranchAccess(req, voucherDoc, 'modify payment hold for');
     }
 
     const result = await toggleBillPaymentHold({
@@ -106,6 +122,22 @@ export async function allocateBills(req, res, next) {
       return errorResponse(res, 'Company ID and Party ID are required.', 'VALIDATION_ERROR', 400);
     }
 
+    // Validate user has branch access to every bill & advance voucher referenced in the allocation
+    const referencedVoucherIds = [
+      sourceBill?.voucherId,
+      ...(Array.isArray(allocations) ? allocations.map((a) => a.billVoucherId || a.voucherId) : []),
+      ...(Array.isArray(advanceAdjustments) ? advanceAdjustments.map((a) => a.advanceVoucherId || a.voucherId) : []),
+    ].filter((id) => id && /^[a-fA-F0-9]{24}$/.test(String(id)));
+
+    if (referencedVoucherIds.length > 0) {
+      const refVouchers = await Voucher.find({ _id: { $in: referencedVoucherIds }, company: companyId })
+        .select('branch')
+        .lean();
+      for (const rv of refVouchers) {
+        assertDocumentBranchAccess(req, rv, 'allocate bills for');
+      }
+    }
+
     const result = await executeManualBillAllocation({
       companyId,
       partyId,
@@ -137,6 +169,22 @@ export async function revertAllocation(req, res, next) {
 
     if (!companyId || !id) {
       return errorResponse(res, 'Company ID and Allocation ID are required.', 'VALIDATION_ERROR', 400);
+    }
+
+    const allocDoc = await ManualBillAllocation.findOne({ _id: id, company: companyId }).lean();
+    if (allocDoc) {
+      const refIds = [
+        ...(allocDoc.allocations || []).map((a) => a.billVoucher),
+        ...(allocDoc.advanceAdjustments || []).map((a) => a.advanceVoucher),
+      ].filter(Boolean);
+      if (refIds.length > 0) {
+        const refVouchers = await Voucher.find({ _id: { $in: refIds }, company: companyId })
+          .select('branch')
+          .lean();
+        for (const rv of refVouchers) {
+          assertDocumentBranchAccess(req, rv, 'revert allocations for');
+        }
+      }
     }
 
     const result = await revertManualBillAllocation({

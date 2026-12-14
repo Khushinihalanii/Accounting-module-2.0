@@ -3475,3 +3475,17 @@ dialog::backdrop {
     page-break-after: auto;
   }
 }
+
+/* RBAC Permission Toggle Switch Focus & Hover States */
+.erp-toggle-switch:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.erp-toggle-switch:not(.is-disabled):hover {
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.16);
+}
+
+.erp-toggle-switch.is-off:not(.is-disabled):hover {
+  box-shadow: 0 0 0 3px rgba(100, 116, 139, 0.16);
+}

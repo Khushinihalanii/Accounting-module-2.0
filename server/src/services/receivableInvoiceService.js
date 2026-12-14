@@ -1091,9 +1091,13 @@ export async function listReceivableInvoices(companyId, query = {}, branchContex
   const filter = { company: compId };
   const andConditions = [];
 
-  // Enforce branch scope: authenticated middleware context wins if restricted to a specific branch
+  // Enforce branch scope: server-resolved branchScope wins when available
   const rawBranchInput = queryBranchId || branch;
-  if (branchContext && branchContext.isConsolidated === false && branchContext.branchId) {
+  if (branchContext && branchContext.branchScope) {
+    if (branchContext.branchScope.isFiltered) {
+      filter.branch = branchContext.branchScope.mongoFilter;
+    }
+  } else if (branchContext && branchContext.isConsolidated === false && branchContext.branchId) {
     filter.branch = new mongoose.Types.ObjectId(branchContext.branchId);
   } else if (!isConsolidatedBranchSentinel(rawBranchInput)) {
     const trimmedBranch = String(rawBranchInput).trim();

@@ -80,10 +80,12 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
         .list(roleQuery)
         .then((res) => {
           const rawList = res.roles || [];
+          const isEditingCanonicalSuper =
+            Boolean(user) && String(user.email || '').trim().toLowerCase() === 'admin@fids.local';
           const list = isSuperAdmin
             ? rawList.filter(
                 (r) =>
-                  r.key === 'super_admin' ||
+                  (r.key === 'super_admin' && isEditingCanonicalSuper) ||
                   r.key === 'company_admin' ||
                   r.key?.endsWith('_company_admin') ||
                   r.code === 'COMP_ADMIN'

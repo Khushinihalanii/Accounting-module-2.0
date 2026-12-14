@@ -1,0 +1,56 @@
+import { Router } from 'express';
+import {
+  authenticate,
+  requireOperationalUser,
+  requireBreederSupervisor,
+  requireCompanyAccess,
+  requireModuleAccess,
+  requirePermission,
+} from '../middleware/auth.js';
+import * as breederMasterController from '../controllers/breederMasterController.js';
+
+const router = Router({ mergeParams: true });
+
+router.use(authenticate);
+router.use(requireOperationalUser);
+router.use(requireBreederSupervisor);
+router.use(requireCompanyAccess('companyId'));
+router.use(requireModuleAccess('breeder'));
+
+// Read-only reference lookups for Breeder screens (Branches, Warehouses, Cost Categories, Ledgers)
+router.get(
+  '/lookups',
+  requirePermission(['breeder_masters.read', 'breeder_sheds.read', 'breeder_flocks.read']),
+  breederMasterController.getLookupMasters
+);
+
+// Singleton Global Breeder Unit (GET + PUT only — NO POST create or DELETE unit routes)
+router.get('/unit', requirePermission('breeder_masters.read'), breederMasterController.getUnitConfig);
+router.put('/unit', requirePermission('breeder_masters.update'), breederMasterController.updateUnitConfig);
+
+// Breed Master
+router.get('/breeds/next-code', requirePermission('breeder_masters.create'), breederMasterController.previewBreedCode);
+router.get('/breeds', requirePermission('breeder_masters.read'), breederMasterController.listBreeds);
+router.get('/breeds/:id', requirePermission('breeder_masters.read'), breederMasterController.getBreed);
+router.post('/breeds', requirePermission('breeder_masters.create'), breederMasterController.createBreed);
+router.put('/breeds/:id', requirePermission('breeder_masters.update'), breederMasterController.updateBreed);
+router.delete('/breeds/:id', requirePermission('breeder_masters.delete'), breederMasterController.deleteBreed);
+
+// Shed Master
+router.get('/sheds/next-code', requirePermission('breeder_sheds.create'), breederMasterController.previewShedCode);
+router.get('/sheds', requirePermission('breeder_sheds.read'), breederMasterController.listSheds);
+router.get('/sheds/:id', requirePermission('breeder_sheds.read'), breederMasterController.getShed);
+router.post('/sheds', requirePermission('breeder_sheds.create'), breederMasterController.createShed);
+router.put('/sheds/:id', requirePermission('breeder_sheds.update'), breederMasterController.updateShed);
+router.delete('/sheds/:id', requirePermission('breeder_sheds.delete'), breederMasterController.deleteShed);
+
+// Flock / Batch Master
+router.get('/flocks/next-code', requirePermission('breeder_flocks.create'), breederMasterController.previewFlockCode);
+router.get('/flocks', requirePermission('breeder_flocks.read'), breederMasterController.listFlocks);
+router.get('/flocks/:id', requirePermission('breeder_flocks.read'), breederMasterController.getFlock);
+router.post('/flocks', requirePermission('breeder_flocks.create'), breederMasterController.createFlock);
+router.put('/flocks/:id', requirePermission('breeder_flocks.update'), breederMasterController.updateFlock);
+router.patch('/flocks/:id/close', requirePermission('breeder_flocks.approve'), breederMasterController.closeFlock);
+router.delete('/flocks/:id', requirePermission('breeder_flocks.delete'), breederMasterController.deleteFlock);
+
+export default router;

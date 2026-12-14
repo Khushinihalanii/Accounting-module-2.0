@@ -10,8 +10,10 @@ import {
   getRequestedCompanyId,
   resolveAssignedCompanyIds,
   isUserDocCompanyAdmin,
+  isUserDocBreederSupervisor,
   isRoleDocCompanyAdmin,
 } from '../utils/tenantScope.js';
+import { getUserBranchAuthContext } from '../utils/branchAccess.js';
 import { errorResponse } from '../utils/response.js';
 
 const PASSWORD_CHANGE_EXEMPT_PATHS = ['/api/auth/me', '/api/auth/logout', '/api/auth/change-password'];
@@ -123,6 +125,7 @@ export async function authenticate(req, res, next) {
     req.userPermissions = authContext.effectivePermissions;
     req.revokedPermissions = new Set(authContext.revokedPermissions);
     req.isSuperAdmin = authContext.isSuperAdmin;
+    req.isBreederSupervisor = isUserDocBreederSupervisor(user);
     req.hasActiveRole = authContext.hasActiveRole;
     req.canAccessAllBranches = authContext.canAccessAllBranches;
     req.dataAccessScope = authContext.dataAccessScope;
@@ -223,6 +226,37 @@ export function requireOperationalUser(req, res, next) {
 }
 
 /**
+ * Enforces strict Supervisor-only access for Breeder module APIs.
+ * Rejects unauthenticated, inactive, Super Admin, and non-Supervisor users even if they
+ * hold broad permissions in other roles.
+ */
+export function requireBreederSupervisor(req, res, next) {
+  if (!req.user) {
+    return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
+  }
+  if (req.user.status !== 'active') {
+    return errorResponse(res, 'User account is disabled. Access denied.', 'ACCOUNT_DISABLED', 403);
+  }
+  if (req.isSuperAdmin) {
+    return errorResponse(
+      res,
+      'Forbidden. Super Admin accounts cannot access Breeder operations; an active Supervisor role is required.',
+      'BREEDER_SUPERVISOR_REQUIRED',
+      403
+    );
+  }
+  if (!isUserDocBreederSupervisor(req.user)) {
+    return errorResponse(
+      res,
+      'Forbidden. Access to Breeder operations requires an active Supervisor role.',
+      'BREEDER_SUPERVISOR_REQUIRED',
+      403
+    );
+  }
+  next();
+}
+
+/**
  * Record ownership guard for `own_records` / `assigned_records` data access scopes.
  */
 export function requireRecordOwnership(getOwnerIdFn) {
@@ -302,19 +336,19 @@ export function requireRole(...allowedRoles) {
   };
 }
 
-export function requireCompanyAccess(paramKey = 'companyId') {
+export function requireCompanyAccess(paramKey = 'companyId', options = {}) {
   // Direct middleware usage: router.use(requireCompanyAccess)
   if (paramKey && typeof paramKey === 'object' && paramKey.headers && typeof arguments[2] === 'function') {
-    return _checkCompanyAccess(paramKey, arguments[1], arguments[2], 'companyId');
+    return _checkCompanyAccess(paramKey, arguments[1], arguments[2], 'companyId', {});
   }
 
   const key = typeof paramKey === 'string' ? paramKey : 'companyId';
   return (req, res, next) => {
-    _checkCompanyAccess(req, res, next, key);
+    _checkCompanyAccess(req, res, next, key, options);
   };
 }
 
-function _checkCompanyAccess(req, res, next, paramKey) {
+async function _checkCompanyAccess(req, res, next, paramKey, options = {}) {
   if (!req.user) {
     return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
   }
@@ -339,12 +373,19 @@ function _checkCompanyAccess(req, res, next, paramKey) {
   }
 
   if (req.isSuperAdmin) {
-    return errorResponse(
-      res,
-      'Forbidden. Super Admin accounts are restricted to platform administration and cannot access company operational or financial records.',
-      'FORBIDDEN',
-      403
-    );
+    if (!options?.allowSuperAdmin) {
+      return errorResponse(
+        res,
+        'Forbidden. Super Admin accounts are restricted to platform administration and cannot access company operational or financial records.',
+        'FORBIDDEN',
+        403
+      );
+    }
+    const targetCompany = await Company.findById(companyId).select('_id status').lean();
+    if (!targetCompany) {
+      return errorResponse(res, 'Selected company was not found.', 'NOT_FOUND', 404);
+    }
+    return next();
   }
 
   const assigned = (req.user.assignedCompanies || []).map((id) => id.toString());
@@ -426,6 +467,22 @@ async function _checkBranchAccess(req, res, next, options = {}) {
     } else {
       const normalized = String(branchId).trim();
       const lower = normalized.toLowerCase();
+      if (lower === 'legacy' || lower === 'unassigned' || lower === 'none') {
+        const ctx = getUserBranchAuthContext(req);
+        if (!ctx.canViewLegacyUnassigned) {
+          return errorResponse(
+            res,
+            'Access denied. You do not have permission to access unassigned or legacy branch records.',
+            'FORBIDDEN',
+            403
+          );
+        }
+        req.branchId = null;
+        req.branch = null;
+        req.isConsolidated = false;
+        req.isLegacyBranch = true;
+        return next();
+      }
       if (
         !normalized ||
         lower === 'null' ||
@@ -440,32 +497,22 @@ async function _checkBranchAccess(req, res, next, options = {}) {
       }
     }
 
-    const isSuper = !!req.isSuperAdmin;
-    const canAccessAll =
-      isSuper ||
-      Boolean(req.canAccessAllBranches) ||
-      req.user.allBranchesAccess === true ||
-      (req.user.allBranchesAccess !== false &&
-        ((req.userPermissions || []).includes('branches.manage') ||
-          (req.userPermissions || []).includes('companies.manage')));
-
-    const userAssigned = (req.user.assignedBranches || []).map((b) => (b._id || b).toString());
-    const roleBranches = Array.isArray(req.roleScopedBranchIds) ? req.roleScopedBranchIds : [];
-    const allowedBranches =
-      userAssigned.length > 0
-        ? roleBranches.length > 0 && req.dataAccessScope === 'selected_branches'
-          ? userAssigned.filter((b) => roleBranches.includes(b))
-          : userAssigned
-        : roleBranches;
+    const ctx = getUserBranchAuthContext(req);
+    const isSuper = ctx.isSuperAdmin;
+    const canAccessAll = ctx.canAccessAllBranches;
+    const allowedBranches = ctx.allowedBranchIds;
 
     // If no branch ID provided (Request is targeting Consolidated or Company-level)
     if (!branchId) {
       if (required) {
-        // If a non-admin user has a default branch or exactly one allowed branch, auto-resolve it
+        const defaultBranchStr = req.user.defaultBranch
+          ? (req.user.defaultBranch._id || req.user.defaultBranch).toString()
+          : '';
+        // If a non-admin user has an authorized default branch or exactly one allowed branch, auto-resolve it
         if (!canAccessAll && allowedBranches.length === 1) {
           branchId = allowedBranches[0];
-        } else if (!canAccessAll && req.user.defaultBranch) {
-          branchId = (req.user.defaultBranch._id || req.user.defaultBranch).toString();
+        } else if (!canAccessAll && defaultBranchStr && allowedBranches.includes(defaultBranchStr)) {
+          branchId = defaultBranchStr;
         } else {
           return errorResponse(
             res,
@@ -477,7 +524,7 @@ async function _checkBranchAccess(req, res, next, options = {}) {
       } else {
         // Consolidated / Company-level request
         if (!canAccessAll) {
-          // Regular branch users cannot access consolidated view
+          // Regular branch users cannot access unrestricted consolidated view
           return errorResponse(
             res,
             'Access denied. You do not have permission to access consolidated data across all branches.',

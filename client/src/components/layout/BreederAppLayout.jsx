@@ -1,0 +1,114 @@
+import React, { useState, useEffect } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Bird, LayoutDashboard, LogOut, X } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
+import Topbar from './Topbar.jsx';
+
+/**
+ * Dedicated standalone shell for the separated Breeder Application (`/breeder`).
+ * Uses shared Authentication, Company, Branch, and RBAC contexts while keeping
+ * Breeder navigation isolated from Accounting ERP menus.
+ */
+export default function BreederAppLayout() {
+  const { user, isSuperAdmin, logout } = useAuth();
+  const { settings } = useSystemSettings();
+  const location = useLocation();
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    setMobileSidebarOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!mobileSidebarOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setMobileSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileSidebarOpen]);
+
+  return (
+    <div className="app-container">
+      <a href="#main-content" className="skip-link visually-hidden">
+        Skip to main content
+      </a>
+
+      {mobileSidebarOpen && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setMobileSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside className={`sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`} aria-label="Breeder Navigation">
+        <div className="sidebar-header">
+          <div className="brand-badge" style={{ backgroundColor: '#059669' }}>
+            <Bird size={18} color="#ffffff" aria-hidden="true" />
+          </div>
+          <div className="brand-text-wrap">
+            <div className="brand-title">{settings?.branding?.erpName || 'MPWPCL'} Breeder</div>
+            <div className="brand-subtitle">Breeder Application</div>
+          </div>
+          {mobileSidebarOpen && (
+            <button
+              type="button"
+              className="sidebar-close-btn"
+              onClick={() => setMobileSidebarOpen(false)}
+              aria-label="Close navigation menu"
+            >
+              <X size={18} />
+            </button>
+          )}
+        </div>
+
+        <nav className="sidebar-nav">
+          <NavLink
+            to="/breeder"
+            end
+            className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+            style={{ padding: '0.45rem 0.65rem', fontSize: '0.84rem' }}
+          >
+            <LayoutDashboard size={16} aria-hidden="true" />
+            <span className="nav-item-label">Breeder Home</span>
+          </NavLink>
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="user-profile-badge">
+            <div className="user-avatar">
+              {(user?.name || 'U').charAt(0).toUpperCase()}
+            </div>
+            <div className="user-info">
+              <span className="user-name">{user?.name || 'User'}</span>
+              <span className="user-role">
+                {isSuperAdmin ? 'Super Admin' : user?.roles?.[0]?.name || 'Breeder Staff'}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={logout}
+            className="sidebar-logout-btn"
+            title="Sign out"
+            aria-label="Sign out"
+          >
+            <LogOut size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </aside>
+
+      <div className="app-content">
+        <Topbar
+          mobileSidebarOpen={mobileSidebarOpen}
+          onToggleMobileSidebar={() => setMobileSidebarOpen((prev) => !prev)}
+        />
+        <main id="main-content" className="content-scrollable" tabIndex={-1}>
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import Role from '../models/Role.js';
 import User from '../models/User.js';
 import Company from '../models/Company.js';
@@ -74,6 +75,26 @@ export async function ensureDefaultRoles() {
             await latest.save();
           }
         }
+      }
+    }
+  }
+
+  // Keep existing active companies' system Company Admin roles synced with latest ERP module registry
+  if (mongoose.connection.readyState === 1) {
+    const expectedCompanyAdminPerms = getCompanyAdminDefaultPermissions();
+    const targetCompAdminSorted = [...expectedCompanyAdminPerms].sort().join('|');
+    const existingCompAdminRoles = await Role.find({
+      company: { $ne: null },
+      isSystem: true,
+      code: 'COMP_ADMIN',
+      status: 'active',
+    });
+    for (const roleDoc of existingCompAdminRoles) {
+      const currentSorted = [...(roleDoc.permissions || [])].sort().join('|');
+      if (currentSorted !== targetCompAdminSorted) {
+        roleDoc.permissions = [...expectedCompanyAdminPerms];
+        roleDoc.schemaVersion = 2;
+        await roleDoc.save();
       }
     }
   }
@@ -275,14 +296,13 @@ export async function provisionCompanyAdminForCompany({
   };
 }
 
+export const CANONICAL_SUPER_ADMIN_EMAIL = 'admin@fids.local';
+export const CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL = 'Admin@fids.local';
+
 export async function hasSuperAdmin() {
-  const superAdminRole = await Role.findOne({ key: 'super_admin' });
+  const superAdminRole = await Role.findOne({ key: 'super_admin' }).select('_id').lean();
   if (!superAdminRole) return false;
-  const count = await User.countDocuments({
-    roles: superAdminRole._id,
-    status: 'active',
-  });
-  return count > 0;
+  return Boolean(await User.exists({ roles: superAdminRole._id }));
 }
 
 export async function bootstrapSuperAdmin({ name, email, password, setupKey }) {
@@ -296,19 +316,32 @@ export async function bootstrapSuperAdmin({ name, email, password, setupKey }) {
     throw new Error('Invalid super admin setup key.');
   }
 
-  let superAdminRole = await Role.findOne({ key: 'super_admin' });
-  if (!superAdminRole) {
-    superAdminRole = await Role.create(DEFAULT_ROLES[0]);
+  if (await hasSuperAdmin()) {
+    throw new Error('Super Admin account already exists. Only one Super Admin account is permitted.');
   }
 
-  const existingUser = await User.findOne({ email: email.trim().toLowerCase() });
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (normalizedEmail !== CANONICAL_SUPER_ADMIN_EMAIL) {
+    throw new Error(`Only the canonical Super Admin email (${CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL}) is permitted.`);
+  }
+
+  if (typeof password !== 'string' || password.length < 8) {
+    throw new Error('Super Admin password must be at least 8 characters long.');
+  }
+
+  const superAdminRole = await Role.findOne({ key: 'super_admin' });
+  if (!superAdminRole) {
+    throw new Error('Super Admin system role is unavailable.');
+  }
+
+  const existingUser = await User.findOne({ email: normalizedEmail });
   if (existingUser) {
     throw new Error('A user with this email already exists.');
   }
 
   const superAdmin = new User({
-    name: name.trim(),
-    email: email.trim().toLowerCase(),
+    name: String(name || 'Super Administrator').trim(),
+    email: normalizedEmail,
     passwordHash: password,
     roles: [superAdminRole._id],
     assignedCompanies: [],

@@ -269,6 +269,140 @@ export const ERP_MODULES = [
       { key: 'delete', actionType: 'delete', name: 'Delete Custom Roles', description: 'Permanently remove unassigned custom roles' },
     ],
   },
+  // MPWPCL Breeder Module Sub-Modules
+  {
+    id: 'breeder_masters',
+    name: 'Breeder Unit & Breed Masters',
+    description: 'Singleton Breeder Unit setup, godown/ledger mappings, and Breed genetic standards',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Breeder Masters', description: 'Inspect singleton Breeder Unit configuration and breed standards' },
+      { key: 'create', actionType: 'create', name: 'Create Breeds', description: 'Create breeder breed masters and weekly standards' },
+      { key: 'update', actionType: 'edit', name: 'Update Breeder Unit & Breeds', description: 'Modify singleton Breeder Unit configuration and breed standards' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Breeds', description: 'Deactivate or remove unused breed masters' },
+    ],
+  },
+  {
+    id: 'breeder_sheds',
+    name: 'Breeder Shed Management',
+    description: 'Poultry shed configuration, capacity limits, ventilation specs, and Cost Centre mapping',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Sheds', description: 'Browse farm sheds, capacity, and environmental capabilities' },
+      { key: 'create', actionType: 'create', name: 'Create Sheds', description: 'Register new farm sheds under the global Breeder Unit' },
+      { key: 'update', actionType: 'edit', name: 'Edit Sheds', description: 'Modify shed capacity, type, and operational status' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Sheds', description: 'Delete unused shed masters' },
+    ],
+  },
+  {
+    id: 'breeder_flocks',
+    name: 'Breeder Flock / Batch Management',
+    description: 'Flock lifecycle tracking, Operational Batch linkage, male/female placement, and closure',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Flocks', description: 'Inspect active and closed breeder flocks and batch balances' },
+      { key: 'create', actionType: 'create', name: 'Create Flocks', description: 'Register breeder flock batches linked to Operational Batches & Cost Centres' },
+      { key: 'update', actionType: 'edit', name: 'Edit Flocks & Transfers', description: 'Modify flock details and record chick housing / shed transfers' },
+      { key: 'approve', actionType: 'approve', name: 'Approve / Close Flocks', description: 'Close depleted flocks and finalize batch status' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Draft Flocks', description: 'Delete unused draft flock records' },
+    ],
+  },
+  {
+    id: 'breeder_production',
+    name: 'Breeder Daily Shed Production',
+    description: 'Daily mortality, culling, feed, water, and environmental monitoring logs',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Daily Logs', description: 'Inspect daily shed performance logs' },
+      { key: 'create', actionType: 'create', name: 'Create Daily Logs', description: 'Enter daily mortality, feed, water, and temperature logs' },
+      { key: 'update', actionType: 'edit', name: 'Edit Draft Logs', description: 'Modify draft daily logs before posting' },
+      { key: 'approve', actionType: 'approve', name: 'Approve / Post Daily Logs', description: 'Approve and post daily production logs to Inventory & Accounting' },
+    ],
+  },
+  {
+    id: 'breeder_egg_grading',
+    name: 'Breeder Egg Collection & Grading',
+    description: 'Daily egg collection counts, hatching/commercial grading, and cold store entry',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Egg Collections', description: 'Inspect egg collection and grading logs' },
+      { key: 'create', actionType: 'create', name: 'Record Egg Collections', description: 'Enter daily egg counts and grade distributions' },
+      { key: 'update', actionType: 'edit', name: 'Edit Draft Collections', description: 'Modify draft egg collection logs' },
+      { key: 'approve', actionType: 'approve', name: 'Approve / Post Egg Grading', description: 'Post graded eggs into Egg Storage stock lots' },
+    ],
+  },
+  {
+    id: 'breeder_vaccination',
+    name: 'Breeder Vaccination & Medication',
+    description: 'Flock vaccination scheduling, crew execution, and FEFO medical issue',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Vaccinations', description: 'Inspect vaccination schedules and administration logs' },
+      { key: 'create', actionType: 'create', name: 'Schedule Vaccinations', description: 'Schedule and enter flock vaccination doses' },
+      { key: 'update', actionType: 'edit', name: 'Edit Vaccination Schedules', description: 'Update planned schedules and medication records' },
+      { key: 'approve', actionType: 'approve', name: 'Approve / Complete Vaccinations', description: 'Post completed vaccinations with medical stock issue' },
+    ],
+  },
+  {
+    id: 'breeder_procurement',
+    name: 'Breeder Procurement',
+    description: 'Purchase Indents, Rate Contracts, POs, Weighment, QC, and GRN matching',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Breeder Procurement', description: 'Inspect indents, contracts, POs, weighments, and QC slips' },
+      { key: 'create', actionType: 'create', name: 'Create Procurement Docs', description: 'Create indents, POs, weighment, and QC inspections' },
+      { key: 'update', actionType: 'edit', name: 'Edit Procurement Docs', description: 'Update draft indents, contracts, and POs' },
+      { key: 'approve', actionType: 'approve', name: 'Approve PO / QC / GRN', description: 'Approve purchase orders, QC release, and GRN posting' },
+    ],
+  },
+  {
+    id: 'breeder_inventory',
+    name: 'Breeder Inventory & FEFO Store',
+    description: 'Raw material, feed, vaccine, and egg storage godowns, FEFO lots, and expiry alerts',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Breeder Inventory', description: 'Browse breeder store lots, FEFO balances, and expiry alerts' },
+      { key: 'create', actionType: 'create', name: 'Create Store Transfers', description: 'Create breeder stock transfers and audits' },
+      { key: 'update', actionType: 'edit', name: 'Update Store Lots', description: 'Update lot storage bins and audit details' },
+      { key: 'approve', actionType: 'approve', name: 'Quarantine / Approve Stock', description: 'Approve stock adjustments, quarantine releases, and transfers' },
+      { key: 'export', actionType: 'export', name: 'Export Breeder Stock', description: 'Export lot balances and expiry schedules' },
+    ],
+  },
+  {
+    id: 'breeder_dispatch',
+    name: 'Breeder Egg & Bird Dispatch',
+    description: 'Hatching egg dispatch (Hatchery-ready), commercial eggs, culled birds & challans',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Dispatches', description: 'Inspect breeder delivery challans and dispatch status' },
+      { key: 'create', actionType: 'create', name: 'Create Dispatches', description: 'Prepare hatching/commercial egg & culled bird dispatches' },
+      { key: 'update', actionType: 'edit', name: 'Edit Draft Dispatches', description: 'Update draft dispatch records before issue' },
+      { key: 'approve', actionType: 'approve', name: 'Approve / Issue Dispatch', description: 'Confirm dispatch stock issue and invoice/challan posting' },
+      { key: 'export', actionType: 'export', name: 'Export Dispatch Registers', description: 'Export dispatch & hatchery reconciliation logs' },
+    ],
+  },
+  {
+    id: 'breeder_costing',
+    name: 'Breeder Flock Costing',
+    description: 'Cost per hatching egg, feed cost per bird, mortality write-off & batch P&L',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Flock Costing', description: 'Inspect flock costing breakdowns and unit economics' },
+      { key: 'approve', actionType: 'approve', name: 'Post Costing JVs', description: 'Approve and post costing & biological write-off journals' },
+      { key: 'export', actionType: 'export', name: 'Export Costing Schedules', description: 'Export flock costing statements' },
+    ],
+  },
+  {
+    id: 'breeder_reports',
+    name: 'Breeder Performance Reports',
+    description: 'Flock livability, production curves, feed conversion, and KPI variance reports',
+    category: 'Breeder Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Breeder Reports', description: 'Access Breeder KPI dashboards and analytical reports' },
+      { key: 'export', actionType: 'export', name: 'Export Breeder Reports', description: 'Export breeder KPIs to Excel/CSV' },
+      { key: 'print', actionType: 'print', name: 'Print Breeder Reports', description: 'Print daily/weekly flock performance reports' },
+    ],
+  },
 ];
 
 /**
@@ -416,6 +550,20 @@ export const FINANCIAL_ACCOUNTING_MODULE_IDS = [
   'vouchers',
   'transactions',
   'reports',
+];
+
+export const BREEDER_MODULE_IDS = [
+  'breeder_masters',
+  'breeder_sheds',
+  'breeder_flocks',
+  'breeder_production',
+  'breeder_egg_grading',
+  'breeder_vaccination',
+  'breeder_procurement',
+  'breeder_inventory',
+  'breeder_dispatch',
+  'breeder_costing',
+  'breeder_reports',
 ];
 
 export const PLANNED_AND_ADMIN_MODULES = [
@@ -601,6 +749,12 @@ export function isModuleEnabledForCompany(moduleId, company = null, systemSettin
         company.enabledModules.includes(moduleId);
       return hasAnyFinancial;
     }
+    if (BREEDER_MODULE_IDS.includes(moduleId) || moduleId === 'breeder') {
+      return (
+        company.enabledModules.includes('breeder') ||
+        company.enabledModules.includes(moduleId)
+      );
+    }
     return company.enabledModules.includes(moduleId);
   }
 
@@ -708,6 +862,72 @@ export const HIGH_LEVEL_ERP_MODULES = [
         'reports.export',
         'reports.download',
         'reports.print',
+      ],
+    },
+  },
+  {
+    id: 'breeder',
+    name: 'MPWPCL Breeder Operations',
+    description: 'Singleton Breeder Unit, Breeds, Sheds, Flock Lifecycle, Production, FEFO Store & Costing',
+    category: 'Operational Modules',
+    comingSoon: false,
+    actionBuckets: {
+      view: [
+        'breeder_masters.read',
+        'breeder_sheds.read',
+        'breeder_flocks.read',
+        'breeder_production.read',
+        'breeder_egg_grading.read',
+        'breeder_vaccination.read',
+        'breeder_procurement.read',
+        'breeder_inventory.read',
+        'breeder_dispatch.read',
+        'breeder_costing.read',
+        'breeder_reports.read',
+      ],
+      create: [
+        'breeder_masters.create',
+        'breeder_sheds.create',
+        'breeder_flocks.create',
+        'breeder_production.create',
+        'breeder_egg_grading.create',
+        'breeder_vaccination.create',
+        'breeder_procurement.create',
+        'breeder_inventory.create',
+        'breeder_dispatch.create',
+      ],
+      edit: [
+        'breeder_masters.update',
+        'breeder_sheds.update',
+        'breeder_flocks.update',
+        'breeder_production.update',
+        'breeder_egg_grading.update',
+        'breeder_vaccination.update',
+        'breeder_procurement.update',
+        'breeder_inventory.update',
+        'breeder_dispatch.update',
+      ],
+      delete: [
+        'breeder_masters.delete',
+        'breeder_sheds.delete',
+        'breeder_flocks.delete',
+      ],
+      approve: [
+        'breeder_flocks.approve',
+        'breeder_production.approve',
+        'breeder_egg_grading.approve',
+        'breeder_vaccination.approve',
+        'breeder_procurement.approve',
+        'breeder_inventory.approve',
+        'breeder_dispatch.approve',
+        'breeder_costing.approve',
+      ],
+      export_import_print: [
+        'breeder_inventory.export',
+        'breeder_dispatch.export',
+        'breeder_costing.export',
+        'breeder_reports.export',
+        'breeder_reports.print',
       ],
     },
   },
@@ -1434,6 +1654,192 @@ export const ERP_MODULE_TREE = [
             operations: [
               op('view', 'system_settings.read', 'View Global Settings (Super Admin)'),
               op('manage_settings', 'system_settings.update', 'Modify Global Settings & Ceilings (Super Admin)'),
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'breeder',
+    name: 'MPWPCL Breeder Operations',
+    description: 'Single global Breeder Unit, Breeds, Sheds, Flocks, Production, Procurement, FEFO Store & Costing',
+    category: 'Operational Modules',
+    comingSoon: false,
+    submodules: [
+      {
+        id: 'breeder_masters',
+        name: 'Breeder Masters',
+        features: [
+          {
+            id: 'breeder_unit_breeds',
+            name: 'Singleton Breeder Unit & Breed Standards',
+            operations: [
+              op('view', 'breeder_masters.read', 'View Breeder Unit & Breeds'),
+              op('create', 'breeder_masters.create', 'Create Breed Masters'),
+              op('edit', 'breeder_masters.update', 'Edit Breeder Unit Config & Breeds'),
+              op('delete', 'breeder_masters.delete', 'Delete Unused Breeds'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'breeder_sheds',
+        name: 'Shed Management',
+        features: [
+          {
+            id: 'breeder_sheds_feature',
+            name: 'Poultry Sheds & Cost Centre Linkage',
+            operations: [
+              op('view', 'breeder_sheds.read', 'View Sheds'),
+              op('create', 'breeder_sheds.create', 'Create Sheds'),
+              op('edit', 'breeder_sheds.update', 'Edit Sheds'),
+              op('delete', 'breeder_sheds.delete', 'Delete Sheds'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'breeder_flocks',
+        name: 'Flock Management',
+        features: [
+          {
+            id: 'breeder_flocks_feature',
+            name: 'Flock / Batch Lifecycle & Housing',
+            operations: [
+              op('view', 'breeder_flocks.read', 'View Flocks'),
+              op('create', 'breeder_flocks.create', 'Create Flocks'),
+              op('edit', 'breeder_flocks.update', 'Edit Flocks & Shed Transfers'),
+              op('approve', 'breeder_flocks.approve', 'Approve / Close Flocks'),
+              op('delete', 'breeder_flocks.delete', 'Delete Flocks'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'breeder_production',
+        name: 'Production',
+        features: [
+          {
+            id: 'breeder_production_feature',
+            name: 'Daily Shed Performance, Mortality & Feed Logs',
+            operations: [
+              op('view', 'breeder_production.read', 'View Daily Shed Logs'),
+              op('create', 'breeder_production.create', 'Create Daily Shed Logs'),
+              op('edit', 'breeder_production.update', 'Edit Daily Shed Logs'),
+              op('approve', 'breeder_production.approve', 'Approve / Post Daily Logs'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'breeder_egg_grading',
+        name: 'Egg Grading',
+        features: [
+          {
+            id: 'breeder_egg_grading_feature',
+            name: 'Egg Collection & Grade Classification',
+            operations: [
+              op('view', 'breeder_egg_grading.read', 'View Egg Grading'),
+              op('create', 'breeder_egg_grading.create', 'Record Egg Collections'),
+              op('edit', 'breeder_egg_grading.update', 'Edit Egg Grading'),
+              op('approve', 'breeder_egg_grading.approve', 'Post Egg Grading'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'breeder_vaccination',
+        name: 'Vaccination',
+        features: [
+          {
+            id: 'breeder_vaccination_feature',
+            name: 'Vaccination Schedules & Medication Issue',
+            operations: [
+              op('view', 'breeder_vaccination.read', 'View Vaccinations'),
+              op('create', 'breeder_vaccination.create', 'Schedule Vaccinations'),
+              op('edit', 'breeder_vaccination.update', 'Edit Vaccinations'),
+              op('approve', 'breeder_vaccination.approve', 'Complete Vaccinations'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'breeder_procurement',
+        name: 'Procurement',
+        features: [
+          {
+            id: 'breeder_procurement_feature',
+            name: 'Purchase Indents, Contracts, PO, Weighment & QC',
+            operations: [
+              op('view', 'breeder_procurement.read', 'View Breeder Procurement'),
+              op('create', 'breeder_procurement.create', 'Create Indents, POs, Weighments, QC'),
+              op('edit', 'breeder_procurement.update', 'Edit Procurement Docs'),
+              op('approve', 'breeder_procurement.approve', 'Approve PO / QC / GRN'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'breeder_inventory',
+        name: 'Inventory',
+        features: [
+          {
+            id: 'breeder_inventory_feature',
+            name: 'FEFO Store, Cold Room Lots & Expiry Alerts',
+            operations: [
+              op('view', 'breeder_inventory.read', 'View Breeder Store & Lots'),
+              op('create', 'breeder_inventory.create', 'Create Store Transfers'),
+              op('edit', 'breeder_inventory.update', 'Edit Store Lots'),
+              op('approve', 'breeder_inventory.approve', 'Quarantine / Approve Stock'),
+              op('export', 'breeder_inventory.export', 'Export Breeder Stock'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'breeder_dispatch',
+        name: 'Dispatch',
+        features: [
+          {
+            id: 'breeder_dispatch_feature',
+            name: 'Hatching Egg, Commercial Egg & Bird Dispatch',
+            operations: [
+              op('view', 'breeder_dispatch.read', 'View Dispatches'),
+              op('create', 'breeder_dispatch.create', 'Create Dispatches'),
+              op('edit', 'breeder_dispatch.update', 'Edit Dispatches'),
+              op('approve', 'breeder_dispatch.approve', 'Approve / Issue Dispatch'),
+              op('export', 'breeder_dispatch.export', 'Export Dispatches'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'breeder_costing',
+        name: 'Costing',
+        features: [
+          {
+            id: 'breeder_costing_feature',
+            name: 'Flock Batch Costing & Mortality Write-Offs',
+            operations: [
+              op('view', 'breeder_costing.read', 'View Flock Costing'),
+              op('approve', 'breeder_costing.approve', 'Post Costing Journals'),
+              op('export', 'breeder_costing.export', 'Export Costing Reports'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'breeder_reports',
+        name: 'Reports',
+        features: [
+          {
+            id: 'breeder_reports_feature',
+            name: 'Breeder KPI & Livability Analytics',
+            operations: [
+              op('view', 'breeder_reports.read', 'View Breeder Reports'),
+              op('export', 'breeder_reports.export', 'Export Breeder Reports'),
+              op('print', 'breeder_reports.print', 'Print Breeder Reports'),
             ],
           },
         ],

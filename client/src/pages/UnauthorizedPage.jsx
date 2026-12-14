@@ -1,15 +1,19 @@
-import { Link, useLocation } from 'react-router-dom';
-import { ShieldAlert, ArrowLeft, Lock } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { ShieldAlert, ArrowLeft, Lock, LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function UnauthorizedPage({
   reason = 'You do not have permission to access this module or page.',
   requiredPermission = null,
 }) {
-  const { user, isSuperAdmin } = useAuth();
+  const { user, isSuperAdmin, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+
+  const isBreederPath = location.pathname.startsWith('/breeder');
 
   const roleName =
+    user?.roles?.[0]?.name ||
     user?.role?.name ||
     (isSuperAdmin ? 'Super Admin' : user?.isCompanyAdmin ? 'Company Admin' : 'User');
 
@@ -128,14 +132,29 @@ export default function UnauthorizedPage({
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <Link
-            to="/"
-            className="btn btn-primary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-          >
-            <ArrowLeft size={16} />
-            Return to Dashboard
-          </Link>
+          {isBreederPath ? (
+            <button
+              type="button"
+              onClick={() => {
+                logout();
+                navigate('/breeder/login', { replace: true });
+              }}
+              className="btn btn-primary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', backgroundColor: '#059669', borderColor: '#059669' }}
+            >
+              <LogOut size={16} />
+              Sign In with Supervisor Account
+            </button>
+          ) : (
+            <Link
+              to="/"
+              className="btn btn-primary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+            >
+              <ArrowLeft size={16} />
+              Return to Dashboard
+            </Link>
+          )}
         </div>
       </div>
     </div>

@@ -1284,7 +1284,9 @@ export async function listVendorBills(companyId, query = {}) {
 
   const filter = { company: compId };
 
-  if (branch && branch !== 'ALL' && mongoose.Types.ObjectId.isValid(branch)) {
+  if (query._branchScope?.isFiltered) {
+    filter.branch = query._branchScope.mongoFilter;
+  } else if (branch && branch !== 'ALL' && mongoose.Types.ObjectId.isValid(branch)) {
     filter.branch = new mongoose.Types.ObjectId(branch);
   }
   if (vendorLedger && mongoose.Types.ObjectId.isValid(vendorLedger)) {

@@ -1,0 +1,435 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { Dna, Plus, Search, Edit2, Trash2, Save, ListPlus } from 'lucide-react';
+import { useCompany } from '../../context/CompanyContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useNotification } from '../../context/NotificationContext.jsx';
+import { breederApi } from '../../api/breeder.js';
+import Modal from '../../components/common/Modal.jsx';
+import AutoCodeField from '../../components/common/AutoCodeField.jsx';
+
+const SPECIES_CATEGORIES = [
+  'Parent Stock - Broiler',
+  'Parent Stock - Layer',
+  'Grandparent Stock',
+  'Commercial Layer',
+  'Other',
+];
+
+const EMPTY_FORM = {
+  breedCode: '',
+  breedName: '',
+  speciesCategory: 'Parent Stock - Broiler',
+  maleFemaleRatio: 10,
+  layStartWeek: 24,
+  peakLayWeek: 32,
+  depletionWeek: 68,
+  status: 'active',
+  remarks: '',
+  weeklyStandards: [],
+};
+
+export default function BreederBreedsPage() {
+  const { selectedCompany } = useCompany();
+  const { hasPermission } = useAuth();
+  const { notify } = useNotification();
+  const companyId = selectedCompany?._id;
+
+  const canCreate = hasPermission('breeder_masters.create');
+  const canUpdate = hasPermission('breeder_masters.update');
+  const canDelete = hasPermission('breeder_masters.delete');
+
+  const [breeds, setBreeds] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [loadingCode, setLoadingCode] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  const loadBreeds = useCallback(async () => {
+    if (!companyId) return;
+    setLoading(true);
+    try {
+      const res = await breederApi.listBreeds(companyId, {
+        search: search || undefined,
+        status: statusFilter || undefined,
+      });
+      setBreeds(Array.isArray(res) ? res : res?.data || []);
+    } catch (err) {
+      notify.error(err.message || 'Failed to load breeds.');
+    } finally {
+      setLoading(false);
+    }
+  }, [companyId, search, statusFilter, notify]);
+
+  useEffect(() => {
+    loadBreeds();
+  }, [loadBreeds]);
+
+  const openCreateModal = async () => {
+    setEditing(null);
+    setForm(EMPTY_FORM);
+    setFormError('');
+    setModalOpen(true);
+    if (!companyId) return;
+    setLoadingCode(true);
+    try {
+      const res = await breederApi.getNextBreedCode(companyId);
+      setForm((prev) => ({ ...prev, breedCode: res?.code || res?.nextCode || res?.data?.code || '' }));
+    } catch {
+      // Optional manual entry fallback
+    } finally {
+      setLoadingCode(false);
+    }
+  };
+
+  const openEditModal = (breed) => {
+    setEditing(breed);
+    setFormError('');
+    setForm({
+      breedCode: breed.breedCode || '',
+      breedName: breed.breedName || '',
+      speciesCategory: breed.speciesCategory || 'Parent Stock - Broiler',
+      maleFemaleRatio: breed.maleFemaleRatio ?? 10,
+      layStartWeek: breed.layStartWeek ?? 24,
+      peakLayWeek: breed.peakLayWeek ?? 32,
+      depletionWeek: breed.depletionWeek ?? 68,
+      status: breed.status || 'active',
+      remarks: breed.remarks || '',
+      weeklyStandards: Array.isArray(breed.weeklyStandards) ? breed.weeklyStandards : [],
+    });
+    setModalOpen(true);
+  };
+
+  const addStandardRow = () => {
+    const nextWeek =
+      form.weeklyStandards.length > 0
+        ? Math.max(...form.weeklyStandards.map((w) => Number(w.weekNumber || 0))) + 1
+        : Number(form.layStartWeek || 24);
+    setForm((prev) => ({
+      ...prev,
+      weeklyStandards: [
+        ...prev.weeklyStandards,
+        {
+          weekNumber: nextWeek,
+          stdHenDayPct: 75,
+          stdHatchingEggPct: 85,
+          stdMortalityPct: 0.15,
+          stdFeedGmsPerBird: 155,
+          stdBodyWeightGms: 3400,
+        },
+      ],
+    }));
+  };
+
+  const updateStandardField = (idx, field, val) => {
+    setForm((prev) => ({
+      ...prev,
+      weeklyStandards: prev.weeklyStandards.map((row, i) =>
+        i === idx ? { ...row, [field]: val === '' ? '' : Number(val) } : row
+      ),
+    }));
+  };
+
+  const removeStandardRow = (idx) => {
+    setForm((prev) => ({
+      ...prev,
+      weeklyStandards: prev.weeklyStandards.filter((_, i) => i !== idx),
+    }));
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (!companyId) return;
+    setSaving(true);
+    setFormError('');
+    try {
+      const payload = {
+        ...form,
+        maleFemaleRatio: Number(form.maleFemaleRatio),
+        layStartWeek: Number(form.layStartWeek),
+        peakLayWeek: Number(form.peakLayWeek),
+        depletionWeek: Number(form.depletionWeek),
+      };
+      if (editing?._id) {
+        await breederApi.updateBreed(companyId, editing._id, payload);
+        notify.success('Breed updated successfully.');
+      } else {
+        await breederApi.createBreed(companyId, payload);
+        notify.success('Breed created successfully.');
+      }
+      setModalOpen(false);
+      await loadBreeds();
+    } catch (err) {
+      setFormError(err.message || 'Failed to save breed.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (breed) => {
+    if (!companyId) return;
+    if (!window.confirm(`Delete breed "${breed.breedName}" (${breed.breedCode})?`)) return;
+    try {
+      await breederApi.deleteBreed(companyId, breed._id);
+      notify.success('Breed deleted.');
+      await loadBreeds();
+    } catch (err) {
+      notify.error(err.message || 'Failed to delete breed.');
+    }
+  };
+
+  if (!companyId) {
+    return <div className="card" style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>Select a company first.</div>;
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+        <div>
+          <h1 style={{ fontSize: '1.35rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+            <Dna size={22} style={{ color: '#2563eb' }} />
+            Breed Master
+          </h1>
+          <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.875rem' }}>
+            Configure genetic breeder strains, lay/depletion weeks, male:female ratios, and weekly KPI benchmarks.
+          </p>
+        </div>
+        {canCreate && (
+          <button type="button" className="btn btn-primary" onClick={openCreateModal} style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+            <Plus size={16} />
+            New Breed
+          </button>
+        )}
+      </div>
+
+      <div className="card" style={{ padding: '0.9rem 1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 360 }}>
+          <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+          <input
+            type="text"
+            className="form-input"
+            placeholder="Search by code, strain name, species..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ paddingLeft: '2rem', height: 36 }}
+          />
+        </div>
+        <select className="form-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ width: 170, height: 36 }}>
+          <option value="">All Statuses</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
+      </div>
+
+      <div className="card" style={{ overflow: 'hidden' }}>
+        <div style={{ overflowX: 'auto' }}>
+          <table className="table" style={{ width: '100%' }}>
+            <thead>
+              <tr>
+                <th>Breed Code</th>
+                <th>Breed Name</th>
+                <th>Species Category</th>
+                <th>M:F Ratio (1:N)</th>
+                <th>Lay / Peak / Depletion Wks</th>
+                <th>Weekly Targets</th>
+                <th>Status</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>Loading breeds...</td></tr>
+              ) : breeds.length === 0 ? (
+                <tr><td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>No breeds configured yet.</td></tr>
+              ) : (
+                breeds.map((b) => (
+                  <tr key={b._id}>
+                    <td>
+                      <span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#eff6ff', color: '#1e40af', padding: '2px 8px', borderRadius: 4, fontSize: '0.8rem' }}>
+                        {b.breedCode}
+                      </span>
+                    </td>
+                    <td style={{ fontWeight: 600 }}>{b.breedName}</td>
+                    <td>{b.speciesCategory}</td>
+                    <td>1 : {b.maleFemaleRatio}</td>
+                    <td>Wk {b.layStartWeek} / {b.peakLayWeek} / {b.depletionWeek}</td>
+                    <td>{b.weeklyStandards?.length || 0} weeks</td>
+                    <td>
+                      <span style={{
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                        backgroundColor: b.status === 'active' ? '#dcfce7' : '#f1f5f9',
+                        color: b.status === 'active' ? '#166534' : '#475569',
+                      }}>
+                        {b.status}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      {canUpdate && (
+                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(b)} style={{ marginRight: 6 }}>
+                          <Edit2 size={14} />
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(b)} style={{ color: '#dc2626' }}>
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title={editing ? `Edit Breed — ${editing.breedCode}` : 'New Breeder Breed'} size="lg">
+        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {formError && (
+            <div style={{ padding: '0.75rem', borderRadius: 6, backgroundColor: '#fef2f2', color: '#b91c1c', fontSize: '0.85rem' }}>
+              {formError}
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+            <AutoCodeField
+              label="Breed Code"
+              value={form.breedCode}
+              onChange={(val) => setForm((p) => ({ ...p, breedCode: val }))}
+              loading={loadingCode}
+              disabled={Boolean(editing)}
+              required
+            />
+            <div>
+              <label className="form-label">Breed Name *</label>
+              <input
+                className="form-input"
+                value={form.breedName}
+                onChange={(e) => setForm((p) => ({ ...p, breedName: e.target.value }))}
+                placeholder="e.g. Cobb 430Y Parent Stock"
+                required
+              />
+            </div>
+            <div>
+              <label className="form-label">Species Category</label>
+              <select
+                className="form-select"
+                value={form.speciesCategory}
+                onChange={(e) => setForm((p) => ({ ...p, speciesCategory: e.target.value }))}
+              >
+                {SPECIES_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="form-label">Females per Male (1:N)</label>
+              <input
+                type="number"
+                step="0.1"
+                min="1"
+                className="form-input"
+                value={form.maleFemaleRatio}
+                onChange={(e) => setForm((p) => ({ ...p, maleFemaleRatio: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="form-label">Lay Start Week</label>
+              <input
+                type="number"
+                min="1"
+                max="60"
+                className="form-input"
+                value={form.layStartWeek}
+                onChange={(e) => setForm((p) => ({ ...p, layStartWeek: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="form-label">Peak Lay Week</label>
+              <input
+                type="number"
+                min="1"
+                max="80"
+                className="form-input"
+                value={form.peakLayWeek}
+                onChange={(e) => setForm((p) => ({ ...p, peakLayWeek: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="form-label">Depletion Week</label>
+              <input
+                type="number"
+                min="10"
+                max="120"
+                className="form-input"
+                value={form.depletionWeek}
+                onChange={(e) => setForm((p) => ({ ...p, depletionWeek: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="form-label">Status</label>
+              <select className="form-select" value={form.status} onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+              <span style={{ fontWeight: 600, fontSize: '0.875rem' }}>Weekly KPI Standards (Optional)</span>
+              <button type="button" className="btn btn-sm btn-secondary" onClick={addStandardRow} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <ListPlus size={14} /> Add Week Target
+              </button>
+            </div>
+            {form.weeklyStandards.length > 0 && (
+              <div style={{ overflowX: 'auto', maxHeight: 210 }}>
+                <table className="table" style={{ fontSize: '0.8rem' }}>
+                  <thead>
+                    <tr>
+                      <th>Week #</th>
+                      <th>Hen-Day %</th>
+                      <th>Hatch Egg %</th>
+                      <th>Mortality %</th>
+                      <th>Feed g/Bird</th>
+                      <th>Body Wt (g)</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {form.weeklyStandards.map((row, idx) => (
+                      <tr key={idx}>
+                        <td><input type="number" min="1" max="120" className="form-input" style={{ width: 65 }} value={row.weekNumber} onChange={(e) => updateStandardField(idx, 'weekNumber', e.target.value)} /></td>
+                        <td><input type="number" step="0.1" className="form-input" style={{ width: 70 }} value={row.stdHenDayPct} onChange={(e) => updateStandardField(idx, 'stdHenDayPct', e.target.value)} /></td>
+                        <td><input type="number" step="0.1" className="form-input" style={{ width: 70 }} value={row.stdHatchingEggPct} onChange={(e) => updateStandardField(idx, 'stdHatchingEggPct', e.target.value)} /></td>
+                        <td><input type="number" step="0.01" className="form-input" style={{ width: 70 }} value={row.stdMortalityPct} onChange={(e) => updateStandardField(idx, 'stdMortalityPct', e.target.value)} /></td>
+                        <td><input type="number" step="0.5" className="form-input" style={{ width: 75 }} value={row.stdFeedGmsPerBird} onChange={(e) => updateStandardField(idx, 'stdFeedGmsPerBird', e.target.value)} /></td>
+                        <td><input type="number" className="form-input" style={{ width: 80 }} value={row.stdBodyWeightGms} onChange={(e) => updateStandardField(idx, 'stdBodyWeightGms', e.target.value)} /></td>
+                        <td><button type="button" className="btn btn-sm btn-secondary" onClick={() => removeStandardRow(idx)} style={{ color: '#dc2626' }}>x</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Save size={15} /> {saving ? 'Saving...' : 'Save Breed'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

@@ -87,14 +87,17 @@ Copy `server/.env.example` to `server/.env`:
 cp server/.env.example server/.env
 ```
 
-Edit `server/.env` with your cluster details and secrets:
+Edit `server/.env` to choose between Local MongoDB (development) and MongoDB Atlas (shared/production) without modifying application code:
 
 ```env
 PORT=5000
 NODE_ENV=development
 
-# MongoDB Atlas Connection URI
-MONGODB_URI=mongodb+srv://<username>:<password>@cluster0.hsdrijh.mongodb.net/accouting_erp
+# Option 1: Local MongoDB Development URI
+MONGODB_URI=mongodb://127.0.0.1:27017/fids_accounting_erp
+
+# Option 2: MongoDB Atlas Connection URI (keep commented for local dev; swap via env for Atlas)
+# MONGODB_URI=mongodb+srv://<username>:<password>@<cluster-host>/<database>?retryWrites=true&w=majority
 
 # Frontend URL for CORS
 CLIENT_ORIGIN=http://localhost:5173
@@ -138,22 +141,38 @@ FIDS Accounting ERP does **not** hardcode default passwords. The initial Super A
 4. Once completed, the bootstrap endpoint is **permanently locked** against unauthorized re-initialization.
 
 ### Option B: Via CLI Command
-Run the setup script inside `server/`:
+Run the setup script inside `server/` with `ADMIN_PASSWORD` configured:
 ```bash
 cd server
-npm run setup:admin
+ADMIN_PASSWORD=<your_password> npm run setup:admin
 ```
+Canonical Super Admin email is `Admin@fids.local` (stored lowercase as `admin@fids.local`).
 
 ---
 
-## Commands to Run the Application
+## Commands to Run the Application (Local Development)
+
+1. **Start Local MongoDB (`127.0.0.1:27017`):**
+   ```powershell
+   & "C:\Users\dell\AppData\Local\Programs\mongodb-server\bin\mongod.exe" --dbpath "C:\Users\dell\AppData\Local\Programs\mongodb-server\data" --port 27017 --bind_ip 127.0.0.1 --replSet rs0
+   ```
+2. **Start Backend Server (`http://localhost:5000`):**
+   ```powershell
+   cd server
+   node --watch-path=src --watch-path=.env src/server.js
+   ```
+3. **Start Frontend Vite Server (`http://localhost:5173`):**
+   ```powershell
+   cd client
+   node .\node_modules\vite\bin\vite.js
+   ```
 
 | Command | Working Directory | Description |
 | :--- | :--- | :--- |
 | `npm run dev:all` | Root | Starts both backend (`:5000`) and frontend (`:5173`) concurrently |
 | `npm run dev:server` | Root (or `cd server && npm run dev`) | Starts backend with file-watching |
 | `npm run dev:client` | Root (or `cd client && npm run dev`) | Starts Vite React development server |
-| `npm test` | Root (or `cd server && npm test`) | Executes 17 automated integration tests |
+| `npm test` | Root (or `cd server && npm test`) | Executes automated integration tests |
 | `npm run build` | Root (or `cd client && npm run build`) | Builds production frontend bundle |
 
 ---

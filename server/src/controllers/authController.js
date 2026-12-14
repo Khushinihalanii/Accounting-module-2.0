@@ -6,12 +6,18 @@ import AuditLog from '../models/AuditLog.js';
 import { generateToken } from '../utils/token.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { verifyDbReady, classifyDbError, getDbReadinessInfo } from '../config/db.js';
-import { bootstrapSuperAdmin, hasSuperAdmin } from '../services/bootstrapService.js';
+import {
+  bootstrapSuperAdmin,
+  hasSuperAdmin,
+  CANONICAL_SUPER_ADMIN_EMAIL,
+  CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL,
+} from '../services/bootstrapService.js';
 import { env } from '../config/env.js';
 import { getOrCreateGlobalSettings } from '../models/SystemSettings.js';
 import Company from '../models/Company.js';
 import {
   isUserDocCompanyAdmin,
+  isUserDocBreederSupervisor,
   aggregateUserAuthorization,
   enforceEffectivePermissionsCeiling,
   buildNavigationModuleAccess,
@@ -59,11 +65,29 @@ export async function setupSuperAdmin(req, res, next) {
     }
 
     const { name, email, password, setupKey } = req.body;
-    if (!name || !email || !password || !setupKey) {
+    if (
+      typeof name !== 'string' ||
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      typeof setupKey !== 'string' ||
+      !name.trim() ||
+      !email.trim() ||
+      !password ||
+      !setupKey
+    ) {
       return errorResponse(res, 'Name, email, password, and setupKey are all required.', 'VALIDATION_ERROR', 400);
     }
 
-    if (password.length < 8) {
+    if (String(email).trim().toLowerCase() !== CANONICAL_SUPER_ADMIN_EMAIL) {
+      return errorResponse(
+        res,
+        `Only the canonical Super Admin email (${CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL}) is supported.`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    if (typeof password !== 'string' || password.length < 8) {
       return errorResponse(res, 'Password must be at least 8 characters long.', 'VALIDATION_ERROR', 400);
     }
 
@@ -110,8 +134,8 @@ export async function setupSuperAdmin(req, res, next) {
 export async function login(req, res, next) {
   try {
     const { email, password } = req.body;
-    if (!email || !password) {
-      return errorResponse(res, 'Email and password are required.', 'VALIDATION_ERROR', 400);
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
+      return errorResponse(res, 'Valid email and password are required.', 'VALIDATION_ERROR', 400);
     }
 
     // Defense-in-depth readiness check in case route is invoked without app-level middleware or mid-request drop
@@ -127,13 +151,8 @@ export async function login(req, res, next) {
       );
     }
 
-    const trimmedInput = email.trim().toLowerCase();
-    const isDefaultAdminInput = ['admin', 'superadmin', 'admin@fids.local', 'admin@fits.local'].includes(trimmedInput);
-    const query = isDefaultAdminInput
-      ? { $or: [{ email: trimmedInput }, { email: 'admin@fids.local' }, { email: 'admin@fits.local' }] }
-      : { email: trimmedInput };
-
-    const candidates = await User.find(query)
+    const trimmedInput = String(email || '').trim().toLowerCase();
+    const user = await User.findOne({ email: trimmedInput })
       .select('+passwordHash')
       .populate('roles')
       .populate('assignedBranches', 'name code city isPrimary company')
@@ -143,31 +162,12 @@ export async function login(req, res, next) {
     const dbHost = mongoose.connection.host || 'unknown';
     const maskedEmail = maskEmail(trimmedInput);
 
-    if (candidates.length === 0) {
+    if (!user) {
       console.warn(`[Auth] Login rejected: User not found for '${maskedEmail}' [DB: ${dbName} @ ${dbHost}]`);
       return errorResponse(res, 'Invalid email or password.', 'INVALID_CREDENTIALS', 401);
     }
 
-    const exactCandidate = candidates.find((c) => c.email === trimmedInput);
-    let user = null;
-    let isMatch = false;
-
-    if (exactCandidate) {
-      user = exactCandidate;
-      isMatch = await exactCandidate.comparePassword(password);
-    } else {
-      for (const candidate of candidates) {
-        if (await candidate.comparePassword(password)) {
-          user = candidate;
-          isMatch = true;
-          break;
-        }
-      }
-      if (!user) {
-        user = candidates[0];
-      }
-    }
-
+    const isMatch = await user.comparePassword(password);
     if (!isMatch) {
       console.warn(`[Auth] Login rejected: Password mismatch for user '${maskedEmail}' [ID: ${user._id}, DB: ${dbName} @ ${dbHost}]`);
       return errorResponse(res, 'Invalid email or password.', 'INVALID_CREDENTIALS', 401);
@@ -179,6 +179,10 @@ export async function login(req, res, next) {
     }
 
     const isSuperAdmin = (user.roles || []).some((r) => r.key === 'super_admin' && r.status !== 'inactive');
+    if (isSuperAdmin && user.email !== CANONICAL_SUPER_ADMIN_EMAIL) {
+      console.warn(`[Auth] Login rejected: Non-canonical Super Admin account '${maskedEmail}' blocked [ID: ${user._id}, DB: ${dbName}]`);
+      return errorResponse(res, 'Invalid email or password.', 'INVALID_CREDENTIALS', 401);
+    }
     const assignedCompanyIds = resolveAssignedCompanyIds(user);
 
     // Non-Super Admin accounts with assigned companies must have at least one active company
@@ -233,9 +237,11 @@ export async function login(req, res, next) {
     });
     const permissions = authContext.effectivePermissions;
     const isCompanyAdmin = isUserDocCompanyAdmin(user, permissions);
+    const isBreederSupervisor = isUserDocBreederSupervisor(user);
     const canAccessAllBranches = authContext.canAccessAllBranches;
     const moduleAccess = buildNavigationModuleAccess({
       isSuperAdmin: authContext.isSuperAdmin,
+      isBreederSupervisor,
       userPermissions: permissions,
       company: activeCompany,
       systemSettings,
@@ -253,6 +259,7 @@ export async function login(req, res, next) {
         status: user.status,
         isSuperAdmin: authContext.isSuperAdmin,
         isCompanyAdmin,
+        isBreederSupervisor,
         roles: user.roles,
         permissions,
         assignedCompanies: user.assignedCompanies || [],
@@ -306,8 +313,10 @@ export async function getCurrentUser(req, res, next) {
       systemSettings,
     });
     const isCompanyAdmin = isUserDocCompanyAdmin(req.user, permissions);
+    const isBreederSupervisor = isUserDocBreederSupervisor(req.user);
     const moduleAccess = buildNavigationModuleAccess({
       isSuperAdmin: req.isSuperAdmin,
+      isBreederSupervisor,
       userPermissions: permissions,
       company: activeCompany,
       systemSettings,
@@ -324,6 +333,7 @@ export async function getCurrentUser(req, res, next) {
         status: req.user.status,
         isSuperAdmin: req.isSuperAdmin,
         isCompanyAdmin,
+        isBreederSupervisor,
         roles: req.user.roles,
         permissions,
         assignedCompanies: req.user.assignedCompanies || [],

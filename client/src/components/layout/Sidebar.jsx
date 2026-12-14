@@ -1091,7 +1091,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
           </div>
         )}
 
-        {/* Planned ERP Modules (below Accounting Reports) */}
+        {/* Planned ERP Modules */}
         <EnterpriseModulesMenu accordion={accordion} />
 
         {/* Administration Section */}
