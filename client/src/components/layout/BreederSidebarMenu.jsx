@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { Bird, ShieldCheck, Dna, Home, ChevronDown, ChevronRight } from 'lucide-react';
+import { Bird, ShieldCheck, Dna, Home, ClipboardList, Wheat, Egg, ChevronDown, ChevronRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 
@@ -43,6 +43,24 @@ export default function BreederSidebarMenu({ accordion }) {
       label: 'Flock / Batch Master',
       icon: Bird,
       permission: 'breeder_flocks.read',
+    },
+    {
+      path: '/breeder/daily-performance',
+      label: 'Daily Shed Performance',
+      icon: ClipboardList,
+      permission: 'breeder_production.read',
+    },
+    {
+      path: '/breeder/feed-details',
+      label: 'Shed Daily Feed Detail',
+      icon: Wheat,
+      permission: 'breeder_production.read',
+    },
+    {
+      path: '/breeder/egg-grading',
+      label: 'Daily Egg Grading',
+      icon: Egg,
+      permission: 'breeder_egg_grading.read',
     },
   ].filter((item) => hasPermission(item.permission));
 

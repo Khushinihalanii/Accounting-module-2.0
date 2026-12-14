@@ -8,6 +8,7 @@ import {
   requirePermission,
 } from '../middleware/auth.js';
 import * as breederMasterController from '../controllers/breederMasterController.js';
+import breederOperationsRoutes from './breederOperations.js';
 
 const router = Router({ mergeParams: true });
 
@@ -93,5 +94,8 @@ router.post('/flocks', requirePermission('breeder_flocks.create'), breederMaster
 router.put('/flocks/:id', requirePermission('breeder_flocks.update'), breederMasterController.updateFlock);
 router.patch('/flocks/:id/close', requirePermission('breeder_flocks.approve'), breederMasterController.closeFlock);
 router.delete('/flocks/:id', requirePermission('breeder_flocks.delete'), breederMasterController.deleteFlock);
+
+// Breeder Operations (Person 2 modules)
+router.use('/', breederOperationsRoutes);
 
 export default router;

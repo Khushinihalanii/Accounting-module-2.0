@@ -72,6 +72,9 @@ import BreederBreedsPage from '../pages/breeder/BreederBreedsPage.jsx';
 import BreederShedsPage from '../pages/breeder/BreederShedsPage.jsx';
 import BreederFlocksPage from '../pages/breeder/BreederFlocksPage.jsx';
 import BreederBreedCurvesPage from '../pages/breeder/BreederBreedCurvesPage.jsx';
+import BreederDailyPerformancePage from '../pages/breeder/BreederDailyPerformancePage.jsx';
+import BreederFeedDetailPage from '../pages/breeder/BreederFeedDetailPage.jsx';
+import BreederEggGradingPage from '../pages/breeder/BreederEggGradingPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
@@ -1026,6 +1029,42 @@ export default function AppRoutes() {
               loginPath="/breeder/login"
             >
               <BreederBreedCurvesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="daily-performance"
+          element={
+            <ProtectedRoute
+              permission="breeder_production.read"
+              requireBreederSupervisor
+              loginPath="/breeder/login"
+            >
+              <BreederDailyPerformancePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="feed-details"
+          element={
+            <ProtectedRoute
+              permission="breeder_production.read"
+              requireBreederSupervisor
+              loginPath="/breeder/login"
+            >
+              <BreederFeedDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="egg-grading"
+          element={
+            <ProtectedRoute
+              permission="breeder_egg_grading.read"
+              requireBreederSupervisor
+              loginPath="/breeder/login"
+            >
+              <BreederEggGradingPage />
             </ProtectedRoute>
           }
         />

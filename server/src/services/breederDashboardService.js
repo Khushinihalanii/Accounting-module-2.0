@@ -303,7 +303,7 @@ export async function getBreederHomeDashboard(companyId, options = {}) {
       .find({
         company: { $in: [companyObjId, String(companyId)] },
         logDate: { $gte: rangeFromBounds.start, $lte: selectedBounds.end },
-        status: { $nin: ['cancelled', 'rejected', 'draft'] },
+        status: { $nin: ['cancelled', 'rejected', 'draft', 'pending_approval'] },
       })
       .toArray();
   }
@@ -314,7 +314,7 @@ export async function getBreederHomeDashboard(companyId, options = {}) {
       .find({
         company: { $in: [companyObjId, String(companyId)] },
         collectionDate: { $gte: rangeFromBounds.start, $lte: selectedBounds.end },
-        status: { $nin: ['cancelled', 'rejected', 'draft'] },
+        status: { $nin: ['cancelled', 'rejected', 'draft', 'pending_approval'] },
       })
       .toArray();
   }

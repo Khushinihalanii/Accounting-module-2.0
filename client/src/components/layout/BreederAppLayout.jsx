@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Bird, LayoutDashboard, Home, TrendingUp, LogOut, X } from 'lucide-react';
+import { Bird, LayoutDashboard, Home, TrendingUp, ClipboardList, Wheat, Egg, LogOut, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import Topbar from './Topbar.jsx';
@@ -15,6 +15,8 @@ export default function BreederAppLayout() {
   const canViewShedMaster = hasPermission('breeder_sheds.read');
   const canViewFlockMaster = hasPermission('breeder_flocks.read');
   const canViewBreedCurves = hasPermission('breeder_masters.read');
+  const canViewDailyPerformance = hasPermission('breeder_production.read');
+  const canViewEggGrading = hasPermission('breeder_egg_grading.read');
   const { settings } = useSystemSettings();
   const location = useLocation();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -109,6 +111,39 @@ export default function BreederAppLayout() {
             >
               <TrendingUp size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
               <span className="nav-item-label">Breeder-Breed Standard Curve Master</span>
+            </NavLink>
+          )}
+
+          {canViewDailyPerformance && (
+            <NavLink
+              to="/breeder/daily-performance"
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              style={{ padding: '0.5rem 0.7rem', fontSize: '0.84rem', marginTop: '0.2rem', lineHeight: 1.3 }}
+            >
+              <ClipboardList size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span className="nav-item-label">Daily Shed Performance</span>
+            </NavLink>
+          )}
+
+          {canViewDailyPerformance && (
+            <NavLink
+              to="/breeder/feed-details"
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              style={{ padding: '0.5rem 0.7rem', fontSize: '0.84rem', marginTop: '0.2rem', lineHeight: 1.3 }}
+            >
+              <Wheat size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span className="nav-item-label">Shed Daily Feed Detail</span>
+            </NavLink>
+          )}
+
+          {canViewEggGrading && (
+            <NavLink
+              to="/breeder/egg-grading"
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              style={{ padding: '0.5rem 0.7rem', fontSize: '0.84rem', marginTop: '0.2rem', lineHeight: 1.3 }}
+            >
+              <Egg size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span className="nav-item-label">Daily Egg Grading</span>
             </NavLink>
           )}
         </nav>
