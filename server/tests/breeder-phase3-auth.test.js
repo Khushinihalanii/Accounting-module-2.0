@@ -309,4 +309,75 @@ describe('MPWPCL Breeder Phase 3 – Dedicated Login & Supervisor-Only Authentic
       .set('Authorization', `Bearer ${supAToken}`);
     assert.equal(crossRes.status, 403);
   });
+
+  test('9. Multi-role user (ACCOUNTANT 3 + Supervisor) resolves application-specific active role regardless of array order', async () => {
+    const accRole3 = await Role.create({
+      name: 'ACCOUNTANT 3',
+      key: `accountant3_${companyAId}`,
+      code: 'ACC3',
+      company: companyAId,
+      permissions: ['dashboard.read', 'ledgers.read', 'vouchers.read', 'reports.read'],
+      status: 'active',
+    });
+
+    const supRole = await Role.create({
+      name: 'Supervisor',
+      key: `sup_multi_${companyAId}`,
+      code: 'SUP_MULTI',
+      company: companyAId,
+      permissions: ['breeder_masters.read', 'breeder_sheds.read', 'breeder_flocks.read'],
+      status: 'active',
+    });
+
+    // Put ACCOUNTANT 3 first in roles array (reproduces Rahul's bug case)
+    const rahul = await User.create({
+      name: 'Rahul MultiRole',
+      email: 'rahul.multirole@mpwpcl.local',
+      passwordHash: TEST_PASS,
+      roles: [accRole3._id, supRole._id],
+      assignedCompanies: [companyAId],
+      assignedBranches: [branchAId],
+      defaultBranch: branchAId,
+      status: 'active',
+    });
+
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'rahul.multirole@mpwpcl.local', password: TEST_PASS });
+    assert.equal(loginRes.status, 200);
+    const u = loginRes.body.data.user;
+    assert.equal(u.isBreederSupervisor, true);
+    assert.equal(u.roles.length, 2);
+    assert.equal(u.breederActiveRole?.displayLabel, 'SUPERVISOR');
+    assert.equal(u.breederActiveRole?.activeRole, 'Supervisor');
+    assert.equal(u.accountingActiveRole?.displayLabel, 'ACCOUNTANT 3');
+
+    const token = loginRes.body.data.token;
+    const meRes = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
+    assert.equal(meRes.status, 200);
+    assert.equal(meRes.body.data.user.breederActiveRole?.displayLabel, 'SUPERVISOR');
+    assert.equal(meRes.body.data.user.accountingActiveRole?.displayLabel, 'ACCOUNTANT 3');
+
+    // Both Breeder & Accounting APIs work simultaneously
+    const breederRes = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/unit`)
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(breederRes.status, 200);
+
+    const ledgerRes = await request(app)
+      .get(`/api/companies/${companyAId}/ledgers`)
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(ledgerRes.status, 200);
+
+    // Reverse role order: [Supervisor, ACCOUNTANT 3] -> Accounting still resolves ACCOUNTANT 3 & Breeder resolves SUPERVISOR
+    rahul.roles = [supRole._id, accRole3._id];
+    await rahul.save();
+
+    const reversedLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'rahul.multirole@mpwpcl.local', password: TEST_PASS });
+    assert.equal(reversedLogin.status, 200);
+    assert.equal(reversedLogin.body.data.user.breederActiveRole?.displayLabel, 'SUPERVISOR');
+    assert.equal(reversedLogin.body.data.user.accountingActiveRole?.displayLabel, 'ACCOUNTANT 3');
+  });
 });

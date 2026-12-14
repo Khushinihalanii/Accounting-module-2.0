@@ -11,6 +11,7 @@ import {
   resolveAssignedCompanyIds,
   isUserDocCompanyAdmin,
   isUserDocBreederSupervisor,
+  resolveBreederApplicationRole,
   isRoleDocCompanyAdmin,
 } from '../utils/tenantScope.js';
 import { getUserBranchAuthContext } from '../utils/branchAccess.js';
@@ -126,6 +127,7 @@ export async function authenticate(req, res, next) {
     req.revokedPermissions = new Set(authContext.revokedPermissions);
     req.isSuperAdmin = authContext.isSuperAdmin;
     req.isBreederSupervisor = isUserDocBreederSupervisor(user);
+    req.breederActiveRole = resolveBreederApplicationRole(user, authContext.effectivePermissions);
     req.hasActiveRole = authContext.hasActiveRole;
     req.canAccessAllBranches = authContext.canAccessAllBranches;
     req.dataAccessScope = authContext.dataAccessScope;
@@ -245,14 +247,16 @@ export function requireBreederSupervisor(req, res, next) {
       403
     );
   }
-  if (!isUserDocBreederSupervisor(req.user)) {
+  const verifiedSupervisorRole = resolveBreederApplicationRole(req.user, req.userPermissions);
+  if (!isUserDocBreederSupervisor(req.user) || !verifiedSupervisorRole) {
     return errorResponse(
       res,
-      'Forbidden. Access to Breeder operations requires an active Supervisor role.',
+      'Forbidden. Access to Breeder operations requires an active Supervisor role with Breeder permissions.',
       'BREEDER_SUPERVISOR_REQUIRED',
       403
     );
   }
+  req.breederActiveRole = verifiedSupervisorRole;
   next();
 }
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Bird, LayoutDashboard, LogOut, X } from 'lucide-react';
+import { Bird, LayoutDashboard, Home, LogOut, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import Topbar from './Topbar.jsx';
@@ -11,7 +11,8 @@ import Topbar from './Topbar.jsx';
  * Breeder navigation isolated from Accounting ERP menus.
  */
 export default function BreederAppLayout() {
-  const { user, isSuperAdmin, logout } = useAuth();
+  const { user, hasPermission, getActiveRoleLabel, logout } = useAuth();
+  const canViewShedMaster = hasPermission('breeder_sheds.read');
   const { settings } = useSystemSettings();
   const location = useLocation();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -74,6 +75,17 @@ export default function BreederAppLayout() {
             <LayoutDashboard size={16} aria-hidden="true" />
             <span className="nav-item-label">Breeder Home</span>
           </NavLink>
+
+          {canViewShedMaster && (
+            <NavLink
+              to="/breeder/sheds"
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              style={{ padding: '0.45rem 0.65rem', fontSize: '0.84rem', marginTop: '0.2rem' }}
+            >
+              <Home size={16} aria-hidden="true" />
+              <span className="nav-item-label">Breeder-Shed Master</span>
+            </NavLink>
+          )}
         </nav>
 
         <div className="sidebar-footer">
@@ -84,7 +96,7 @@ export default function BreederAppLayout() {
             <div className="user-info">
               <span className="user-name">{user?.name || 'User'}</span>
               <span className="user-role">
-                {isSuperAdmin ? 'Super Admin' : user?.roles?.[0]?.name || 'Breeder Staff'}
+                {getActiveRoleLabel('breeder')}
               </span>
             </div>
           </div>
@@ -100,7 +112,7 @@ export default function BreederAppLayout() {
         </div>
       </aside>
 
-      <div className="app-content">
+      <div className="main-wrapper">
         <Topbar
           mobileSidebarOpen={mobileSidebarOpen}
           onToggleMobileSidebar={() => setMobileSidebarOpen((prev) => !prev)}

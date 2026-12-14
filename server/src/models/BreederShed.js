@@ -2,9 +2,16 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
+export const BREEDER_SHED_TYPES = ['Deep Litter', 'Cage'];
+export const BREEDER_SHED_STATUSES = ['active', 'inactive', 'vacant'];
+
 /**
- * Breeder Shed Master representing physical poultry houses/sheds under the single Breeder Unit.
- * Linked to a CostCentre so feed, medicine, and overhead vouchers allocate cleanly per shed.
+ * Breeder-Shed Master
+ * Represents physical poultry sheds/houses under the Global Breeder Unit.
+ *
+ * Primary Key: `_id` (exposed canonically via `shed_id`)
+ * Foreign Key: `branch` (exposed canonically via `branch_id`, referencing existing `Branch` Master)
+ * Business Fields: `shed_id`, `branch_id`, `shed_code`, `shed_name`, `shed_type`, `max_bird_capacity`, `status`
  */
 const breederShedSchema = new Schema(
   {
@@ -17,7 +24,7 @@ const breederShedSchema = new Schema(
     branch: {
       type: Schema.Types.ObjectId,
       ref: 'Branch',
-      default: null,
+      required: [true, 'Branch ID is required'],
       index: true,
     },
     shedCode: {
@@ -33,42 +40,31 @@ const breederShedSchema = new Schema(
     },
     shedType: {
       type: String,
-      enum: ['Brooding', 'Growing', 'Laying', 'Isolation', 'Deep Litter', 'Cage'],
-      default: 'Laying',
+      enum: {
+        values: BREEDER_SHED_TYPES,
+        message: 'Shed type must be Deep Litter or Cage.',
+      },
+      required: [true, 'Shed type is required'],
+      default: 'Deep Litter',
     },
     capacityBirds: {
       type: Number,
-      required: [true, 'Bird capacity is required'],
-      min: [1, 'Bird capacity must be at least 1'],
+      required: [true, 'Maximum bird capacity is required'],
+      min: [1, 'Maximum bird capacity must be a positive number'],
     },
-    areaSqFt: {
-      type: Number,
-      min: 0,
-      default: 0,
-    },
-    ventilationType: {
-      type: String,
-      enum: ['Open-Sided', 'Environment Controlled (EC)', 'Semi-EC', 'Tunnel'],
-      default: 'Open-Sided',
-    },
+    // Internal ERP accounting linkage (Cost Centre auto-provisioned for shed cost allocation)
     costCentre: {
       type: Schema.Types.ObjectId,
       ref: 'CostCentre',
       default: null,
     },
-    warehouseBinTag: {
-      type: String,
-      trim: true,
-      default: '',
-    },
-    remarks: {
-      type: String,
-      trim: true,
-      default: '',
-    },
     status: {
       type: String,
-      enum: ['active', 'maintenance', 'inactive'],
+      enum: {
+        values: BREEDER_SHED_STATUSES,
+        message: 'Status must be Active, Inactive, or Vacant.',
+      },
+      required: [true, 'Status is required'],
       default: 'active',
     },
     createdBy: {
@@ -85,11 +81,39 @@ const breederShedSchema = new Schema(
   {
     timestamps: true,
     collection: 'breeder_sheds',
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   }
 );
 
+breederShedSchema.virtual('shed_id').get(function getShedId() {
+  return this._id ? this._id.toString() : undefined;
+});
+
+breederShedSchema.virtual('branch_id').get(function getBranchId() {
+  if (!this.branch) return null;
+  return this.branch._id ? this.branch._id.toString() : this.branch.toString();
+});
+
+breederShedSchema.virtual('shed_code').get(function getShedCode() {
+  return this.shedCode;
+});
+
+breederShedSchema.virtual('shed_name').get(function getShedName() {
+  return this.shedName;
+});
+
+breederShedSchema.virtual('shed_type').get(function getShedType() {
+  return this.shedType;
+});
+
+breederShedSchema.virtual('max_bird_capacity').get(function getMaxBirdCapacity() {
+  return this.capacityBirds;
+});
+
 breederShedSchema.index({ company: 1, shedCode: 1 }, { unique: true });
 breederShedSchema.index({ company: 1, branch: 1, status: 1 });
+breederShedSchema.index({ company: 1, shedType: 1, status: 1 });
 
 const BreederShed = mongoose.model('BreederShed', breederShedSchema);
 

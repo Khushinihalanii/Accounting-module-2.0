@@ -17,6 +17,20 @@ router.use(requireBreederSupervisor);
 router.use(requireCompanyAccess('companyId'));
 router.use(requireModuleAccess('breeder'));
 
+// Breeder Home Dashboard (aggregated KPIs & trends)
+router.get(
+  '/dashboard',
+  requirePermission([
+    'breeder_masters.read',
+    'breeder_sheds.read',
+    'breeder_flocks.read',
+    'breeder_production.read',
+    'breeder_egg_grading.read',
+    'breeder_reports.read',
+  ]),
+  breederMasterController.getHomeDashboard
+);
+
 // Read-only reference lookups for Breeder screens (Branches, Warehouses, Cost Categories, Ledgers)
 router.get(
   '/lookups',
@@ -36,12 +50,17 @@ router.post('/breeds', requirePermission('breeder_masters.create'), breederMaste
 router.put('/breeds/:id', requirePermission('breeder_masters.update'), breederMasterController.updateBreed);
 router.delete('/breeds/:id', requirePermission('breeder_masters.delete'), breederMasterController.deleteBreed);
 
-// Shed Master
+// Breeder-Shed Master
 router.get('/sheds/next-code', requirePermission('breeder_sheds.create'), breederMasterController.previewShedCode);
 router.get('/sheds', requirePermission('breeder_sheds.read'), breederMasterController.listSheds);
 router.get('/sheds/:id', requirePermission('breeder_sheds.read'), breederMasterController.getShed);
 router.post('/sheds', requirePermission('breeder_sheds.create'), breederMasterController.createShed);
 router.put('/sheds/:id', requirePermission('breeder_sheds.update'), breederMasterController.updateShed);
+router.patch(
+  '/sheds/:id/deactivate',
+  requirePermission(['breeder_sheds.update', 'breeder_sheds.delete']),
+  breederMasterController.deactivateShed
+);
 router.delete('/sheds/:id', requirePermission('breeder_sheds.delete'), breederMasterController.deleteShed);
 
 // Flock / Batch Master

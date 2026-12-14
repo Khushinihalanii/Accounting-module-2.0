@@ -389,10 +389,8 @@ describe('MPWPCL Breeder Module Phase 2 – Foundation, RBAC & Masters', () => {
       .set('Authorization', `Bearer ${companyAAdminToken}`)
       .send({
         shedName: 'Brooding House Alpha',
-        shedType: 'Brooding',
+        shedType: 'Deep Litter',
         capacityBirds: 3000,
-        areaSqFt: 5500,
-        ventilationType: 'Environment Controlled (EC)',
       });
     assert.equal(createRes.status, 201);
     assert.equal(createRes.body.data.shedCode, 'SHD-001');

@@ -12,6 +12,10 @@ function buildQuery(params = {}) {
 }
 
 export const breederApi = {
+  // Breeder Home Dashboard
+  getDashboard: (companyId, params = {}) =>
+    apiRequest(`/companies/${companyId}/breeder/dashboard${buildQuery(params)}`),
+
   // Reference lookups (Branches, Warehouses, Cost Categories, Ledgers)
   getLookups: (companyId) => apiRequest(`/companies/${companyId}/breeder/lookups`),
 
@@ -43,7 +47,7 @@ export const breederApi = {
       method: 'DELETE',
     }),
 
-  // Sheds
+  // Breeder-Shed Master
   getNextShedCode: (companyId) => apiRequest(`/companies/${companyId}/breeder/sheds/next-code`),
   listSheds: (companyId, params = {}) =>
     apiRequest(`/companies/${companyId}/breeder/sheds${buildQuery(params)}`),
@@ -57,6 +61,10 @@ export const breederApi = {
     apiRequest(`/companies/${companyId}/breeder/sheds/${id}`, {
       method: 'PUT',
       body: data,
+    }),
+  deactivateShed: (companyId, id) =>
+    apiRequest(`/companies/${companyId}/breeder/sheds/${id}/deactivate`, {
+      method: 'PATCH',
     }),
   deleteShed: (companyId, id) =>
     apiRequest(`/companies/${companyId}/breeder/sheds/${id}`, {

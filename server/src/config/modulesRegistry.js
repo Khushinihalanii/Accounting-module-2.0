@@ -284,8 +284,8 @@ export const ERP_MODULES = [
   },
   {
     id: 'breeder_sheds',
-    name: 'Breeder Shed Management',
-    description: 'Poultry shed configuration, capacity limits, ventilation specs, and Cost Centre mapping',
+    name: 'Breeder-Shed Master',
+    description: 'Breeder-Shed Master configuration, housing type, bird capacity limits, and Branch linkage',
     category: 'Breeder Operations',
     actions: [
       { key: 'read', actionType: 'view', name: 'View Sheds', description: 'Browse farm sheds, capacity, and environmental capabilities' },
@@ -1685,7 +1685,7 @@ export const ERP_MODULE_TREE = [
       },
       {
         id: 'breeder_sheds',
-        name: 'Shed Management',
+        name: 'Breeder-Shed Master',
         features: [
           {
             id: 'breeder_sheds_feature',

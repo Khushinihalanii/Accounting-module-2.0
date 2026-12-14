@@ -1,4 +1,5 @@
 import * as breederMasterService from '../services/breederMasterService.js';
+import * as breederDashboardService from '../services/breederDashboardService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 function handleControllerError(res, err, next) {
@@ -14,6 +15,18 @@ function handleControllerError(res, err, next) {
     return errorResponse(res, firstMsg, 'VALIDATION_ERROR', 400);
   }
   return next(err);
+}
+
+export async function getHomeDashboard(req, res, next) {
+  try {
+    const data = await breederDashboardService.getBreederHomeDashboard(req.params.companyId, {
+      date: req.query.date,
+      rangeDays: req.query.rangeDays,
+    });
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
 }
 
 // --- Lookup Masters for Breeder Dropdowns ---
@@ -150,10 +163,19 @@ export async function updateShed(req, res, next) {
   }
 }
 
+export async function deactivateShed(req, res, next) {
+  try {
+    const data = await breederMasterService.deactivateShed(req.params.companyId, req.params.id, req.user?._id);
+    return successResponse(res, data, 'Breeder-Shed Master record deactivated successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
 export async function deleteShed(req, res, next) {
   try {
     const data = await breederMasterService.deleteShed(req.params.companyId, req.params.id, req.user?._id);
-    return successResponse(res, data, 'Breeder shed deleted successfully');
+    return successResponse(res, data, 'Breeder-Shed Master record deleted successfully');
   } catch (err) {
     return handleControllerError(res, err, next);
   }

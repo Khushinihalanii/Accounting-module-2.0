@@ -75,6 +75,109 @@ export function isUserDocBreederSupervisor(userDoc) {
   return (userDoc.roles || []).some((r) => isRoleDocSupervisor(r));
 }
 
+export const BREEDER_REQUIRED_READ_PERMISSIONS = [
+  'breeder_masters.read',
+  'breeder_sheds.read',
+  'breeder_flocks.read',
+  'breeder_production.read',
+  'breeder_egg_grading.read',
+  'breeder_reports.read',
+];
+
+/**
+ * Resolves the verified Breeder-specific active role from assigned Role documents
+ * regardless of role order in User.roles.
+ * Returns null unless the user is active, NOT Super Admin, holds an active Supervisor role,
+ * and possesses at least one Breeder module permission.
+ */
+export function resolveBreederApplicationRole(userDoc, effectivePermissions = []) {
+  if (!userDoc || userDoc.status !== 'active' || isUserDocSuperAdmin(userDoc)) {
+    return null;
+  }
+
+  const activeRoles = (userDoc.roles || []).filter((r) => r && r.status !== 'inactive');
+  const supervisorRoles = activeRoles.filter((r) => isRoleDocSupervisor(r));
+  if (supervisorRoles.length === 0) {
+    return null;
+  }
+
+  const effPermSet = new Set(effectivePermissions || []);
+  const hasRequiredBreederPerm =
+    BREEDER_REQUIRED_READ_PERMISSIONS.some((p) => {
+      if (effPermSet.has(`-${p}`)) return false;
+      const [mod] = p.split('.');
+      return effPermSet.has(p) || effPermSet.has(`${mod}.manage`);
+    }) ||
+    BREEDER_MODULE_IDS.some((modId) =>
+      Array.from(effPermSet).some((p) => p.startsWith(`${modId}.`))
+    );
+
+  if (!hasRequiredBreederPerm) {
+    return null;
+  }
+
+  // Prefer the Supervisor role that directly holds breeder_* permissions if multiple Supervisor roles exist
+  const preferredSupervisor =
+    supervisorRoles.find(
+      (r) => Array.isArray(r.permissions) && r.permissions.some((p) => p.startsWith('breeder_'))
+    ) || supervisorRoles[0];
+
+  return {
+    id: preferredSupervisor._id,
+    name: preferredSupervisor.name || 'Supervisor',
+    key: preferredSupervisor.key || 'supervisor',
+    code: preferredSupervisor.code || 'SUPERVISOR',
+    activeRole: 'Supervisor',
+    displayLabel: 'SUPERVISOR',
+  };
+}
+
+/**
+ * Resolves the Accounting ERP active role from assigned Role documents without letting
+ * a co-assigned Breeder Supervisor role shadow an Accounting/Admin role regardless of order.
+ */
+export function resolveAccountingApplicationRole(userDoc) {
+  if (!userDoc) return null;
+  if (isUserDocSuperAdmin(userDoc)) {
+    return {
+      id: null,
+      name: 'Super Admin',
+      key: 'super_admin',
+      code: 'SUPER_ADMIN',
+      activeRole: 'Super Admin',
+      displayLabel: 'Super Admin',
+    };
+  }
+
+  const activeRoles = (userDoc.roles || []).filter((r) => r && r.status !== 'inactive');
+  if (activeRoles.length === 0) return null;
+
+  const accountingPermSet = new Set(
+    FINANCIAL_ACCOUNTING_MODULE_IDS.flatMap((m) => [
+      `${m}.read`,
+      `${m}.create`,
+      `${m}.update`,
+      `${m}.manage`,
+    ])
+  );
+  const nonSupervisorRoles = activeRoles.filter((r) => !isRoleDocSupervisor(r));
+  const chosen =
+    nonSupervisorRoles.find(
+      (r) => Array.isArray(r.permissions) && r.permissions.some((p) => accountingPermSet.has(p))
+    ) ||
+    nonSupervisorRoles[0] ||
+    activeRoles[0];
+
+  return {
+    id: chosen._id,
+    name: chosen.name || 'Staff',
+    key: chosen.key || '',
+    code: chosen.code || '',
+    activeRole: chosen.name || 'Staff',
+    displayLabel: chosen.name || 'Staff',
+  };
+}
+
 export function isUserDocCompanyAdmin(userDoc, permissions = []) {
   if (!userDoc || isUserDocSuperAdmin(userDoc)) return false;
   const hasCompanyAdminRole = (userDoc.roles || []).some(

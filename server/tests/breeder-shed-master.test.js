@@ -1,0 +1,376 @@
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import request from 'supertest';
+import mongoose from 'mongoose';
+import app from '../src/app.js';
+import { connectDB, disconnectDB } from '../src/config/db.js';
+import User from '../src/models/User.js';
+import Role from '../src/models/Role.js';
+import Branch from '../src/models/Branch.js';
+import BreederShed from '../src/models/BreederShed.js';
+import BreederFlock from '../src/models/BreederFlock.js';
+import { ensureDefaultRoles, bootstrapSuperAdmin } from '../src/services/bootstrapService.js';
+import { env } from '../src/config/env.js';
+import { generateToken } from '../src/utils/token.js';
+
+const TEST_DB_URI = 'mongodb://127.0.0.1:27017/fids_breeder_shed_master_test';
+const TEST_PASS = 'ShedPass123!';
+
+describe('MPWPCL Breeder-Shed Master – Schema, PK/FK, Validations & Safe Deactivation', () => {
+  let superAdminToken;
+  let companyAId;
+  let companyBId;
+  let branchA1Id;
+  let branchA2Id;
+  let branchBId;
+  let supervisorToken;
+  let accountantToken;
+
+  let shed1Id;
+  let shed2Id;
+  let breedId;
+  let flockId;
+
+  before(async () => {
+    if (mongoose.connection.readyState === 1) {
+      await disconnectDB();
+    }
+    await connectDB(TEST_DB_URI);
+    await mongoose.connection.dropDatabase();
+    await ensureDefaultRoles();
+
+    const superAdmin = await bootstrapSuperAdmin({
+      name: 'Super Administrator',
+      email: 'Admin@fids.local',
+      password: 'superadmin',
+      setupKey: env.superAdminSetupKey,
+    });
+    await superAdmin.populate('roles');
+    superAdminToken = generateToken(superAdmin);
+
+    const compARes = await request(app)
+      .post('/api/companies')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        name: 'Jamani Poultry Unit A',
+        country: 'India',
+        state: 'Madhya Pradesh',
+        city: 'Jamani',
+        financialYearFrom: '2026-04-01',
+        booksBeginningFrom: '2026-04-01',
+        currencyCode: 'INR',
+        currencySymbol: '₹',
+      });
+    assert.equal(compARes.status, 201);
+    companyAId = compARes.body.data.company._id;
+
+    const compBRes = await request(app)
+      .post('/api/companies')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        name: 'Other Poultry Co B',
+        country: 'India',
+        state: 'Maharashtra',
+        city: 'Nagpur',
+        financialYearFrom: '2026-04-01',
+        booksBeginningFrom: '2026-04-01',
+        currencyCode: 'INR',
+        currencySymbol: '₹',
+      });
+    assert.equal(compBRes.status, 201);
+    companyBId = compBRes.body.data.company._id;
+
+    const branchA1 = await Branch.create({ company: companyAId, name: 'Jamani Unit 1', code: 'BR-JAM-1', status: 'active' });
+    const branchA2 = await Branch.create({ company: companyAId, name: 'Jamani Unit 2', code: 'BR-JAM-2', status: 'active' });
+    const branchB = await Branch.create({ company: companyBId, name: 'Co B Branch', code: 'BR-EXT-1', status: 'active' });
+    branchA1Id = branchA1._id.toString();
+    branchA2Id = branchA2._id.toString();
+    branchBId = branchB._id.toString();
+
+    const supRole = await Role.create({
+      name: 'Supervisor',
+      key: `sup_shed_${companyAId}`,
+      code: 'SUPERVISOR',
+      company: companyAId,
+      permissions: [
+        'breeder_masters.read',
+        'breeder_masters.create',
+        'breeder_sheds.read',
+        'breeder_sheds.create',
+        'breeder_sheds.update',
+        'breeder_sheds.delete',
+        'breeder_flocks.read',
+        'breeder_flocks.create',
+        'breeder_flocks.approve',
+      ],
+      status: 'active',
+    });
+
+    const accRole = await Role.create({
+      name: 'Accountant',
+      key: `acc_shed_${companyAId}`,
+      code: 'ACC',
+      company: companyAId,
+      permissions: ['ledgers.read', 'vouchers.read'],
+      status: 'active',
+    });
+
+    const supUser = await User.create({
+      name: 'Jamani Supervisor',
+      email: 'sup.shed@mpwpcl.local',
+      passwordHash: TEST_PASS,
+      roles: [supRole._id],
+      assignedCompanies: [companyAId],
+      assignedBranches: [branchA1._id, branchA2._id],
+      allBranchesAccess: true,
+      status: 'active',
+    });
+    await supUser.populate('roles');
+    supervisorToken = generateToken(supUser);
+
+    const accUser = await User.create({
+      name: 'Accounting Staff',
+      email: 'acc.shed@mpwpcl.local',
+      passwordHash: TEST_PASS,
+      roles: [accRole._id],
+      assignedCompanies: [companyAId],
+      allBranchesAccess: true,
+      status: 'active',
+    });
+    await accUser.populate('roles');
+    accountantToken = generateToken(accUser);
+
+    const breedRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/breeds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ breedName: 'Cobb 430Y' });
+    assert.equal(breedRes.status, 201);
+    breedId = breedRes.body.data._id;
+  });
+
+  after(async () => {
+    await mongoose.connection.dropDatabase().catch(() => {});
+    await disconnectDB();
+  });
+
+  test('1. Authorization: Super Admin and Accountant-only users are blocked (403) from Breeder-Shed Master', async () => {
+    const unauth = await request(app).get(`/api/companies/${companyAId}/breeder/sheds`);
+    assert.equal(unauth.status, 401);
+
+    const sa = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    assert.equal(sa.status, 403);
+
+    const acc = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({ shed_name: 'Illegal Shed', branch_id: branchA1Id, shed_type: 'Deep Litter', max_bird_capacity: 1000, status: 'Active' });
+    assert.equal(acc.status, 403);
+  });
+
+  test('2. Add Shed enforces validation (Branch FK, Deep Litter/Cage, positive capacity, Active/Inactive/Vacant, unique shed_code)', async () => {
+    // Missing branch_id without unit default -> 400
+    const noBranch = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ shed_name: 'No Branch Shed', shed_type: 'Deep Litter', max_bird_capacity: 2000, status: 'Active' });
+    assert.equal(noBranch.status, 400);
+
+    // Cross-company branch_id -> 400
+    const crossBranch = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ shed_name: 'Cross Co Shed', branch_id: branchBId, shed_type: 'Deep Litter', max_bird_capacity: 2000, status: 'Active' });
+    assert.equal(crossBranch.status, 400);
+
+    // Invalid shed_type -> 400
+    const badType = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ shed_name: 'Bad Type', branch_id: branchA1Id, shed_type: 'Open Floor', max_bird_capacity: 2000, status: 'Active' });
+    assert.equal(badType.status, 400);
+
+    // Zero or negative max_bird_capacity -> 400
+    const zeroCap = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ shed_name: 'Zero Cap', branch_id: branchA1Id, shed_type: 'Cage', max_bird_capacity: 0, status: 'Active' });
+    assert.equal(zeroCap.status, 400);
+
+    // Invalid status ('maintenance') -> 400
+    const badStatus = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ shed_name: 'Bad Status', branch_id: branchA1Id, shed_type: 'Cage', max_bird_capacity: 1500, status: 'maintenance' });
+    assert.equal(badStatus.status, 400);
+
+    // Valid Deep Litter Active shed -> 201 (SHD-001)
+    const create1 = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        shed_name: 'Jamani Deep Litter House 1',
+        branch_id: branchA1Id,
+        shed_type: 'Deep Litter',
+        max_bird_capacity: 4000,
+        status: 'Active',
+      });
+    assert.equal(create1.status, 201);
+    const s1 = create1.body.data;
+    shed1Id = s1.shed_id;
+    assert.equal(s1.shed_id, s1._id);
+    assert.equal(s1.shed_code, 'SHD-001');
+    assert.equal(s1.branch_id, branchA1Id);
+    assert.equal(s1.shed_type, 'Deep Litter');
+    assert.equal(s1.max_bird_capacity, 4000);
+    assert.equal(s1.status, 'active');
+
+    // Duplicate manual shed_code -> 409
+    const dupCode = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        shed_code: 'SHD-001',
+        shed_name: 'Duplicate Code Shed',
+        branch_id: branchA1Id,
+        shed_type: 'Cage',
+        max_bird_capacity: 2500,
+        status: 'Vacant',
+      });
+    assert.equal(dupCode.status, 409);
+
+    // Valid Cage Vacant shed -> 201 (SHD-002)
+    const create2 = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        shed_name: 'Jamani Cage Unit 2',
+        branch_id: branchA2Id,
+        shed_type: 'Cage',
+        max_bird_capacity: 6000,
+        status: 'Vacant',
+      });
+    assert.equal(create2.status, 201);
+    shed2Id = create2.body.data.shed_id;
+    assert.equal(create2.body.data.shed_code, 'SHD-002');
+    assert.equal(create2.body.data.status, 'vacant');
+  });
+
+  test('3. List Shed (search, filter by branch/type/status, pagination) & View Shed & Edit Shed', async () => {
+    const pagedRes = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/sheds?paginated=true&page=1&limit=1`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(pagedRes.status, 200);
+    assert.equal(pagedRes.body.data.sheds.length, 1);
+    assert.equal(pagedRes.body.data.pagination.total, 2);
+    assert.equal(pagedRes.body.data.pagination.pages, 2);
+
+    const filterRes = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/sheds?paginated=true&shed_type=Cage&status=Vacant&branch_id=${branchA2Id}`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(filterRes.status, 200);
+    assert.equal(filterRes.body.data.sheds.length, 1);
+    assert.equal(filterRes.body.data.sheds[0].shed_id, shed2Id);
+
+    // Search by primary key shed_id
+    const searchById = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/sheds?paginated=true&search=${shed1Id}`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(searchById.status, 200);
+    assert.equal(searchById.body.data.sheds.length, 1);
+    assert.equal(searchById.body.data.sheds[0].shed_code, 'SHD-001');
+
+    // View Shed by shed_id
+    const viewRes = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/sheds/${shed1Id}`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(viewRes.status, 200);
+    assert.equal(viewRes.body.data.shed_id, shed1Id);
+    assert.equal(viewRes.body.data.branch.code, 'BR-JAM-1');
+
+    // Edit Shed rejects immutable shed_code / shed_id change, allows updating name/type/capacity/branch/status
+    const immCode = await request(app)
+      .put(`/api/companies/${companyAId}/breeder/sheds/${shed1Id}`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ shed_code: 'SHD-999' });
+    assert.equal(immCode.status, 400);
+
+    const editRes = await request(app)
+      .put(`/api/companies/${companyAId}/breeder/sheds/${shed2Id}`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        shed_name: 'Jamani Cage Unit 2 Updated',
+        max_bird_capacity: 6500,
+        status: 'Active',
+      });
+    assert.equal(editRes.status, 200);
+    assert.equal(editRes.body.data.shed_name, 'Jamani Cage Unit 2 Updated');
+    assert.equal(editRes.body.data.max_bird_capacity, 6500);
+    assert.equal(editRes.body.data.status, 'active');
+  });
+
+  test('4. Safe Deactivate Shed blocks active flock assignment and preserves historical references', async () => {
+    // Assign active flock to shed1Id
+    const flockRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/flocks`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        flockName: 'Jamani Active Batch',
+        breed: breedId,
+        placementDate: '2026-10-01',
+        openingMaleCount: 200,
+        openingFemaleCount: 2000,
+        currentSheds: [{ shed: shed1Id, maleCount: 200, femaleCount: 2000 }],
+      });
+    assert.equal(flockRes.status, 201);
+    flockId = flockRes.body.data._id;
+
+    // Deactivating shed1Id while active flock is assigned MUST fail (both /deactivate & PUT status=Inactive & DELETE)
+    const blockDeact = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/sheds/${shed1Id}/deactivate`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(blockDeact.status, 409);
+    assert.equal(blockDeact.body.error.code, 'SHED_ACTIVE_FLOCK_ASSIGNED');
+
+    const blockPutInactive = await request(app)
+      .put(`/api/companies/${companyAId}/breeder/sheds/${shed1Id}`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ status: 'Inactive' });
+    assert.equal(blockPutInactive.status, 409);
+    assert.equal(blockPutInactive.body.error.code, 'SHED_ACTIVE_FLOCK_ASSIGNED');
+
+    const blockDelActive = await request(app)
+      .delete(`/api/companies/${companyAId}/breeder/sheds/${shed1Id}`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(blockDelActive.status, 409);
+
+    // Close flock -> flock is now closed (historical reference exists!)
+    const closeFlockRes = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/flocks/${flockId}/close`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ closureDate: '2026-12-10' });
+    assert.equal(closeFlockRes.status, 200);
+
+    // Hard delete STILL blocked because historical flock record references shed1Id
+    const blockDelHistory = await request(app)
+      .delete(`/api/companies/${companyAId}/breeder/sheds/${shed1Id}`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(blockDelHistory.status, 409);
+    assert.equal(blockDelHistory.body.error.code, 'SHED_IN_USE');
+
+    // Safe Deactivate SUCCEEDS now that no active flock is assigned, while preserving shed & historical flock ref
+    const safeDeact = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/sheds/${shed1Id}/deactivate`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(safeDeact.status, 200);
+    assert.equal(safeDeact.body.data.status, 'inactive');
+
+    // Historical flock and shed record remain intact in DB
+    const shedStillExists = await BreederShed.findById(shed1Id).lean();
+    assert.ok(shedStillExists);
+    assert.equal(shedStillExists.status, 'inactive');
+    const flockStillExists = await BreederFlock.findById(flockId).lean();
+    assert.equal(flockStillExists.currentSheds[0].shed.toString(), shed1Id);
+  });
+});

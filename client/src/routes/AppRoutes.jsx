@@ -952,7 +952,14 @@ export default function AppRoutes() {
         path="/breeder"
         element={
           <ProtectedRoute
-            permission={['breeder_masters.read', 'breeder_sheds.read', 'breeder_flocks.read']}
+            permission={[
+              'breeder_masters.read',
+              'breeder_sheds.read',
+              'breeder_flocks.read',
+              'breeder_production.read',
+              'breeder_egg_grading.read',
+              'breeder_reports.read',
+            ]}
             requireBreederSupervisor
             loginPath="/breeder/login"
           >

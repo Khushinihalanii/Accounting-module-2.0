@@ -548,8 +548,129 @@ export async function deleteBreed(companyId, breedId, userId = null) {
 }
 
 // ==========================================
-// SHED MASTER
+// BREEDER-SHED MASTER
 // ==========================================
+
+const STATUS_DISPLAY_LABELS = {
+  active: 'Active',
+  inactive: 'Inactive',
+  vacant: 'Vacant',
+};
+
+function normalizeShedTypeInput(raw) {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'deep litter' || val === 'deep_litter') return 'Deep Litter';
+  if (val === 'cage') return 'Cage';
+  throw createServiceError('Shed type must be Deep Litter or Cage.', 'VALIDATION_ERROR', 400);
+}
+
+function normalizeShedStatusInput(raw) {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'active') return 'active';
+  if (val === 'inactive') return 'inactive';
+  if (val === 'vacant') return 'vacant';
+  throw createServiceError('Status must be Active, Inactive, or Vacant.', 'VALIDATION_ERROR', 400);
+}
+
+function parsePositiveCapacity(raw) {
+  if (raw === null || raw === undefined || raw === '') {
+    throw createServiceError('Maximum bird capacity is required and must be a positive number.', 'VALIDATION_ERROR', 400);
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0 || !Number.isInteger(num)) {
+    throw createServiceError('Maximum bird capacity must be a positive whole number.', 'VALIDATION_ERROR', 400);
+  }
+  return num;
+}
+
+function serializeShedDoc(doc) {
+  if (!doc) return doc;
+  const branchId = doc.branch?._id ? doc.branch._id.toString() : doc.branch ? doc.branch.toString() : null;
+  return {
+    ...doc,
+    shed_id: doc._id ? doc._id.toString() : undefined,
+    branch_id: branchId,
+    shed_code: doc.shedCode,
+    shed_name: doc.shedName,
+    shed_type: doc.shedType,
+    max_bird_capacity: doc.capacityBirds,
+    statusLabel: STATUS_DISPLAY_LABELS[doc.status] || doc.status,
+  };
+}
+
+async function resolveAndValidateBranchRef(companyId, rawBranchId, unitConfig = null) {
+  const branchId = rawBranchId || unitConfig?.branch || null;
+  if (!branchId) {
+    throw createServiceError(
+      'Branch ID (branch_id) is required and must reference a valid existing Branch.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+  const branchDoc = await validateCompanyRef(Branch, branchId, companyId, 'Branch');
+  if (branchDoc.status && branchDoc.status !== 'active') {
+    throw createServiceError('Selected Branch must be active.', 'BRANCH_INACTIVE', 400);
+  }
+  return branchDoc._id;
+}
+
+async function assertNoActiveFlockInShed(companyId, shedId) {
+  const activeFlock = await BreederFlock.findOne({
+    company: companyId,
+    status: 'active',
+    'currentSheds.shed': shedId,
+  })
+    .select('flockCode flockName')
+    .lean();
+
+  if (activeFlock) {
+    throw createServiceError(
+      `Cannot deactivate shed because active flock "${activeFlock.flockName}" (${activeFlock.flockCode}) is currently assigned.`,
+      'SHED_ACTIVE_FLOCK_ASSIGNED',
+      409
+    );
+  }
+}
+
+async function assertNoHistoricalReferencesInShed(companyId, shedId) {
+  const flockRef = await BreederFlock.exists({ company: companyId, 'currentSheds.shed': shedId });
+  if (flockRef) {
+    throw createServiceError(
+      'Cannot hard-delete a shed linked to flock records. Use Safe Deactivate instead.',
+      'SHED_IN_USE',
+      409
+    );
+  }
+
+  const db = mongoose.connection?.db;
+  if (db) {
+    const companyObjId = new mongoose.Types.ObjectId(companyId);
+    const shedObjId = new mongoose.Types.ObjectId(shedId);
+    const operationalCollections = [
+      'breeder_daily_logs',
+      'breeder_egg_collections',
+      'breeder_vaccination_logs',
+      'breeder_flock_housings',
+    ];
+    const existingCols = await db.listCollections({ name: { $in: operationalCollections } }).toArray();
+    for (const colInfo of existingCols) {
+      const refDoc = await db.collection(colInfo.name).findOne(
+        {
+          company: { $in: [companyObjId, String(companyId)] },
+          $or: [{ shed: shedObjId }, { fromShed: shedObjId }, { toShed: shedObjId }],
+        },
+        { projection: { _id: 1 } }
+      );
+      if (refDoc) {
+        throw createServiceError(
+          `Cannot hard-delete a shed linked to operational records in ${colInfo.name}. Use Safe Deactivate instead.`,
+          'SHED_IN_USE',
+          409
+        );
+      }
+    }
+  }
+}
 
 export async function getNextShedCode(companyId) {
   return previewNextCode({
@@ -562,19 +683,71 @@ export async function getNextShedCode(companyId) {
 
 export async function listSheds(companyId, filters = {}) {
   const query = { company: companyId };
-  if (filters.status) query.status = filters.status;
-  if (filters.shedType) query.shedType = filters.shedType;
-  if (filters.branch && isValidObjectId(filters.branch)) query.branch = filters.branch;
+  const statusParam = filters.status;
+  if (statusParam) {
+    query.status = normalizeShedStatusInput(statusParam);
+  }
+  const shedTypeParam = filters.shed_type || filters.shedType;
+  if (shedTypeParam) {
+    query.shedType = normalizeShedTypeInput(shedTypeParam);
+  }
+  const branchParam = filters.branch_id || filters.branch;
+  if (branchParam) {
+    if (!isValidObjectId(branchParam)) {
+      throw createServiceError('Invalid Branch ID filter.', 'INVALID_ID', 400);
+    }
+    query.branch = branchParam;
+  }
   if (filters.search) {
-    const regex = new RegExp(String(filters.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    query.$or = [{ shedName: regex }, { shedCode: regex }, { warehouseBinTag: regex }];
+    const trimmed = String(filters.search).trim();
+    const regex = new RegExp(trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const orClauses = [{ shedName: regex }, { shedCode: regex }];
+    if (isValidObjectId(trimmed)) {
+      orClauses.push({ _id: new mongoose.Types.ObjectId(trimmed) });
+    }
+    query.$or = orClauses;
   }
 
-  return BreederShed.find(query)
+  const wantsPagination =
+    filters.paginated === 'true' ||
+    filters.paginated === true ||
+    filters.page !== undefined ||
+    filters.limit !== undefined;
+
+  if (wantsPagination) {
+    const page = Math.max(1, Number.parseInt(filters.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(filters.limit, 10) || 10));
+    const skip = (page - 1) * limit;
+
+    const [docs, total] = await Promise.all([
+      BreederShed.find(query)
+        .populate('branch', 'name code')
+        .populate('costCentre', 'name code status')
+        .sort({ shedCode: 1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      BreederShed.countDocuments(query),
+    ]);
+
+    return {
+      sheds: docs.map(serializeShedDoc),
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.max(1, Math.ceil(total / limit)),
+      },
+    };
+  }
+
+  const docs = await BreederShed.find(query)
     .populate('branch', 'name code')
     .populate('costCentre', 'name code status')
     .sort({ shedCode: 1 })
     .lean();
+
+  return docs.map(serializeShedDoc);
 }
 
 export async function getShedById(companyId, shedId) {
@@ -582,30 +755,31 @@ export async function getShedById(companyId, shedId) {
     throw createServiceError('Invalid shed ID.', 'INVALID_ID', 400);
   }
   const doc = await BreederShed.findOne({ _id: shedId, company: companyId })
-    .populate('branch', 'name code')
+    .populate('branch', 'name code city state status')
     .populate('costCentre', 'name code status')
     .lean();
   if (!doc) {
     throw createServiceError('Shed not found.', 'NOT_FOUND', 404);
   }
-  return doc;
+  return serializeShedDoc(doc);
 }
 
 export async function createShed(companyId, payload = {}, userId = null) {
-  const shedName = String(payload.shedName || '').trim();
-  const capacityBirds = Number(payload.capacityBirds);
+  const shedName = String(payload.shed_name ?? payload.shedName ?? '').trim();
   if (!shedName) {
-    throw createServiceError('Shed name is required.', 'VALIDATION_ERROR', 400);
-  }
-  if (!Number.isFinite(capacityBirds) || capacityBirds < 1) {
-    throw createServiceError('Capacity (birds) must be at least 1.', 'VALIDATION_ERROR', 400);
+    throw createServiceError('Shed name (shed_name) is required.', 'VALIDATION_ERROR', 400);
   }
 
+  const capacityBirds = parsePositiveCapacity(payload.max_bird_capacity ?? payload.capacityBirds);
+  const shedType = normalizeShedTypeInput(payload.shed_type ?? payload.shedType ?? 'Deep Litter');
+  const status = normalizeShedStatusInput(payload.status ?? 'active');
+
   const unitConfig = await BreederUnitConfig.findOne({ singletonKey: 'GLOBAL_BREEDER_UNIT', company: companyId });
-  const branchId = payload.branch || unitConfig?.branch || null;
-  if (branchId) {
-    await validateCompanyRef(Branch, branchId, companyId, 'Branch');
-  }
+  const branchId = await resolveAndValidateBranchRef(
+    companyId,
+    payload.branch_id ?? payload.branch,
+    unitConfig
+  );
 
   let resolvedCostCentreId = null;
   if (payload.costCentre) {
@@ -613,7 +787,18 @@ export async function createShed(companyId, payload = {}, userId = null) {
     resolvedCostCentreId = payload.costCentre;
   }
 
-  const manualCode = String(payload.shedCode || '').trim().toUpperCase();
+  const manualCode = String(payload.shed_code ?? payload.shedCode ?? '').trim().toUpperCase();
+  if (manualCode) {
+    const existingByCode = await BreederShed.findOne({
+      company: companyId,
+      shedCode: manualCode,
+    })
+      .select('_id')
+      .lean();
+    if (existingByCode) {
+      throw createServiceError(`Shed code "${manualCode}" already exists.`, 'DUPLICATE_KEY', 409);
+    }
+  }
 
   const created = await saveWithCodeRetry(
     async (assignedCode) => {
@@ -621,7 +806,7 @@ export async function createShed(companyId, payload = {}, userId = null) {
         await syncSequenceFloor({
           companyId,
           ...MASTER_CODE_CONFIG.BreederShed,
-          submittedCode: manualCode,
+          codeValue: manualCode,
         });
       }
 
@@ -633,7 +818,7 @@ export async function createShed(companyId, payload = {}, userId = null) {
           categoryId: category._id,
           baseCode: `CC-${assignedCode}`,
           name: `Shed ${assignedCode} - ${shedName}`,
-          description: `Auto-linked Cost Centre for Breeder Shed ${assignedCode}`,
+          description: `Auto-linked Cost Centre for Breeder-Shed Master ${assignedCode}`,
           userId,
         });
         resolvedCostCentreId = cc._id;
@@ -644,20 +829,16 @@ export async function createShed(companyId, payload = {}, userId = null) {
         branch: branchId,
         shedCode: assignedCode,
         shedName,
-        shedType: payload.shedType || 'Laying',
+        shedType,
         capacityBirds,
-        areaSqFt: Number(payload.areaSqFt || 0),
-        ventilationType: payload.ventilationType || 'Open-Sided',
         costCentre: resolvedCostCentreId,
-        warehouseBinTag: String(payload.warehouseBinTag || '').trim(),
-        remarks: String(payload.remarks || '').trim(),
-        status: payload.status || 'active',
+        status,
         createdBy: userId || null,
         updatedBy: userId || null,
       });
     },
     manualCode
-      ? async () => manualCode
+      ? async () => ({ code: manualCode })
       : async () =>
           allocateNextCode({
             companyId,
@@ -675,7 +856,7 @@ export async function createShed(companyId, payload = {}, userId = null) {
     companyId,
     userId,
     newValues: created.toObject(),
-    description: `Created breeder shed ${created.shedCode}`,
+    description: `Created Breeder-Shed Master record ${created.shedCode}`,
   });
 
   return getShedById(companyId, created._id);
@@ -690,37 +871,53 @@ export async function updateShed(companyId, shedId, payload = {}, userId = null)
     throw createServiceError('Shed not found.', 'NOT_FOUND', 404);
   }
 
+  if (payload.shed_id !== undefined && String(payload.shed_id) !== String(doc._id)) {
+    throw createServiceError('Shed ID (shed_id) is immutable and cannot be modified.', 'IMMUTABLE_KEY', 400);
+  }
+
   const oldSnapshot = doc.toObject();
 
-  if (payload.shedCode !== undefined) {
-    assertCodeImmutable(doc.shedCode, payload.shedCode, 'Shed code');
+  const submittedCode = payload.shed_code ?? payload.shedCode;
+  if (submittedCode !== undefined) {
+    assertCodeImmutable(doc.shedCode, submittedCode, 'Shed code');
   }
-  if (payload.shedName !== undefined) {
-    const trimmed = String(payload.shedName || '').trim();
-    if (!trimmed) throw createServiceError('Shed name cannot be empty.', 'VALIDATION_ERROR', 400);
+
+  const submittedName = payload.shed_name ?? payload.shedName;
+  if (submittedName !== undefined) {
+    const trimmed = String(submittedName || '').trim();
+    if (!trimmed) throw createServiceError('Shed name (shed_name) cannot be empty.', 'VALIDATION_ERROR', 400);
     doc.shedName = trimmed;
   }
-  if (payload.branch !== undefined) {
-    await validateCompanyRef(Branch, payload.branch, companyId, 'Branch');
-    doc.branch = payload.branch || null;
+
+  const submittedBranch = payload.branch_id !== undefined ? payload.branch_id : payload.branch;
+  if (submittedBranch !== undefined) {
+    doc.branch = await resolveAndValidateBranchRef(companyId, submittedBranch, null);
   }
+
   if (payload.costCentre !== undefined) {
-    await validateCompanyRef(CostCentre, payload.costCentre, companyId, 'Cost Centre');
+    if (payload.costCentre) {
+      await validateCompanyRef(CostCentre, payload.costCentre, companyId, 'Cost Centre');
+    }
     doc.costCentre = payload.costCentre || null;
   }
-  if (payload.shedType !== undefined) doc.shedType = payload.shedType;
-  if (payload.capacityBirds !== undefined) {
-    const cap = Number(payload.capacityBirds);
-    if (!Number.isFinite(cap) || cap < 1) {
-      throw createServiceError('Capacity (birds) must be at least 1.', 'VALIDATION_ERROR', 400);
-    }
-    doc.capacityBirds = cap;
+
+  const submittedType = payload.shed_type !== undefined ? payload.shed_type : payload.shedType;
+  if (submittedType !== undefined) {
+    doc.shedType = normalizeShedTypeInput(submittedType);
   }
-  if (payload.areaSqFt !== undefined) doc.areaSqFt = Math.max(0, Number(payload.areaSqFt || 0));
-  if (payload.ventilationType !== undefined) doc.ventilationType = payload.ventilationType;
-  if (payload.warehouseBinTag !== undefined) doc.warehouseBinTag = String(payload.warehouseBinTag || '').trim();
-  if (payload.remarks !== undefined) doc.remarks = String(payload.remarks || '').trim();
-  if (payload.status !== undefined) doc.status = payload.status;
+
+  const submittedCap = payload.max_bird_capacity !== undefined ? payload.max_bird_capacity : payload.capacityBirds;
+  if (submittedCap !== undefined) {
+    doc.capacityBirds = parsePositiveCapacity(submittedCap);
+  }
+
+  if (payload.status !== undefined) {
+    const nextStatus = normalizeShedStatusInput(payload.status);
+    if (nextStatus === 'inactive' && doc.status !== 'inactive') {
+      await assertNoActiveFlockInShed(companyId, shedId);
+    }
+    doc.status = nextStatus;
+  }
 
   doc.updatedBy = userId || null;
   await doc.save();
@@ -734,7 +931,42 @@ export async function updateShed(companyId, shedId, payload = {}, userId = null)
     userId,
     oldValues: oldSnapshot,
     newValues: doc.toObject(),
-    description: `Updated breeder shed ${doc.shedCode}`,
+    description: `Updated Breeder-Shed Master record ${doc.shedCode}`,
+  });
+
+  return getShedById(companyId, doc._id);
+}
+
+export async function deactivateShed(companyId, shedId, userId = null) {
+  if (!isValidObjectId(shedId)) {
+    throw createServiceError('Invalid shed ID.', 'INVALID_ID', 400);
+  }
+  const doc = await BreederShed.findOne({ _id: shedId, company: companyId });
+  if (!doc) {
+    throw createServiceError('Shed not found.', 'NOT_FOUND', 404);
+  }
+
+  await assertNoActiveFlockInShed(companyId, shedId);
+
+  if (doc.status === 'inactive') {
+    return getShedById(companyId, doc._id);
+  }
+
+  const oldSnapshot = doc.toObject();
+  doc.status = 'inactive';
+  doc.updatedBy = userId || null;
+  await doc.save();
+
+  await writeAudit({
+    action: 'BREEDER_SHED_DEACTIVATED',
+    targetType: 'BreederShed',
+    targetId: doc._id,
+    targetName: doc.shedName,
+    companyId,
+    userId,
+    oldValues: oldSnapshot,
+    newValues: doc.toObject(),
+    description: `Safely deactivated Breeder-Shed Master record ${doc.shedCode}`,
   });
 
   return getShedById(companyId, doc._id);
@@ -749,14 +981,8 @@ export async function deleteShed(companyId, shedId, userId = null) {
     throw createServiceError('Shed not found.', 'NOT_FOUND', 404);
   }
 
-  const inUse = await BreederFlock.exists({ company: companyId, 'currentSheds.shed': shedId });
-  if (inUse) {
-    throw createServiceError(
-      'Cannot delete a shed assigned to existing flocks. Mark it maintenance or inactive instead.',
-      'SHED_IN_USE',
-      409
-    );
-  }
+  await assertNoActiveFlockInShed(companyId, shedId);
+  await assertNoHistoricalReferencesInShed(companyId, shedId);
 
   const oldSnapshot = doc.toObject();
   await BreederShed.deleteOne({ _id: shedId, company: companyId });
@@ -769,10 +995,10 @@ export async function deleteShed(companyId, shedId, userId = null) {
     companyId,
     userId,
     oldValues: oldSnapshot,
-    description: `Deleted breeder shed ${doc.shedCode}`,
+    description: `Deleted unused Breeder-Shed Master record ${doc.shedCode}`,
   });
 
-  return { deleted: true, _id: shedId };
+  return { deleted: true, _id: shedId, shed_id: String(shedId) };
 }
 
 // ==========================================

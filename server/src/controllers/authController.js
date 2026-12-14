@@ -18,6 +18,8 @@ import Company from '../models/Company.js';
 import {
   isUserDocCompanyAdmin,
   isUserDocBreederSupervisor,
+  resolveBreederApplicationRole,
+  resolveAccountingApplicationRole,
   aggregateUserAuthorization,
   enforceEffectivePermissionsCeiling,
   buildNavigationModuleAccess,
@@ -238,6 +240,8 @@ export async function login(req, res, next) {
     const permissions = authContext.effectivePermissions;
     const isCompanyAdmin = isUserDocCompanyAdmin(user, permissions);
     const isBreederSupervisor = isUserDocBreederSupervisor(user);
+    const breederActiveRole = resolveBreederApplicationRole(user, permissions);
+    const accountingActiveRole = resolveAccountingApplicationRole(user);
     const canAccessAllBranches = authContext.canAccessAllBranches;
     const moduleAccess = buildNavigationModuleAccess({
       isSuperAdmin: authContext.isSuperAdmin,
@@ -260,6 +264,8 @@ export async function login(req, res, next) {
         isSuperAdmin: authContext.isSuperAdmin,
         isCompanyAdmin,
         isBreederSupervisor,
+        breederActiveRole,
+        accountingActiveRole,
         roles: user.roles,
         permissions,
         assignedCompanies: user.assignedCompanies || [],
@@ -314,6 +320,8 @@ export async function getCurrentUser(req, res, next) {
     });
     const isCompanyAdmin = isUserDocCompanyAdmin(req.user, permissions);
     const isBreederSupervisor = isUserDocBreederSupervisor(req.user);
+    const breederActiveRole = resolveBreederApplicationRole(req.user, permissions);
+    const accountingActiveRole = resolveAccountingApplicationRole(req.user);
     const moduleAccess = buildNavigationModuleAccess({
       isSuperAdmin: req.isSuperAdmin,
       isBreederSupervisor,
@@ -334,6 +342,8 @@ export async function getCurrentUser(req, res, next) {
         isSuperAdmin: req.isSuperAdmin,
         isCompanyAdmin,
         isBreederSupervisor,
+        breederActiveRole,
+        accountingActiveRole,
         roles: req.user.roles,
         permissions,
         assignedCompanies: req.user.assignedCompanies || [],

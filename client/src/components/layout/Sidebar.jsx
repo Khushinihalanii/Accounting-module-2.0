@@ -52,7 +52,7 @@ import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
 import EnterpriseModulesMenu from './EnterpriseModulesMenu.jsx';
 
 export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
-  const { user, isSuperAdmin, hasPermission, logout } = useAuth();
+  const { user, isSuperAdmin, hasPermission, getActiveRoleLabel, logout } = useAuth();
   const { settings } = useSystemSettings();
   const location = useLocation();
 
@@ -1155,7 +1155,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
           <div className="user-info">
             <span className="user-name">{user?.name || 'User'}</span>
             <span className="user-role">
-              {isSuperAdmin ? 'Super Admin' : user?.roles?.[0]?.name || 'Staff'}
+              {getActiveRoleLabel('accounting')}
             </span>
           </div>
         </div>

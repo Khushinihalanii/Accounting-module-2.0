@@ -107,6 +107,20 @@ export function AuthProvider({ children }) {
     return false;
   };
 
+  const getActiveRoleLabel = (appContext = 'accounting') => {
+    if (!user) return '';
+    if (user.isSuperAdmin) return 'Super Admin';
+    if (appContext === 'breeder') {
+      return user.breederActiveRole?.displayLabel || (user.isBreederSupervisor ? 'SUPERVISOR' : 'Breeder Staff');
+    }
+    return (
+      user.accountingActiveRole?.displayLabel ||
+      user.accountingActiveRole?.name ||
+      user.roles?.[0]?.name ||
+      'Staff'
+    );
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -116,11 +130,14 @@ export function AuthProvider({ children }) {
         isSuperAdmin: !!user?.isSuperAdmin,
         isCompanyAdmin: !!user?.isCompanyAdmin,
         isBreederSupervisor: !!user?.isBreederSupervisor,
+        breederActiveRole: user?.breederActiveRole || null,
+        accountingActiveRole: user?.accountingActiveRole || null,
         loading,
         setupRequired,
         setSetupRequired,
         connectionError,
         hasPermission,
+        getActiveRoleLabel,
         login,
         logout,
         changePassword,

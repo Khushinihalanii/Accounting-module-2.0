@@ -34,7 +34,7 @@ export default function BreederSidebarMenu({ accordion }) {
     },
     {
       path: '/breeder/sheds',
-      label: 'Shed Management',
+      label: 'Breeder-Shed Master',
       icon: Home,
       permission: 'breeder_sheds.read',
     },
