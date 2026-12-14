@@ -75,6 +75,8 @@ import BreederBreedCurvesPage from '../pages/breeder/BreederBreedCurvesPage.jsx'
 import BreederDailyPerformancePage from '../pages/breeder/BreederDailyPerformancePage.jsx';
 import BreederFeedDetailPage from '../pages/breeder/BreederFeedDetailPage.jsx';
 import BreederEggGradingPage from '../pages/breeder/BreederEggGradingPage.jsx';
+import BreederVaccinationPage from '../pages/breeder/BreederVaccinationPage.jsx';
+import BreederDispatchPage from '../pages/breeder/BreederDispatchPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
@@ -962,6 +964,8 @@ export default function AppRoutes() {
               'breeder_flocks.read',
               'breeder_production.read',
               'breeder_egg_grading.read',
+              'breeder_vaccination.read',
+              'breeder_dispatch.read',
               'breeder_reports.read',
             ]}
             requireBreederSupervisor
@@ -1065,6 +1069,30 @@ export default function AppRoutes() {
               loginPath="/breeder/login"
             >
               <BreederEggGradingPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="vaccination"
+          element={
+            <ProtectedRoute
+              permission="breeder_vaccination.read"
+              requireBreederSupervisor
+              loginPath="/breeder/login"
+            >
+              <BreederVaccinationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="dispatch"
+          element={
+            <ProtectedRoute
+              permission="breeder_dispatch.read"
+              requireBreederSupervisor
+              loginPath="/breeder/login"
+            >
+              <BreederDispatchPage />
             </ProtectedRoute>
           }
         />

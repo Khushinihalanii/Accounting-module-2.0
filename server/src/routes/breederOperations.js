@@ -161,4 +161,110 @@ router.delete(
   breederOperationsController.deleteEggGrading
 );
 
+// 4. Vaccination / Medicine Log
+router.get(
+  '/vaccinations/flock-options',
+  requirePermission(['breeder_vaccination.read', 'breeder_vaccination.create', 'breeder_vaccination.update']),
+  branchScope,
+  breederOperationsController.listVaccinationFlockOptions
+);
+router.get(
+  '/vaccinations/unit-options',
+  requirePermission(['breeder_vaccination.read', 'breeder_vaccination.create', 'breeder_vaccination.update']),
+  branchScope,
+  breederOperationsController.listVaccinationUnitOptions
+);
+router.get(
+  '/vaccinations',
+  requirePermission('breeder_vaccination.read'),
+  branchScope,
+  breederOperationsController.listVaccinationLogs
+);
+router.get(
+  '/vaccinations/:id',
+  requirePermission('breeder_vaccination.read'),
+  branchScope,
+  breederOperationsController.getVaccinationLog
+);
+router.post(
+  '/vaccinations',
+  requirePermission('breeder_vaccination.create'),
+  branchScope,
+  breederOperationsController.createVaccinationLog
+);
+router.put(
+  '/vaccinations/:id',
+  requirePermission('breeder_vaccination.update'),
+  branchScope,
+  breederOperationsController.updateVaccinationLog
+);
+router.patch(
+  '/vaccinations/:id/submit',
+  requirePermission(['breeder_vaccination.create', 'breeder_vaccination.update']),
+  branchScope,
+  breederOperationsController.submitVaccinationLog
+);
+router.patch(
+  '/vaccinations/:id/approve',
+  requirePermission('breeder_vaccination.approve'),
+  branchScope,
+  breederOperationsController.approveVaccinationLog
+);
+router.delete(
+  '/vaccinations/:id',
+  requirePermission('breeder_vaccination.update'),
+  branchScope,
+  breederOperationsController.deleteVaccinationLog
+);
+
+// 5. Hatching Egg Dispatch
+router.get(
+  '/dispatches/master-options',
+  requirePermission(['breeder_dispatch.read', 'breeder_dispatch.create', 'breeder_dispatch.update']),
+  branchScope,
+  breederOperationsController.listDispatchMasterOptions
+);
+router.get(
+  '/dispatches',
+  requirePermission('breeder_dispatch.read'),
+  branchScope,
+  breederOperationsController.listDispatches
+);
+router.get(
+  '/dispatches/:id',
+  requirePermission('breeder_dispatch.read'),
+  branchScope,
+  breederOperationsController.getDispatch
+);
+router.post(
+  '/dispatches',
+  requirePermission('breeder_dispatch.create'),
+  branchScope,
+  breederOperationsController.createDispatch
+);
+router.put(
+  '/dispatches/:id',
+  requirePermission('breeder_dispatch.update'),
+  branchScope,
+  breederOperationsController.updateDispatch
+);
+router.patch(
+  '/dispatches/:id/submit',
+  requirePermission(['breeder_dispatch.create', 'breeder_dispatch.update']),
+  branchScope,
+  breederOperationsController.submitDispatch
+);
+router.patch(
+  '/dispatches/:id/approve',
+  requirePermission('breeder_dispatch.approve'),
+  branchScope,
+  breederOperationsController.approveDispatch
+);
+router.delete(
+  '/dispatches/:id',
+  requirePermission('breeder_dispatch.update'),
+  branchScope,
+  breederOperationsController.deleteDispatch
+);
+
 export default router;

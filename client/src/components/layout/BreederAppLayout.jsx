@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Bird, LayoutDashboard, Home, TrendingUp, ClipboardList, Wheat, Egg, LogOut, X } from 'lucide-react';
+import { Bird, LayoutDashboard, Home, TrendingUp, ClipboardList, Wheat, Egg, Syringe, Truck, LogOut, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import Topbar from './Topbar.jsx';
@@ -17,6 +17,8 @@ export default function BreederAppLayout() {
   const canViewBreedCurves = hasPermission('breeder_masters.read');
   const canViewDailyPerformance = hasPermission('breeder_production.read');
   const canViewEggGrading = hasPermission('breeder_egg_grading.read');
+  const canViewVaccination = hasPermission('breeder_vaccination.read');
+  const canViewDispatch = hasPermission('breeder_dispatch.read');
   const { settings } = useSystemSettings();
   const location = useLocation();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -144,6 +146,28 @@ export default function BreederAppLayout() {
             >
               <Egg size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
               <span className="nav-item-label">Daily Egg Grading</span>
+            </NavLink>
+          )}
+
+          {canViewVaccination && (
+            <NavLink
+              to="/breeder/vaccination"
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              style={{ padding: '0.5rem 0.7rem', fontSize: '0.84rem', marginTop: '0.2rem', lineHeight: 1.3 }}
+            >
+              <Syringe size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span className="nav-item-label">Vaccination / Medicine Log</span>
+            </NavLink>
+          )}
+
+          {canViewDispatch && (
+            <NavLink
+              to="/breeder/dispatch"
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              style={{ padding: '0.5rem 0.7rem', fontSize: '0.84rem', marginTop: '0.2rem', lineHeight: 1.3 }}
+            >
+              <Truck size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span className="nav-item-label">Hatching Egg Dispatch</span>
             </NavLink>
           )}
         </nav>

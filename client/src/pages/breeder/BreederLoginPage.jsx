@@ -10,6 +10,8 @@ const REQUIRED_BREEDER_ENTRY_PERMS = [
   'breeder_flocks.read',
   'breeder_production.read',
   'breeder_egg_grading.read',
+  'breeder_vaccination.read',
+  'breeder_dispatch.read',
   'breeder_reports.read',
 ];
 

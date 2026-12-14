@@ -1,6 +1,8 @@
 import { breederApi } from './breeder.js';
+import { branchesApi } from './branches.js';
 import { inventoryMastersApi } from './inventory.js';
 import { TEMP_FEED_ITEM_OPTIONS, TEMP_GODOWN_OPTIONS } from '../data/breederFeedTempOptions.js';
+import { TEMP_MEDICINE_ITEM_OPTIONS } from '../data/breederVaccinationTempOptions.js';
 
 /**
  * Isolated Master Integration Service for Breeder Operations.
@@ -182,5 +184,69 @@ export const breederMastersAdapter = {
     }
 
     return { items: TEMP_GODOWN_OPTIONS, source: 'temp', apiError: null };
+  },
+
+  async listMedicineItemsWithMeta(companyId) {
+    try {
+      const res = await inventoryMastersApi.listStockItems(companyId, { status: 'active' });
+      const rawItems = extractList(res, 'items');
+      const items = rawItems
+        .map((item) => ({
+          _id: String(item._id),
+          code: String(item.code || '').trim(),
+          name: String(item.name || '').trim() || String(item.code || 'Unnamed Medicine'),
+          uomSymbol: item.uom?.symbol || item.uom?.name || '',
+          hasConfiguredUom: Boolean(item.uom && item.uom.status !== 'inactive' && (item.uom.symbol || item.uom.name)),
+          isTempOption: false,
+        }))
+        .filter((i) => Boolean(i._id));
+
+      if (items.length > 0) {
+        return { items, source: 'api', apiError: null };
+      }
+      return { items: TEMP_MEDICINE_ITEM_OPTIONS, source: 'temp', apiError: null };
+    } catch {
+      return { items: TEMP_MEDICINE_ITEM_OPTIONS, source: 'temp', apiError: null };
+    }
+  },
+
+  async listBranchesWithMeta(companyId) {
+    try {
+      const res = await branchesApi.listByCompany(companyId, { status: 'active' });
+      const rawBranches = extractList(res, 'branches');
+      const items = rawBranches
+        .map((b) => ({
+          _id: String(b._id),
+          code: String(b.code || '').trim(),
+          name: String(b.name || '').trim() || String(b.code || 'Unnamed Branch'),
+          status: String(b.status || 'active').toLowerCase(),
+        }))
+        .filter((b) => Boolean(b._id) && b.status !== 'inactive');
+
+      if (items.length > 0) {
+        return { items, apiError: null };
+      }
+    } catch {
+      // Fallback to Breeder lookups endpoint if user lacks direct accounting branch permission
+    }
+
+    try {
+      const lookupRes = await breederApi.getLookups(companyId);
+      const rawBranches = Array.isArray(lookupRes?.branches) ? lookupRes.branches : [];
+      const items = rawBranches
+        .map((b) => ({
+          _id: String(b._id),
+          code: String(b.code || '').trim(),
+          name: String(b.name || '').trim() || String(b.code || 'Unnamed Branch'),
+          status: String(b.status || 'active').toLowerCase(),
+        }))
+        .filter((b) => Boolean(b._id) && b.status !== 'inactive');
+      return { items, apiError: null };
+    } catch (err) {
+      return {
+        items: [],
+        apiError: err?.message || 'Unable to load Branch Master records.',
+      };
+    }
   },
 };

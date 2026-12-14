@@ -105,4 +105,66 @@ export const breederOperationsApi = {
         method: 'DELETE',
       }),
   },
+  vaccinations: {
+    listFlockOptions: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/breeder/vaccinations/flock-options${buildQuery(params)}`),
+    listUnitOptions: (companyId) =>
+      apiRequest(`/companies/${companyId}/breeder/vaccinations/unit-options`),
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/breeder/vaccinations${buildQuery(params)}`),
+    get: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/breeder/vaccinations/${id}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/breeder/vaccinations`, {
+        method: 'POST',
+        body: data,
+      }),
+    update: (companyId, id, data) =>
+      apiRequest(`/companies/${companyId}/breeder/vaccinations/${id}`, {
+        method: 'PUT',
+        body: data,
+      }),
+    submit: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/breeder/vaccinations/${id}/submit`, {
+        method: 'PATCH',
+      }),
+    approve: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/breeder/vaccinations/${id}/approve`, {
+        method: 'PATCH',
+      }),
+    remove: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/breeder/vaccinations/${id}`, {
+        method: 'DELETE',
+      }),
+  },
+  dispatches: {
+    listMasterOptions: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/breeder/dispatches/master-options${buildQuery(params)}`),
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/breeder/dispatches${buildQuery(params)}`),
+    get: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/breeder/dispatches/${id}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/breeder/dispatches`, {
+        method: 'POST',
+        body: data,
+      }),
+    update: (companyId, id, data) =>
+      apiRequest(`/companies/${companyId}/breeder/dispatches/${id}`, {
+        method: 'PUT',
+        body: data,
+      }),
+    submit: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/breeder/dispatches/${id}/submit`, {
+        method: 'PATCH',
+      }),
+    approve: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/breeder/dispatches/${id}/approve`, {
+        method: 'PATCH',
+      }),
+    remove: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/breeder/dispatches/${id}`, {
+        method: 'DELETE',
+      }),
+  },
 };

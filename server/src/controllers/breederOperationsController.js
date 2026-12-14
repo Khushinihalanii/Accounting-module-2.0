@@ -1,6 +1,8 @@
 import * as breederDailyLogService from '../services/breederDailyLogService.js';
 import * as breederFeedDetailService from '../services/breederFeedDetailService.js';
 import * as breederEggGradingService from '../services/breederEggGradingService.js';
+import * as breederVaccinationService from '../services/breederVaccinationService.js';
+import * as breederDispatchService from '../services/breederDispatchService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 function handleControllerError(res, err, next) {
@@ -345,6 +347,233 @@ export async function deleteEggGrading(req, res, next) {
       req.branchId || null
     );
     return successResponse(res, data, 'Daily egg grading draft deleted successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+// --- Vaccination / Medicine Log ---
+
+export async function listVaccinationFlockOptions(req, res, next) {
+  try {
+    const data = await breederVaccinationService.listFlockOptionsForVaccination(req.params.companyId, {
+      branchId: req.branchId || req.query.branchId,
+    });
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function listVaccinationUnitOptions(req, res, next) {
+  try {
+    const data = await breederVaccinationService.listApprovedUnitsForVaccination(req.params.companyId);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function listVaccinationLogs(req, res, next) {
+  try {
+    const data = await breederVaccinationService.listVaccinationLogs(req.params.companyId, {
+      ...req.query,
+      branchId: req.branchId || req.query.branchId,
+    });
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function getVaccinationLog(req, res, next) {
+  try {
+    const data = await breederVaccinationService.getVaccinationLogById(
+      req.params.companyId,
+      req.params.id,
+      req.branchId || null
+    );
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function createVaccinationLog(req, res, next) {
+  try {
+    const data = await breederVaccinationService.createVaccinationLog(
+      req.params.companyId,
+      req.body,
+      req.user?._id,
+      req.branchId || null
+    );
+    return successResponse(res, data, 'Vaccination / medicine log draft saved successfully', 201);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function updateVaccinationLog(req, res, next) {
+  try {
+    const data = await breederVaccinationService.updateVaccinationLog(
+      req.params.companyId,
+      req.params.id,
+      req.body,
+      req.user?._id,
+      req.branchId || null
+    );
+    return successResponse(res, data, 'Vaccination / medicine log draft updated successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function submitVaccinationLog(req, res, next) {
+  try {
+    const data = await breederVaccinationService.submitVaccinationLog(
+      req.params.companyId,
+      req.params.id,
+      req.user?._id,
+      req.branchId || null
+    );
+    return successResponse(res, data, 'Vaccination / medicine log submitted for approval');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function approveVaccinationLog(req, res, next) {
+  try {
+    const data = await breederVaccinationService.approveVaccinationLog(
+      req.params.companyId,
+      req.params.id,
+      req.user?._id,
+      req.branchId || null
+    );
+    return successResponse(res, data, 'Vaccination / medicine log approved successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function deleteVaccinationLog(req, res, next) {
+  try {
+    const data = await breederVaccinationService.deleteVaccinationLog(
+      req.params.companyId,
+      req.params.id,
+      req.user?._id,
+      req.branchId || null
+    );
+    return successResponse(res, data, 'Vaccination / medicine log draft deleted successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+// --- Hatching Egg Dispatch ---
+
+export async function listDispatchMasterOptions(req, res, next) {
+  try {
+    const data = await breederDispatchService.listDispatchMasterOptions(req.params.companyId, {
+      branchId: req.branchId || req.query.branchId,
+    });
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function listDispatches(req, res, next) {
+  try {
+    const data = await breederDispatchService.listDispatches(req.params.companyId, {
+      ...req.query,
+      branchId: req.branchId || req.query.branchId,
+    });
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function getDispatch(req, res, next) {
+  try {
+    const data = await breederDispatchService.getDispatchById(
+      req.params.companyId,
+      req.params.id,
+      req.branchId || null
+    );
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function createDispatch(req, res, next) {
+  try {
+    const data = await breederDispatchService.createDispatch(
+      req.params.companyId,
+      req.body,
+      req.user?._id,
+      req.branchId || null
+    );
+    return successResponse(res, data, 'Hatching egg dispatch draft saved successfully', 201);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function updateDispatch(req, res, next) {
+  try {
+    const data = await breederDispatchService.updateDispatch(
+      req.params.companyId,
+      req.params.id,
+      req.body,
+      req.user?._id,
+      req.branchId || null
+    );
+    return successResponse(res, data, 'Hatching egg dispatch draft updated successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function submitDispatch(req, res, next) {
+  try {
+    const data = await breederDispatchService.submitDispatch(
+      req.params.companyId,
+      req.params.id,
+      req.user?._id,
+      req.branchId || null
+    );
+    return successResponse(res, data, 'Hatching egg dispatch submitted for approval');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function approveDispatch(req, res, next) {
+  try {
+    const data = await breederDispatchService.approveDispatch(
+      req.params.companyId,
+      req.params.id,
+      req.user?._id,
+      req.branchId || null
+    );
+    return successResponse(res, data, 'Hatching egg dispatch approved successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function deleteDispatch(req, res, next) {
+  try {
+    const data = await breederDispatchService.deleteDispatch(
+      req.params.companyId,
+      req.params.id,
+      req.user?._id,
+      req.branchId || null
+    );
+    return successResponse(res, data, 'Hatching egg dispatch draft deleted successfully');
   } catch (err) {
     return handleControllerError(res, err, next);
   }
