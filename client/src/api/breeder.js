@@ -47,6 +47,22 @@ export const breederApi = {
       method: 'DELETE',
     }),
 
+  // Breeder-Breed Standard Curve Master
+  listBreedStandardCurves: (companyId, params = {}) =>
+    apiRequest(`/companies/${companyId}/breeder/breed-standard-curves${buildQuery(params)}`),
+  getBreedStandardCurve: (companyId, id) =>
+    apiRequest(`/companies/${companyId}/breeder/breed-standard-curves/${id}`),
+  createBreedStandardCurve: (companyId, data) =>
+    apiRequest(`/companies/${companyId}/breeder/breed-standard-curves`, {
+      method: 'POST',
+      body: data,
+    }),
+  updateBreedStandardCurve: (companyId, id, data) =>
+    apiRequest(`/companies/${companyId}/breeder/breed-standard-curves/${id}`, {
+      method: 'PUT',
+      body: data,
+    }),
+
   // Breeder-Shed Master
   getNextShedCode: (companyId) => apiRequest(`/companies/${companyId}/breeder/sheds/next-code`),
   listSheds: (companyId, params = {}) =>

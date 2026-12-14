@@ -168,14 +168,14 @@ export default function BreederUnitSetupPage() {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+    <div className="breeder-page">
+      <div className="breeder-page-header">
         <div>
-          <h1 style={{ fontSize: '1.35rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
-            <ShieldCheck size={22} style={{ color: '#2563eb' }} />
-            Breeder Unit Setup
+          <h1 className="breeder-page-title">
+            <ShieldCheck size={22} style={{ color: '#059669', flexShrink: 0 }} aria-hidden="true" />
+            <span>Breeder Unit Setup</span>
           </h1>
-          <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.875rem' }}>
+          <p className="breeder-page-subtitle">
             Singleton global farm unit configuration mapping ERP Branches, Godowns, Cost Category, and GL Ledgers.
           </p>
         </div>
@@ -183,7 +183,7 @@ export default function BreederUnitSetupPage() {
           style={{
             fontSize: '0.75rem',
             fontWeight: 600,
-            padding: '4px 10px',
+            padding: '4px 12px',
             borderRadius: 999,
             backgroundColor: '#eff6ff',
             color: '#1d4ed8',
@@ -194,46 +194,46 @@ export default function BreederUnitSetupPage() {
         </span>
       </div>
 
-      <div
-        className="card"
-        style={{
-          padding: '0.85rem 1rem',
-          backgroundColor: '#f8fafc',
-          borderLeft: '4px solid #2563eb',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.75rem',
-          fontSize: '0.85rem',
-          color: '#334155',
-        }}
-      >
-        <Info size={18} style={{ color: '#2563eb', flexShrink: 0 }} />
+      <div className="breeder-notice-banner">
+        <Info size={16} style={{ color: '#2563eb', flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
         <span>
           MPWPCL ERP operates strictly with <strong>one global Breeder Unit</strong>. All sheds, breeds, and flock batches operate under this unit without creating duplicate breeder unit masters.
         </span>
       </div>
 
       {error && (
-        <div className="card" style={{ padding: '0.85rem 1rem', backgroundColor: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', fontSize: '0.875rem' }}>
+        <div role="alert" className="breeder-error-banner" style={{ marginBottom: 0 }}>
           {error}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
         {/* Identity & Structural Mapping */}
-        <div className="card" style={{ padding: '1.25rem' }}>
-          <h2 style={{ fontSize: '1rem', fontWeight: 700, margin: '0 0 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Building2 size={18} style={{ color: '#2563eb' }} />
-            Unit Identity & ERP Linkage
+        <div className="card" style={{ padding: '24px' }}>
+          <h2 style={{ fontSize: '1rem', fontWeight: 700, margin: '0 0 18px', display: 'flex', alignItems: 'center', gap: '8px', color: '#0f172a' }}>
+            <Building2 size={18} style={{ color: '#2563eb' }} aria-hidden="true" />
+            <span>Unit Identity &amp; ERP Linkage</span>
           </h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
-            <div>
-              <label className="form-label">Unit Code (Fixed)</label>
-              <input className="form-input" value={form.unitCode} disabled style={{ backgroundColor: '#f1f5f9', fontFamily: 'monospace', fontWeight: 700 }} />
-            </div>
-            <div>
-              <label className="form-label">Unit Name *</label>
+          <div className="breeder-form-grid">
+            <div className="breeder-field">
+              <label className="form-label breeder-field-label" htmlFor="unit-code-input">
+                Unit Code (Fixed)
+              </label>
               <input
+                id="unit-code-input"
+                className="form-input"
+                value={form.unitCode}
+                disabled
+                readOnly
+                style={{ backgroundColor: '#f1f5f9', fontFamily: 'monospace', fontWeight: 700, cursor: 'not-allowed' }}
+              />
+            </div>
+            <div className="breeder-field">
+              <label className="form-label required breeder-field-label" htmlFor="unit-name-input">
+                Unit Name
+              </label>
+              <input
+                id="unit-name-input"
                 className="form-input"
                 value={form.unitName}
                 onChange={(e) => setForm((p) => ({ ...p, unitName: e.target.value }))}
@@ -241,9 +241,12 @@ export default function BreederUnitSetupPage() {
                 required
               />
             </div>
-            <div>
-              <label className="form-label">Primary Operational Branch</label>
+            <div className="breeder-field">
+              <label className="form-label breeder-field-label" htmlFor="unit-branch-select">
+                Primary Operational Branch
+              </label>
               <select
+                id="unit-branch-select"
                 className="form-select"
                 value={form.branch}
                 onChange={(e) => setForm((p) => ({ ...p, branch: e.target.value }))}
@@ -257,9 +260,12 @@ export default function BreederUnitSetupPage() {
                 ))}
               </select>
             </div>
-            <div>
-              <label className="form-label">Breeder Cost Category</label>
+            <div className="breeder-field">
+              <label className="form-label breeder-field-label" htmlFor="unit-costcat-select">
+                Breeder Cost Category
+              </label>
               <select
+                id="unit-costcat-select"
                 className="form-select"
                 value={form.costCategory}
                 onChange={(e) => setForm((p) => ({ ...p, costCategory: e.target.value }))}
@@ -273,9 +279,12 @@ export default function BreederUnitSetupPage() {
                 ))}
               </select>
             </div>
-            <div>
-              <label className="form-label">Biosecurity Level</label>
+            <div className="breeder-field">
+              <label className="form-label breeder-field-label" htmlFor="unit-biosecurity-select">
+                Biosecurity Level
+              </label>
               <select
+                id="unit-biosecurity-select"
                 className="form-select"
                 value={form.biosecurityLevel}
                 onChange={(e) => setForm((p) => ({ ...p, biosecurityLevel: e.target.value }))}
@@ -286,9 +295,12 @@ export default function BreederUnitSetupPage() {
                 <option value="Strict">Strict</option>
               </select>
             </div>
-            <div>
-              <label className="form-label">Status</label>
+            <div className="breeder-field">
+              <label className="form-label breeder-field-label" htmlFor="unit-status-select">
+                Status
+              </label>
               <select
+                id="unit-status-select"
                 className="form-select"
                 value={form.status}
                 onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
@@ -298,36 +310,40 @@ export default function BreederUnitSetupPage() {
                 <option value="inactive">Inactive</option>
               </select>
             </div>
-          </div>
-          <div style={{ marginTop: '1rem' }}>
-            <label className="form-label">Operational Notes / Remarks</label>
-            <textarea
-              className="form-input"
-              rows={2}
-              value={form.remarks}
-              onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))}
-              disabled={!canUpdate}
-              placeholder="Farm location details, quarantine policy, veterinary notes..."
-            />
+            <div className="breeder-field breeder-field-full">
+              <label className="form-label breeder-field-label" htmlFor="unit-remarks-input">
+                Operational Notes / Remarks
+              </label>
+              <textarea
+                id="unit-remarks-input"
+                className="form-textarea"
+                rows={3}
+                value={form.remarks}
+                onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))}
+                disabled={!canUpdate}
+                placeholder="Farm location details, quarantine policy, veterinary notes..."
+              />
+            </div>
           </div>
         </div>
 
         {/* Warehouse / Godown Role Mapping */}
-        <div className="card" style={{ padding: '1.25rem' }}>
-          <h2 style={{ fontSize: '1rem', fontWeight: 700, margin: '0 0 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <WarehouseIcon size={18} style={{ color: '#059669' }} />
-            Default Breeder Godown / Warehouse Mapping
+        <div className="card" style={{ padding: '24px' }}>
+          <h2 style={{ fontSize: '1rem', fontWeight: 700, margin: '0 0 18px', display: 'flex', alignItems: 'center', gap: '8px', color: '#0f172a' }}>
+            <WarehouseIcon size={18} style={{ color: '#059669' }} aria-hidden="true" />
+            <span>Default Breeder Godown / Warehouse Mapping</span>
           </h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+          <div className="breeder-form-grid">
             {[
               { key: 'rawMaterial', label: 'Raw Material Feed Ingredients Godown' },
               { key: 'finishedFeed', label: 'Finished Breeder Feed Godown' },
               { key: 'medicalStore', label: 'Vaccine & Medicine Cold Store' },
               { key: 'eggStorage', label: 'Hatching & Commercial Egg Store' },
             ].map(({ key, label }) => (
-              <div key={key}>
-                <label className="form-label">{label}</label>
+              <div key={key} className="breeder-field">
+                <label className="form-label breeder-field-label" htmlFor={`unit-wh-${key}`}>{label}</label>
                 <select
+                  id={`unit-wh-${key}`}
                   className="form-select"
                   value={form.warehouses[key]}
                   onChange={(e) =>
@@ -351,12 +367,12 @@ export default function BreederUnitSetupPage() {
         </div>
 
         {/* Financial Accounting Ledger Mapping */}
-        <div className="card" style={{ padding: '1.25rem' }}>
-          <h2 style={{ fontSize: '1rem', fontWeight: 700, margin: '0 0 1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <BookOpen size={18} style={{ color: '#7c3aed' }} />
-            Default Accounting & Flock Costing Ledgers
+        <div className="card" style={{ padding: '24px' }}>
+          <h2 style={{ fontSize: '1rem', fontWeight: 700, margin: '0 0 18px', display: 'flex', alignItems: 'center', gap: '8px', color: '#0f172a' }}>
+            <BookOpen size={18} style={{ color: '#7c3aed' }} aria-hidden="true" />
+            <span>Default Accounting &amp; Flock Costing Ledgers</span>
           </h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+          <div className="breeder-form-grid">
             {[
               { key: 'feedExpense', label: 'Feed Consumption Expense Ledger' },
               { key: 'mortalityWriteoff', label: 'Mortality / Culling Write-Off Ledger' },
@@ -367,9 +383,10 @@ export default function BreederUnitSetupPage() {
               { key: 'cullBirdSales', label: 'Culled Bird Sales Ledger' },
               { key: 'grnClearing', label: 'GRN Unbilled Clearing Ledger' },
             ].map(({ key, label }) => (
-              <div key={key}>
-                <label className="form-label">{label}</label>
+              <div key={key} className="breeder-field">
+                <label className="form-label breeder-field-label" htmlFor={`unit-ledger-${key}`}>{label}</label>
                 <select
+                  id={`unit-ledger-${key}`}
                   className="form-select"
                   value={form.defaultLedgers[key]}
                   onChange={(e) =>
@@ -394,9 +411,9 @@ export default function BreederUnitSetupPage() {
 
         {canUpdate && (
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Save size={16} />
-              {saving ? 'Saving Configuration...' : 'Save Breeder Unit Setup'}
+            <button type="submit" className="btn btn-primary breeder-modal-btn" disabled={saving}>
+              <Save size={16} aria-hidden="true" />
+              <span>{saving ? 'Saving Configuration...' : 'Save Breeder Unit Setup'}</span>
             </button>
           </div>
         )}

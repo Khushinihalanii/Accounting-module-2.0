@@ -162,7 +162,7 @@ function populateUnitQuery(query) {
  * restricted accounting/branch routes directly.
  */
 export async function getBreederLookupMasters(companyId) {
-  const [branches, warehouses, costCategories, ledgers] = await Promise.all([
+  const [branches, warehouses, costCategories, ledgers, unitConfig] = await Promise.all([
     Branch.find({ company: companyId, status: { $ne: 'inactive' } })
       .select('_id name code status')
       .sort({ name: 1 })
@@ -179,8 +179,17 @@ export async function getBreederLookupMasters(companyId) {
       .select('_id name code accountType status')
       .sort({ name: 1 })
       .lean(),
+    BreederUnitConfig.findOne({ singletonKey: 'GLOBAL_BREEDER_UNIT', company: companyId })
+      .select('branch unitName unitCode')
+      .lean(),
   ]);
-  return { branches, warehouses, costCategories, ledgers };
+  return {
+    branches,
+    warehouses,
+    costCategories,
+    ledgers,
+    unitBranchId: unitConfig?.branch ? String(unitConfig.branch) : null,
+  };
 }
 
 /**
@@ -359,6 +368,14 @@ export async function getNextBreedCode(companyId) {
   });
 }
 
+function serializeBreedDoc(doc) {
+  if (!doc) return doc;
+  return {
+    ...doc,
+    breed_master_id: doc._id ? doc._id.toString() : undefined,
+  };
+}
+
 export async function listBreeds(companyId, filters = {}) {
   const query = { company: companyId };
   if (filters.status) {
@@ -368,7 +385,8 @@ export async function listBreeds(companyId, filters = {}) {
     const regex = new RegExp(String(filters.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     query.$or = [{ breedName: regex }, { breedCode: regex }, { speciesCategory: regex }];
   }
-  return BreederBreed.find(query).sort({ breedCode: 1 }).lean();
+  const docs = await BreederBreed.find(query).sort({ breedCode: 1 }).lean();
+  return docs.map(serializeBreedDoc);
 }
 
 export async function getBreedById(companyId, breedId) {
@@ -379,7 +397,7 @@ export async function getBreedById(companyId, breedId) {
   if (!doc) {
     throw createServiceError('Breed not found.', 'NOT_FOUND', 404);
   }
-  return doc;
+  return serializeBreedDoc(doc);
 }
 
 export async function createBreed(companyId, payload = {}, userId = null) {
@@ -408,7 +426,7 @@ export async function createBreed(companyId, payload = {}, userId = null) {
         await syncSequenceFloor({
           companyId,
           ...MASTER_CODE_CONFIG.BreederBreed,
-          submittedCode: manualCode,
+          codeValue: manualCode,
         });
       }
       const doc = await BreederBreed.create({
@@ -429,7 +447,7 @@ export async function createBreed(companyId, payload = {}, userId = null) {
       return doc;
     },
     manualCode
-      ? async () => manualCode
+      ? async () => ({ code: manualCode })
       : async () =>
           allocateNextCode({
             companyId,
@@ -450,7 +468,7 @@ export async function createBreed(companyId, payload = {}, userId = null) {
     description: `Created breed ${created.breedCode} (${created.breedName})`,
   });
 
-  return created.toObject();
+  return serializeBreedDoc(created.toObject());
 }
 
 export async function updateBreed(companyId, breedId, payload = {}, userId = null) {
@@ -509,7 +527,7 @@ export async function updateBreed(companyId, breedId, payload = {}, userId = nul
     description: `Updated breed ${doc.breedCode}`,
   });
 
-  return doc.toObject();
+  return serializeBreedDoc(doc.toObject());
 }
 
 export async function deleteBreed(companyId, breedId, userId = null) {
@@ -618,7 +636,7 @@ async function assertNoActiveFlockInShed(companyId, shedId) {
   const activeFlock = await BreederFlock.findOne({
     company: companyId,
     status: 'active',
-    'currentSheds.shed': shedId,
+    $or: [{ shed: shedId }, { 'currentSheds.shed': shedId }],
   })
     .select('flockCode flockName')
     .lean();
@@ -633,7 +651,10 @@ async function assertNoActiveFlockInShed(companyId, shedId) {
 }
 
 async function assertNoHistoricalReferencesInShed(companyId, shedId) {
-  const flockRef = await BreederFlock.exists({ company: companyId, 'currentSheds.shed': shedId });
+  const flockRef = await BreederFlock.exists({
+    company: companyId,
+    $or: [{ shed: shedId }, { 'currentSheds.shed': shedId }],
+  });
   if (flockRef) {
     throw createServiceError(
       'Cannot hard-delete a shed linked to flock records. Use Safe Deactivate instead.',
@@ -1002,8 +1023,212 @@ export async function deleteShed(companyId, shedId, userId = null) {
 }
 
 // ==========================================
-// FLOCK / BATCH MASTER (1:1 OperationalBatch)
+// BREEDER-FLOCK / BATCH MASTER (1:1 OperationalBatch + CostCentre)
 // ==========================================
+
+const CANONICAL_LIFECYCLE_PHASES = new Set(['Brooding', 'Growing', 'Laying']);
+const LEGACY_LIFECYCLE_STAGES = new Set([
+  'Chick / Brooding',
+  'Pre-Lay',
+  'Production / Laying',
+  'Depleting',
+  'Closed',
+]);
+
+function normalizeLifecycleInput(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    throw createServiceError(
+      'Lifecycle phase (lifecycle_phase) is required (Brooding, Growing, or Laying).',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+  const trimmed = String(raw).trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'brooding') return 'Brooding';
+  if (lower === 'growing') return 'Growing';
+  if (lower === 'laying') return 'Laying';
+  if (LEGACY_LIFECYCLE_STAGES.has(trimmed)) return trimmed;
+  throw createServiceError(
+    'Lifecycle phase must be Brooding, Growing, or Laying.',
+    'VALIDATION_ERROR',
+    400
+  );
+}
+
+function toCanonicalLifecyclePhase(stage) {
+  const val = String(stage || '').trim();
+  if (CANONICAL_LIFECYCLE_PHASES.has(val)) return val;
+  if (val === 'Chick / Brooding') return 'Brooding';
+  if (val === 'Pre-Lay' || val === 'Production / Laying' || val === 'Depleting') return 'Laying';
+  if (val === 'Closed') return 'Closed';
+  return 'Brooding';
+}
+
+function normalizeBatchStatusInput(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return 'active';
+  }
+  const lower = String(raw).trim().toLowerCase();
+  if (lower === 'active') return 'active';
+  if (lower === 'closed') return 'closed';
+  throw createServiceError('Batch status (batch_status) must be Active or Closed.', 'VALIDATION_ERROR', 400);
+}
+
+function toCanonicalBatchStatus(status) {
+  const lower = String(status || '').trim().toLowerCase();
+  if (lower === 'closed') return 'Closed';
+  if (lower === 'inactive') return 'Inactive';
+  return 'Active';
+}
+
+function parseNonNegativeBirdCount(raw, label) {
+  if (raw === undefined || raw === null || raw === '') {
+    throw createServiceError(`${label} is required and must be a non-negative whole number.`, 'VALIDATION_ERROR', 400);
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0 || !Number.isInteger(num)) {
+    throw createServiceError(`${label} must be a non-negative whole number.`, 'VALIDATION_ERROR', 400);
+  }
+  return num;
+}
+
+function parseValidDate(raw, label) {
+  if (!raw) {
+    throw createServiceError(`${label} is required.`, 'VALIDATION_ERROR', 400);
+  }
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) {
+    throw createServiceError(`${label} is not a valid date.`, 'VALIDATION_ERROR', 400);
+  }
+  return dt;
+}
+
+export function computeFlockAgeFromHousingDate(housingDateRaw, asOfDate = new Date()) {
+  if (!housingDateRaw) return null;
+  const start = new Date(housingDateRaw);
+  const now = new Date(asOfDate);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(now.getTime())) return null;
+
+  const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate(), 0, 0, 0, 0);
+  const endDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const totalDays = Math.floor((endDay.getTime() - startDay.getTime()) / 86400000);
+
+  if (totalDays < 0) {
+    return {
+      totalDays,
+      weeks: null,
+      days: null,
+      label: 'Scheduled (Future Housing Date)',
+      fullLabel: 'Scheduled (Future Housing Date)',
+      reference: 'housing_date',
+    };
+  }
+
+  const weeks = Math.floor(totalDays / 7);
+  const days = totalDays % 7;
+  return {
+    totalDays,
+    weeks,
+    days,
+    label: `${weeks}w ${days}d`,
+    fullLabel: `${weeks} Week${weeks === 1 ? '' : 's'} ${days} Day${days === 1 ? '' : 's'}`,
+    reference: 'housing_date',
+  };
+}
+
+function serializeFlockDoc(doc) {
+  if (!doc) return doc;
+  const primaryShed = doc.shed || doc.currentSheds?.[0]?.shed || null;
+  const shedId = primaryShed?._id
+    ? primaryShed._id.toString()
+    : primaryShed
+      ? primaryShed.toString()
+      : null;
+  const breedId = doc.breed?._id
+    ? doc.breed._id.toString()
+    : doc.breed
+      ? doc.breed.toString()
+      : null;
+  const batchStatus = toCanonicalBatchStatus(doc.status);
+
+  return {
+    ...doc,
+    shed: primaryShed,
+    flock_batch_id: doc.flockCode,
+    shed_id: shedId,
+    breed_master_id: breedId,
+    housing_date: doc.placementDate,
+    opening_female_count: doc.openingFemaleCount ?? 0,
+    opening_male_count: doc.openingMaleCount ?? 0,
+    lifecycle_phase: toCanonicalLifecyclePhase(doc.lifecycleStage),
+    batch_status: batchStatus,
+    age: computeFlockAgeFromHousingDate(doc.placementDate),
+    cost_centre_ref: doc.costCentre || null,
+    operational_batch_ref: doc.operationalBatch || null,
+  };
+}
+
+async function resolveAndValidateFlockShed({ companyId, shedId, totalOpeningBirds, unitConfig }) {
+  if (!shedId) {
+    throw createServiceError(
+      'Shed (shed_id) is required and must reference a valid active Breeder-Shed Master record.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+  if (!isValidObjectId(shedId)) {
+    throw createServiceError('Invalid Shed Master ID (shed_id).', 'INVALID_REFERENCE', 400);
+  }
+
+  const shedDoc = await BreederShed.findOne({ _id: shedId, company: companyId }).select(
+    '_id branch shedCode shedName shedType capacityBirds status'
+  );
+  if (!shedDoc) {
+    throw createServiceError(
+      'Selected Breeder-Shed Master record does not belong to the selected company or was not found.',
+      'INVALID_REFERENCE',
+      400
+    );
+  }
+  if (shedDoc.status === 'inactive') {
+    throw createServiceError(
+      `Shed "${shedDoc.shedName}" (${shedDoc.shedCode}) is inactive and cannot be assigned to a flock.`,
+      'SHED_INACTIVE',
+      400
+    );
+  }
+
+  if (shedDoc.branch) {
+    const branchDoc = await validateCompanyRef(Branch, shedDoc.branch, companyId, 'Branch');
+    if (branchDoc.status && branchDoc.status !== 'active') {
+      throw createServiceError('Selected shed belongs to an inactive branch.', 'BRANCH_INACTIVE', 400);
+    }
+    if (unitConfig?.branch && String(shedDoc.branch) !== String(unitConfig.branch)) {
+      throw createServiceError(
+        'Selected shed belongs to a branch outside the configured Jamani Breeder Unit.',
+        'SHED_UNIT_BRANCH_MISMATCH',
+        400
+      );
+    }
+  } else if (unitConfig?.branch) {
+    throw createServiceError(
+      'Selected shed is not linked to the Jamani Breeder Unit branch.',
+      'SHED_UNIT_BRANCH_MISMATCH',
+      400
+    );
+  }
+
+  if (totalOpeningBirds > shedDoc.capacityBirds) {
+    throw createServiceError(
+      `Allocated birds (${totalOpeningBirds}) exceed maximum capacity (${shedDoc.capacityBirds}) of Shed ${shedDoc.shedCode}.`,
+      'SHED_CAPACITY_EXCEEDED',
+      400
+    );
+  }
+
+  return shedDoc;
+}
 
 async function normalizeShedAllocations(companyId, currentSheds = []) {
   if (!Array.isArray(currentSheds)) return [];
@@ -1021,7 +1246,9 @@ async function normalizeShedAllocations(companyId, currentSheds = []) {
     }
     seenSheds.add(String(shedId));
 
-    const shedDoc = await BreederShed.findOne({ _id: shedId, company: companyId }).select('_id shedCode shedName capacityBirds status');
+    const shedDoc = await BreederShed.findOne({ _id: shedId, company: companyId }).select(
+      '_id branch shedCode shedName capacityBirds status'
+    );
     if (!shedDoc) {
       throw createServiceError('Assigned shed does not belong to this company or was not found.', 'INVALID_REFERENCE', 400);
     }
@@ -1045,13 +1272,69 @@ async function normalizeShedAllocations(companyId, currentSheds = []) {
   return normalized;
 }
 
+async function assertNoHistoricalOperationalRecordsInFlock(companyId, flockDoc) {
+  const db = mongoose.connection?.db;
+  if (db) {
+    const companyObjId = new mongoose.Types.ObjectId(companyId);
+    const flockObjId = new mongoose.Types.ObjectId(flockDoc._id);
+    const operationalCollections = [
+      'breeder_daily_logs',
+      'breeder_egg_collections',
+      'breeder_vaccination_logs',
+      'breeder_flock_housings',
+    ];
+    const existingCols = await db.listCollections({ name: { $in: operationalCollections } }).toArray();
+    for (const colInfo of existingCols) {
+      const refDoc = await db.collection(colInfo.name).findOne(
+        {
+          company: { $in: [companyObjId, String(companyId)] },
+          flock: flockObjId,
+        },
+        { projection: { _id: 1 } }
+      );
+      if (refDoc) {
+        throw createServiceError(
+          `Cannot delete flock linked to operational records in ${colInfo.name}. Use Close Flock instead.`,
+          'FLOCK_IN_USE',
+          409
+        );
+      }
+    }
+
+    if (flockDoc.costCentre) {
+      const voucherCol = await db.listCollections({ name: 'vouchers' }).toArray();
+      if (voucherCol.length > 0) {
+        const voucherRef = await db.collection('vouchers').findOne(
+          {
+            company: { $in: [companyObjId, String(companyId)] },
+            'entries.costCentreAllocations.costCentre': new mongoose.Types.ObjectId(flockDoc.costCentre),
+          },
+          { projection: { _id: 1 } }
+        );
+        if (voucherRef) {
+          throw createServiceError(
+            'Cannot delete flock linked to posted accounting vouchers. Use Close Flock instead.',
+            'FLOCK_IN_USE',
+            409
+          );
+        }
+      }
+    }
+  }
+}
+
 function populateFlockQuery(query) {
   return query
-    .populate('branch', 'name code')
-    .populate('breed', 'breedCode breedName speciesCategory layStartWeek peakLayWeek depletionWeek')
-    .populate('costCentre', 'name code status')
+    .populate('branch', 'name code status')
+    .populate({
+      path: 'shed',
+      select: 'shedCode shedName shedType capacityBirds status branch',
+      populate: { path: 'branch', select: 'name code' },
+    })
+    .populate('breed', 'breedCode breedName speciesCategory layStartWeek peakLayWeek depletionWeek status')
+    .populate('costCentre', 'name code status category')
     .populate('operationalBatch', 'code name batchType status startDate expectedEndDate openingQuantity')
-    .populate('currentSheds.shed', 'shedCode shedName shedType capacityBirds');
+    .populate('currentSheds.shed', 'shedCode shedName shedType capacityBirds status branch');
 }
 
 export async function getNextFlockCode(companyId) {
@@ -1065,16 +1348,104 @@ export async function getNextFlockCode(companyId) {
 
 export async function listFlocks(companyId, filters = {}) {
   const query = { company: companyId };
-  if (filters.status) query.status = filters.status;
-  if (filters.lifecycleStage) query.lifecycleStage = filters.lifecycleStage;
-  if (filters.breed && isValidObjectId(filters.breed)) query.breed = filters.breed;
-  if (filters.branch && isValidObjectId(filters.branch)) query.branch = filters.branch;
-  if (filters.search) {
-    const regex = new RegExp(String(filters.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    query.$or = [{ flockName: regex }, { flockCode: regex }];
+  const statusFilter = filters.batch_status !== undefined ? filters.batch_status : filters.status;
+  if (statusFilter) {
+    const lower = String(statusFilter).trim().toLowerCase();
+    query.status = lower === 'inactive' ? 'inactive' : normalizeBatchStatusInput(statusFilter);
   }
 
-  return populateFlockQuery(BreederFlock.find(query).sort({ placementDate: -1, flockCode: -1 })).lean();
+  const phaseFilter = filters.lifecycle_phase !== undefined ? filters.lifecycle_phase : filters.lifecycleStage;
+  if (phaseFilter) {
+    const normalized = normalizeLifecycleInput(phaseFilter);
+    if (normalized === 'Brooding') {
+      query.lifecycleStage = { $in: ['Brooding', 'Chick / Brooding'] };
+    } else if (normalized === 'Growing') {
+      query.lifecycleStage = 'Growing';
+    } else if (normalized === 'Laying') {
+      query.lifecycleStage = { $in: ['Laying', 'Pre-Lay', 'Production / Laying'] };
+    } else {
+      query.lifecycleStage = normalized;
+    }
+  }
+
+  const breedFilter = filters.breed_master_id || filters.breed;
+  if (breedFilter && isValidObjectId(breedFilter)) {
+    query.breed = breedFilter;
+  }
+
+  const shedFilter = filters.shed_id || filters.shed;
+  if (shedFilter && isValidObjectId(shedFilter)) {
+    query.$and = query.$and || [];
+    query.$and.push({ $or: [{ shed: shedFilter }, { 'currentSheds.shed': shedFilter }] });
+  }
+
+  if (filters.branch && isValidObjectId(filters.branch)) {
+    query.branch = filters.branch;
+  }
+
+  if (filters.search && String(filters.search).trim()) {
+    const regex = new RegExp(String(filters.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const [matchingSheds, matchingBreeds] = await Promise.all([
+      BreederShed.find({
+        company: companyId,
+        $or: [{ shedCode: regex }, { shedName: regex }],
+      })
+        .select('_id')
+        .lean(),
+      BreederBreed.find({
+        company: companyId,
+        $or: [{ breedCode: regex }, { breedName: regex }],
+      })
+        .select('_id')
+        .lean(),
+    ]);
+    const shedIds = matchingSheds.map((s) => s._id);
+    const breedIds = matchingBreeds.map((b) => b._id);
+
+    const searchOr = [{ flockName: regex }, { flockCode: regex }];
+    if (shedIds.length > 0) {
+      searchOr.push({ shed: { $in: shedIds } }, { 'currentSheds.shed': { $in: shedIds } });
+    }
+    if (breedIds.length > 0) {
+      searchOr.push({ breed: { $in: breedIds } });
+    }
+    query.$and = query.$and || [];
+    query.$and.push({ $or: searchOr });
+  }
+
+  const wantsPaginated =
+    filters.paginated === true ||
+    filters.paginated === 'true' ||
+    filters.page !== undefined ||
+    filters.limit !== undefined;
+
+  if (!wantsPaginated) {
+    const docs = await populateFlockQuery(
+      BreederFlock.find(query).sort({ placementDate: -1, flockCode: -1 })
+    ).lean();
+    return docs.map(serializeFlockDoc);
+  }
+
+  const page = Math.max(1, Number.parseInt(filters.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(filters.limit, 10) || 10));
+  const skip = (page - 1) * limit;
+
+  const [docs, total] = await Promise.all([
+    populateFlockQuery(
+      BreederFlock.find(query).sort({ placementDate: -1, flockCode: -1 }).skip(skip).limit(limit)
+    ).lean(),
+    BreederFlock.countDocuments(query),
+  ]);
+
+  return {
+    flocks: docs.map(serializeFlockDoc),
+    pagination: {
+      page,
+      limit,
+      total,
+      pages: Math.max(1, Math.ceil(total / limit)),
+    },
+  };
 }
 
 export async function getFlockById(companyId, flockId) {
@@ -1083,27 +1454,73 @@ export async function getFlockById(companyId, flockId) {
   }
   const doc = await populateFlockQuery(BreederFlock.findOne({ _id: flockId, company: companyId })).lean();
   if (!doc) {
-    throw createServiceError('Breeder flock not found.', 'NOT_FOUND', 404);
+    throw createServiceError('Breeder-Flock / Batch Master record not found.', 'NOT_FOUND', 404);
   }
-  return doc;
+  return serializeFlockDoc(doc);
 }
 
 export async function createFlock(companyId, payload = {}, userId = null) {
-  const flockName = String(payload.flockName || '').trim();
-  if (!flockName) {
-    throw createServiceError('Flock name is required.', 'VALIDATION_ERROR', 400);
+  const breedInput = payload.breed_master_id !== undefined ? payload.breed_master_id : payload.breed;
+  if (!breedInput) {
+    throw createServiceError('Breed Master (breed_master_id) is required.', 'VALIDATION_ERROR', 400);
   }
-  if (!payload.breed) {
-    throw createServiceError('Breed is required.', 'VALIDATION_ERROR', 400);
-  }
-  if (!payload.placementDate) {
-    throw createServiceError('Placement date is required.', 'VALIDATION_ERROR', 400);
+  const breedDoc = await validateCompanyRef(BreederBreed, breedInput, companyId, 'Breed');
+  if (breedDoc.status && breedDoc.status !== 'active') {
+    throw createServiceError('Selected Breed Master record must be active.', 'BREED_INACTIVE', 400);
   }
 
-  const breedDoc = await validateCompanyRef(BreederBreed, payload.breed, companyId, 'Breed');
+  const housingDateInput = payload.housing_date !== undefined ? payload.housing_date : payload.placementDate;
+  const housingDate = parseValidDate(housingDateInput, 'Housing date (housing_date)');
+
+  const rawFemaleCount =
+    payload.opening_female_count !== undefined ? payload.opening_female_count : payload.openingFemaleCount;
+  const rawMaleCount =
+    payload.opening_male_count !== undefined ? payload.opening_male_count : payload.openingMaleCount;
+
+  const openingFemaleCount = parseNonNegativeBirdCount(rawFemaleCount, 'Opening Female Count');
+  const openingMaleCount = parseNonNegativeBirdCount(rawMaleCount, 'Opening Male Count');
+
+  const liveMaleCount =
+    payload.liveMaleCount !== undefined ? Math.max(0, Number(payload.liveMaleCount)) : openingMaleCount;
+  const liveFemaleCount =
+    payload.liveFemaleCount !== undefined ? Math.max(0, Number(payload.liveFemaleCount)) : openingFemaleCount;
+
+  const lifecycleStage =
+    payload.lifecycle_phase !== undefined
+      ? normalizeLifecycleInput(payload.lifecycle_phase)
+      : payload.lifecycleStage !== undefined
+        ? normalizeLifecycleInput(payload.lifecycleStage)
+        : 'Brooding';
+
+  const rawStatus = payload.batch_status !== undefined ? payload.batch_status : payload.status;
+  const status = normalizeBatchStatusInput(rawStatus);
+
   const unitConfig = await BreederUnitConfig.findOne({ singletonKey: 'GLOBAL_BREEDER_UNIT', company: companyId });
 
-  const branchId = payload.branch || unitConfig?.branch || null;
+  const requestedShedId =
+    payload.shed_id !== undefined
+      ? payload.shed_id
+      : payload.shed !== undefined
+        ? payload.shed
+        : Array.isArray(payload.currentSheds) && payload.currentSheds[0]?.shed
+          ? payload.currentSheds[0].shed
+          : null;
+
+  const shedDoc = await resolveAndValidateFlockShed({
+    companyId,
+    shedId: requestedShedId,
+    totalOpeningBirds: openingFemaleCount + openingMaleCount,
+    unitConfig,
+  });
+
+  let normalizedSheds;
+  if (Array.isArray(payload.currentSheds) && payload.currentSheds.length > 0) {
+    normalizedSheds = await normalizeShedAllocations(companyId, payload.currentSheds);
+  } else {
+    normalizedSheds = [{ shed: shedDoc._id, maleCount: openingMaleCount, femaleCount: openingFemaleCount }];
+  }
+
+  const branchId = payload.branch || shedDoc.branch || unitConfig?.branch || null;
   if (branchId) {
     await validateCompanyRef(Branch, branchId, companyId, 'Branch');
   }
@@ -1114,16 +1531,24 @@ export async function createFlock(companyId, payload = {}, userId = null) {
     resolvedCostCentreId = payload.costCentre;
   }
 
-  const normalizedSheds = await normalizeShedAllocations(companyId, payload.currentSheds || []);
-
-  const openingMaleCount = Math.max(0, Number(payload.openingMaleCount || 0));
-  const openingFemaleCount = Math.max(0, Number(payload.openingFemaleCount || 0));
-  const liveMaleCount =
-    payload.liveMaleCount !== undefined ? Math.max(0, Number(payload.liveMaleCount)) : openingMaleCount;
-  const liveFemaleCount =
-    payload.liveFemaleCount !== undefined ? Math.max(0, Number(payload.liveFemaleCount)) : openingFemaleCount;
-
-  const manualCode = String(payload.flockCode || '').trim().toUpperCase();
+  const submittedCode =
+    payload.flock_batch_id !== undefined
+      ? payload.flock_batch_id
+      : payload.flockCode !== undefined
+        ? payload.flockCode
+        : '';
+  const manualCode = String(submittedCode || '').trim().toUpperCase();
+  if (manualCode) {
+    const existingByCode = await BreederFlock.findOne({
+      company: companyId,
+      flockCode: manualCode,
+    })
+      .select('_id')
+      .lean();
+    if (existingByCode) {
+      throw createServiceError(`Flock Batch ID "${manualCode}" already exists.`, 'DUPLICATE_KEY', 409);
+    }
+  }
 
   const created = await saveWithCodeRetry(
     async (assignedCode) => {
@@ -1131,9 +1556,11 @@ export async function createFlock(companyId, payload = {}, userId = null) {
         await syncSequenceFloor({
           companyId,
           ...MASTER_CODE_CONFIG.BreederFlock,
-          submittedCode: manualCode,
+          codeValue: manualCode,
         });
       }
+
+      const derivedName = String(payload.flockName || '').trim() || `${breedDoc.name || 'Breeder'} - ${assignedCode}`;
 
       if (!resolvedCostCentreId && payload.autoCreateCostCentre !== false) {
         const category = await ensureBreederCostCategory(companyId, unitConfig, userId);
@@ -1142,7 +1569,7 @@ export async function createFlock(companyId, payload = {}, userId = null) {
           branchId,
           categoryId: category._id,
           baseCode: `CC-${assignedCode}`,
-          name: `Flock ${assignedCode} - ${flockName}`,
+          name: `Flock ${assignedCode} - ${derivedName}`,
           description: `Auto-linked Cost Centre for Breeder Flock ${assignedCode} (${breedDoc.name || ''})`,
           userId,
         });
@@ -1152,15 +1579,15 @@ export async function createFlock(companyId, payload = {}, userId = null) {
       const operationalBatch = await createOperationalBatch(
         companyId,
         {
-          name: `${assignedCode} - ${flockName}`,
+          name: `${assignedCode} - ${derivedName}`,
           batchType: 'Breeder Flock',
           branch: branchId,
           costCentre: resolvedCostCentreId,
           warehouse: unitConfig?.warehouses?.finishedFeed || null,
-          startDate: new Date(payload.placementDate),
+          startDate: housingDate,
           openingQuantity: openingMaleCount + openingFemaleCount,
-          status: 'active',
-          remarks: `Linked to Breeder Flock ${assignedCode}`,
+          status: status === 'closed' ? 'closed' : 'active',
+          remarks: `Linked to Breeder-Flock / Batch Master ${assignedCode}`,
         },
         userId
       );
@@ -1170,20 +1597,21 @@ export async function createFlock(companyId, payload = {}, userId = null) {
           company: companyId,
           branch: branchId,
           flockCode: assignedCode,
-          flockName,
+          flockName: derivedName,
           operationalBatch: operationalBatch._id,
+          shed: shedDoc._id,
           breed: breedDoc._id,
           costCentre: resolvedCostCentreId,
           hatchDate: payload.hatchDate ? new Date(payload.hatchDate) : null,
-          placementDate: new Date(payload.placementDate),
+          placementDate: housingDate,
           openingMaleCount,
           openingFemaleCount,
           liveMaleCount,
           liveFemaleCount,
           currentSheds: normalizedSheds,
-          lifecycleStage: payload.lifecycleStage || 'Chick / Brooding',
+          lifecycleStage,
           remarks: String(payload.remarks || '').trim(),
-          status: payload.status || 'active',
+          status,
           createdBy: userId || null,
           updatedBy: userId || null,
         });
@@ -1193,7 +1621,7 @@ export async function createFlock(companyId, payload = {}, userId = null) {
       }
     },
     manualCode
-      ? async () => manualCode
+      ? async () => ({ code: manualCode })
       : async () =>
           allocateNextCode({
             companyId,
@@ -1207,11 +1635,11 @@ export async function createFlock(companyId, payload = {}, userId = null) {
     action: 'BREEDER_FLOCK_CREATED',
     targetType: 'BreederFlock',
     targetId: created._id,
-    targetName: created.flockName,
+    targetName: created.flockCode,
     companyId,
     userId,
     newValues: created.toObject(),
-    description: `Created breeder flock ${created.flockCode} linked to OperationalBatch`,
+    description: `Created Breeder-Flock / Batch Master ${created.flockCode} linked to OperationalBatch and CostCentre`,
   });
 
   return getFlockById(companyId, created._id);
@@ -1223,22 +1651,47 @@ export async function updateFlock(companyId, flockId, payload = {}, userId = nul
   }
   const doc = await BreederFlock.findOne({ _id: flockId, company: companyId });
   if (!doc) {
-    throw createServiceError('Breeder flock not found.', 'NOT_FOUND', 404);
+    throw createServiceError('Breeder-Flock / Batch Master record not found.', 'NOT_FOUND', 404);
+  }
+  if (doc.status === 'closed') {
+    throw createServiceError(
+      'Closed flocks cannot be edited in order to preserve operational and costing history.',
+      'FLOCK_CLOSED',
+      409
+    );
   }
 
   const oldSnapshot = doc.toObject();
 
-  if (payload.flockCode !== undefined) {
-    assertCodeImmutable(doc.flockCode, payload.flockCode, 'Flock code');
+  const submittedCode =
+    payload.flock_batch_id !== undefined ? payload.flock_batch_id : payload.flockCode;
+  if (submittedCode !== undefined) {
+    assertCodeImmutable(doc.flockCode, submittedCode, 'Flock Batch ID');
   }
+
+  const submittedBreed = payload.breed_master_id !== undefined ? payload.breed_master_id : payload.breed;
+  if (submittedBreed !== undefined && String(submittedBreed) !== String(doc.breed)) {
+    throw createServiceError(
+      'Breed Master reference is preserved after flock creation and cannot be changed during Edit.',
+      'IMMUTABLE_REFERENCE',
+      400
+    );
+  }
+
+  const existingShedId = doc.shed ? String(doc.shed) : doc.currentSheds?.[0]?.shed ? String(doc.currentSheds[0].shed) : null;
+  const submittedShed = payload.shed_id !== undefined ? payload.shed_id : payload.shed;
+  if (submittedShed !== undefined && existingShedId && String(submittedShed) !== existingShedId) {
+    throw createServiceError(
+      'Shed reference is preserved during Edit. Dedicated Shed Transfer rules require team approval.',
+      'SHED_TRANSFER_LOCKED',
+      400
+    );
+  }
+
   if (payload.flockName !== undefined) {
     const trimmed = String(payload.flockName || '').trim();
     if (!trimmed) throw createServiceError('Flock name cannot be empty.', 'VALIDATION_ERROR', 400);
     doc.flockName = trimmed;
-  }
-  if (payload.breed !== undefined) {
-    await validateCompanyRef(BreederBreed, payload.breed, companyId, 'Breed');
-    doc.breed = payload.breed;
   }
   if (payload.branch !== undefined) {
     await validateCompanyRef(Branch, payload.branch, companyId, 'Branch');
@@ -1251,20 +1704,65 @@ export async function updateFlock(companyId, flockId, payload = {}, userId = nul
   if (payload.hatchDate !== undefined) {
     doc.hatchDate = payload.hatchDate ? new Date(payload.hatchDate) : null;
   }
-  if (payload.placementDate !== undefined) {
-    if (!payload.placementDate) throw createServiceError('Placement date cannot be empty.', 'VALIDATION_ERROR', 400);
-    doc.placementDate = new Date(payload.placementDate);
+
+  const housingDateInput = payload.housing_date !== undefined ? payload.housing_date : payload.placementDate;
+  if (housingDateInput !== undefined) {
+    doc.placementDate = parseValidDate(housingDateInput, 'Housing date (housing_date)');
   }
-  if (payload.openingMaleCount !== undefined) doc.openingMaleCount = Math.max(0, Number(payload.openingMaleCount));
-  if (payload.openingFemaleCount !== undefined) doc.openingFemaleCount = Math.max(0, Number(payload.openingFemaleCount));
+
+  const rawFemaleCount =
+    payload.opening_female_count !== undefined ? payload.opening_female_count : payload.openingFemaleCount;
+  const rawMaleCount =
+    payload.opening_male_count !== undefined ? payload.opening_male_count : payload.openingMaleCount;
+
+  if (rawFemaleCount !== undefined) {
+    doc.openingFemaleCount = parseNonNegativeBirdCount(rawFemaleCount, 'Opening Female Count');
+  }
+  if (rawMaleCount !== undefined) {
+    doc.openingMaleCount = parseNonNegativeBirdCount(rawMaleCount, 'Opening Male Count');
+  }
+
+  const effectiveShedId = existingShedId || submittedShed;
+  if ((rawFemaleCount !== undefined || rawMaleCount !== undefined) && effectiveShedId) {
+    const shedDoc = await BreederShed.findOne({ _id: effectiveShedId, company: companyId }).select(
+      '_id shedCode capacityBirds'
+    );
+    if (shedDoc && doc.openingFemaleCount + doc.openingMaleCount > shedDoc.capacityBirds) {
+      throw createServiceError(
+        `Opening birds (${doc.openingFemaleCount + doc.openingMaleCount}) exceed maximum capacity (${shedDoc.capacityBirds}) of Shed ${shedDoc.shedCode}.`,
+        'SHED_CAPACITY_EXCEEDED',
+        400
+      );
+    }
+  }
+
   if (payload.liveMaleCount !== undefined) doc.liveMaleCount = Math.max(0, Number(payload.liveMaleCount));
   if (payload.liveFemaleCount !== undefined) doc.liveFemaleCount = Math.max(0, Number(payload.liveFemaleCount));
   if (payload.currentSheds !== undefined) {
     doc.currentSheds = await normalizeShedAllocations(companyId, payload.currentSheds);
+    if (!doc.shed && doc.currentSheds[0]?.shed) {
+      doc.shed = doc.currentSheds[0].shed;
+    }
+  } else if (doc.shed && (rawFemaleCount !== undefined || rawMaleCount !== undefined) && doc.currentSheds.length === 1) {
+    doc.currentSheds[0].femaleCount = doc.openingFemaleCount;
+    doc.currentSheds[0].maleCount = doc.openingMaleCount;
   }
-  if (payload.lifecycleStage !== undefined) doc.lifecycleStage = payload.lifecycleStage;
+
+  const rawLifecycle = payload.lifecycle_phase !== undefined ? payload.lifecycle_phase : payload.lifecycleStage;
+  if (rawLifecycle !== undefined) {
+    doc.lifecycleStage = normalizeLifecycleInput(rawLifecycle);
+  }
+
   if (payload.remarks !== undefined) doc.remarks = String(payload.remarks || '').trim();
-  if (payload.status !== undefined) doc.status = payload.status;
+
+  const rawStatus = payload.batch_status !== undefined ? payload.batch_status : payload.status;
+  if (rawStatus !== undefined) {
+    const nextStatus = normalizeBatchStatusInput(rawStatus);
+    doc.status = nextStatus;
+    if (nextStatus === 'closed' && !doc.closureDate) {
+      doc.closureDate = new Date();
+    }
+  }
 
   doc.updatedBy = userId || null;
   await doc.save();
@@ -1277,6 +1775,8 @@ export async function updateFlock(companyId, flockId, payload = {}, userId = nul
           name: `${doc.flockCode} - ${doc.flockName}`,
           branch: doc.branch || null,
           costCentre: doc.costCentre || null,
+          startDate: doc.placementDate,
+          openingQuantity: (doc.openingFemaleCount || 0) + (doc.openingMaleCount || 0),
           status: doc.status === 'closed' ? 'closed' : doc.status === 'inactive' ? 'inactive' : 'active',
           updatedBy: userId || null,
         },
@@ -1288,12 +1788,12 @@ export async function updateFlock(companyId, flockId, payload = {}, userId = nul
     action: 'BREEDER_FLOCK_UPDATED',
     targetType: 'BreederFlock',
     targetId: doc._id,
-    targetName: doc.flockName,
+    targetName: doc.flockCode,
     companyId,
     userId,
     oldValues: oldSnapshot,
     newValues: doc.toObject(),
-    description: `Updated breeder flock ${doc.flockCode}`,
+    description: `Updated Breeder-Flock / Batch Master ${doc.flockCode}`,
   });
 
   return getFlockById(companyId, doc._id);
@@ -1305,7 +1805,7 @@ export async function closeFlock(companyId, flockId, payload = {}, userId = null
   }
   const doc = await BreederFlock.findOne({ _id: flockId, company: companyId });
   if (!doc) {
-    throw createServiceError('Breeder flock not found.', 'NOT_FOUND', 404);
+    throw createServiceError('Breeder-Flock / Batch Master record not found.', 'NOT_FOUND', 404);
   }
   if (doc.status === 'closed') {
     throw createServiceError('Breeder flock is already closed.', 'ALREADY_CLOSED', 409);
@@ -1340,12 +1840,12 @@ export async function closeFlock(companyId, flockId, payload = {}, userId = null
     action: 'BREEDER_FLOCK_CLOSED',
     targetType: 'BreederFlock',
     targetId: doc._id,
-    targetName: doc.flockName,
+    targetName: doc.flockCode,
     companyId,
     userId,
     oldValues: oldSnapshot,
     newValues: doc.toObject(),
-    description: `Closed breeder flock ${doc.flockCode}`,
+    description: `Safely closed Breeder-Flock / Batch Master ${doc.flockCode}`,
   });
 
   return getFlockById(companyId, doc._id);
@@ -1357,11 +1857,13 @@ export async function deleteFlock(companyId, flockId, userId = null) {
   }
   const doc = await BreederFlock.findOne({ _id: flockId, company: companyId });
   if (!doc) {
-    throw createServiceError('Breeder flock not found.', 'NOT_FOUND', 404);
+    throw createServiceError('Breeder-Flock / Batch Master record not found.', 'NOT_FOUND', 404);
   }
   if (doc.status === 'closed') {
     throw createServiceError('Closed flocks cannot be deleted to preserve costing audit history.', 'FLOCK_CLOSED', 409);
   }
+
+  await assertNoHistoricalOperationalRecordsInFlock(companyId, doc);
 
   const oldSnapshot = doc.toObject();
   await BreederFlock.deleteOne({ _id: flockId, company: companyId });
@@ -1373,12 +1875,12 @@ export async function deleteFlock(companyId, flockId, userId = null) {
     action: 'BREEDER_FLOCK_DELETED',
     targetType: 'BreederFlock',
     targetId: doc._id,
-    targetName: doc.flockName,
+    targetName: doc.flockCode,
     companyId,
     userId,
     oldValues: oldSnapshot,
-    description: `Deleted breeder flock ${doc.flockCode}`,
+    description: `Deleted unused Breeder-Flock / Batch Master ${doc.flockCode}`,
   });
 
-  return { deleted: true, _id: flockId };
+  return { deleted: true, _id: flockId, flock_batch_id: doc.flockCode };
 }

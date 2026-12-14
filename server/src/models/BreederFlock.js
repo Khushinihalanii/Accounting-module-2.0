@@ -16,8 +16,20 @@ const shedAllocationSchema = new Schema(
 );
 
 /**
- * Breeder Flock / Batch Master linked 1:1 to OperationalBatch ('Breeder Flock')
- * and a dedicated CostCentre for biological WIP & batch profitability costing.
+ * Breeder-Flock / Batch Master
+ * Maintains and tracks a parent bird flock/batch housed in a Breeder-Shed Master,
+ * linked 1:1 to OperationalBatch ('Breeder Flock') and an ERP CostCentre
+ * for biological WIP & flock-wise cost tracking.
+ *
+ * Canonical Business Fields:
+ *   `flock_batch_id` (`flockCode`, unique PK business identifier),
+ *   `shed_id` (`shed`, FK -> BreederShed),
+ *   `breed_master_id` (`breed`, FK -> BreederBreed),
+ *   `housing_date` (`placementDate`),
+ *   `opening_female_count` (`openingFemaleCount`),
+ *   `opening_male_count` (`openingMaleCount`),
+ *   `lifecycle_phase` (`lifecycleStage`: Brooding / Growing / Laying),
+ *   `batch_status` (`status`: Active / Closed)
  */
 const breederFlockSchema = new Schema(
   {
@@ -35,7 +47,7 @@ const breederFlockSchema = new Schema(
     },
     flockCode: {
       type: String,
-      required: [true, 'Flock code is required'],
+      required: [true, 'Flock Batch ID (flock_batch_id) is required'],
       trim: true,
       uppercase: true,
     },
@@ -50,10 +62,16 @@ const breederFlockSchema = new Schema(
       required: [true, 'OperationalBatch link is required'],
       unique: true,
     },
+    shed: {
+      type: Schema.Types.ObjectId,
+      ref: 'BreederShed',
+      default: null,
+      index: true,
+    },
     breed: {
       type: Schema.Types.ObjectId,
       ref: 'BreederBreed',
-      required: [true, 'Breed reference is required'],
+      required: [true, 'Breed Master reference (breed_master_id) is required'],
     },
     costCentre: {
       type: Schema.Types.ObjectId,
@@ -66,16 +84,16 @@ const breederFlockSchema = new Schema(
     },
     placementDate: {
       type: Date,
-      required: [true, 'Placement date is required'],
+      required: [true, 'Housing date (housing_date) is required'],
     },
     openingMaleCount: {
       type: Number,
-      min: 0,
+      min: [0, 'Opening male count cannot be negative'],
       default: 0,
     },
     openingFemaleCount: {
       type: Number,
-      min: 0,
+      min: [0, 'Opening female count cannot be negative'],
       default: 0,
     },
     liveMaleCount: {
@@ -95,14 +113,16 @@ const breederFlockSchema = new Schema(
     lifecycleStage: {
       type: String,
       enum: [
-        'Chick / Brooding',
+        'Brooding',
         'Growing',
+        'Laying',
+        'Chick / Brooding',
         'Pre-Lay',
         'Production / Laying',
         'Depleting',
         'Closed',
       ],
-      default: 'Chick / Brooding',
+      default: 'Brooding',
     },
     closureDate: {
       type: Date,
@@ -132,8 +152,25 @@ const breederFlockSchema = new Schema(
   {
     timestamps: true,
     collection: 'breeder_flocks',
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   }
 );
+
+breederFlockSchema.virtual('flock_batch_id').get(function getFlockBatchId() {
+  return this.flockCode;
+});
+
+breederFlockSchema.virtual('shed_id').get(function getShedId() {
+  const ref = this.shed || this.currentSheds?.[0]?.shed;
+  if (!ref) return null;
+  return ref._id ? ref._id.toString() : ref.toString();
+});
+
+breederFlockSchema.virtual('breed_master_id').get(function getBreedMasterId() {
+  if (!this.breed) return null;
+  return this.breed._id ? this.breed._id.toString() : this.breed.toString();
+});
 
 breederFlockSchema.index({ company: 1, flockCode: 1 }, { unique: true });
 breederFlockSchema.index({ company: 1, status: 1, lifecycleStage: 1 });

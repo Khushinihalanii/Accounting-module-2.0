@@ -1,5 +1,6 @@
 import * as breederMasterService from '../services/breederMasterService.js';
 import * as breederDashboardService from '../services/breederDashboardService.js';
+import * as breederBreedCurveService from '../services/breederBreedCurveService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 function handleControllerError(res, err, next) {
@@ -181,7 +182,7 @@ export async function deleteShed(req, res, next) {
   }
 }
 
-// --- Flocks ---
+// --- Breeder-Flock / Batch Master ---
 
 export async function previewFlockCode(req, res, next) {
   try {
@@ -213,7 +214,7 @@ export async function getFlock(req, res, next) {
 export async function createFlock(req, res, next) {
   try {
     const data = await breederMasterService.createFlock(req.params.companyId, req.body, req.user?._id);
-    return successResponse(res, data, 'Breeder flock created successfully', 201);
+    return successResponse(res, data, 'Breeder-Flock / Batch Master record created successfully', 201);
   } catch (err) {
     return handleControllerError(res, err, next);
   }
@@ -222,7 +223,7 @@ export async function createFlock(req, res, next) {
 export async function updateFlock(req, res, next) {
   try {
     const data = await breederMasterService.updateFlock(req.params.companyId, req.params.id, req.body, req.user?._id);
-    return successResponse(res, data, 'Breeder flock updated successfully');
+    return successResponse(res, data, 'Breeder-Flock / Batch Master record updated successfully');
   } catch (err) {
     return handleControllerError(res, err, next);
   }
@@ -231,7 +232,7 @@ export async function updateFlock(req, res, next) {
 export async function closeFlock(req, res, next) {
   try {
     const data = await breederMasterService.closeFlock(req.params.companyId, req.params.id, req.body, req.user?._id);
-    return successResponse(res, data, 'Breeder flock closed successfully');
+    return successResponse(res, data, 'Breeder-Flock / Batch Master record closed successfully');
   } catch (err) {
     return handleControllerError(res, err, next);
   }
@@ -240,7 +241,50 @@ export async function closeFlock(req, res, next) {
 export async function deleteFlock(req, res, next) {
   try {
     const data = await breederMasterService.deleteFlock(req.params.companyId, req.params.id, req.user?._id);
-    return successResponse(res, data, 'Breeder flock deleted successfully');
+    return successResponse(res, data, 'Breeder-Flock / Batch Master record deleted successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+// --- Breeder-Breed Standard Curve Master ---
+
+export async function listBreedStandardCurves(req, res, next) {
+  try {
+    const data = await breederBreedCurveService.listBreedStandardCurves(req.params.companyId, req.query);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function getBreedStandardCurve(req, res, next) {
+  try {
+    const data = await breederBreedCurveService.getBreedStandardCurveById(req.params.companyId, req.params.id);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function createBreedStandardCurve(req, res, next) {
+  try {
+    const data = await breederBreedCurveService.createBreedStandardCurve(req.params.companyId, req.body, req.user?._id);
+    return successResponse(res, data, 'Breeder-Breed Standard Curve Master record created successfully', 201);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function updateBreedStandardCurve(req, res, next) {
+  try {
+    const data = await breederBreedCurveService.updateBreedStandardCurve(
+      req.params.companyId,
+      req.params.id,
+      req.body,
+      req.user?._id
+    );
+    return successResponse(res, data, 'Breeder-Breed Standard Curve Master record updated successfully');
   } catch (err) {
     return handleControllerError(res, err, next);
   }

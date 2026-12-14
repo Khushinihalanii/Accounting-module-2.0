@@ -71,6 +71,7 @@ import BreederUnitSetupPage from '../pages/breeder/BreederUnitSetupPage.jsx';
 import BreederBreedsPage from '../pages/breeder/BreederBreedsPage.jsx';
 import BreederShedsPage from '../pages/breeder/BreederShedsPage.jsx';
 import BreederFlocksPage from '../pages/breeder/BreederFlocksPage.jsx';
+import BreederBreedCurvesPage from '../pages/breeder/BreederBreedCurvesPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
@@ -1013,6 +1014,18 @@ export default function AppRoutes() {
               loginPath="/breeder/login"
             >
               <BreederFlocksPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="breed-standard-curves"
+          element={
+            <ProtectedRoute
+              permission="breeder_masters.read"
+              requireBreederSupervisor
+              loginPath="/breeder/login"
+            >
+              <BreederBreedCurvesPage />
             </ProtectedRoute>
           }
         />

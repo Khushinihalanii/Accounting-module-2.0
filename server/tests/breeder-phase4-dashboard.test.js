@@ -283,6 +283,7 @@ describe('MPWPCL Breeder Phase 4 – Breeder Home Dashboard API & Calculations',
     breedWithoutStdId = breedNoStdRes.body.data._id;
 
     // Create 3 sheds: 2 active + 1 vacant (should count only 2 active sheds)
+    const createdShedIds = [];
     for (const shedPayload of [
       { shedName: 'Laying Shed 1', shedType: 'Deep Litter', capacityBirds: 5000, status: 'active', branch_id: branchAId },
       { shedName: 'Laying Shed 2', shedType: 'Cage', capacityBirds: 5000, status: 'active', branch_id: branchAId },
@@ -293,6 +294,7 @@ describe('MPWPCL Breeder Phase 4 – Breeder Home Dashboard API & Calculations',
         .set('Authorization', `Bearer ${supervisorToken}`)
         .send(shedPayload);
       assert.equal(sRes.status, 201);
+      createdShedIds.push(sRes.body.data._id);
     }
 
     // Create 3 flocks:
@@ -304,6 +306,7 @@ describe('MPWPCL Breeder Phase 4 – Breeder Home Dashboard API & Calculations',
       .set('Authorization', `Bearer ${supervisorToken}`)
       .send({
         flockName: 'Jamani Laying Batch 01',
+        shed_id: createdShedIds[0],
         breed: breedWithStdId,
         hatchDate: '2026-06-18', // 2026-12-14 is day 179 -> floor(179/7)+1 = Week 26!
         placementDate: '2026-06-19',
@@ -321,6 +324,7 @@ describe('MPWPCL Breeder Phase 4 – Breeder Home Dashboard API & Calculations',
       .set('Authorization', `Bearer ${supervisorToken}`)
       .send({
         flockName: 'Jamani Batch 02 NoStd',
+        shed_id: createdShedIds[1],
         breed: breedWithoutStdId,
         placementDate: '2026-07-01',
         openingMaleCount: 55,
@@ -337,6 +341,7 @@ describe('MPWPCL Breeder Phase 4 – Breeder Home Dashboard API & Calculations',
       .set('Authorization', `Bearer ${supervisorToken}`)
       .send({
         flockName: 'Closed Old Batch 03',
+        shed_id: createdShedIds[2],
         breed: breedWithStdId,
         placementDate: '2025-01-01',
         openingMaleCount: 100,

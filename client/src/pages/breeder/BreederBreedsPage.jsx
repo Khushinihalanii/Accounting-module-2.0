@@ -188,47 +188,52 @@ export default function BreederBreedsPage() {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+    <div className="breeder-page">
+      <div className="breeder-page-header">
         <div>
-          <h1 style={{ fontSize: '1.35rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
-            <Dna size={22} style={{ color: '#2563eb' }} />
-            Breed Master
+          <h1 className="breeder-page-title">
+            <Dna size={22} style={{ color: '#059669', flexShrink: 0 }} aria-hidden="true" />
+            <span>Breed Master</span>
           </h1>
-          <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.875rem' }}>
+          <p className="breeder-page-subtitle">
             Configure genetic breeder strains, lay/depletion weeks, male:female ratios, and weekly KPI benchmarks.
           </p>
         </div>
         {canCreate && (
-          <button type="button" className="btn btn-primary" onClick={openCreateModal} style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <Plus size={16} />
-            New Breed
+          <button type="button" className="btn btn-primary breeder-modal-btn" onClick={openCreateModal}>
+            <Plus size={16} aria-hidden="true" />
+            <span>New Breed</span>
           </button>
         )}
       </div>
 
-      <div className="card" style={{ padding: '0.9rem 1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
-        <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 360 }}>
-          <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+      <div className="breeder-filter-bar">
+        <div className="breeder-search-wrap">
+          <Search size={15} style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} aria-hidden="true" />
           <input
             type="text"
             className="form-input"
             placeholder="Search by code, strain name, species..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            style={{ paddingLeft: '2rem', height: 36 }}
           />
         </div>
-        <select className="form-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ width: 170, height: 36 }}>
+        <select
+          className="form-select breeder-filter-control"
+          aria-label="Filter by Status"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          style={{ width: 170 }}
+        >
           <option value="">All Statuses</option>
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
         </select>
       </div>
 
-      <div className="card" style={{ overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="table" style={{ width: '100%' }}>
+      <div className="breeder-table-card">
+        <div className="breeder-table-scroll">
+          <table className="data-table breeder-data-table">
             <thead>
               <tr>
                 <th>Breed Code</th>
@@ -245,41 +250,54 @@ export default function BreederBreedsPage() {
               {loading ? (
                 <tr><td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>Loading breeds...</td></tr>
               ) : breeds.length === 0 ? (
-                <tr><td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>No breeds configured yet.</td></tr>
+                <tr><td colSpan={8} style={{ textAlign: 'center', padding: '2.25rem', color: '#64748b' }}>No breeds configured yet.</td></tr>
               ) : (
                 breeds.map((b) => (
                   <tr key={b._id}>
                     <td>
-                      <span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#eff6ff', color: '#1e40af', padding: '2px 8px', borderRadius: 4, fontSize: '0.8rem' }}>
+                      <span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#ecfdf5', color: '#065f46', padding: '2px 8px', borderRadius: 4, fontSize: '0.8rem' }}>
                         {b.breedCode}
                       </span>
                     </td>
-                    <td style={{ fontWeight: 600 }}>{b.breedName}</td>
+                    <td style={{ fontWeight: 600, color: '#0f172a' }}>{b.breedName}</td>
                     <td>{b.speciesCategory}</td>
                     <td>1 : {b.maleFemaleRatio}</td>
                     <td>Wk {b.layStartWeek} / {b.peakLayWeek} / {b.depletionWeek}</td>
                     <td>{b.weeklyStandards?.length || 0} weeks</td>
                     <td>
                       <span style={{
-                        padding: '2px 8px',
+                        padding: '2px 9px',
                         borderRadius: 999,
                         fontSize: '0.75rem',
                         fontWeight: 600,
                         backgroundColor: b.status === 'active' ? '#dcfce7' : '#f1f5f9',
                         color: b.status === 'active' ? '#166534' : '#475569',
                       }}>
-                        {b.status}
+                        {b.status === 'active' ? 'Active' : 'Inactive'}
                       </span>
                     </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    <td className="breeder-actions-cell">
                       {canUpdate && (
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(b)} style={{ marginRight: 6 }}>
-                          <Edit2 size={14} />
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary breeder-action-btn"
+                          title="Edit Breed"
+                          aria-label={`Edit ${b.breedName}`}
+                          onClick={() => openEditModal(b)}
+                        >
+                          <Edit2 size={14} aria-hidden="true" />
                         </button>
                       )}
                       {canDelete && (
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(b)} style={{ color: '#dc2626' }}>
-                          <Trash2 size={14} />
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary breeder-action-btn"
+                          title="Delete Breed"
+                          aria-label={`Delete ${b.breedName}`}
+                          onClick={() => handleDelete(b)}
+                          style={{ color: '#dc2626' }}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
                         </button>
                       )}
                     </td>
@@ -291,141 +309,188 @@ export default function BreederBreedsPage() {
         </div>
       </div>
 
-      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title={editing ? `Edit Breed — ${editing.breedCode}` : 'New Breeder Breed'} size="lg">
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {formError && (
-            <div style={{ padding: '0.75rem', borderRadius: 6, backgroundColor: '#fef2f2', color: '#b91c1c', fontSize: '0.85rem' }}>
-              {formError}
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
-            <AutoCodeField
-              label="Breed Code"
-              value={form.breedCode}
-              onChange={(val) => setForm((p) => ({ ...p, breedCode: val }))}
-              loading={loadingCode}
-              disabled={Boolean(editing)}
-              required
-            />
-            <div>
-              <label className="form-label">Breed Name *</label>
-              <input
-                className="form-input"
-                value={form.breedName}
-                onChange={(e) => setForm((p) => ({ ...p, breedName: e.target.value }))}
-                placeholder="e.g. Cobb 430Y Parent Stock"
-                required
-              />
-            </div>
-            <div>
-              <label className="form-label">Species Category</label>
-              <select
-                className="form-select"
-                value={form.speciesCategory}
-                onChange={(e) => setForm((p) => ({ ...p, speciesCategory: e.target.value }))}
-              >
-                {SPECIES_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="form-label">Females per Male (1:N)</label>
-              <input
-                type="number"
-                step="0.1"
-                min="1"
-                className="form-input"
-                value={form.maleFemaleRatio}
-                onChange={(e) => setForm((p) => ({ ...p, maleFemaleRatio: e.target.value }))}
-              />
-            </div>
-            <div>
-              <label className="form-label">Lay Start Week</label>
-              <input
-                type="number"
-                min="1"
-                max="60"
-                className="form-input"
-                value={form.layStartWeek}
-                onChange={(e) => setForm((p) => ({ ...p, layStartWeek: e.target.value }))}
-              />
-            </div>
-            <div>
-              <label className="form-label">Peak Lay Week</label>
-              <input
-                type="number"
-                min="1"
-                max="80"
-                className="form-input"
-                value={form.peakLayWeek}
-                onChange={(e) => setForm((p) => ({ ...p, peakLayWeek: e.target.value }))}
-              />
-            </div>
-            <div>
-              <label className="form-label">Depletion Week</label>
-              <input
-                type="number"
-                min="10"
-                max="120"
-                className="form-input"
-                value={form.depletionWeek}
-                onChange={(e) => setForm((p) => ({ ...p, depletionWeek: e.target.value }))}
-              />
-            </div>
-            <div>
-              <label className="form-label">Status</label>
-              <select className="form-select" value={form.status} onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-            </div>
-          </div>
-
-          <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.875rem' }}>Weekly KPI Standards (Optional)</span>
-              <button type="button" className="btn btn-sm btn-secondary" onClick={addStandardRow} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <ListPlus size={14} /> Add Week Target
-              </button>
-            </div>
-            {form.weeklyStandards.length > 0 && (
-              <div style={{ overflowX: 'auto', maxHeight: 210 }}>
-                <table className="table" style={{ fontSize: '0.8rem' }}>
-                  <thead>
-                    <tr>
-                      <th>Week #</th>
-                      <th>Hen-Day %</th>
-                      <th>Hatch Egg %</th>
-                      <th>Mortality %</th>
-                      <th>Feed g/Bird</th>
-                      <th>Body Wt (g)</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {form.weeklyStandards.map((row, idx) => (
-                      <tr key={idx}>
-                        <td><input type="number" min="1" max="120" className="form-input" style={{ width: 65 }} value={row.weekNumber} onChange={(e) => updateStandardField(idx, 'weekNumber', e.target.value)} /></td>
-                        <td><input type="number" step="0.1" className="form-input" style={{ width: 70 }} value={row.stdHenDayPct} onChange={(e) => updateStandardField(idx, 'stdHenDayPct', e.target.value)} /></td>
-                        <td><input type="number" step="0.1" className="form-input" style={{ width: 70 }} value={row.stdHatchingEggPct} onChange={(e) => updateStandardField(idx, 'stdHatchingEggPct', e.target.value)} /></td>
-                        <td><input type="number" step="0.01" className="form-input" style={{ width: 70 }} value={row.stdMortalityPct} onChange={(e) => updateStandardField(idx, 'stdMortalityPct', e.target.value)} /></td>
-                        <td><input type="number" step="0.5" className="form-input" style={{ width: 75 }} value={row.stdFeedGmsPerBird} onChange={(e) => updateStandardField(idx, 'stdFeedGmsPerBird', e.target.value)} /></td>
-                        <td><input type="number" className="form-input" style={{ width: 80 }} value={row.stdBodyWeightGms} onChange={(e) => updateStandardField(idx, 'stdBodyWeightGms', e.target.value)} /></td>
-                        <td><button type="button" className="btn btn-sm btn-secondary" onClick={() => removeStandardRow(idx)} style={{ color: '#dc2626' }}>x</button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+      <Modal
+        isOpen={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? `Edit Breed — ${editing.breedCode}` : 'New Breeder Breed'}
+        maxWidth="780px"
+        className="breeder-modal breeder-modal-lg"
+      >
+        <form onSubmit={handleSave}>
+          <div className="modal-body">
+            {formError && (
+              <div role="alert" className="breeder-error-banner">
+                {formError}
               </div>
             )}
+
+            <div className="breeder-form-grid">
+              <div className="breeder-field">
+                <AutoCodeField
+                  label="Breed Code"
+                  value={form.breedCode}
+                  loading={loadingCode}
+                  isEditing={Boolean(editing)}
+                  compactBadge
+                  required
+                />
+              </div>
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="breed-name-input">
+                  Breed Name
+                </label>
+                <input
+                  id="breed-name-input"
+                  className="form-input"
+                  value={form.breedName}
+                  onChange={(e) => setForm((p) => ({ ...p, breedName: e.target.value }))}
+                  placeholder="e.g. Cobb 430Y Parent Stock"
+                  required
+                />
+              </div>
+              <div className="breeder-field">
+                <label className="form-label breeder-field-label" htmlFor="breed-species-select">
+                  Species Category
+                </label>
+                <select
+                  id="breed-species-select"
+                  className="form-select"
+                  value={form.speciesCategory}
+                  onChange={(e) => setForm((p) => ({ ...p, speciesCategory: e.target.value }))}
+                >
+                  {SPECIES_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="breeder-field">
+                <label className="form-label breeder-field-label" htmlFor="breed-ratio-input">
+                  Females per Male (1:N)
+                </label>
+                <input
+                  id="breed-ratio-input"
+                  type="number"
+                  step="0.1"
+                  min="1"
+                  className="form-input"
+                  value={form.maleFemaleRatio}
+                  onChange={(e) => setForm((p) => ({ ...p, maleFemaleRatio: e.target.value }))}
+                />
+              </div>
+              <div className="breeder-field">
+                <label className="form-label breeder-field-label" htmlFor="breed-lay-start">
+                  Lay Start Week
+                </label>
+                <input
+                  id="breed-lay-start"
+                  type="number"
+                  min="1"
+                  max="60"
+                  className="form-input"
+                  value={form.layStartWeek}
+                  onChange={(e) => setForm((p) => ({ ...p, layStartWeek: e.target.value }))}
+                />
+              </div>
+              <div className="breeder-field">
+                <label className="form-label breeder-field-label" htmlFor="breed-peak-lay">
+                  Peak Lay Week
+                </label>
+                <input
+                  id="breed-peak-lay"
+                  type="number"
+                  min="1"
+                  max="80"
+                  className="form-input"
+                  value={form.peakLayWeek}
+                  onChange={(e) => setForm((p) => ({ ...p, peakLayWeek: e.target.value }))}
+                />
+              </div>
+              <div className="breeder-field">
+                <label className="form-label breeder-field-label" htmlFor="breed-depletion-week">
+                  Depletion Week
+                </label>
+                <input
+                  id="breed-depletion-week"
+                  type="number"
+                  min="10"
+                  max="120"
+                  className="form-input"
+                  value={form.depletionWeek}
+                  onChange={(e) => setForm((p) => ({ ...p, depletionWeek: e.target.value }))}
+                />
+              </div>
+              <div className="breeder-field">
+                <label className="form-label breeder-field-label" htmlFor="breed-status-select">
+                  Status
+                </label>
+                <select
+                  id="breed-status-select"
+                  className="form-select"
+                  value={form.status}
+                  onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
+                >
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
+            </div>
+
+            <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '16px', marginTop: '20px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 600, fontSize: '0.875rem', color: '#0f172a' }}>
+                  Weekly KPI Standards (Optional)
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  onClick={addStandardRow}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  <ListPlus size={14} aria-hidden="true" /> Add Week Target
+                </button>
+              </div>
+              {form.weeklyStandards.length > 0 && (
+                <div className="breeder-table-card" style={{ maxHeight: 220, overflowY: 'auto' }}>
+                  <div className="breeder-table-scroll">
+                    <table className="data-table breeder-data-table" style={{ fontSize: '0.8rem' }}>
+                      <thead>
+                        <tr>
+                          <th>Week #</th>
+                          <th>Hen-Day %</th>
+                          <th>Hatch Egg %</th>
+                          <th>Mortality %</th>
+                          <th>Feed g/Bird</th>
+                          <th>Body Wt (g)</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {form.weeklyStandards.map((row, idx) => (
+                          <tr key={idx}>
+                            <td><input type="number" min="1" max="120" className="form-input" style={{ width: 68, height: 34 }} value={row.weekNumber} onChange={(e) => updateStandardField(idx, 'weekNumber', e.target.value)} /></td>
+                            <td><input type="number" step="0.1" className="form-input" style={{ width: 74, height: 34 }} value={row.stdHenDayPct} onChange={(e) => updateStandardField(idx, 'stdHenDayPct', e.target.value)} /></td>
+                            <td><input type="number" step="0.1" className="form-input" style={{ width: 74, height: 34 }} value={row.stdHatchingEggPct} onChange={(e) => updateStandardField(idx, 'stdHatchingEggPct', e.target.value)} /></td>
+                            <td><input type="number" step="0.01" className="form-input" style={{ width: 74, height: 34 }} value={row.stdMortalityPct} onChange={(e) => updateStandardField(idx, 'stdMortalityPct', e.target.value)} /></td>
+                            <td><input type="number" step="0.5" className="form-input" style={{ width: 78, height: 34 }} value={row.stdFeedGmsPerBird} onChange={(e) => updateStandardField(idx, 'stdFeedGmsPerBird', e.target.value)} /></td>
+                            <td><input type="number" className="form-input" style={{ width: 82, height: 34 }} value={row.stdBodyWeightGms} onChange={(e) => updateStandardField(idx, 'stdBodyWeightGms', e.target.value)} /></td>
+                            <td><button type="button" className="btn btn-sm btn-secondary breeder-action-btn" onClick={() => removeStandardRow(idx)} style={{ color: '#dc2626' }} aria-label="Remove week target">x</button></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Save size={15} /> {saving ? 'Saving...' : 'Save Breed'}
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary breeder-modal-btn" onClick={() => setModalOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary breeder-modal-btn" disabled={saving}>
+              <Save size={15} aria-hidden="true" />
+              <span>{saving ? 'Saving...' : 'Save Breed'}</span>
             </button>
           </div>
         </form>

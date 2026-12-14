@@ -1,5 +1,16 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Bird, Plus, Search, Edit2, Trash2, Save, CheckCircle2, ListPlus } from 'lucide-react';
+import {
+  Bird,
+  Plus,
+  Search,
+  Eye,
+  Edit2,
+  CheckCircle2,
+  Save,
+  Info,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
@@ -7,31 +18,62 @@ import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 
-const LIFECYCLE_STAGES = [
-  'Chick / Brooding',
-  'Growing',
-  'Pre-Lay',
-  'Production / Laying',
-  'Depleting',
-  'Closed',
-];
+const LIFECYCLE_PHASES = ['Brooding', 'Growing', 'Laying'];
+
+const STATUS_BADGE_MAP = {
+  Active: { bg: '#dcfce7', color: '#166534' },
+  Closed: { bg: '#e2e8f0', color: '#334155' },
+  Inactive: { bg: '#fef3c7', color: '#92400e' },
+};
+
+const PHASE_BADGE_MAP = {
+  Brooding: { bg: '#e0f2fe', color: '#0369a1' },
+  Growing: { bg: '#fef3c7', color: '#92400e' },
+  Laying: { bg: '#dcfce7', color: '#166534' },
+  Closed: { bg: '#e2e8f0', color: '#475569' },
+};
 
 const EMPTY_FORM = {
-  flockCode: '',
-  flockName: '',
-  breed: '',
-  branch: '',
-  hatchDate: '',
-  placementDate: new Date().toISOString().slice(0, 10),
-  openingMaleCount: 500,
-  openingFemaleCount: 5000,
-  liveMaleCount: 500,
-  liveFemaleCount: 5000,
-  lifecycleStage: 'Chick / Brooding',
-  status: 'active',
-  remarks: '',
-  currentSheds: [],
+  flock_batch_id: '',
+  shed_id: '',
+  breed_master_id: '',
+  housing_date: '',
+  opening_female_count: '',
+  opening_male_count: '',
+  lifecycle_phase: '',
+  batch_status: 'Active',
 };
+
+function formatDateDisplay(val) {
+  if (!val) return '-';
+  const dt = new Date(val);
+  if (Number.isNaN(dt.getTime())) return '-';
+  return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function toDateInputValue(val) {
+  if (!val) return '';
+  const dt = new Date(val);
+  if (Number.isNaN(dt.getTime())) return '';
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function computeClientAgePreview(housingDateStr) {
+  if (!housingDateStr) return null;
+  const parts = String(housingDateStr).split('-').map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const startDay = new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+  const now = new Date();
+  const todayDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const diffDays = Math.floor((todayDay.getTime() - startDay.getTime()) / 86400000);
+  if (diffDays < 0) return 'Future Housing Date';
+  const weeks = Math.floor(diffDays / 7);
+  const days = diffDays % 7;
+  return `${weeks} Week${weeks === 1 ? '' : 's'} ${days} Day${days === 1 ? '' : 's'}`;
+}
 
 export default function BreederFlocksPage() {
   const { selectedCompany } = useCompany();
@@ -42,15 +84,21 @@ export default function BreederFlocksPage() {
   const canCreate = hasPermission('breeder_flocks.create');
   const canUpdate = hasPermission('breeder_flocks.update');
   const canClose = hasPermission('breeder_flocks.approve');
-  const canDelete = hasPermission('breeder_flocks.delete');
 
   const [flocks, setFlocks] = useState([]);
   const [breeds, setBreeds] = useState([]);
+  const [activeBreeds, setActiveBreeds] = useState([]);
   const [sheds, setSheds] = useState([]);
-  const [branches, setBranches] = useState([]);
+  const [unitBranchId, setUnitBranchId] = useState(null);
   const [loading, setLoading] = useState(true);
+
   const [search, setSearch] = useState('');
+  const [shedFilter, setShedFilter] = useState('');
+  const [breedFilter, setBreedFilter] = useState('');
+  const [phaseFilter, setPhaseFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, pages: 1 });
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -59,48 +107,84 @@ export default function BreederFlocksPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
+  const [viewModalOpen, setViewModalOpen] = useState(false);
+  const [viewingFlock, setViewingFlock] = useState(null);
+  const [loadingView, setLoadingView] = useState(false);
+
   const loadData = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     try {
-      const [flockRes, breedRes, shedRes, lookupRes] = await Promise.all([
-        breederApi.listFlocks(companyId, { search: search || undefined, status: statusFilter || undefined }),
+      const [flockRes, breedRes, activeBreedRes, shedRes, lookupRes] = await Promise.all([
+        breederApi.listFlocks(companyId, {
+          paginated: true,
+          page,
+          limit: 10,
+          search: search || undefined,
+          shed_id: shedFilter || undefined,
+          breed_master_id: breedFilter || undefined,
+          lifecycle_phase: phaseFilter || undefined,
+          batch_status: statusFilter || undefined,
+        }),
+        breederApi.listBreeds(companyId).catch(() => []),
         breederApi.listBreeds(companyId, { status: 'active' }).catch(() => []),
         breederApi.listSheds(companyId).catch(() => []),
         breederApi.getLookups(companyId).catch(() => ({})),
       ]);
+
       const lookups = lookupRes?.data || lookupRes || {};
-      setFlocks(Array.isArray(flockRes) ? flockRes : flockRes?.data || []);
-      setBreeds(Array.isArray(breedRes) ? breedRes : breedRes?.data || []);
-      setSheds(Array.isArray(shedRes) ? shedRes : shedRes?.data || []);
-      setBranches(lookups.branches || []);
+      setUnitBranchId(lookups.unitBranchId ? String(lookups.unitBranchId) : null);
+
+      const breedList = Array.isArray(breedRes) ? breedRes : breedRes?.data || [];
+      const activeBreedList = Array.isArray(activeBreedRes) ? activeBreedRes : activeBreedRes?.data || [];
+      const shedList = Array.isArray(shedRes) ? shedRes : shedRes?.sheds || shedRes?.data || [];
+      setBreeds(breedList);
+      setActiveBreeds(activeBreedList.filter((b) => String(b.status || '').toLowerCase() === 'active'));
+      setSheds(shedList);
+
+      if (Array.isArray(flockRes)) {
+        setFlocks(flockRes);
+        setPagination({ page: 1, limit: 10, total: flockRes.length, pages: 1 });
+      } else {
+        setFlocks(flockRes?.flocks || []);
+        setPagination(flockRes?.pagination || { page: 1, limit: 10, total: 0, pages: 1 });
+      }
     } catch (err) {
-      notify.error(err.message || 'Failed to load breeder flocks.');
+      notify.error(err.message || 'Failed to load Breeder-Flock / Batch Master records.');
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, notify]);
+  }, [companyId, page, search, shedFilter, breedFilter, phaseFilter, statusFilter, notify]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  // Eligible sheds for new flock: exclude inactive sheds and ensure valid unit branch if configured
+  const eligibleCreateSheds = sheds.filter((s) => {
+    if (String(s.status || '').toLowerCase() === 'inactive') return false;
+    if (unitBranchId) {
+      const sb = s.branch_id || s.branch?._id || s.branch;
+      return sb && String(sb) === String(unitBranchId);
+    }
+    return true;
+  });
+
   const openCreateModal = async () => {
     setEditing(null);
-    setForm({
-      ...EMPTY_FORM,
-      breed: breeds[0]?._id || '',
-      placementDate: new Date().toISOString().slice(0, 10),
-    });
+    setForm(EMPTY_FORM);
     setFormError('');
     setModalOpen(true);
     if (!companyId) return;
     setLoadingCode(true);
     try {
       const res = await breederApi.getNextFlockCode(companyId);
-      setForm((prev) => ({ ...prev, flockCode: res?.code || res?.nextCode || res?.data?.code || '' }));
+      setForm((prev) => ({
+        ...prev,
+        flock_batch_id: res?.code || res?.nextCode || res?.data?.code || '',
+      }));
     } catch {
-      // ignore
+      // ignore preview error
     } finally {
       setLoadingCode(false);
     }
@@ -110,78 +194,107 @@ export default function BreederFlocksPage() {
     setEditing(flock);
     setFormError('');
     setForm({
-      flockCode: flock.flockCode || '',
-      flockName: flock.flockName || '',
-      breed: flock.breed?._id || flock.breed || '',
-      branch: flock.branch?._id || flock.branch || '',
-      hatchDate: flock.hatchDate ? new Date(flock.hatchDate).toISOString().slice(0, 10) : '',
-      placementDate: flock.placementDate ? new Date(flock.placementDate).toISOString().slice(0, 10) : '',
-      openingMaleCount: flock.openingMaleCount ?? 0,
-      openingFemaleCount: flock.openingFemaleCount ?? 0,
-      liveMaleCount: flock.liveMaleCount ?? 0,
-      liveFemaleCount: flock.liveFemaleCount ?? 0,
-      lifecycleStage: flock.lifecycleStage || 'Chick / Brooding',
-      status: flock.status || 'active',
-      remarks: flock.remarks || '',
-      currentSheds: (flock.currentSheds || []).map((s) => ({
-        shed: s.shed?._id || s.shed || '',
-        maleCount: s.maleCount ?? 0,
-        femaleCount: s.femaleCount ?? 0,
-      })),
+      flock_batch_id: flock.flock_batch_id || flock.flockCode || '',
+      shed_id: flock.shed_id || flock.shed?._id || flock.currentSheds?.[0]?.shed?._id || '',
+      breed_master_id: flock.breed_master_id || flock.breed?._id || flock.breed || '',
+      housing_date: toDateInputValue(flock.housing_date || flock.placementDate),
+      opening_female_count: String(flock.opening_female_count ?? flock.openingFemaleCount ?? ''),
+      opening_male_count: String(flock.opening_male_count ?? flock.openingMaleCount ?? ''),
+      lifecycle_phase: LIFECYCLE_PHASES.includes(flock.lifecycle_phase) ? flock.lifecycle_phase : 'Brooding',
+      batch_status: flock.batch_status || 'Active',
     });
     setModalOpen(true);
   };
 
-  const addShedRow = () => {
-    setForm((prev) => ({
-      ...prev,
-      currentSheds: [...prev.currentSheds, { shed: sheds[0]?._id || '', maleCount: 0, femaleCount: 0 }],
-    }));
-  };
-
-  const updateShedRow = (idx, field, val) => {
-    setForm((prev) => ({
-      ...prev,
-      currentSheds: prev.currentSheds.map((r, i) =>
-        i === idx ? { ...r, [field]: field === 'shed' ? val : Number(val || 0) } : r
-      ),
-    }));
-  };
-
-  const removeShedRow = (idx) => {
-    setForm((prev) => ({
-      ...prev,
-      currentSheds: prev.currentSheds.filter((_, i) => i !== idx),
-    }));
+  const openViewModal = async (flock) => {
+    if (!companyId) return;
+    setViewingFlock(flock);
+    setViewModalOpen(true);
+    setLoadingView(true);
+    try {
+      const res = await breederApi.getFlock(companyId, flock._id);
+      setViewingFlock(res?.data || res);
+    } catch (err) {
+      notify.error(err.message || 'Failed to load flock details.');
+    } finally {
+      setLoadingView(false);
+    }
   };
 
   const handleSave = async (e) => {
     e.preventDefault();
     if (!companyId) return;
-    setSaving(true);
     setFormError('');
+
+    if (!form.shed_id) {
+      setFormError('Please select a valid active Shed from Breeder-Shed Master.');
+      return;
+    }
+    if (!form.breed_master_id) {
+      setFormError('Please select a Breed from Breed Master.');
+      return;
+    }
+    if (!form.housing_date) {
+      setFormError('Housing Date is required.');
+      return;
+    }
+    if (form.opening_female_count === '' || form.opening_male_count === '') {
+      setFormError('Opening Female Count and Opening Male Count are required.');
+      return;
+    }
+
+    const femCount = Number(form.opening_female_count);
+    const maleCount = Number(form.opening_male_count);
+    if (!Number.isInteger(femCount) || femCount < 0) {
+      setFormError('Opening Female Count must be a non-negative whole number.');
+      return;
+    }
+    if (!Number.isInteger(maleCount) || maleCount < 0) {
+      setFormError('Opening Male Count must be a non-negative whole number.');
+      return;
+    }
+    if (!LIFECYCLE_PHASES.includes(form.lifecycle_phase)) {
+      setFormError('Please select a valid Lifecycle Phase (Brooding, Growing, or Laying).');
+      return;
+    }
+
+    const chosenShed = sheds.find((s) => String(s._id) === String(form.shed_id));
+    if (chosenShed && chosenShed.capacityBirds && femCount + maleCount > Number(chosenShed.capacityBirds)) {
+      setFormError(
+        `Total opening birds (${femCount + maleCount}) exceed max capacity (${chosenShed.capacityBirds}) of Shed ${chosenShed.shedCode || chosenShed.shedName}.`
+      );
+      return;
+    }
+
+    setSaving(true);
     try {
-      const payload = {
-        ...form,
-        branch: form.branch || null,
-        hatchDate: form.hatchDate || null,
-        openingMaleCount: Number(form.openingMaleCount || 0),
-        openingFemaleCount: Number(form.openingFemaleCount || 0),
-        liveMaleCount: editing ? Number(form.liveMaleCount || 0) : Number(form.openingMaleCount || 0),
-        liveFemaleCount: editing ? Number(form.liveFemaleCount || 0) : Number(form.openingFemaleCount || 0),
-        currentSheds: form.currentSheds.filter((r) => Boolean(r.shed)),
-      };
       if (editing?._id) {
-        await breederApi.updateFlock(companyId, editing._id, payload);
-        notify.success('Breeder flock updated successfully.');
+        const updatePayload = {
+          housing_date: form.housing_date,
+          opening_female_count: femCount,
+          opening_male_count: maleCount,
+          lifecycle_phase: form.lifecycle_phase,
+        };
+        await breederApi.updateFlock(companyId, editing._id, updatePayload);
+        notify.success('Breeder-Flock / Batch Master record updated successfully.');
       } else {
-        await breederApi.createFlock(companyId, payload);
-        notify.success('Breeder flock created & linked 1:1 with Operational Batch and Cost Centre.');
+        const createPayload = {
+          flock_batch_id: form.flock_batch_id,
+          shed_id: form.shed_id,
+          breed_master_id: form.breed_master_id,
+          housing_date: form.housing_date,
+          opening_female_count: femCount,
+          opening_male_count: maleCount,
+          lifecycle_phase: form.lifecycle_phase,
+          batch_status: form.batch_status || 'Active',
+        };
+        await breederApi.createFlock(companyId, createPayload);
+        notify.success('Breeder-Flock / Batch Master record created successfully.');
       }
       setModalOpen(false);
       await loadData();
     } catch (err) {
-      setFormError(err.message || 'Failed to save breeder flock.');
+      setFormError(err.message || 'Failed to save Breeder-Flock / Batch Master record.');
     } finally {
       setSaving(false);
     }
@@ -189,260 +302,716 @@ export default function BreederFlocksPage() {
 
   const handleCloseFlock = async (flock) => {
     if (!companyId) return;
-    if (!window.confirm(`Close flock "${flock.flockName}" (${flock.flockCode})? This marks both Flock and linked Operational Batch completed.`)) return;
+    const code = flock.flock_batch_id || flock.flockCode;
+    if (
+      !window.confirm(
+        `Safely close flock batch "${code}"? All historical operational, feed, egg grading, and Cost Centre accounting records will be preserved, and closed flocks will be excluded from new transactions.`
+      )
+    ) {
+      return;
+    }
     try {
       await breederApi.closeFlock(companyId, flock._id, {});
-      notify.success('Breeder flock closed.');
+      notify.success(`Flock batch ${code} safely closed.`);
       await loadData();
     } catch (err) {
-      notify.error(err.message || 'Failed to close flock.');
+      notify.error(err.message || 'Failed to close flock batch.');
     }
   };
 
-  const handleDelete = async (flock) => {
-    if (!companyId) return;
-    if (!window.confirm(`Delete flock "${flock.flockName}" (${flock.flockCode})?`)) return;
-    try {
-      await breederApi.deleteFlock(companyId, flock._id);
-      notify.success('Breeder flock deleted.');
-      await loadData();
-    } catch (err) {
-      notify.error(err.message || 'Failed to delete flock.');
-    }
-  };
+  const selectedShedForModal = sheds.find((s) => String(s._id) === String(form.shed_id));
+  const selectedBreedForModal = breeds.find((b) => String(b._id) === String(form.breed_master_id));
+  const modalAgePreview = computeClientAgePreview(form.housing_date);
 
   if (!companyId) {
-    return <div className="card" style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>Select a company first.</div>;
+    return (
+      <div className="card" style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
+        Select a company first to access Breeder-Flock / Batch Master.
+      </div>
+    );
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+    <div className="breeder-page">
+      <div className="breeder-page-header">
         <div>
-          <h1 style={{ fontSize: '1.35rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
-            <Bird size={22} style={{ color: '#2563eb' }} />
-            Flock / Batch Management
+          <h1 className="breeder-page-title">
+            <Bird size={22} style={{ color: '#059669', flexShrink: 0 }} aria-hidden="true" />
+            <span>Breeder-Flock / Batch Master</span>
           </h1>
-          <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.875rem' }}>
-            Each Breeder Flock is automatically linked 1:1 with an ERP Operational Batch (&ldquo;Breeder Flock&rdquo;) and Cost Centre.
+          <p className="breeder-page-subtitle">
+            Maintain parent bird flocks housed in Breeder-Shed Master and linked to ERP Cost Centre under{' '}
+            {selectedCompany.name}.
           </p>
         </div>
+
         {canCreate && (
-          <button type="button" className="btn btn-primary" onClick={openCreateModal} style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-            <Plus size={16} />
-            New Flock Batch
+          <button
+            type="button"
+            className="btn btn-primary breeder-modal-btn"
+            onClick={openCreateModal}
+          >
+            <Plus size={16} aria-hidden="true" />
+            <span>Add Flock / Batch</span>
           </button>
         )}
       </div>
 
-      <div className="card" style={{ padding: '0.9rem 1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
-        <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 360 }}>
-          <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+      {/* Policy & Convention Notice */}
+      <div className="breeder-notice-banner">
+        <Info size={16} style={{ color: '#2563eb', flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+        <span>
+          Dynamic flock age is calculated from <strong>Housing Date</strong>, and each flock is linked 1:1 with an ERP{' '}
+          <strong>Cost Centre</strong> and <strong>Operational Batch</strong> for downstream costing. Shed transfer and
+          automated lifecycle transitions remain locked pending business team confirmation.
+        </span>
+      </div>
+
+      {/* Search & Filters */}
+      <div className="breeder-filter-bar">
+        <div className="breeder-search-wrap">
+          <Search
+            size={15}
+            style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
+            aria-hidden="true"
+          />
           <input
             type="text"
             className="form-input"
-            placeholder="Search by flock code or name..."
+            placeholder="Search Flock Batch ID, Shed, or Breed..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ paddingLeft: '2rem', height: 36 }}
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
           />
         </div>
-        <select className="form-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ width: 170, height: 36 }}>
+
+        <select
+          className="form-select breeder-filter-control"
+          aria-label="Filter by Shed"
+          value={shedFilter}
+          onChange={(e) => {
+            setPage(1);
+            setShedFilter(e.target.value);
+          }}
+          style={{ width: 175 }}
+        >
+          <option value="">All Sheds</option>
+          {sheds.map((s) => (
+            <option key={s._id} value={s._id}>
+              {s.shedName} ({s.shedCode})
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="form-select breeder-filter-control"
+          aria-label="Filter by Breed"
+          value={breedFilter}
+          onChange={(e) => {
+            setPage(1);
+            setBreedFilter(e.target.value);
+          }}
+          style={{ width: 175 }}
+        >
+          <option value="">All Breeds</option>
+          {breeds.map((b) => (
+            <option key={b._id} value={b._id}>
+              {b.breedName} ({b.breedCode})
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="form-select breeder-filter-control"
+          aria-label="Filter by Lifecycle Phase"
+          value={phaseFilter}
+          onChange={(e) => {
+            setPage(1);
+            setPhaseFilter(e.target.value);
+          }}
+          style={{ width: 155 }}
+        >
+          <option value="">All Phases</option>
+          {LIFECYCLE_PHASES.map((phase) => (
+            <option key={phase} value={phase}>
+              {phase}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="form-select breeder-filter-control"
+          aria-label="Filter by Batch Status"
+          value={statusFilter}
+          onChange={(e) => {
+            setPage(1);
+            setStatusFilter(e.target.value);
+          }}
+          style={{ width: 145 }}
+        >
           <option value="">All Statuses</option>
-          <option value="active">Active</option>
-          <option value="closed">Closed</option>
-          <option value="inactive">Inactive</option>
+          <option value="Active">Active</option>
+          <option value="Closed">Closed</option>
         </select>
       </div>
 
-      <div className="card" style={{ overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="table" style={{ width: '100%' }}>
+      {/* Flock / Batch Table */}
+      <div className="breeder-table-card">
+        <div className="breeder-table-scroll">
+          <table className="data-table breeder-data-table">
             <thead>
               <tr>
-                <th>Flock Code</th>
-                <th>Flock Name</th>
-                <th>Breed</th>
-                <th>Stage</th>
-                <th>Live Birds (M / F)</th>
-                <th>Operational Batch</th>
-                <th>Cost Centre</th>
-                <th>Status</th>
+                <th>Flock Batch ID</th>
+                <th>Shed Name / Code</th>
+                <th>Breed Name</th>
+                <th>Housing Date</th>
+                <th style={{ textAlign: 'right' }}>Opening Female</th>
+                <th style={{ textAlign: 'right' }}>Opening Male</th>
+                <th>Lifecycle Phase</th>
+                <th>Batch Status</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>Loading breeder flocks...</td></tr>
+                <tr>
+                  <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                    Loading Breeder-Flock / Batch Master records...
+                  </td>
+                </tr>
               ) : flocks.length === 0 ? (
-                <tr><td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>No breeder flocks found.</td></tr>
+                <tr>
+                  <td colSpan={9} style={{ textAlign: 'center', padding: '2.25rem', color: '#64748b' }}>
+                    No Breeder-Flock / Batch Master records found.
+                  </td>
+                </tr>
               ) : (
-                flocks.map((f) => (
-                  <tr key={f._id}>
-                    <td>
-                      <span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#eff6ff', color: '#1e40af', padding: '2px 8px', borderRadius: 4, fontSize: '0.8rem' }}>
-                        {f.flockCode}
-                      </span>
-                    </td>
-                    <td style={{ fontWeight: 600 }}>{f.flockName}</td>
-                    <td>{f.breed?.breedName || f.breed?.breedCode || '-'}</td>
-                    <td>{f.lifecycleStage}</td>
-                    <td>{f.liveMaleCount} M / {f.liveFemaleCount} F</td>
-                    <td>
-                      {f.operationalBatch ? (
-                        <span style={{ fontSize: '0.78rem', fontFamily: 'monospace', backgroundColor: '#ecfeff', color: '#0e7490', padding: '2px 7px', borderRadius: 4 }}>
-                          {f.operationalBatch.code}
+                flocks.map((f) => {
+                  const batchId = f.flock_batch_id || f.flockCode;
+                  const shedObj = f.shed || f.currentSheds?.[0]?.shed;
+                  const batchStatus = f.batch_status || (f.status === 'closed' ? 'Closed' : 'Active');
+                  const statusBadge = STATUS_BADGE_MAP[batchStatus] || STATUS_BADGE_MAP.Active;
+                  const phaseLabel = f.lifecycle_phase || f.lifecycleStage || 'Brooding';
+                  const phaseBadge = PHASE_BADGE_MAP[phaseLabel] || PHASE_BADGE_MAP.Brooding;
+                  const isClosed = batchStatus === 'Closed';
+
+                  return (
+                    <tr key={f._id}>
+                      <td>
+                        <span
+                          style={{
+                            fontFamily: 'monospace',
+                            fontWeight: 700,
+                            backgroundColor: '#ecfdf5',
+                            color: '#065f46',
+                            padding: '2px 8px',
+                            borderRadius: 4,
+                            fontSize: '0.8rem',
+                          }}
+                        >
+                          {batchId}
                         </span>
-                      ) : '-'}
-                    </td>
-                    <td>
-                      {f.costCentre ? (
-                        <span style={{ fontSize: '0.78rem', fontFamily: 'monospace', backgroundColor: '#f3e8ff', color: '#6b21a8', padding: '2px 7px', borderRadius: 4 }}>
-                          {f.costCentre.code || f.costCentre.name}
+                      </td>
+                      <td>
+                        {shedObj ? (
+                          <div>
+                            <div style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.86rem' }}>
+                              {shedObj.shedName}
+                            </div>
+                            <div style={{ fontSize: '0.75rem', color: '#64748b', fontFamily: 'monospace' }}>
+                              {shedObj.shedCode}
+                            </div>
+                          </div>
+                        ) : (
+                          <span style={{ color: '#94a3b8' }}>-</span>
+                        )}
+                      </td>
+                      <td style={{ fontWeight: 600, color: '#0f172a' }}>
+                        {f.breed?.breedName || '-'}
+                        {f.breed?.breedCode ? (
+                          <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 400 }}>
+                            {f.breed.breedCode}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td>
+                        <div style={{ fontSize: '0.85rem', color: '#0f172a' }}>
+                          {formatDateDisplay(f.housing_date || f.placementDate)}
+                        </div>
+                        {f.age?.label && (
+                          <div style={{ fontSize: '0.74rem', color: '#0369a1', fontWeight: 600 }}>
+                            Age: {f.age.label}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                        {Number(f.opening_female_count ?? f.openingFemaleCount ?? 0).toLocaleString('en-IN')}
+                      </td>
+                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                        {Number(f.opening_male_count ?? f.openingMaleCount ?? 0).toLocaleString('en-IN')}
+                      </td>
+                      <td>
+                        <span
+                          style={{
+                            padding: '2px 9px',
+                            borderRadius: 999,
+                            fontSize: '0.75rem',
+                            fontWeight: 600,
+                            backgroundColor: phaseBadge.bg,
+                            color: phaseBadge.color,
+                          }}
+                        >
+                          {phaseLabel}
                         </span>
-                      ) : '-'}
-                    </td>
-                    <td>
-                      <span style={{
-                        padding: '2px 8px',
-                        borderRadius: 999,
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        backgroundColor: f.status === 'active' ? '#dcfce7' : f.status === 'closed' ? '#e2e8f0' : '#fef3c7',
-                        color: f.status === 'active' ? '#166534' : f.status === 'closed' ? '#334155' : '#92400e',
-                      }}>
-                        {f.status}
-                      </span>
-                    </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      {canUpdate && f.status !== 'closed' && (
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(f)} style={{ marginRight: 6 }} title="Edit Flock">
-                          <Edit2 size={14} />
+                      </td>
+                      <td>
+                        <span
+                          style={{
+                            padding: '2px 9px',
+                            borderRadius: 999,
+                            fontSize: '0.75rem',
+                            fontWeight: 600,
+                            backgroundColor: statusBadge.bg,
+                            color: statusBadge.color,
+                          }}
+                        >
+                          {batchStatus}
+                        </span>
+                      </td>
+                      <td className="breeder-actions-cell">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary breeder-action-btn"
+                          title="View Flock / Batch"
+                          aria-label={`View ${batchId}`}
+                          onClick={() => openViewModal(f)}
+                        >
+                          <Eye size={14} aria-hidden="true" />
                         </button>
-                      )}
-                      {canClose && f.status === 'active' && (
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleCloseFlock(f)} style={{ marginRight: 6, color: '#059669' }} title="Close Flock Batch">
-                          <CheckCircle2 size={14} />
-                        </button>
-                      )}
-                      {canDelete && f.status !== 'closed' && (
-                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(f)} style={{ color: '#dc2626' }} title="Delete Flock">
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                        {canUpdate && !isClosed && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary breeder-action-btn"
+                            title="Edit Flock / Batch"
+                            aria-label={`Edit ${batchId}`}
+                            onClick={() => openEditModal(f)}
+                          >
+                            <Edit2 size={14} aria-hidden="true" />
+                          </button>
+                        )}
+                        {canClose && !isClosed && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary breeder-action-btn"
+                            title="Close Flock / Batch"
+                            aria-label={`Close ${batchId}`}
+                            onClick={() => handleCloseFlock(f)}
+                            style={{ color: '#059669' }}
+                          >
+                            <CheckCircle2 size={14} aria-hidden="true" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Bar */}
+        <div className="breeder-pagination-bar">
+          <span>
+            Total: <strong>{pagination.total}</strong> record(s) &bull; Page <strong>{pagination.page}</strong> of{' '}
+            <strong>{pagination.pages}</strong>
+          </span>
+          <div style={{ display: 'flex', gap: '0.45rem' }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <ChevronLeft size={14} aria-hidden="true" />
+              Prev
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              disabled={page >= pagination.pages}
+              onClick={() => setPage((p) => Math.min(pagination.pages, p + 1))}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              Next
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
       </div>
 
-      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title={editing ? `Edit Flock — ${editing.flockCode}` : 'New Breeder Flock Batch'} size="lg">
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-          {formError && (
-            <div style={{ padding: '0.75rem', borderRadius: 6, backgroundColor: '#fef2f2', color: '#b91c1c', fontSize: '0.85rem' }}>
-              {formError}
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
-            <AutoCodeField
-              label="Flock Code"
-              value={form.flockCode}
-              onChange={(val) => setForm((p) => ({ ...p, flockCode: val }))}
-              loading={loadingCode}
-              disabled={Boolean(editing)}
-              required
-            />
-            <div>
-              <label className="form-label">Flock Name *</label>
-              <input className="form-input" value={form.flockName} onChange={(e) => setForm((p) => ({ ...p, flockName: e.target.value }))} placeholder="e.g. Cobb Batch 2026-A" required />
-            </div>
-            <div>
-              <label className="form-label">Breed *</label>
-              <select className="form-select" value={form.breed} onChange={(e) => setForm((p) => ({ ...p, breed: e.target.value }))} required>
-                <option value="">-- Select Breed --</option>
-                {breeds.map((b) => <option key={b._id} value={b._id}>{b.breedName} ({b.breedCode})</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="form-label">Placement Date *</label>
-              <input type="date" className="form-input" value={form.placementDate} onChange={(e) => setForm((p) => ({ ...p, placementDate: e.target.value }))} required />
-            </div>
-            <div>
-              <label className="form-label">Hatch Date</label>
-              <input type="date" className="form-input" value={form.hatchDate} onChange={(e) => setForm((p) => ({ ...p, hatchDate: e.target.value }))} />
-            </div>
-            <div>
-              <label className="form-label">Lifecycle Stage</label>
-              <select className="form-select" value={form.lifecycleStage} onChange={(e) => setForm((p) => ({ ...p, lifecycleStage: e.target.value }))}>
-                {LIFECYCLE_STAGES.filter((s) => s !== 'Closed').map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="form-label">Opening Male Count</label>
-              <input type="number" min="0" className="form-input" value={form.openingMaleCount} onChange={(e) => setForm((p) => ({ ...p, openingMaleCount: e.target.value }))} />
-            </div>
-            <div>
-              <label className="form-label">Opening Female Count</label>
-              <input type="number" min="0" className="form-input" value={form.openingFemaleCount} onChange={(e) => setForm((p) => ({ ...p, openingFemaleCount: e.target.value }))} />
-            </div>
-            <div>
-              <label className="form-label">Branch</label>
-              <select className="form-select" value={form.branch} onChange={(e) => setForm((p) => ({ ...p, branch: e.target.value }))}>
-                <option value="">Default Unit Branch</option>
-                {branches.map((b) => <option key={b._id} value={b._id}>{b.name} ({b.code})</option>)}
-              </select>
-            </div>
-          </div>
-
-          <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.875rem' }}>Shed Housing Allocation (Optional)</span>
-              <button type="button" className="btn btn-sm btn-secondary" onClick={addShedRow} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <ListPlus size={14} /> Assign Shed
-              </button>
-            </div>
-            {form.currentSheds.length > 0 && (
-              <table className="table" style={{ fontSize: '0.82rem' }}>
-                <thead>
-                  <tr>
-                    <th>Shed</th>
-                    <th>Male Birds</th>
-                    <th>Female Birds</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {form.currentSheds.map((row, idx) => (
-                    <tr key={idx}>
-                      <td>
-                        <select className="form-select" value={row.shed} onChange={(e) => updateShedRow(idx, 'shed', e.target.value)}>
-                          <option value="">-- Select Shed --</option>
-                          {sheds.filter((s) => s.status !== 'inactive').map((s) => (
-                            <option key={s._id} value={s._id}>{s.shedName} ({s.shedCode}, cap {s.capacityBirds})</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td><input type="number" min="0" className="form-input" value={row.maleCount} onChange={(e) => updateShedRow(idx, 'maleCount', e.target.value)} /></td>
-                      <td><input type="number" min="0" className="form-input" value={row.femaleCount} onChange={(e) => updateShedRow(idx, 'femaleCount', e.target.value)} /></td>
-                      <td><button type="button" className="btn btn-sm btn-secondary" onClick={() => removeShedRow(idx)} style={{ color: '#dc2626' }}>x</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      {/* Add / Edit Modal (Exact 8 Requested Business Fields) */}
+      <Modal
+        isOpen={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={
+          editing
+            ? `Edit Breeder-Flock / Batch Master — ${editing.flock_batch_id || editing.flockCode}`
+            : 'Add Breeder-Flock / Batch Master'
+        }
+        maxWidth="640px"
+        className="breeder-modal"
+      >
+        <form onSubmit={handleSave}>
+          <div className="modal-body">
+            {formError && (
+              <div role="alert" className="breeder-error-banner">
+                {formError}
+              </div>
             )}
+
+            <div className="breeder-form-grid">
+              <div className="breeder-field">
+                <AutoCodeField
+                  label="Flock Batch ID"
+                  value={form.flock_batch_id}
+                  loading={loadingCode}
+                  isEditing={Boolean(editing)}
+                  compactBadge
+                  hint={editing ? 'Primary key (immutable).' : 'Auto-generated sequence preview. Locked permanently upon saving.'}
+                  required
+                />
+              </div>
+
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="flock-batch-status">
+                  Batch Status
+                </label>
+                <input
+                  id="flock-batch-status"
+                  type="text"
+                  className="form-input"
+                  value={form.batch_status}
+                  disabled
+                  readOnly
+                  style={{ backgroundColor: '#f1f5f9', borderColor: '#cbd5e1', fontWeight: 600, color: '#1e293b', cursor: 'not-allowed' }}
+                />
+                <span className="breeder-field-hint">
+                  {editing ? 'Use Close Flock workflow to mark Closed.' : 'Created in Active status.'}
+                </span>
+              </div>
+
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="flock-shed-select">
+                  Shed (Breeder-Shed Master)
+                </label>
+                {editing ? (
+                  <>
+                    <input
+                      id="flock-shed-select"
+                      type="text"
+                      className="form-input"
+                      value={
+                        selectedShedForModal
+                          ? `${selectedShedForModal.shedName} (${selectedShedForModal.shedCode})`
+                          : editing.shed?.shedName || '-'
+                      }
+                      disabled
+                      readOnly
+                      style={{ backgroundColor: '#f8fafc', color: '#475569' }}
+                    />
+                    <span className="breeder-field-hint">
+                      Preserved on Edit (Shed transfer awaits workflow approval).
+                    </span>
+                  </>
+                ) : (
+                  <select
+                    id="flock-shed-select"
+                    className="form-select"
+                    value={form.shed_id}
+                    onChange={(e) => setForm((p) => ({ ...p, shed_id: e.target.value }))}
+                    required
+                  >
+                    <option value="">-- Select Active Shed --</option>
+                    {eligibleCreateSheds.map((s) => (
+                      <option key={s._id} value={s._id}>
+                        {s.shedName} ({s.shedCode} — {s.shedType}, Cap {Number(s.capacityBirds || 0).toLocaleString('en-IN')})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="flock-breed-select">
+                  Breed (Breed Master)
+                </label>
+                {editing ? (
+                  <>
+                    <input
+                      id="flock-breed-select"
+                      type="text"
+                      className="form-input"
+                      value={
+                        selectedBreedForModal
+                          ? `${selectedBreedForModal.breedName} (${selectedBreedForModal.breedCode})`
+                          : editing.breed?.breedName || '-'
+                      }
+                      disabled
+                      readOnly
+                      style={{ backgroundColor: '#f8fafc', color: '#475569' }}
+                    />
+                    <span className="breeder-field-hint">Preserved after flock creation.</span>
+                  </>
+                ) : (
+                  <select
+                    id="flock-breed-select"
+                    className="form-select"
+                    value={form.breed_master_id}
+                    onChange={(e) => setForm((p) => ({ ...p, breed_master_id: e.target.value }))}
+                    required
+                  >
+                    <option value="">-- Select Breed --</option>
+                    {activeBreeds.map((b) => (
+                      <option key={b.breed_master_id || b._id} value={b.breed_master_id || b._id}>
+                        {b.breedName} ({b.breedCode})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="flock-housing-date">
+                  Housing Date
+                </label>
+                <input
+                  id="flock-housing-date"
+                  type="date"
+                  className="form-input"
+                  value={form.housing_date}
+                  onChange={(e) => setForm((p) => ({ ...p, housing_date: e.target.value }))}
+                  required
+                />
+                {modalAgePreview && (
+                  <span className="breeder-field-hint" style={{ color: '#0369a1', fontWeight: 500 }}>
+                    Dynamic Age (from Housing Date): {modalAgePreview}
+                  </span>
+                )}
+              </div>
+
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="flock-lifecycle-phase">
+                  Lifecycle Phase
+                </label>
+                <select
+                  id="flock-lifecycle-phase"
+                  className="form-select"
+                  value={form.lifecycle_phase}
+                  onChange={(e) => setForm((p) => ({ ...p, lifecycle_phase: e.target.value }))}
+                  required
+                >
+                  <option value="">-- Select Lifecycle Phase --</option>
+                  {LIFECYCLE_PHASES.map((phase) => (
+                    <option key={phase} value={phase}>
+                      {phase}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="flock-opening-female">
+                  Opening Female Count
+                </label>
+                <input
+                  id="flock-opening-female"
+                  type="number"
+                  min="0"
+                  step="1"
+                  className="form-input"
+                  placeholder="e.g. 2500"
+                  value={form.opening_female_count}
+                  onChange={(e) => setForm((p) => ({ ...p, opening_female_count: e.target.value }))}
+                  required
+                />
+              </div>
+
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="flock-opening-male">
+                  Opening Male Count
+                </label>
+                <input
+                  id="flock-opening-male"
+                  type="number"
+                  min="0"
+                  step="1"
+                  className="form-input"
+                  placeholder="e.g. 250"
+                  value={form.opening_male_count}
+                  onChange={(e) => setForm((p) => ({ ...p, opening_male_count: e.target.value }))}
+                  required
+                />
+              </div>
+            </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Save size={15} /> {saving ? 'Saving...' : 'Save Flock Batch'}
+          <div className="modal-footer">
+            <button
+              type="button"
+              className="btn btn-secondary breeder-modal-btn"
+              onClick={() => setModalOpen(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary breeder-modal-btn"
+              disabled={saving}
+            >
+              <Save size={15} aria-hidden="true" />
+              <span>{saving ? 'Saving...' : editing ? 'Update Flock Batch' : 'Save Flock Batch'}</span>
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* View Flock / Batch Modal */}
+      <Modal
+        isOpen={viewModalOpen}
+        onClose={() => setViewModalOpen(false)}
+        title="View Breeder-Flock / Batch Master"
+        maxWidth="640px"
+        className="breeder-modal"
+      >
+        {loadingView && !viewingFlock ? (
+          <div className="modal-body" style={{ textAlign: 'center', color: '#64748b' }}>Loading details...</div>
+        ) : viewingFlock ? (
+          <>
+            <div className="modal-body">
+              <div className="breeder-detail-grid">
+                <div>
+                  <div className="breeder-detail-label">Flock Batch ID (flock_batch_id)</div>
+                  <div className="breeder-detail-value" style={{ fontFamily: 'monospace', color: '#065f46' }}>
+                    {viewingFlock.flock_batch_id || viewingFlock.flockCode}
+                  </div>
+                </div>
+                <div>
+                  <div className="breeder-detail-label">Batch Status</div>
+                  <div className="breeder-detail-value">
+                    {viewingFlock.batch_status || (viewingFlock.status === 'closed' ? 'Closed' : 'Active')}
+                  </div>
+                </div>
+                <div>
+                  <div className="breeder-detail-label">Shed (Breeder-Shed Master)</div>
+                  <div className="breeder-detail-value">
+                    {viewingFlock.shed
+                      ? `${viewingFlock.shed.shedName} (${viewingFlock.shed.shedCode})`
+                      : '-'}
+                  </div>
+                  {viewingFlock.shed && (
+                    <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
+                      {viewingFlock.shed.shedType} &bull; Cap{' '}
+                      {Number(viewingFlock.shed.capacityBirds || 0).toLocaleString('en-IN')}
+                      {viewingFlock.shed.branch ? ` • ${viewingFlock.shed.branch.name}` : ''}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <div className="breeder-detail-label">Breed (Breed Master)</div>
+                  <div className="breeder-detail-value">
+                    {viewingFlock.breed
+                      ? `${viewingFlock.breed.breedName} (${viewingFlock.breed.breedCode})`
+                      : '-'}
+                  </div>
+                  {viewingFlock.breed?.speciesCategory && (
+                    <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
+                      {viewingFlock.breed.speciesCategory}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <div className="breeder-detail-label">Housing Date</div>
+                  <div className="breeder-detail-value">
+                    {formatDateDisplay(viewingFlock.housing_date || viewingFlock.placementDate)}
+                  </div>
+                </div>
+                <div>
+                  <div className="breeder-detail-label">Dynamic Age (from Housing Date)</div>
+                  <div className="breeder-detail-value" style={{ color: '#0369a1' }}>
+                    {viewingFlock.age?.fullLabel || computeClientAgePreview(toDateInputValue(viewingFlock.housing_date || viewingFlock.placementDate)) || '-'}
+                  </div>
+                </div>
+                <div>
+                  <div className="breeder-detail-label">Opening Female Count</div>
+                  <div className="breeder-detail-value">
+                    {Number(viewingFlock.opening_female_count ?? viewingFlock.openingFemaleCount ?? 0).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div>
+                  <div className="breeder-detail-label">Opening Male Count</div>
+                  <div className="breeder-detail-value">
+                    {Number(viewingFlock.opening_male_count ?? viewingFlock.openingMaleCount ?? 0).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div>
+                  <div className="breeder-detail-label">Lifecycle Phase</div>
+                  <div className="breeder-detail-value">
+                    {viewingFlock.lifecycle_phase || viewingFlock.lifecycleStage}
+                  </div>
+                </div>
+                {viewingFlock.closureDate && (
+                  <div>
+                    <div className="breeder-detail-label">Closure Date</div>
+                    <div className="breeder-detail-value">{formatDateDisplay(viewingFlock.closureDate)}</div>
+                  </div>
+                )}
+              </div>
+
+              <div
+                style={{
+                  marginTop: '16px',
+                  padding: '14px 16px',
+                  backgroundColor: '#f5f3ff',
+                  border: '1px solid #ddd6fe',
+                  borderRadius: 10,
+                  fontSize: '0.825rem',
+                }}
+              >
+                <div style={{ fontWeight: 700, color: '#5b21b6', marginBottom: '6px' }}>
+                  ERP Cost Tracking &amp; Inventory References
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px', color: '#334155' }}>
+                  <div>
+                    <span style={{ color: '#64748b' }}>Linked Cost Centre:</span>{' '}
+                    <strong>
+                      {viewingFlock.costCentre
+                        ? `${viewingFlock.costCentre.code} — ${viewingFlock.costCentre.name}`
+                        : 'Not linked'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={{ color: '#64748b' }}>Operational Batch:</span>{' '}
+                    <strong>
+                      {viewingFlock.operationalBatch
+                        ? `${viewingFlock.operationalBatch.code} (${viewingFlock.operationalBatch.status})`
+                        : 'Not linked'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="modal-footer">
+              <button type="button" className="btn btn-secondary breeder-modal-btn" onClick={() => setViewModalOpen(false)}>
+                Close
+              </button>
+            </div>
+          </>
+        ) : null}
       </Modal>
     </div>
   );

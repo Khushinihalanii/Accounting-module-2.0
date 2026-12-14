@@ -981,6 +981,266 @@ body {
   flex-shrink: 0;
 }
 
+/* ============================================================================
+   Unified MPWPCL Breeder Module Design System
+   ============================================================================ */
+.breeder-page {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.breeder-page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+.breeder-page-title {
+  font-size: 1.375rem;
+  font-weight: 700;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  letter-spacing: -0.015em;
+}
+
+.breeder-page-subtitle {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.breeder-notice-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-left: 4px solid #2563eb;
+  border-radius: 8px;
+  font-size: 0.825rem;
+  line-height: 1.45;
+  color: #334155;
+}
+
+.breeder-error-banner {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.84rem;
+  margin-bottom: 16px;
+}
+
+.breeder-filter-bar {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
+  padding: 12px 16px;
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.breeder-search-wrap {
+  position: relative;
+  flex: 1 1 240px;
+  max-width: 340px;
+  min-width: 0;
+}
+
+.breeder-search-wrap .form-input {
+  padding-left: 34px;
+  height: 38px;
+}
+
+.breeder-filter-control {
+  height: 38px;
+  font-size: 0.85rem;
+}
+
+.breeder-table-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.breeder-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.data-table.breeder-data-table th {
+  white-space: nowrap;
+  padding: 12px 16px;
+  background: #f8fafc;
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+}
+
+.data-table.breeder-data-table td {
+  padding: 12px 16px;
+  font-size: 0.85rem;
+  vertical-align: middle;
+}
+
+.breeder-actions-cell {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.breeder-action-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.breeder-action-btn + .breeder-action-btn {
+  margin-left: 6px;
+}
+
+.breeder-pagination-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  font-size: 0.81rem;
+  color: #475569;
+}
+
+.breeder-modal {
+  max-width: 640px;
+  width: min(640px, calc(100vw - 2rem));
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.14), 0 8px 10px -6px rgba(15, 23, 42, 0.08);
+}
+
+.breeder-modal.breeder-modal-lg {
+  max-width: 780px;
+  width: min(780px, calc(100vw - 2rem));
+}
+
+.breeder-modal .modal-header {
+  padding: 20px 24px;
+}
+
+.breeder-modal .modal-body {
+  padding: 24px;
+}
+
+.breeder-modal .modal-footer {
+  padding: 16px 24px;
+  background: #f8fafc;
+  gap: 12px;
+}
+
+.breeder-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 20px;
+  align-items: start;
+}
+
+.breeder-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.breeder-field-full {
+  grid-column: 1 / -1;
+}
+
+.breeder-field-label {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  margin-bottom: 6px;
+  font-size: 0.825rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.breeder-field .form-input,
+.breeder-field .form-select {
+  height: 40px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.breeder-field .form-textarea {
+  min-height: 76px;
+  height: auto;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.breeder-field-hint {
+  font-size: 0.725rem;
+  color: #64748b;
+  margin-top: 6px;
+  line-height: 1.35;
+}
+
+.breeder-modal-btn {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.breeder-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
+  background-color: #f8fafc;
+  padding: 18px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+}
+
+.breeder-detail-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.breeder-detail-value {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #0f172a;
+  margin-top: 3px;
+  word-break: break-word;
+}
+
 @keyframes modalIn {
   from {
     opacity: 0;
@@ -2355,6 +2615,40 @@ body {
   .gst-grid-rules,
   .gst-grid-ledgers {
     grid-template-columns: 1fr;
+  }
+
+  .breeder-search-wrap {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
+  .breeder-filter-bar > select,
+  .breeder-filter-bar > input {
+    width: 100% !important;
+  }
+
+  .breeder-modal,
+  .breeder-modal.breeder-modal-lg {
+    width: calc(100vw - 1.5rem);
+    max-height: min(92vh, calc(100vh - 1.5rem));
+  }
+
+  .breeder-modal .modal-header {
+    padding: 16px 20px;
+  }
+
+  .breeder-modal .modal-body {
+    padding: 20px;
+  }
+
+  .breeder-modal .modal-footer {
+    padding: 14px 20px;
+  }
+
+  .breeder-form-grid,
+  .breeder-detail-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
   }
 }
 

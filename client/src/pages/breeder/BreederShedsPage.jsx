@@ -234,17 +234,14 @@ export default function BreederShedsPage() {
   }
 
   return (
-    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-      <div
-        className="page-header"
-        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: 0 }}
-      >
+    <div className="breeder-page">
+      <div className="breeder-page-header">
         <div>
-          <h1 style={{ fontSize: '1.38rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0, color: '#0f172a' }}>
-            <Home size={22} style={{ color: '#059669' }} aria-hidden="true" />
+          <h1 className="breeder-page-title">
+            <Home size={22} style={{ color: '#059669', flexShrink: 0 }} aria-hidden="true" />
             <span>Breeder-Shed Master</span>
           </h1>
-          <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.86rem' }}>
+          <p className="breeder-page-subtitle">
             Manage operational poultry sheds linked to Branch Master under {selectedCompany.name}.
           </p>
         </div>
@@ -252,9 +249,8 @@ export default function BreederShedsPage() {
         {canCreate && (
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-primary breeder-modal-btn"
             onClick={openCreateModal}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
           >
             <Plus size={16} aria-hidden="true" />
             <span>Add Shed</span>
@@ -263,9 +259,9 @@ export default function BreederShedsPage() {
       </div>
 
       {/* Search & Filters */}
-      <div className="card" style={{ padding: '0.9rem 1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
-        <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 320 }}>
-          <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} aria-hidden="true" />
+      <div className="breeder-filter-bar">
+        <div className="breeder-search-wrap">
+          <Search size={15} style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} aria-hidden="true" />
           <input
             type="text"
             className="form-input"
@@ -275,19 +271,18 @@ export default function BreederShedsPage() {
               setPage(1);
               setSearch(e.target.value);
             }}
-            style={{ paddingLeft: '2rem', height: 36 }}
           />
         </div>
 
         <select
-          className="form-select"
+          className="form-select breeder-filter-control"
           aria-label="Filter by Branch"
           value={branchFilter}
           onChange={(e) => {
             setPage(1);
             setBranchFilter(e.target.value);
           }}
-          style={{ width: 190, height: 36 }}
+          style={{ width: 195 }}
         >
           <option value="">All Branches</option>
           {branches.map((b) => (
@@ -298,14 +293,14 @@ export default function BreederShedsPage() {
         </select>
 
         <select
-          className="form-select"
+          className="form-select breeder-filter-control"
           aria-label="Filter by Shed Type"
           value={shedTypeFilter}
           onChange={(e) => {
             setPage(1);
             setShedTypeFilter(e.target.value);
           }}
-          style={{ width: 165, height: 36 }}
+          style={{ width: 165 }}
         >
           <option value="">All Shed Types</option>
           {SHED_TYPES.map((t) => (
@@ -316,14 +311,14 @@ export default function BreederShedsPage() {
         </select>
 
         <select
-          className="form-select"
+          className="form-select breeder-filter-control"
           aria-label="Filter by Status"
           value={statusFilter}
           onChange={(e) => {
             setPage(1);
             setStatusFilter(e.target.value);
           }}
-          style={{ width: 155, height: 36 }}
+          style={{ width: 155 }}
         >
           <option value="">All Statuses</option>
           {SHED_STATUSES.map((st) => (
@@ -335,9 +330,9 @@ export default function BreederShedsPage() {
       </div>
 
       {/* Shed Table */}
-      <div className="card" style={{ overflow: 'hidden', padding: 0 }}>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="table" style={{ width: '100%' }}>
+      <div className="breeder-table-card">
+        <div className="breeder-table-scroll">
+          <table className="data-table breeder-data-table">
             <thead>
               <tr>
                 <th>Shed ID</th>
@@ -426,25 +421,23 @@ export default function BreederShedsPage() {
                           {badge.label}
                         </span>
                       </td>
-                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <td className="breeder-actions-cell">
                         <button
                           type="button"
-                          className="btn btn-sm btn-secondary"
+                          className="btn btn-sm btn-secondary breeder-action-btn"
                           title="View Shed"
                           aria-label={`View ${s.shed_name || s.shedName}`}
                           onClick={() => openViewModal(s)}
-                          style={{ marginRight: 6 }}
                         >
                           <Eye size={14} aria-hidden="true" />
                         </button>
                         {canUpdate && (
                           <button
                             type="button"
-                            className="btn btn-sm btn-secondary"
+                            className="btn btn-sm btn-secondary breeder-action-btn"
                             title="Edit Shed"
                             aria-label={`Edit ${s.shed_name || s.shedName}`}
                             onClick={() => openEditModal(s)}
-                            style={{ marginRight: 6 }}
                           >
                             <Edit2 size={14} aria-hidden="true" />
                           </button>
@@ -452,7 +445,7 @@ export default function BreederShedsPage() {
                         {canDeactivate && !isInactive && (
                           <button
                             type="button"
-                            className="btn btn-sm btn-secondary"
+                            className="btn btn-sm btn-secondary breeder-action-btn"
                             title="Safe Deactivate Shed"
                             aria-label={`Deactivate ${s.shed_name || s.shedName}`}
                             onClick={() => handleSafeDeactivate(s)}
@@ -471,18 +464,7 @@ export default function BreederShedsPage() {
         </div>
 
         {/* Pagination Bar */}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            padding: '0.75rem 1rem',
-            borderTop: '1px solid #e2e8f0',
-            backgroundColor: '#f8fafc',
-            fontSize: '0.8rem',
-            color: '#475569',
-          }}
-        >
+        <div className="breeder-pagination-bar">
           <span>
             Total: <strong>{pagination.total}</strong> shed(s) • Page <strong>{pagination.page}</strong> of{' '}
             <strong>{pagination.pages}</strong>
@@ -515,118 +497,151 @@ export default function BreederShedsPage() {
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editing ? `Edit Breeder-Shed Master — ${editing.shed_code || editing.shedCode}` : 'Add Shed — Breeder-Shed Master'}
-        size="md"
+        maxWidth="640px"
+        className="breeder-modal"
       >
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-          {formError && (
-            <div role="alert" style={{ padding: '0.75rem', borderRadius: 6, backgroundColor: '#fef2f2', color: '#b91c1c', fontSize: '0.85rem' }}>
-              {formError}
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
-            {editing && (
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label className="form-label">Shed ID (Primary Key)</label>
-                <input
-                  className="form-input"
-                  value={editing.shed_id || editing._id || ''}
-                  disabled
-                  style={{ fontFamily: 'monospace', backgroundColor: '#f8fafc', color: '#475569' }}
-                />
+        <form onSubmit={handleSave}>
+          <div className="modal-body">
+            {formError && (
+              <div role="alert" className="breeder-error-banner">
+                {formError}
               </div>
             )}
 
-            <AutoCodeField
-              label="Shed Code"
-              value={form.shed_code}
-              onChange={(val) => setForm((p) => ({ ...p, shed_code: val }))}
-              loading={loadingCode}
-              disabled={Boolean(editing)}
-              required
-            />
+            <div className="breeder-form-grid">
+              {editing && (
+                <div className="breeder-field breeder-field-full">
+                  <label className="form-label breeder-field-label" htmlFor="shed-pk-id">
+                    Shed ID (Primary Key)
+                  </label>
+                  <input
+                    id="shed-pk-id"
+                    className="form-input"
+                    value={editing.shed_id || editing._id || ''}
+                    disabled
+                    readOnly
+                    style={{ fontFamily: 'monospace', backgroundColor: '#f8fafc', color: '#475569' }}
+                  />
+                </div>
+              )}
 
-            <div>
-              <label className="form-label">Branch *</label>
-              <select
-                className="form-select"
-                value={form.branch_id}
-                onChange={(e) => setForm((p) => ({ ...p, branch_id: e.target.value }))}
-                required
-              >
-                <option value="">Select Branch</option>
-                {branches.map((b) => (
-                  <option key={b._id} value={b._id}>
-                    {b.name} ({b.code})
-                  </option>
-                ))}
-              </select>
-            </div>
+              <div className="breeder-field">
+                <AutoCodeField
+                  label="Shed Code"
+                  value={form.shed_code}
+                  loading={loadingCode}
+                  isEditing={Boolean(editing)}
+                  compactBadge
+                  required
+                />
+              </div>
 
-            <div>
-              <label className="form-label">Shed Name *</label>
-              <input
-                className="form-input"
-                value={form.shed_name}
-                onChange={(e) => setForm((p) => ({ ...p, shed_name: e.target.value }))}
-                placeholder="e.g. Breeder House A"
-                required
-              />
-            </div>
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="shed-branch-select">
+                  Branch
+                </label>
+                <select
+                  id="shed-branch-select"
+                  className="form-select"
+                  value={form.branch_id}
+                  onChange={(e) => setForm((p) => ({ ...p, branch_id: e.target.value }))}
+                  required
+                >
+                  <option value="">Select Branch</option>
+                  {branches.map((b) => (
+                    <option key={b._id} value={b._id}>
+                      {b.name} ({b.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label className="form-label">Shed Type *</label>
-              <select
-                className="form-select"
-                value={form.shed_type}
-                onChange={(e) => setForm((p) => ({ ...p, shed_type: e.target.value }))}
-                required
-              >
-                {SHED_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="shed-name-input">
+                  Shed Name
+                </label>
+                <input
+                  id="shed-name-input"
+                  className="form-input"
+                  value={form.shed_name}
+                  onChange={(e) => setForm((p) => ({ ...p, shed_name: e.target.value }))}
+                  placeholder="e.g. Breeder House A"
+                  required
+                />
+              </div>
 
-            <div>
-              <label className="form-label">Maximum Bird Capacity *</label>
-              <input
-                type="number"
-                min="1"
-                step="1"
-                className="form-input"
-                value={form.max_bird_capacity}
-                onChange={(e) => setForm((p) => ({ ...p, max_bird_capacity: e.target.value }))}
-                placeholder="e.g. 5000"
-                required
-              />
-            </div>
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="shed-type-select">
+                  Shed Type
+                </label>
+                <select
+                  id="shed-type-select"
+                  className="form-select"
+                  value={form.shed_type}
+                  onChange={(e) => setForm((p) => ({ ...p, shed_type: e.target.value }))}
+                  required
+                >
+                  {SHED_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label className="form-label">Status *</label>
-              <select
-                className="form-select"
-                value={form.status}
-                onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
-                required
-              >
-                {SHED_STATUSES.map((st) => (
-                  <option key={st.value} value={st.value}>
-                    {st.label}
-                  </option>
-                ))}
-              </select>
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="shed-capacity-input">
+                  Maximum Bird Capacity
+                </label>
+                <input
+                  id="shed-capacity-input"
+                  type="number"
+                  min="1"
+                  step="1"
+                  className="form-input"
+                  value={form.max_bird_capacity}
+                  onChange={(e) => setForm((p) => ({ ...p, max_bird_capacity: e.target.value }))}
+                  placeholder="e.g. 5000"
+                  required
+                />
+              </div>
+
+              <div className="breeder-field">
+                <label className="form-label required breeder-field-label" htmlFor="shed-status-select">
+                  Status
+                </label>
+                <select
+                  id="shed-status-select"
+                  className="form-select"
+                  value={form.status}
+                  onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
+                  required
+                >
+                  {SHED_STATUSES.map((st) => (
+                    <option key={st.value} value={st.value}>
+                      {st.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
+          <div className="modal-footer">
+            <button
+              type="button"
+              className="btn btn-secondary breeder-modal-btn"
+              onClick={() => setModalOpen(false)}
+            >
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Save size={15} aria-hidden="true" /> {saving ? 'Saving...' : 'Save Shed'}
+            <button
+              type="submit"
+              className="btn btn-primary breeder-modal-btn"
+              disabled={saving}
+            >
+              <Save size={15} aria-hidden="true" />
+              <span>{saving ? 'Saving...' : 'Save Shed'}</span>
             </button>
           </div>
         </form>
@@ -637,67 +652,70 @@ export default function BreederShedsPage() {
         isOpen={viewModalOpen}
         onClose={() => setViewModalOpen(false)}
         title={`View Breeder-Shed Master — ${viewingShed?.shed_code || viewingShed?.shedCode || ''}`}
-        size="md"
+        maxWidth="640px"
+        className="breeder-modal"
       >
         {loadingView && !viewingShed ? (
-          <div style={{ padding: '1.5rem', textAlign: 'center', color: '#64748b' }}>Loading shed details...</div>
+          <div className="modal-body" style={{ textAlign: 'center', color: '#64748b' }}>Loading shed details...</div>
         ) : viewingShed ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem', backgroundColor: '#f8fafc', padding: '1rem', borderRadius: 8, border: '1px solid #e2e8f0' }}>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Shed ID (shed_id)</div>
-                <div style={{ fontFamily: 'monospace', fontSize: '0.84rem', fontWeight: 600, color: '#0f172a', marginTop: 2, wordBreak: 'break-all' }}>
-                  {viewingShed.shed_id || viewingShed._id}
+          <>
+            <div className="modal-body">
+              <div className="breeder-detail-grid">
+                <div>
+                  <div className="breeder-detail-label">Shed ID (shed_id)</div>
+                  <div className="breeder-detail-value" style={{ fontFamily: 'monospace', fontSize: '0.84rem' }}>
+                    {viewingShed.shed_id || viewingShed._id}
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Shed Code (shed_code)</div>
-                <div style={{ fontFamily: 'monospace', fontSize: '0.9rem', fontWeight: 700, color: '#065f46', marginTop: 2 }}>
-                  {viewingShed.shed_code || viewingShed.shedCode}
+                <div>
+                  <div className="breeder-detail-label">Shed Code (shed_code)</div>
+                  <div className="breeder-detail-value" style={{ fontFamily: 'monospace', color: '#065f46' }}>
+                    {viewingShed.shed_code || viewingShed.shedCode}
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Shed Name (shed_name)</div>
-                <div style={{ fontSize: '0.92rem', fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
-                  {viewingShed.shed_name || viewingShed.shedName}
+                <div>
+                  <div className="breeder-detail-label">Shed Name (shed_name)</div>
+                  <div className="breeder-detail-value">
+                    {viewingShed.shed_name || viewingShed.shedName}
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Branch (branch_id)</div>
-                <div style={{ fontSize: '0.88rem', color: '#0f172a', marginTop: 2 }}>
-                  {viewingShed.branch ? `${viewingShed.branch.name} (${viewingShed.branch.code})` : '-'}
-                  {viewingShed.branch_id ? (
-                    <div style={{ fontFamily: 'monospace', fontSize: '0.72rem', color: '#64748b' }}>
-                      {viewingShed.branch_id}
-                    </div>
-                  ) : null}
+                <div>
+                  <div className="breeder-detail-label">Branch (branch_id)</div>
+                  <div className="breeder-detail-value" style={{ fontWeight: 500 }}>
+                    {viewingShed.branch ? `${viewingShed.branch.name} (${viewingShed.branch.code})` : '-'}
+                    {viewingShed.branch_id ? (
+                      <div style={{ fontFamily: 'monospace', fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>
+                        {viewingShed.branch_id}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Shed Type (shed_type)</div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
-                  {viewingShed.shed_type || viewingShed.shedType}
+                <div>
+                  <div className="breeder-detail-label">Shed Type (shed_type)</div>
+                  <div className="breeder-detail-value">
+                    {viewingShed.shed_type || viewingShed.shedType}
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Max Bird Capacity</div>
-                <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f172a', marginTop: 2 }}>
-                  {Number(viewingShed.max_bird_capacity ?? viewingShed.capacityBirds ?? 0).toLocaleString('en-IN')} Birds
+                <div>
+                  <div className="breeder-detail-label">Max Bird Capacity</div>
+                  <div className="breeder-detail-value">
+                    {Number(viewingShed.max_bird_capacity ?? viewingShed.capacityBirds ?? 0).toLocaleString('en-IN')} Birds
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Status</div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#0f172a', marginTop: 2 }}>
-                  {STATUS_BADGE_MAP[String(viewingShed.status || '').toLowerCase()]?.label || viewingShed.status}
+                <div>
+                  <div className="breeder-detail-label">Status</div>
+                  <div className="breeder-detail-value">
+                    {STATUS_BADGE_MAP[String(viewingShed.status || '').toLowerCase()]?.label || viewingShed.status}
+                  </div>
                 </div>
               </div>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setViewModalOpen(false)}>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-secondary breeder-modal-btn" onClick={() => setViewModalOpen(false)}>
                 Close
               </button>
             </div>
-          </div>
+          </>
         ) : null}
       </Modal>
     </div>

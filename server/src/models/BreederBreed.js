@@ -99,8 +99,14 @@ const breederBreedSchema = new Schema(
   {
     timestamps: true,
     collection: 'breeder_breeds',
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   }
 );
+
+breederBreedSchema.virtual('breed_master_id').get(function getBreedMasterId() {
+  return this._id ? this._id.toString() : undefined;
+});
 
 breederBreedSchema.index({ company: 1, breedCode: 1 }, { unique: true });
 breederBreedSchema.index({ company: 1, status: 1 });

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Bird, LayoutDashboard, Home, LogOut, X } from 'lucide-react';
+import { Bird, LayoutDashboard, Home, TrendingUp, LogOut, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import Topbar from './Topbar.jsx';
@@ -13,6 +13,8 @@ import Topbar from './Topbar.jsx';
 export default function BreederAppLayout() {
   const { user, hasPermission, getActiveRoleLabel, logout } = useAuth();
   const canViewShedMaster = hasPermission('breeder_sheds.read');
+  const canViewFlockMaster = hasPermission('breeder_flocks.read');
+  const canViewBreedCurves = hasPermission('breeder_masters.read');
   const { settings } = useSystemSettings();
   const location = useLocation();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -80,10 +82,33 @@ export default function BreederAppLayout() {
             <NavLink
               to="/breeder/sheds"
               className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-              style={{ padding: '0.45rem 0.65rem', fontSize: '0.84rem', marginTop: '0.2rem' }}
+              style={{ padding: '0.5rem 0.7rem', fontSize: '0.84rem', marginTop: '0.2rem', lineHeight: 1.3 }}
             >
-              <Home size={16} aria-hidden="true" />
+              <Home size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
               <span className="nav-item-label">Breeder-Shed Master</span>
+            </NavLink>
+          )}
+
+          {canViewFlockMaster && (
+            <NavLink
+              to="/breeder/flocks"
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              style={{ padding: '0.5rem 0.7rem', fontSize: '0.84rem', marginTop: '0.2rem', lineHeight: 1.3 }}
+            >
+              <Bird size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span className="nav-item-label">Breeder-Flock / Batch Master</span>
+            </NavLink>
+          )}
+
+          {canViewBreedCurves && (
+            <NavLink
+              to="/breeder/breed-standard-curves"
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              title="Breeder-Breed Standard Curve Master"
+              style={{ padding: '0.5rem 0.7rem', fontSize: '0.84rem', marginTop: '0.2rem', lineHeight: 1.3 }}
+            >
+              <TrendingUp size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span className="nav-item-label">Breeder-Breed Standard Curve Master</span>
             </NavLink>
           )}
         </nav>

@@ -50,6 +50,28 @@ router.post('/breeds', requirePermission('breeder_masters.create'), breederMaste
 router.put('/breeds/:id', requirePermission('breeder_masters.update'), breederMasterController.updateBreed);
 router.delete('/breeds/:id', requirePermission('breeder_masters.delete'), breederMasterController.deleteBreed);
 
+// Breeder-Breed Standard Curve Master
+router.get(
+  '/breed-standard-curves',
+  requirePermission('breeder_masters.read'),
+  breederMasterController.listBreedStandardCurves
+);
+router.get(
+  '/breed-standard-curves/:id',
+  requirePermission('breeder_masters.read'),
+  breederMasterController.getBreedStandardCurve
+);
+router.post(
+  '/breed-standard-curves',
+  requirePermission('breeder_masters.create'),
+  breederMasterController.createBreedStandardCurve
+);
+router.put(
+  '/breed-standard-curves/:id',
+  requirePermission('breeder_masters.update'),
+  breederMasterController.updateBreedStandardCurve
+);
+
 // Breeder-Shed Master
 router.get('/sheds/next-code', requirePermission('breeder_sheds.create'), breederMasterController.previewShedCode);
 router.get('/sheds', requirePermission('breeder_sheds.read'), breederMasterController.listSheds);
@@ -63,7 +85,7 @@ router.patch(
 );
 router.delete('/sheds/:id', requirePermission('breeder_sheds.delete'), breederMasterController.deleteShed);
 
-// Flock / Batch Master
+// Breeder-Flock / Batch Master
 router.get('/flocks/next-code', requirePermission('breeder_flocks.create'), breederMasterController.previewFlockCode);
 router.get('/flocks', requirePermission('breeder_flocks.read'), breederMasterController.listFlocks);
 router.get('/flocks/:id', requirePermission('breeder_flocks.read'), breederMasterController.getFlock);

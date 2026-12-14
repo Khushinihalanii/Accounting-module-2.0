@@ -13,12 +13,22 @@ export default function AutoCodeField({
   required = true,
   placeholder = 'Auto-generated',
   hint = '',
+  compactBadge = false,
 }) {
   const displayValue = loading ? 'Generating...' : (value || (isEditing ? '—' : 'Auto-generated on save'));
 
   return (
     <div className="form-group" style={{ marginBottom: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4, gap: 6 }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          minHeight: compactBadge ? 22 : undefined,
+          marginBottom: compactBadge ? 6 : 4,
+          gap: 6,
+        }}
+      >
         <label className={`form-label${required ? ' required' : ''}`} style={{ marginBottom: 0, fontWeight: 600 }}>
           {label}
         </label>
@@ -26,16 +36,18 @@ export default function AutoCodeField({
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: 4,
-            fontSize: '0.66rem',
+            gap: compactBadge ? 3 : 4,
+            fontSize: compactBadge ? '0.62rem' : '0.66rem',
             fontWeight: 700,
+            lineHeight: compactBadge ? 1.25 : undefined,
             color: isEditing ? '#475569' : '#1e40af',
             backgroundColor: isEditing ? '#e2e8f0' : '#dbeafe',
-            padding: '2px 6px',
+            padding: compactBadge ? '1px 6px' : '2px 6px',
             borderRadius: 4,
             textTransform: 'uppercase',
             letterSpacing: '0.04em',
             whiteSpace: 'nowrap',
+            flexShrink: 0,
           }}
         >
           {isEditing ? <Lock size={10} /> : <Sparkles size={10} />}
@@ -59,6 +71,8 @@ export default function AutoCodeField({
             color: '#1e293b',
             cursor: 'not-allowed',
             paddingRight: '2rem',
+            height: 40,
+            boxSizing: 'border-box',
           }}
         />
         <Lock
@@ -73,8 +87,18 @@ export default function AutoCodeField({
           }}
         />
       </div>
-      <div style={{ fontSize: '0.71rem', color: '#64748b', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-        <Info size={11} style={{ flexShrink: 0 }} />
+      <div
+        style={{
+          fontSize: '0.72rem',
+          lineHeight: 1.35,
+          color: '#64748b',
+          marginTop: 6,
+          display: 'flex',
+          alignItems: 'flex-start',
+          gap: 5,
+        }}
+      >
+        <Info size={12} style={{ flexShrink: 0, marginTop: 2 }} />
         <span>
           {hint ||
             (isEditing
