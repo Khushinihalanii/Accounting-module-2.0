@@ -25,6 +25,7 @@ import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederOperationsApi } from '../../api/breederOperations.js';
 import { breederMastersAdapter, formatMasterOptionLabel } from '../../api/breederMastersAdapter.js';
 import Modal from '../../components/common/Modal.jsx';
+import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
 
 const FEED_UNITS = ['Kg', 'Bags', 'Tons', 'Quintals', 'Grams'];
@@ -136,6 +137,10 @@ export default function BreederFeedDetailPage() {
   const [viewModalOpen, setViewModalOpen] = useState(false);
   const [viewingRecord, setViewingRecord] = useState(null);
   const [loadingView, setLoadingView] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const reloadAll = useCallback(
     async ({ showSpinner = false } = {}) => {
@@ -524,15 +529,29 @@ export default function BreederFeedDetailPage() {
     }
   };
 
-  const handleDeleteRow = async (rec) => {
-    if (!companyId || rec.status !== 'draft') return;
-    if (!window.confirm(`Delete draft feed entry ${rec.feedEntryNumber}?`)) return;
+  const openDeleteModal = (rec) => {
+    setDeleteError('');
+    setDeleteTarget(rec);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!companyId || !deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
     try {
-      await breederOperationsApi.feedDetails.remove(companyId, rec._id);
-      notify.success(`Draft feed entry ${rec.feedEntryNumber} deleted.`);
-      await reloadAll({ showSpinner: true });
+      await breederOperationsApi.feedDetails.remove(companyId, deleteTarget._id);
+      const deletedNum = deleteTarget.feedEntryNumber;
+      setDeleteTarget(null);
+      notify.success(`Feed detail ${deletedNum} deleted successfully.`);
+      if (feedDetails.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        await reloadAll({ showSpinner: true });
+      }
     } catch (err) {
-      notify.error(err?.message || 'Failed to delete draft feed entry.');
+      setDeleteError(err?.message || 'Failed to delete feed detail entry.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -992,13 +1011,13 @@ export default function BreederFeedDetailPage() {
                               <CheckCircle2 size={14} aria-hidden="true" />
                             </button>
                           )}
-                          {isDraft && canUpdate && (
+                          {canUpdate && (
                             <button
                               type="button"
                               className="btn btn-sm btn-secondary"
-                              title="Delete Draft"
+                              title="Delete Feed Entry"
                               aria-label={`Delete ${rec.feedEntryNumber}`}
-                              onClick={() => handleDeleteRow(rec)}
+                              onClick={() => openDeleteModal(rec)}
                               style={{ color: '#dc2626' }}
                             >
                               <Trash2 size={14} aria-hidden="true" />
@@ -1488,6 +1507,16 @@ export default function BreederFeedDetailPage() {
           </>
         ) : null}
       </Modal>
+
+      <BreederDeleteModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Shed Daily Feed Detail"
+        recordLabel={deleteTarget ? `${deleteTarget.feedEntryNumber} (${deleteTarget.logDateKey || ''})` : ''}
+        deleting={deleting}
+        error={deleteError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

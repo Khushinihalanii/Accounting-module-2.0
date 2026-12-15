@@ -8,6 +8,7 @@ import BreederDailyLog, {
 import BreederShed from '../models/BreederShed.js';
 import BreederFlock from '../models/BreederFlock.js';
 import BreederEggGrading from '../models/BreederEggGrading.js';
+import BreederShedFeedDetail from '../models/BreederShedFeedDetail.js';
 import BreederBreedStandardCurve from '../models/BreederBreedStandardCurve.js';
 import Voucher from '../models/Voucher.js';
 import AuditLog from '../models/AuditLog.js';
@@ -1171,6 +1172,25 @@ export async function deleteDailyLog(companyId, logId, userId = null, scopedBran
     throw createServiceError(
       'Approved daily shed performance logs cannot be deleted.',
       'IMMUTABLE_APPROVED_RECORD',
+      409
+    );
+  }
+  if (doc.status === 'pending_approval') {
+    throw createServiceError(
+      'Pending approval daily shed performance logs cannot be deleted.',
+      'PENDING_APPROVAL_LOCKED',
+      409
+    );
+  }
+
+  const [linkedGrading, linkedFeed] = await Promise.all([
+    BreederEggGrading.exists({ company: companyId, dailyLog: doc._id }),
+    BreederShedFeedDetail.exists({ company: companyId, dailyLog: doc._id }),
+  ]);
+  if (linkedGrading || linkedFeed) {
+    throw createServiceError(
+      'This Daily Shed Performance record cannot be deleted because it is linked to Feed Detail or Egg Grading records.',
+      'DAILY_LOG_IN_USE',
       409
     );
   }

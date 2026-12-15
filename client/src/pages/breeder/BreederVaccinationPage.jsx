@@ -24,6 +24,7 @@ import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederOperationsApi } from '../../api/breederOperations.js';
 import { breederMastersAdapter, formatMasterOptionLabel } from '../../api/breederMastersAdapter.js';
 import Modal from '../../components/common/Modal.jsx';
+import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
 
 const SCHEDULED_AGE_UNITS = ['Days', 'Weeks'];
@@ -145,6 +146,10 @@ export default function BreederVaccinationPage() {
 
   const [viewModalOpen, setViewModalOpen] = useState(false);
   const [viewingRecord, setViewingRecord] = useState(null);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const activeFlocks = useMemo(
     () => flocks.filter((f) => String(f.status || '').toLowerCase() === 'active'),
@@ -428,16 +433,29 @@ export default function BreederVaccinationPage() {
     }
   };
 
-  const handleDeleteRow = async (rec) => {
-    if (!window.confirm(`Delete draft vaccination log ${rec.vaccLogId}? This action cannot be undone.`)) {
-      return;
-    }
+  const openDeleteModal = (rec) => {
+    setDeleteError('');
+    setDeleteTarget(rec);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!companyId || !deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
     try {
-      await breederOperationsApi.vaccinations.remove(companyId, rec._id);
-      notify.success(`Draft ${rec.vaccLogId} deleted.`);
-      await loadPageData({ silent: true });
+      await breederOperationsApi.vaccinations.remove(companyId, deleteTarget._id);
+      const deletedCode = deleteTarget.vaccLogId;
+      setDeleteTarget(null);
+      notify.success(`Vaccination log ${deletedCode} deleted successfully.`);
+      if (vaccinationLogs.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        await loadPageData({ silent: true });
+      }
     } catch (err) {
-      notify.error(err?.message || 'Failed to delete draft vaccination log.');
+      setDeleteError(err?.message || 'Failed to delete vaccination log.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -827,13 +845,13 @@ export default function BreederVaccinationPage() {
                               <CheckCircle2 size={14} aria-hidden="true" />
                             </button>
                           )}
-                          {isDraft && canUpdate && (
+                          {canUpdate && (
                             <button
                               type="button"
                               className="btn btn-sm btn-secondary"
-                              title="Delete Draft"
+                              title="Delete Vaccination Log"
                               aria-label={`Delete ${rec.vaccLogId}`}
-                              onClick={() => handleDeleteRow(rec)}
+                              onClick={() => openDeleteModal(rec)}
                               style={{ color: '#dc2626' }}
                             >
                               <Trash2 size={14} aria-hidden="true" />
@@ -1280,6 +1298,16 @@ export default function BreederVaccinationPage() {
           </div>
         )}
       </Modal>
+
+      <BreederDeleteModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Vaccination / Medicine Log"
+        recordLabel={deleteTarget ? `${deleteTarget.vaccLogId} (${deleteTarget.scheduledDateKey || ''})` : ''}
+        deleting={deleting}
+        error={deleteError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

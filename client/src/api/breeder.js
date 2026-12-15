@@ -69,6 +69,10 @@ export const breederApi = {
       method: 'PUT',
       body: data,
     }),
+  deleteBreedStandardCurve: (companyId, id) =>
+    apiRequest(`/companies/${companyId}/breeder/breed-standard-curves/${id}`, {
+      method: 'DELETE',
+    }),
 
   // Breeder-Shed Master
   getNextShedCode: (companyId) => apiRequest(`/companies/${companyId}/breeder/sheds/next-code`),

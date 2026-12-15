@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   authenticate,
   requireBreederAccess,
+  requireBranchAccess,
   requireCompanyAccess,
   requireModuleAccess,
   requirePermission,
@@ -80,6 +81,11 @@ router.put(
   requirePermission('breeder_masters.update'),
   breederMasterController.updateBreedStandardCurve
 );
+router.delete(
+  '/breed-standard-curves/:id',
+  requirePermission('breeder_masters.delete'),
+  breederMasterController.deleteBreedStandardCurve
+);
 
 // Breeder-Shed Master
 router.get('/sheds/next-code', requirePermission('breeder_sheds.create'), breederMasterController.previewShedCode);
@@ -92,7 +98,12 @@ router.patch(
   requirePermission(['breeder_sheds.update', 'breeder_sheds.delete']),
   breederMasterController.deactivateShed
 );
-router.delete('/sheds/:id', requirePermission('breeder_sheds.delete'), breederMasterController.deleteShed);
+router.delete(
+  '/sheds/:id',
+  requirePermission('breeder_sheds.delete'),
+  requireBranchAccess({ required: false, allowConsolidated: true, allowSuperAdmin: true }),
+  breederMasterController.deleteShed
+);
 
 // Breeder-Flock / Batch Master
 router.get('/flocks/next-code', requirePermission('breeder_flocks.create'), breederMasterController.previewFlockCode);
@@ -106,7 +117,12 @@ router.patch(
   breederMasterController.transitionFlockStage
 );
 router.patch('/flocks/:id/close', requirePermission('breeder_flocks.approve'), breederMasterController.closeFlock);
-router.delete('/flocks/:id', requirePermission('breeder_flocks.delete'), breederMasterController.deleteFlock);
+router.delete(
+  '/flocks/:id',
+  requirePermission('breeder_flocks.delete'),
+  requireBranchAccess({ required: false, allowConsolidated: true, allowSuperAdmin: true }),
+  breederMasterController.deleteFlock
+);
 
 // Breeder Operations (Person 2 modules)
 router.use('/', breederOperationsRoutes);

@@ -24,6 +24,7 @@ import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederOperationsApi } from '../../api/breederOperations.js';
 import { breederMastersAdapter, formatMasterOptionLabel } from '../../api/breederMastersAdapter.js';
 import Modal from '../../components/common/Modal.jsx';
+import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
 
 const STATUS_BADGE_MAP = {
@@ -153,6 +154,10 @@ export default function BreederDispatchPage() {
 
   const [viewModalOpen, setViewModalOpen] = useState(false);
   const [viewingRecord, setViewingRecord] = useState(null);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const activeFlocks = useMemo(
     () => flocks.filter((f) => String(f.status || 'active').toLowerCase() === 'active'),
@@ -455,16 +460,29 @@ export default function BreederDispatchPage() {
     }
   };
 
-  const handleDeleteRow = async (rec) => {
-    if (!window.confirm(`Delete draft dispatch ${rec.dispatchId}? This action cannot be undone.`)) {
-      return;
-    }
+  const openDeleteModal = (rec) => {
+    setDeleteError('');
+    setDeleteTarget(rec);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!companyId || !deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
     try {
-      await breederOperationsApi.dispatches.remove(companyId, rec._id);
-      notify.success(`Draft ${rec.dispatchId} deleted.`);
-      await loadPageData({ silent: true });
+      await breederOperationsApi.dispatches.remove(companyId, deleteTarget._id);
+      const deletedCode = deleteTarget.dispatchId;
+      setDeleteTarget(null);
+      notify.success(`Dispatch ${deletedCode} deleted successfully.`);
+      if (dispatches.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        await loadPageData({ silent: true });
+      }
     } catch (err) {
-      notify.error(err?.message || 'Failed to delete draft dispatch record.');
+      setDeleteError(err?.message || 'Failed to delete dispatch record.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -867,13 +885,13 @@ export default function BreederDispatchPage() {
                               <CheckCircle2 size={14} aria-hidden="true" />
                             </button>
                           )}
-                          {isDraft && canUpdate && (
+                          {canUpdate && (
                             <button
                               type="button"
                               className="btn btn-sm btn-secondary"
-                              title="Delete Draft"
+                              title="Delete Dispatch"
                               aria-label={`Delete ${rec.dispatchId}`}
-                              onClick={() => handleDeleteRow(rec)}
+                              onClick={() => openDeleteModal(rec)}
                               style={{ color: '#dc2626' }}
                             >
                               <Trash2 size={14} aria-hidden="true" />
@@ -1337,6 +1355,16 @@ export default function BreederDispatchPage() {
           </div>
         )}
       </Modal>
+
+      <BreederDeleteModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Hatching Egg Dispatch"
+        recordLabel={deleteTarget ? `${deleteTarget.dispatchId} (${deleteTarget.dispatchDateKey || ''})` : ''}
+        deleting={deleting}
+        error={deleteError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

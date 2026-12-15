@@ -175,8 +175,10 @@ export async function deactivateShed(req, res, next) {
 
 export async function deleteShed(req, res, next) {
   try {
-    const data = await breederMasterService.deleteShed(req.params.companyId, req.params.id, req.user?._id);
-    return successResponse(res, data, 'Breeder-Shed Master record deleted successfully');
+    const data = await breederMasterService.deleteShed(req.params.companyId, req.params.id, req.user?._id, {
+      scopedBranchId: req.branchId || null,
+    });
+    return successResponse(res, data, 'Shed deleted successfully.');
   } catch (err) {
     return handleControllerError(res, err, next);
   }
@@ -254,7 +256,9 @@ export async function transitionFlockStage(req, res, next) {
 
 export async function deleteFlock(req, res, next) {
   try {
-    const data = await breederMasterService.deleteFlock(req.params.companyId, req.params.id, req.user?._id);
+    const data = await breederMasterService.deleteFlock(req.params.companyId, req.params.id, req.user?._id, {
+      scopedBranchId: req.branchId || null,
+    });
     return successResponse(res, data, 'Breeder-Flock / Batch Master record deleted successfully');
   } catch (err) {
     return handleControllerError(res, err, next);
@@ -317,6 +321,19 @@ export async function updateBreedStandardCurve(req, res, next) {
       req.user?._id
     );
     return successResponse(res, data, 'Breeder-Breed Standard Curve Master record updated successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function deleteBreedStandardCurve(req, res, next) {
+  try {
+    const data = await breederBreedCurveService.deleteBreedStandardCurve(
+      req.params.companyId,
+      req.params.id,
+      req.user?._id
+    );
+    return successResponse(res, data, 'Breeder-Breed Standard Curve Master record deleted successfully');
   } catch (err) {
     return handleControllerError(res, err, next);
   }

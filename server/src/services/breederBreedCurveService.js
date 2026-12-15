@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import BreederBreed from '../models/BreederBreed.js';
 import BreederBreedStandardCurve from '../models/BreederBreedStandardCurve.js';
+import BreederDailyLog from '../models/BreederDailyLog.js';
 import AuditLog from '../models/AuditLog.js';
 import {
   MASTER_CODE_CONFIG,
@@ -428,4 +429,48 @@ export async function updateBreedStandardCurve(companyId, curveId, payload = {},
   });
 
   return getBreedStandardCurveById(companyId, doc._id);
+}
+
+export async function deleteBreedStandardCurve(companyId, curveId, userId = null) {
+  if (!curveId || (!isValidObjectId(curveId) && !String(curveId).trim())) {
+    throw createServiceError('Invalid Curve ID.', 'INVALID_ID', 400);
+  }
+  const filter = isValidObjectId(curveId)
+    ? { _id: curveId, company: companyId }
+    : { curveCode: String(curveId).trim().toUpperCase(), company: companyId };
+
+  const doc = await BreederBreedStandardCurve.findOne(filter);
+  if (!doc) {
+    throw createServiceError('Breed Standard Curve record not found.', 'NOT_FOUND', 404);
+  }
+
+  const inUse = await BreederDailyLog.exists({
+    company: companyId,
+    $or: [
+      { 'standardSnapshot.curveId': doc._id },
+      { 'standardSnapshot.breedId': doc.breed, curveAgeWeek: doc.ageWeek },
+    ],
+  });
+  if (inUse) {
+    throw createServiceError(
+      'This Breed Standard Curve cannot be deleted because it is already referenced by Daily Shed Performance records.',
+      'CURVE_IN_USE',
+      409
+    );
+  }
+
+  const oldSnapshot = doc.toObject();
+  await BreederBreedStandardCurve.deleteOne({ _id: doc._id, company: companyId });
+
+  await writeAudit({
+    action: 'BREEDER_CURVE_DELETED',
+    targetId: doc._id,
+    targetName: `${doc.curveCode} — Week ${doc.ageWeek}`,
+    companyId,
+    userId,
+    oldValues: oldSnapshot,
+    description: `Deleted unused Breeder-Breed Standard Curve Master record ${doc.curveCode} (Week ${doc.ageWeek})`,
+  });
+
+  return { deleted: true, _id: doc._id.toString(), curve_id: doc.curveCode || doc._id.toString() };
 }

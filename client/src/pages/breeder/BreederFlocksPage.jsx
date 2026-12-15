@@ -7,6 +7,7 @@ import {
   Edit2,
   Repeat,
   CheckCircle2,
+  Trash2,
   Save,
   Info,
   ChevronLeft,
@@ -19,6 +20,7 @@ import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
+import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 
 const BIRD_STAGES = ['Brooding', 'Growing', 'Layering'];
 const LIFECYCLE_PHASES = BIRD_STAGES;
@@ -102,6 +104,7 @@ export default function BreederFlocksPage() {
   const canCreate = hasPermission('breeder_flocks.create');
   const canUpdate = hasPermission('breeder_flocks.update');
   const canClose = hasPermission('breeder_flocks.approve');
+  const canDelete = hasPermission('breeder_flocks.delete');
 
   const [flocks, setFlocks] = useState([]);
   const [breeds, setBreeds] = useState([]);
@@ -390,6 +393,35 @@ export default function BreederFlocksPage() {
       notify.error(err.message || 'Failed to close flock batch.');
     }
   };
+
+  const openDeleteModal = (flock) => {
+    setDeleteError('');
+    setDeleteTarget(flock);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!companyId || !deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await breederApi.deleteFlock(companyId, deleteTarget._id);
+      setDeleteTarget(null);
+      notify.success('Flock / Batch deleted successfully.');
+      if (flocks.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        await loadData();
+      }
+    } catch (err) {
+      setDeleteError(err.message || 'Failed to delete flock batch.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const selectedShedForModal = sheds.find((s) => String(s._id) === String(form.shed_id));
   const selectedBreedForModal = breeds.find((b) => String(b._id) === String(form.breed_master_id));
@@ -696,6 +728,18 @@ export default function BreederFlocksPage() {
                             style={{ color: '#059669' }}
                           >
                             <CheckCircle2 size={14} aria-hidden="true" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary breeder-action-btn"
+                            title="Delete Flock / Batch"
+                            aria-label={`Delete ${batchId}`}
+                            onClick={() => openDeleteModal(f)}
+                            style={{ color: '#dc2626' }}
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
                           </button>
                         )}
                       </td>
@@ -1233,6 +1277,20 @@ export default function BreederFlocksPage() {
           </div>
         </form>
       </Modal>
+
+      <BreederDeleteModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Flock / Batch"
+        recordLabel={
+          deleteTarget
+            ? `${deleteTarget.flock_batch_id || deleteTarget.flockCode} — ${deleteTarget.breed?.breedName || 'Breed'}`
+            : ''
+        }
+        deleting={deleting}
+        error={deleteError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

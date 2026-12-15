@@ -23,6 +23,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederOperationsApi } from '../../api/breederOperations.js';
 import Modal from '../../components/common/Modal.jsx';
+import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
 
 const STATUS_BADGE_MAP = {
@@ -140,6 +141,10 @@ export default function BreederEggGradingPage() {
 
   const [viewModalOpen, setViewModalOpen] = useState(false);
   const [viewingRecord, setViewingRecord] = useState(null);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const shedFilterOptions = useMemo(() => {
     const map = new Map();
@@ -393,16 +398,29 @@ export default function BreederEggGradingPage() {
     }
   };
 
-  const handleDeleteRow = async (rec) => {
-    if (!window.confirm(`Delete draft egg grading ${rec.eggGradingId}? This action cannot be undone.`)) {
-      return;
-    }
+  const openDeleteModal = (rec) => {
+    setDeleteError('');
+    setDeleteTarget(rec);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!companyId || !deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
     try {
-      await breederOperationsApi.eggGradings.remove(companyId, rec._id);
-      notify.success(`Draft ${rec.eggGradingId} deleted.`);
-      await loadPageData({ silent: true });
+      await breederOperationsApi.eggGradings.remove(companyId, deleteTarget._id);
+      const deletedCode = deleteTarget.eggGradingId;
+      setDeleteTarget(null);
+      notify.success(`Egg grading ${deletedCode} deleted successfully.`);
+      if (eggGradings.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        await loadPageData({ silent: true });
+      }
     } catch (err) {
-      notify.error(err?.message || 'Failed to delete draft egg grading record.');
+      setDeleteError(err?.message || 'Failed to delete egg grading record.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -768,13 +786,13 @@ export default function BreederEggGradingPage() {
                               <CheckCircle2 size={14} aria-hidden="true" />
                             </button>
                           )}
-                          {isDraft && canUpdate && (
+                          {canUpdate && (
                             <button
                               type="button"
                               className="btn btn-sm btn-secondary"
-                              title="Delete Draft"
+                              title="Delete Egg Grading"
                               aria-label={`Delete ${rec.eggGradingId}`}
-                              onClick={() => handleDeleteRow(rec)}
+                              onClick={() => openDeleteModal(rec)}
                               style={{ color: '#dc2626' }}
                             >
                               <Trash2 size={14} aria-hidden="true" />
@@ -1231,6 +1249,16 @@ export default function BreederEggGradingPage() {
           </div>
         )}
       </Modal>
+
+      <BreederDeleteModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Daily Egg Grading"
+        recordLabel={deleteTarget ? `${deleteTarget.eggGradingId} (${deleteTarget.logDateKey || ''})` : ''}
+        deleting={deleting}
+        error={deleteError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

@@ -373,4 +373,111 @@ describe('MPWPCL Breeder-Shed Master – Schema, PK/FK, Validations & Safe Deact
     const flockStillExists = await BreederFlock.findById(flockId).lean();
     assert.equal(flockStillExists.currentSheds[0].shed.toString(), shed1Id);
   });
+
+  test('5. Delete Shed enforces RBAC/branch scope, deletes unlinked sheds, and blocks sheds linked to transactional records', async () => {
+    const db = mongoose.connection.db;
+
+    // Create two fresh sheds under branchA1Id
+    const sUnusedRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        branch_id: branchA1Id,
+        shed_name: 'Disposable Shed A1',
+        shed_type: 'Deep Litter',
+        max_bird_capacity: 1500,
+        status: 'Vacant',
+      });
+    assert.equal(sUnusedRes.status, 201);
+    const unusedShedId = sUnusedRes.body.data._id;
+
+    // Read-only user without breeder_sheds.delete -> 403
+    const supReadRole = await Role.create({
+      name: 'Supervisor Reader',
+      key: `sup_shed_read_${companyAId}`,
+      code: 'SUP_READ',
+      company: companyAId,
+      permissions: ['breeder_sheds.read'],
+      status: 'active',
+    });
+    const readOnlyUser = await User.create({
+      name: 'Read Only Sup',
+      email: 'readonly.shed@mpwpcl.local',
+      passwordHash: TEST_PASS,
+      roles: [supReadRole._id],
+      assignedCompanies: [companyAId],
+      assignedBranches: [branchA1Id],
+      status: 'active',
+    });
+    await readOnlyUser.populate('roles');
+    const readOnlyToken = generateToken(readOnlyUser);
+
+    const noPermDel = await request(app)
+      .delete(`/api/companies/${companyAId}/breeder/sheds/${unusedShedId}`)
+      .set('Authorization', `Bearer ${readOnlyToken}`);
+    assert.equal(noPermDel.status, 403);
+
+    // Mismatched branch context (X-Branch-Id: branchA2Id while shed is on branchA1Id) -> 403
+    const wrongBranchDel = await request(app)
+      .delete(`/api/companies/${companyAId}/breeder/sheds/${unusedShedId}`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .set('X-Branch-Id', branchA2Id);
+    assert.equal(wrongBranchDel.status, 403);
+
+    // Accountant -> 403
+    const accDel = await request(app)
+      .delete(`/api/companies/${companyAId}/breeder/sheds/${unusedShedId}`)
+      .set('Authorization', `Bearer ${accountantToken}`);
+    assert.equal(accDel.status, 403);
+
+    // Valid delete in matching branch context -> 200 and deleted from DB
+    const delOk = await request(app)
+      .delete(`/api/companies/${companyAId}/breeder/sheds/${unusedShedId}`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .set('X-Branch-Id', branchA1Id);
+    assert.equal(delOk.status, 200);
+    assert.equal(delOk.body.message, 'Shed deleted successfully.');
+    assert.equal(await BreederShed.findById(unusedShedId), null);
+
+    // Test transactional collection blocking across Daily Log, Feed Detail, Egg Grading, Vaccination, and Dispatch
+    const expectedLinkedMsg = 'This Shed cannot be deleted because it is already linked to existing records.';
+    const blockingCollections = [
+      'breeder_daily_logs',
+      'breeder_shed_feed_details',
+      'breeder_egg_gradings',
+      'breeder_vaccination_logs',
+      'breeder_egg_dispatches',
+    ];
+
+    for (const colName of blockingCollections) {
+      const linkedShedRes = await request(app)
+        .post(`/api/companies/${companyAId}/breeder/sheds`)
+        .set('Authorization', `Bearer ${supervisorToken}`)
+        .send({
+          branch_id: branchA1Id,
+          shed_name: `Linked Shed ${colName}`,
+          shed_type: 'Cage',
+          max_bird_capacity: 2000,
+          status: 'Active',
+        });
+      assert.equal(linkedShedRes.status, 201);
+      const linkedId = linkedShedRes.body.data._id;
+
+      await db.collection(colName).insertOne({
+        company: new mongoose.Types.ObjectId(companyAId),
+        branch: new mongoose.Types.ObjectId(branchA1Id),
+        shed: new mongoose.Types.ObjectId(linkedId),
+        createdAt: new Date(),
+      });
+
+      const blockedRes = await request(app)
+        .delete(`/api/companies/${companyAId}/breeder/sheds/${linkedId}`)
+        .set('Authorization', `Bearer ${supervisorToken}`)
+        .set('X-Branch-Id', branchA1Id);
+      assert.equal(blockedRes.status, 409);
+      assert.equal(blockedRes.body.error.code, 'SHED_IN_USE');
+      assert.equal(blockedRes.body.error.message, expectedLinkedMsg);
+      assert.ok(await BreederShed.findById(linkedId).lean());
+    }
+  });
 });

@@ -545,5 +545,40 @@ describe('MPWPCL Breeder-Flock / Batch Master – Schema, PK/FK, CostCentre, Age
     assert.ok(actions.includes('BREEDER_FLOCK_CREATED'));
     assert.ok(actions.includes('BREEDER_FLOCK_UPDATED'));
     assert.ok(actions.includes('BREEDER_FLOCK_CLOSED'));
+
+    // Also block hard delete when linked to breeder_shed_feed_details, breeder_egg_gradings, or breeder_egg_dispatches
+    for (const opCol of ['breeder_shed_feed_details', 'breeder_egg_gradings', 'breeder_egg_dispatches']) {
+      const fTempRes = await request(app)
+        .post(`/api/companies/${companyAId}/breeder/flocks`)
+        .set('Authorization', `Bearer ${supervisorToken}`)
+        .send({
+          shed_id: activeShedId,
+          breed_master_id: activeBreedId,
+          housing_date: '2026-12-02',
+          opening_female_count: 100,
+          opening_male_count: 10,
+          lifecycle_phase: 'Brooding',
+        });
+      assert.equal(fTempRes.status, 201);
+      const tempFlockId = fTempRes.body.data._id;
+
+      // Cross-branch delete denied (403) when X-Branch-Id doesn't match flock branch
+      const wrongBranchFlockDel = await request(app)
+        .delete(`/api/companies/${companyAId}/breeder/flocks/${tempFlockId}`)
+        .set('Authorization', `Bearer ${supervisorToken}`)
+        .set('X-Branch-Id', otherBranchId);
+      assert.equal(wrongBranchFlockDel.status, 403);
+
+      await db.collection(opCol).insertOne({
+        company: new mongoose.Types.ObjectId(companyAId),
+        flock: new mongoose.Types.ObjectId(tempFlockId),
+        createdAt: new Date(),
+      });
+      const blockRes = await request(app)
+        .delete(`/api/companies/${companyAId}/breeder/flocks/${tempFlockId}`)
+        .set('Authorization', `Bearer ${supervisorToken}`);
+      assert.equal(blockRes.status, 409);
+      assert.equal(blockRes.body.error.code, 'FLOCK_IN_USE');
+    }
   });
 });

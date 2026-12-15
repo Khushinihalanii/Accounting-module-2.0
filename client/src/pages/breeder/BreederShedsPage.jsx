@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Home, Plus, Search, Eye, Edit2, PowerOff, Save, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Home, Plus, Search, Eye, Edit2, PowerOff, Trash2, Save, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -7,6 +7,7 @@ import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
+import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 
 const SHED_TYPES = ['Deep Litter', 'Cage'];
 const SHED_STATUSES = [
@@ -40,7 +41,8 @@ export default function BreederShedsPage() {
 
   const canCreate = hasPermission('breeder_sheds.create');
   const canUpdate = hasPermission('breeder_sheds.update');
-  const canDeactivate = hasPermission('breeder_sheds.update') || hasPermission('breeder_sheds.delete');
+  const canDelete = hasPermission('breeder_sheds.delete');
+  const canDeactivate = hasPermission('breeder_sheds.update') || canDelete;
 
   const [sheds, setSheds] = useState([]);
   const [branches, setBranches] = useState([]);
@@ -64,6 +66,10 @@ export default function BreederShedsPage() {
   const [viewModalOpen, setViewModalOpen] = useState(false);
   const [viewingShed, setViewingShed] = useState(null);
   const [loadingView, setLoadingView] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const loadData = useCallback(async () => {
     if (!companyId || loadingBranches) return;
@@ -232,6 +238,31 @@ export default function BreederShedsPage() {
     }
   };
 
+  const openDeleteModal = (shed) => {
+    setDeleteError('');
+    setDeleteTarget(shed);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!companyId || !deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await breederApi.deleteShed(companyId, deleteTarget.shed_id || deleteTarget._id);
+      setDeleteTarget(null);
+      notify.success('Shed deleted successfully.');
+      if (sheds.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        await loadData();
+      }
+    } catch (err) {
+      setDeleteError(err.message || 'Failed to delete shed.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   if (!companyId) {
     return (
       <div className="card" style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
@@ -272,7 +303,7 @@ export default function BreederShedsPage() {
           <input
             type="text"
             className="form-input"
-            placeholder="Search by Shed ID, Code, or Name..."
+            placeholder="Search by Shed Code or Name..."
             value={search}
             onChange={(e) => {
               setPage(1);
@@ -342,7 +373,6 @@ export default function BreederShedsPage() {
           <table className="data-table breeder-data-table">
             <thead>
               <tr>
-                <th>Shed ID</th>
                 <th>Shed Code</th>
                 <th>Shed Name</th>
                 <th>Branch</th>
@@ -355,42 +385,25 @@ export default function BreederShedsPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                     Loading Breeder-Shed Master records...
                   </td>
                 </tr>
               ) : sheds.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                     No sheds found in Breeder-Shed Master.
                   </td>
                 </tr>
               ) : (
                 sheds.map((s) => {
                   const idStr = s.shed_id || s._id || '';
-                  const shortId = idStr.length > 10 ? `...${idStr.slice(-8)}` : idStr;
                   const stKey = String(s.status || 'active').toLowerCase();
                   const badge = STATUS_BADGE_MAP[stKey] || { label: s.status, bg: '#f1f5f9', color: '#475569' };
                   const isInactive = stKey === 'inactive';
 
                   return (
                     <tr key={idStr}>
-                      <td>
-                        <span
-                          title={idStr}
-                          style={{
-                            fontFamily: 'monospace',
-                            fontSize: '0.78rem',
-                            color: '#475569',
-                            backgroundColor: '#f8fafc',
-                            padding: '2px 6px',
-                            borderRadius: 4,
-                            border: '1px solid #e2e8f0',
-                          }}
-                        >
-                          {shortId}
-                        </span>
-                      </td>
                       <td>
                         <span
                           style={{
@@ -456,9 +469,21 @@ export default function BreederShedsPage() {
                             title="Safe Deactivate Shed"
                             aria-label={`Deactivate ${s.shed_name || s.shedName}`}
                             onClick={() => handleSafeDeactivate(s)}
-                            style={{ color: '#dc2626' }}
+                            style={{ color: '#b45309' }}
                           >
                             <PowerOff size={14} aria-hidden="true" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary breeder-action-btn"
+                            title="Delete Shed"
+                            aria-label={`Delete ${s.shed_name || s.shedName}`}
+                            onClick={() => openDeleteModal(s)}
+                            style={{ color: '#dc2626' }}
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
                           </button>
                         )}
                       </td>
@@ -725,6 +750,20 @@ export default function BreederShedsPage() {
           </>
         ) : null}
       </Modal>
+
+      <BreederDeleteModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Shed"
+        recordLabel={
+          deleteTarget
+            ? `${deleteTarget.shed_name || deleteTarget.shedName} (${deleteTarget.shed_code || deleteTarget.shedCode})`
+            : ''
+        }
+        deleting={deleting}
+        error={deleteError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

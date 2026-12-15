@@ -24,6 +24,7 @@ import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederOperationsApi } from '../../api/breederOperations.js';
 import { breederMastersAdapter, formatMasterOptionLabel } from '../../api/breederMastersAdapter.js';
 import Modal from '../../components/common/Modal.jsx';
+import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
 
 const WATER_UNITS = ['Liters', 'Gallons', 'mL'];
@@ -177,6 +178,10 @@ export default function BreederDailyPerformancePage() {
   const [viewModalOpen, setViewModalOpen] = useState(false);
   const [viewingLog, setViewingLog] = useState(null);
   const [loadingView, setLoadingView] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const reloadAll = useCallback(
     async ({ showSpinner = false } = {}) => {
@@ -650,15 +655,29 @@ export default function BreederDailyPerformancePage() {
     }
   };
 
-  const handleDeleteRow = async (log) => {
-    if (!companyId || log.status !== 'draft') return;
-    if (!window.confirm(`Delete draft entry ${log.logNumber} (${log.logDateKey})?`)) return;
+  const openDeleteModal = (log) => {
+    setDeleteError('');
+    setDeleteTarget(log);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!companyId || !deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
     try {
-      await breederOperationsApi.dailyLogs.remove(companyId, log._id);
-      notify.success(`Draft entry ${log.logNumber} deleted.`);
-      await reloadAll({ showSpinner: true });
+      await breederOperationsApi.dailyLogs.remove(companyId, deleteTarget._id);
+      const deletedNum = deleteTarget.logNumber;
+      setDeleteTarget(null);
+      notify.success(`Daily log ${deletedNum} deleted successfully.`);
+      if (logs.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        await reloadAll({ showSpinner: true });
+      }
     } catch (err) {
-      notify.error(err?.message || 'Failed to delete draft entry.');
+      setDeleteError(err?.message || 'Failed to delete daily shed performance entry.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -1180,13 +1199,13 @@ export default function BreederDailyPerformancePage() {
                               <CheckCircle2 size={14} aria-hidden="true" />
                             </button>
                           )}
-                          {isDraft && canUpdate && (
+                          {canUpdate && (
                             <button
                               type="button"
                               className="btn btn-sm btn-secondary"
-                              title="Delete Draft"
+                              title="Delete Entry"
                               aria-label={`Delete ${log.logNumber}`}
-                              onClick={() => handleDeleteRow(log)}
+                              onClick={() => openDeleteModal(log)}
                               style={{ color: '#dc2626' }}
                             >
                               <Trash2 size={14} aria-hidden="true" />
@@ -2281,6 +2300,16 @@ export default function BreederDailyPerformancePage() {
           </>
         ) : null}
       </Modal>
+
+      <BreederDeleteModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Daily Shed Performance Entry"
+        recordLabel={deleteTarget ? `${deleteTarget.logNumber} (${deleteTarget.logDateKey})` : ''}
+        deleting={deleting}
+        error={deleteError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

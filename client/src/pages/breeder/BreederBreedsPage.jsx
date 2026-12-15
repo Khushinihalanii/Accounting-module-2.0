@@ -6,6 +6,7 @@ import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
+import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 
 const SPECIES_CATEGORIES = [
   'Parent Stock - Broiler',
@@ -49,6 +50,9 @@ export default function BreederBreedsPage() {
   const [loadingCode, setLoadingCode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const loadBreeds = useCallback(async () => {
     if (!companyId) return;
@@ -216,15 +220,24 @@ export default function BreederBreedsPage() {
     }
   };
 
-  const handleDelete = async (breed) => {
-    if (!companyId) return;
-    if (!window.confirm(`Delete breed "${breed.breedName}" (${breed.breedCode})?`)) return;
+  const openDeleteModal = (breed) => {
+    setDeleteError('');
+    setDeleteTarget(breed);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!companyId || !deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
     try {
-      await breederApi.deleteBreed(companyId, breed._id);
-      notify.success('Breed deleted.');
+      await breederApi.deleteBreed(companyId, deleteTarget._id);
+      setDeleteTarget(null);
+      notify.success('Breed deleted successfully.');
       await loadBreeds();
     } catch (err) {
-      notify.error(err.message || 'Failed to delete breed.');
+      setDeleteError(err.message || 'Failed to delete breed.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -344,7 +357,7 @@ export default function BreederBreedsPage() {
                           className="btn btn-sm btn-secondary breeder-action-btn"
                           title="Delete Breed"
                           aria-label={`Delete ${b.breedName}`}
-                          onClick={() => handleDelete(b)}
+                          onClick={() => openDeleteModal(b)}
                           style={{ color: '#dc2626' }}
                         >
                           <Trash2 size={14} aria-hidden="true" />
@@ -559,6 +572,16 @@ export default function BreederBreedsPage() {
           </div>
         </form>
       </Modal>
+
+      <BreederDeleteModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Breed"
+        recordLabel={deleteTarget ? `${deleteTarget.breedName} (${deleteTarget.breedCode})` : ''}
+        deleting={deleting}
+        error={deleteError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

@@ -16,6 +16,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
+import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 
 const EMPTY_WEEK_ROW = {
   age_week: '',
@@ -52,6 +53,7 @@ export default function BreederBreedCurvesPage() {
 
   const canCreate = hasPermission('breeder_masters.create');
   const canUpdate = hasPermission('breeder_masters.update');
+  const canDelete = hasPermission('breeder_masters.delete');
 
   const [curves, setCurves] = useState([]);
   const [breeds, setBreeds] = useState([]);
@@ -74,6 +76,10 @@ export default function BreederBreedCurvesPage() {
   const [viewModalOpen, setViewModalOpen] = useState(false);
   const [viewingCurve, setViewingCurve] = useState(null);
   const [loadingView, setLoadingView] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const loadData = useCallback(async () => {
     if (!companyId) return;
@@ -152,6 +158,31 @@ export default function BreederBreedCurvesPage() {
       notify.error(err.message || 'Failed to load standard curve details.');
     } finally {
       setLoadingView(false);
+    }
+  };
+
+  const openDeleteModal = (curve) => {
+    setDeleteError('');
+    setDeleteTarget(curve);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!companyId || !deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await breederApi.deleteBreedStandardCurve(companyId, deleteTarget._id || deleteTarget.curve_id);
+      setDeleteTarget(null);
+      notify.success('Standard curve deleted successfully.');
+      if (curves.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        await loadData();
+      }
+    } catch (err) {
+      setDeleteError(err.message || 'Failed to delete standard curve record.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -467,6 +498,18 @@ export default function BreederBreedCurvesPage() {
                             onClick={() => openEditModal(c)}
                           >
                             <Edit2 size={14} aria-hidden="true" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary breeder-action-btn"
+                            title="Delete Standard Curve"
+                            aria-label={`Delete curve Week ${c.age_week ?? c.ageWeek}`}
+                            onClick={() => openDeleteModal(c)}
+                            style={{ color: '#dc2626' }}
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
                           </button>
                         )}
                       </td>
@@ -849,6 +892,20 @@ export default function BreederBreedCurvesPage() {
           </>
         ) : null}
       </Modal>
+
+      <BreederDeleteModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Breed Standard Curve"
+        recordLabel={
+          deleteTarget
+            ? `${deleteTarget.curve_id || deleteTarget.curveCode || ''} — ${deleteTarget.breed?.breedName || 'Breed'} (Week ${deleteTarget.age_week ?? deleteTarget.ageWeek})`
+            : ''
+        }
+        deleting={deleting}
+        error={deleteError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

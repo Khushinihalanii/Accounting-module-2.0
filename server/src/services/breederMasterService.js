@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import BreederUnitConfig from '../models/BreederUnitConfig.js';
 import BreederBreed from '../models/BreederBreed.js';
+import BreederBreedStandardCurve from '../models/BreederBreedStandardCurve.js';
 import BreederShed from '../models/BreederShed.js';
 import BreederFlock from '../models/BreederFlock.js';
 import Branch from '../models/Branch.js';
@@ -540,10 +541,18 @@ export async function deleteBreed(companyId, breedId, userId = null) {
     throw createServiceError('Breed not found.', 'NOT_FOUND', 404);
   }
 
-  const inUse = await BreederFlock.exists({ company: companyId, breed: breedId });
-  if (inUse) {
+  const inUseFlock = await BreederFlock.exists({ company: companyId, breed: breedId });
+  if (inUseFlock) {
     throw createServiceError(
-      'Cannot delete a breed that is referenced by existing breeder flocks. Mark it inactive instead.',
+      'This Breed cannot be deleted because it is already linked to existing Flock/Batch records.',
+      'BREED_IN_USE',
+      409
+    );
+  }
+  const inUseCurve = await BreederBreedStandardCurve.exists({ company: companyId, breed: breedId });
+  if (inUseCurve) {
+    throw createServiceError(
+      'This Breed cannot be deleted because it is already linked to existing Breed Standard Curve records.',
       'BREED_IN_USE',
       409
     );
@@ -651,6 +660,16 @@ async function assertNoActiveFlockInShed(companyId, shedId) {
   }
 }
 
+/**
+ * Return collection descriptors matching collectionNames without passing $in inside
+ * db.listCollections(), which MongoDB Atlas rejects ("can't get regex from filter doc not a regex").
+ */
+async function getExistingCollections(db, collectionNames) {
+  const targetNames = new Set(collectionNames);
+  const cols = await db.listCollections({}, { nameOnly: true }).toArray();
+  return cols.filter((colInfo) => targetNames.has(colInfo.name));
+}
+
 async function assertNoHistoricalReferencesInShed(companyId, shedId) {
   const flockRef = await BreederFlock.exists({
     company: companyId,
@@ -658,7 +677,7 @@ async function assertNoHistoricalReferencesInShed(companyId, shedId) {
   });
   if (flockRef) {
     throw createServiceError(
-      'Cannot hard-delete a shed linked to flock records. Use Safe Deactivate instead.',
+      'This Shed cannot be deleted because it is already linked to existing records.',
       'SHED_IN_USE',
       409
     );
@@ -670,11 +689,14 @@ async function assertNoHistoricalReferencesInShed(companyId, shedId) {
     const shedObjId = new mongoose.Types.ObjectId(shedId);
     const operationalCollections = [
       'breeder_daily_logs',
+      'breeder_shed_feed_details',
+      'breeder_egg_gradings',
       'breeder_egg_collections',
       'breeder_vaccination_logs',
+      'breeder_egg_dispatches',
       'breeder_flock_housings',
     ];
-    const existingCols = await db.listCollections({ name: { $in: operationalCollections } }).toArray();
+    const existingCols = await getExistingCollections(db, operationalCollections);
     for (const colInfo of existingCols) {
       const refDoc = await db.collection(colInfo.name).findOne(
         {
@@ -685,7 +707,7 @@ async function assertNoHistoricalReferencesInShed(companyId, shedId) {
       );
       if (refDoc) {
         throw createServiceError(
-          `Cannot hard-delete a shed linked to operational records in ${colInfo.name}. Use Safe Deactivate instead.`,
+          'This Shed cannot be deleted because it is already linked to existing records.',
           'SHED_IN_USE',
           409
         );
@@ -994,7 +1016,7 @@ export async function deactivateShed(companyId, shedId, userId = null) {
   return getShedById(companyId, doc._id);
 }
 
-export async function deleteShed(companyId, shedId, userId = null) {
+export async function deleteShed(companyId, shedId, userId = null, options = {}) {
   if (!isValidObjectId(shedId)) {
     throw createServiceError('Invalid shed ID.', 'INVALID_ID', 400);
   }
@@ -1003,7 +1025,10 @@ export async function deleteShed(companyId, shedId, userId = null) {
     throw createServiceError('Shed not found.', 'NOT_FOUND', 404);
   }
 
-  await assertNoActiveFlockInShed(companyId, shedId);
+  if (options?.scopedBranchId && doc.branch && String(doc.branch) !== String(options.scopedBranchId)) {
+    throw createServiceError('Access denied. This Shed belongs to another branch.', 'FORBIDDEN', 403);
+  }
+
   await assertNoHistoricalReferencesInShed(companyId, shedId);
 
   const oldSnapshot = doc.toObject();
@@ -1371,11 +1396,14 @@ async function assertNoHistoricalOperationalRecordsInFlock(companyId, flockDoc) 
     const flockObjId = new mongoose.Types.ObjectId(flockDoc._id);
     const operationalCollections = [
       'breeder_daily_logs',
+      'breeder_shed_feed_details',
+      'breeder_egg_gradings',
       'breeder_egg_collections',
       'breeder_vaccination_logs',
+      'breeder_egg_dispatches',
       'breeder_flock_housings',
     ];
-    const existingCols = await db.listCollections({ name: { $in: operationalCollections } }).toArray();
+    const existingCols = await getExistingCollections(db, operationalCollections);
     for (const colInfo of existingCols) {
       const refDoc = await db.collection(colInfo.name).findOne(
         {
@@ -2128,13 +2156,16 @@ export async function closeFlock(companyId, flockId, payload = {}, userId = null
   return getFlockById(companyId, doc._id);
 }
 
-export async function deleteFlock(companyId, flockId, userId = null) {
+export async function deleteFlock(companyId, flockId, userId = null, options = {}) {
   if (!isValidObjectId(flockId)) {
     throw createServiceError('Invalid flock ID.', 'INVALID_ID', 400);
   }
   const doc = await BreederFlock.findOne({ _id: flockId, company: companyId });
   if (!doc) {
     throw createServiceError('Breeder-Flock / Batch Master record not found.', 'NOT_FOUND', 404);
+  }
+  if (options?.scopedBranchId && doc.branch && String(doc.branch) !== String(options.scopedBranchId)) {
+    throw createServiceError('Access denied. This Flock belongs to another branch.', 'FORBIDDEN', 403);
   }
   if (doc.status === 'closed') {
     throw createServiceError('Closed flocks cannot be deleted to preserve costing audit history.', 'FLOCK_CLOSED', 409);

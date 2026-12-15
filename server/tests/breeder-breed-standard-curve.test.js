@@ -472,4 +472,68 @@ describe('MPWPCL Breeder-Breed Standard Curve Master – Schema, PK/FK, Validati
     assert.equal(validBulk.body.data.curves[0].curve_id, 'CUR-003');
     assert.equal(validBulk.body.data.curves[1].curve_id, 'CUR-004');
   });
+
+  test('5. Delete Standard Curve enforces RBAC, blocks curve/breed with dependent records, and deletes unused curve', async () => {
+    // Supervisor without breeder_masters.delete -> 403
+    const deniedCurveDel = await request(app)
+      .delete(`/api/companies/${companyAId}/breeder/breed-standard-curves/${curve1Id}`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(deniedCurveDel.status, 403);
+
+    // Grant breeder_masters.delete via a dedicated delete-authorized supervisor
+    const supDelRole = await Role.create({
+      name: 'Supervisor Delete',
+      key: `sup_curve_del_${companyAId}`,
+      code: 'SUP_DEL',
+      company: companyAId,
+      permissions: ['breeder_masters.read', 'breeder_masters.delete'],
+      status: 'active',
+    });
+    const delUser = await User.create({
+      name: 'Delete Supervisor',
+      email: 'sup.curvedel@mpwpcl.local',
+      passwordHash: TEST_PASS,
+      roles: [supDelRole._id],
+      assignedCompanies: [companyAId],
+      allBranchesAccess: true,
+      status: 'active',
+    });
+    await delUser.populate('roles');
+    const delToken = generateToken(delUser);
+
+    // Deleting breedA1Id while standard curves exist -> 409 BREED_IN_USE
+    const breedWithCurveRes = await request(app)
+      .delete(`/api/companies/${companyAId}/breeder/breeds/${breedA1Id}`)
+      .set('Authorization', `Bearer ${delToken}`);
+    assert.equal(breedWithCurveRes.status, 409);
+    assert.equal(breedWithCurveRes.body.error.code, 'BREED_IN_USE');
+
+    // Insert Daily Log referencing curve1Id -> deleting curve1Id must be blocked (409 CURVE_IN_USE)
+    const db = mongoose.connection.db;
+    await db.collection('breeder_daily_logs').insertOne({
+      company: new mongoose.Types.ObjectId(companyAId),
+      standardSnapshot: {
+        breedId: new mongoose.Types.ObjectId(breedA1Id),
+        curveId: new mongoose.Types.ObjectId(curve1Id),
+      },
+      curveAgeWeek: 28,
+      createdAt: new Date(),
+    });
+
+    const blockedCurveRes = await request(app)
+      .delete(`/api/companies/${companyAId}/breeder/breed-standard-curves/${curve1Id}`)
+      .set('Authorization', `Bearer ${delToken}`);
+    assert.equal(blockedCurveRes.status, 409);
+    assert.equal(blockedCurveRes.body.error.code, 'CURVE_IN_USE');
+
+    // Unused curve (curve2Id) deletes cleanly -> 200 and removed from DB
+    const okCurveDel = await request(app)
+      .delete(`/api/companies/${companyAId}/breeder/breed-standard-curves/${curve2Id}`)
+      .set('Authorization', `Bearer ${delToken}`);
+    assert.equal(okCurveDel.status, 200);
+    assert.equal(
+      await db.collection('breeder_breed_standard_curves').findOne({ _id: new mongoose.Types.ObjectId(curve2Id) }),
+      null
+    );
+  });
 });
