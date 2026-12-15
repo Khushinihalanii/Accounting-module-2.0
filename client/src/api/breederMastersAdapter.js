@@ -1,8 +1,7 @@
 import { breederApi } from './breeder.js';
+import { breederOperationsApi } from './breederOperations.js';
 import { branchesApi } from './branches.js';
 import { inventoryMastersApi } from './inventory.js';
-import { TEMP_FEED_ITEM_OPTIONS, TEMP_GODOWN_OPTIONS } from '../data/breederFeedTempOptions.js';
-import { TEMP_MEDICINE_ITEM_OPTIONS } from '../data/breederVaccinationTempOptions.js';
 
 /**
  * Isolated Master Integration Service for Breeder Operations.
@@ -30,6 +29,12 @@ export function normalizeShedOption(raw) {
     name: name || code || 'Unnamed Shed',
     shedType: raw.shed_type || raw.shedType || '',
     capacityBirds: Number(raw.max_bird_capacity ?? raw.capacityBirds ?? 0),
+    occupiedBirds: Number(raw.occupied_birds ?? raw.occupiedBirds ?? 0),
+    availableCapacity: Number(
+      raw.available_capacity ??
+        raw.availableCapacity ??
+        Math.max(0, Number(raw.max_bird_capacity ?? raw.capacityBirds ?? 0) - Number(raw.occupied_birds ?? raw.occupiedBirds ?? 0))
+    ),
     status: String(raw.status || 'active').toLowerCase(),
     branchId: raw.branch_id || raw.branch?._id || raw.branch || null,
   };
@@ -88,14 +93,28 @@ export const breederMastersAdapter = {
     }
   },
 
-  async listFlocksWithMeta(companyId) {
+  async listFlocksWithMeta(companyId, { shedId = '', branchId = '' } = {}) {
     try {
-      const res = await breederApi.listFlocks(companyId, { status: 'active' });
+      const params = { status: 'active' };
+      if (shedId) params.shed_id = shedId;
+      if (branchId) params.branchId = branchId;
+      const res = await breederApi.listFlocks(companyId, params);
       const items = extractList(res, 'flocks')
         .map(normalizeFlockOption)
         .filter((f) => f && f.status === 'active');
       return { items, apiError: null };
     } catch (err) {
+      if (shedId) {
+        try {
+          const opRes = await breederOperationsApi.dailyLogs.listFlockOptions(companyId, { shedId, branchId });
+          const items = extractList(opRes, 'flocks')
+            .map(normalizeFlockOption)
+            .filter((f) => f && f.status === 'active');
+          return { items, apiError: null };
+        } catch {
+          // Fall through to error return
+        }
+      }
       return {
         items: [],
         apiError: err?.message || 'Unable to load Flock Master records.',
@@ -121,7 +140,29 @@ export const breederMastersAdapter = {
     };
   },
 
-  async listFeedItemsWithMeta(companyId) {
+  async listFeedItemsWithMeta(companyId, branchId = '') {
+    try {
+      const res = await breederOperationsApi.feedDetails.listMasterOptions(companyId, {
+        branchId: branchId || undefined,
+      });
+      const rawItems = extractList(res, 'feedItems');
+      const items = rawItems
+        .map((item) => ({
+          _id: String(item._id),
+          code: String(item.code || '').trim(),
+          name: String(item.name || '').trim() || String(item.code || 'Unnamed Item'),
+          defaultUnit: item.uom?.symbol || 'Kg',
+          categoryName: item.category?.name || '',
+          isTestMaster: Boolean(item.isTestMaster),
+          isTempOption: false,
+        }))
+        .filter((i) => Boolean(i._id));
+
+      return { items, source: items.length > 0 ? 'api' : 'empty', apiError: null };
+    } catch {
+      // Fallback for legacy callers with direct inventory permission
+    }
+
     try {
       const res = await inventoryMastersApi.listStockItems(companyId, { status: 'active' });
       const rawItems = extractList(res, 'items');
@@ -131,28 +172,55 @@ export const breederMastersAdapter = {
           code: String(item.code || '').trim(),
           name: String(item.name || '').trim() || String(item.code || 'Unnamed Item'),
           defaultUnit: item.uom?.symbol || 'Kg',
+          categoryName: item.category?.name || '',
           isTempOption: false,
         }))
         .filter((i) => Boolean(i._id));
 
-      if (items.length > 0) {
-        return { items, source: 'api', apiError: null };
-      }
-      return { items: TEMP_FEED_ITEM_OPTIONS, source: 'temp', apiError: null };
-    } catch {
-      return { items: TEMP_FEED_ITEM_OPTIONS, source: 'temp', apiError: null };
+      return { items, source: items.length > 0 ? 'api' : 'empty', apiError: null };
+    } catch (err) {
+      return {
+        items: [],
+        source: 'error',
+        apiError: err?.message || 'Unable to load Inventory Feed Items.',
+      };
     }
   },
 
-  async listGodownsWithMeta(companyId) {
+  async listGodownsWithMeta(companyId, branchId = '') {
     try {
-      const res = await inventoryMastersApi.listWarehouses(companyId, { status: 'active' });
+      const res = await breederOperationsApi.feedDetails.listMasterOptions(companyId, {
+        branchId: branchId || undefined,
+      });
+      const rawWarehouses = extractList(res, 'godowns');
+      const items = rawWarehouses
+        .map((w) => ({
+          _id: String(w._id),
+          code: String(w.code || '').trim(),
+          name: String(w.name || '').trim() || String(w.code || 'Unnamed Godown'),
+          branchId: w.branch?._id ? String(w.branch._id) : w.branch ? String(w.branch) : null,
+          isTestMaster: Boolean(w.isTestMaster),
+          isTempOption: false,
+        }))
+        .filter((w) => Boolean(w._id));
+
+      return { items, source: items.length > 0 ? 'api' : 'empty', apiError: null };
+    } catch {
+      // Fallback to direct inventory warehouses or breeder lookups
+    }
+
+    try {
+      const res = await inventoryMastersApi.listWarehouses(companyId, {
+        status: 'active',
+        ...(branchId ? { branchId } : {}),
+      });
       const rawWarehouses = extractList(res, 'warehouses');
       const items = rawWarehouses
         .map((w) => ({
           _id: String(w._id),
           code: String(w.code || '').trim(),
           name: String(w.name || '').trim() || String(w.code || 'Unnamed Godown'),
+          branchId: w.branch?._id ? String(w.branch._id) : w.branch ? String(w.branch) : null,
           isTempOption: false,
         }))
         .filter((w) => Boolean(w._id));
@@ -161,32 +229,57 @@ export const breederMastersAdapter = {
         return { items, source: 'api', apiError: null };
       }
     } catch {
-      // Fallback to Breeder lookups endpoint which exposes company warehouses to Breeder roles
+      // Fallback to Breeder lookups endpoint
     }
 
     try {
       const lookupRes = await breederApi.getLookups(companyId);
       const rawWarehouses = Array.isArray(lookupRes?.warehouses) ? lookupRes.warehouses : [];
       const items = rawWarehouses
+        .filter((w) => !branchId || !w.branch || String(w.branch) === String(branchId))
         .map((w) => ({
           _id: String(w._id),
           code: String(w.code || '').trim(),
           name: String(w.name || '').trim() || String(w.code || 'Unnamed Godown'),
+          branchId: w.branch ? String(w.branch) : null,
           isTempOption: false,
         }))
         .filter((w) => Boolean(w._id));
 
-      if (items.length > 0) {
-        return { items, source: 'api', apiError: null };
-      }
-    } catch {
-      // Fall through to isolated temporary frontend options
+      return { items, source: items.length > 0 ? 'api' : 'empty', apiError: null };
+    } catch (err) {
+      return {
+        items: [],
+        source: 'error',
+        apiError: err?.message || 'Unable to load Inventory Godowns / Warehouses.',
+      };
     }
-
-    return { items: TEMP_GODOWN_OPTIONS, source: 'temp', apiError: null };
   },
 
   async listMedicineItemsWithMeta(companyId) {
+    try {
+      const res = await breederOperationsApi.vaccinations.listMedicineOptions(companyId);
+      const rawItems = extractList(res, 'medicineItems');
+      const items = rawItems
+        .map((item) => ({
+          _id: String(item._id),
+          code: String(item.code || '').trim(),
+          name: String(item.name || '').trim() || String(item.code || 'Unnamed Medicine'),
+          uomSymbol: item.uomSymbol || item.uom?.symbol || item.uom?.name || '',
+          hasConfiguredUom: Boolean(
+            item.hasConfiguredUom ?? (item.uom && item.uom.status !== 'inactive' && (item.uom.symbol || item.uom.name))
+          ),
+          categoryName: item.category?.name || '',
+          isTestMaster: Boolean(item.isTestMaster),
+          isTempOption: false,
+        }))
+        .filter((i) => Boolean(i._id));
+
+      return { items, source: items.length > 0 ? 'api' : 'empty', apiError: null };
+    } catch {
+      // Fallback for direct inventory access
+    }
+
     try {
       const res = await inventoryMastersApi.listStockItems(companyId, { status: 'active' });
       const rawItems = extractList(res, 'items');
@@ -197,16 +290,18 @@ export const breederMastersAdapter = {
           name: String(item.name || '').trim() || String(item.code || 'Unnamed Medicine'),
           uomSymbol: item.uom?.symbol || item.uom?.name || '',
           hasConfiguredUom: Boolean(item.uom && item.uom.status !== 'inactive' && (item.uom.symbol || item.uom.name)),
+          categoryName: item.category?.name || '',
           isTempOption: false,
         }))
         .filter((i) => Boolean(i._id));
 
-      if (items.length > 0) {
-        return { items, source: 'api', apiError: null };
-      }
-      return { items: TEMP_MEDICINE_ITEM_OPTIONS, source: 'temp', apiError: null };
-    } catch {
-      return { items: TEMP_MEDICINE_ITEM_OPTIONS, source: 'temp', apiError: null };
+      return { items, source: items.length > 0 ? 'api' : 'empty', apiError: null };
+    } catch (err) {
+      return {
+        items: [],
+        source: 'error',
+        apiError: err?.message || 'Unable to load Inventory Medicine / Vaccine Items.',
+      };
     }
   },
 

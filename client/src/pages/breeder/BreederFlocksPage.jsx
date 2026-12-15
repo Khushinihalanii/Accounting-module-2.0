@@ -334,11 +334,23 @@ export default function BreederFlocksPage() {
     }
 
     const chosenShed = sheds.find((s) => String(s._id) === String(form.shed_id));
-    if (chosenShed && chosenShed.capacityBirds && femCount + maleCount > Number(chosenShed.capacityBirds)) {
-      setFormError(
-        `Total opening birds (${femCount + maleCount}) exceed max capacity (${chosenShed.capacityBirds}) of Shed ${chosenShed.shedCode || chosenShed.shedName}.`
-      );
-      return;
+    if (chosenShed && chosenShed.capacityBirds) {
+      const maxCap = Number(chosenShed.max_bird_capacity ?? chosenShed.capacityBirds ?? 0);
+      const currentOccupied = Number(chosenShed.occupied_birds ?? chosenShed.occupiedBirds ?? 0);
+      const editingBirds = editing?._id
+        ? Number(editing.liveFemaleCount ?? editing.openingFemaleCount ?? 0) +
+          Number(editing.liveMaleCount ?? editing.openingMaleCount ?? 0)
+        : 0;
+      const effectiveAvailable = editing?._id
+        ? Math.max(0, maxCap - Math.max(0, currentOccupied - editingBirds))
+        : Number(chosenShed.available_capacity ?? chosenShed.availableCapacity ?? Math.max(0, maxCap - currentOccupied));
+
+      if (femCount + maleCount > effectiveAvailable) {
+        setFormError(
+          `Allocated birds (${femCount + maleCount}) exceed available capacity (${effectiveAvailable.toLocaleString('en-IN')}) of Shed ${chosenShed.shedCode || chosenShed.shedName} (Max: ${maxCap.toLocaleString('en-IN')}).`
+        );
+        return;
+      }
     }
 
     setSaving(true);
@@ -865,11 +877,19 @@ export default function BreederFlocksPage() {
                     required
                   >
                     <option value="">-- Select Active Shed --</option>
-                    {eligibleCreateSheds.map((s) => (
-                      <option key={s._id} value={s._id}>
-                        {s.shedName} ({s.shedCode} — {s.shedType}, Cap {Number(s.capacityBirds || 0).toLocaleString('en-IN')})
-                      </option>
-                    ))}
+                    {eligibleCreateSheds.map((s) => {
+                      const maxCap = Number(s.max_bird_capacity ?? s.capacityBirds ?? 0);
+                      const availCap = Number(
+                        s.available_capacity ??
+                          s.availableCapacity ??
+                          Math.max(0, maxCap - Number(s.occupied_birds ?? s.occupiedBirds ?? 0))
+                      );
+                      return (
+                        <option key={s._id} value={s._id}>
+                          {s.shedName} ({s.shedCode} — {s.shedType}, Avail {availCap.toLocaleString('en-IN')} / Cap {maxCap.toLocaleString('en-IN')})
+                        </option>
+                      );
+                    })}
                   </select>
                 )}
               </div>

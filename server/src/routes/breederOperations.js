@@ -17,6 +17,12 @@ const branchScope = requireBranchAccess({
 
 // 1. Daily Shed Performance Entry
 router.get(
+  '/daily-logs/flock-options',
+  requirePermission(['breeder_production.read', 'breeder_production.create', 'breeder_production.update']),
+  branchScope,
+  breederOperationsController.listDailyLogFlockOptions
+);
+router.get(
   '/daily-logs/opening-counts',
   requirePermission(['breeder_production.read', 'breeder_production.create']),
   branchScope,
@@ -66,6 +72,12 @@ router.delete(
 );
 
 // 2. Shed Daily Feed Detail
+router.get(
+  '/feed-details/master-options',
+  requirePermission(['breeder_production.read', 'breeder_production.create', 'breeder_production.update']),
+  branchScope,
+  breederOperationsController.listFeedMasterOptions
+);
 router.get(
   '/feed-details',
   requirePermission('breeder_production.read'),
@@ -171,6 +183,12 @@ router.get(
   requirePermission(['breeder_vaccination.read', 'breeder_vaccination.create', 'breeder_vaccination.update']),
   branchScope,
   breederOperationsController.listVaccinationFlockOptions
+);
+router.get(
+  '/vaccinations/medicine-options',
+  requirePermission(['breeder_vaccination.read', 'breeder_vaccination.create', 'breeder_vaccination.update']),
+  branchScope,
+  breederOperationsController.listVaccinationMedicineOptions
 );
 router.get(
   '/vaccinations/unit-options',

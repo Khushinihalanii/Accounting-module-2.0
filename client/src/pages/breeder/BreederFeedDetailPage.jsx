@@ -168,8 +168,8 @@ export default function BreederFeedDetailPage() {
             limit: 100,
           }),
           breederMastersAdapter.listShedsWithMeta(companyId),
-          breederMastersAdapter.listFeedItemsWithMeta(companyId),
-          breederMastersAdapter.listGodownsWithMeta(companyId),
+          breederMastersAdapter.listFeedItemsWithMeta(companyId, branchId),
+          breederMastersAdapter.listGodownsWithMeta(companyId, branchId),
         ]);
 
         setFeedDetails(feedRes?.feedDetails || []);
@@ -240,8 +240,8 @@ export default function BreederFeedDetailPage() {
             limit: 100,
           }),
           breederMastersAdapter.listShedsWithMeta(companyId),
-          breederMastersAdapter.listFeedItemsWithMeta(companyId),
-          breederMastersAdapter.listGodownsWithMeta(companyId),
+          breederMastersAdapter.listFeedItemsWithMeta(companyId, branchId),
+          breederMastersAdapter.listGodownsWithMeta(companyId, branchId),
         ]);
         if (cancelled) return;
         setFeedDetails(feedRes?.feedDetails || []);
@@ -564,35 +564,36 @@ export default function BreederFeedDetailPage() {
   }
 
   return (
-    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+    <div className="breeder-page">
       {/* Page Header */}
-      <div
-        className="page-header"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          marginBottom: 0,
-        }}
-      >
-        <div>
-          <h1
-            className="page-title"
-            style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', margin: 0 }}
-          >
-            <Wheat size={22} style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
+      <div className="breeder-page-header">
+        <div style={{ flex: '1 1 340px', minWidth: 0 }}>
+          <h1 className="breeder-page-title">
+            <span
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 8,
+                backgroundColor: '#eff6ff',
+                color: '#2563eb',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Wheat size={19} aria-hidden="true" />
+            </span>
             <span>Shed Daily Feed Detail</span>
           </h1>
-          <p style={{ margin: '0.25rem 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-            Operational feed consumption records linked to Daily Shed Performance Logs for{' '}
+          <p className="breeder-page-subtitle">
+            Operational feed consumption records linked to Daily Shed Logs for{' '}
             <strong style={{ color: 'var(--text-main)' }}>{selectedCompany.name}</strong>
             {selectedBranch ? ` • ${selectedBranch.name}` : ' • All Branches'}
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', flexShrink: 0 }}>
           <button
             type="button"
             className="btn btn-secondary"
@@ -689,8 +690,8 @@ export default function BreederFeedDetailPage() {
         style={{
           padding: '0.9rem 1rem',
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-          gap: '0.7rem',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+          gap: '0.75rem',
           alignItems: 'center',
         }}
       >
@@ -699,7 +700,7 @@ export default function BreederFeedDetailPage() {
             size={15}
             style={{
               position: 'absolute',
-              left: 10,
+              left: 11,
               top: '50%',
               transform: 'translateY(-50%)',
               color: 'var(--text-dim)',
@@ -711,13 +712,13 @@ export default function BreederFeedDetailPage() {
             type="text"
             className="form-input"
             aria-label="Search feed details"
-            placeholder="Search Feed # or remarks..."
+            placeholder="Search Feed # or notes..."
             value={search}
             onChange={(e) => {
               setPage(1);
               setSearch(e.target.value);
             }}
-            style={{ paddingLeft: '2rem', height: 36 }}
+            style={{ paddingLeft: '2.1rem', height: 38 }}
           />
         </div>
 
@@ -730,7 +731,7 @@ export default function BreederFeedDetailPage() {
             setPage(1);
             setDateFilter(e.target.value);
           }}
-          style={{ height: 36 }}
+          style={{ height: 38 }}
         />
 
         <select
@@ -741,7 +742,7 @@ export default function BreederFeedDetailPage() {
             setPage(1);
             setDailyLogFilter(e.target.value);
           }}
-          style={{ height: 36 }}
+          style={{ height: 38 }}
         >
           <option value="">All Daily Logs</option>
           {dailyLogs.map((d) => (
@@ -759,7 +760,7 @@ export default function BreederFeedDetailPage() {
             setPage(1);
             setShedFilter(e.target.value);
           }}
-          style={{ height: 36 }}
+          style={{ height: 38 }}
         >
           <option value="">All Sheds</option>
           {sheds.map((s) => (
@@ -777,7 +778,7 @@ export default function BreederFeedDetailPage() {
             setPage(1);
             setFeedItemFilter(e.target.value);
           }}
-          style={{ height: 36 }}
+          style={{ height: 38 }}
         >
           <option value="">All Feed Items</option>
           {feedItems
@@ -797,7 +798,7 @@ export default function BreederFeedDetailPage() {
             setPage(1);
             setGodownFilter(e.target.value);
           }}
-          style={{ height: 36 }}
+          style={{ height: 38 }}
         >
           <option value="">All Godowns</option>
           {godowns
@@ -818,7 +819,7 @@ export default function BreederFeedDetailPage() {
               setPage(1);
               setStatusFilter(e.target.value);
             }}
-            style={{ height: 36, flex: 1 }}
+            style={{ height: 38, flex: 1 }}
           >
             <option value="">All Statuses</option>
             <option value="draft">Draft</option>
@@ -831,7 +832,7 @@ export default function BreederFeedDetailPage() {
               type="button"
               className="btn btn-sm btn-secondary"
               onClick={resetFilters}
-              style={{ height: 36, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              style={{ height: 38, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}
             >
               <RotateCcw size={13} aria-hidden="true" />
               <span>Reset</span>
@@ -841,7 +842,7 @@ export default function BreederFeedDetailPage() {
       </div>
 
       {/* Table / Empty State */}
-      <div className="card" style={{ overflow: 'hidden', padding: 0 }}>
+      <div className="breeder-table-card">
         {loading ? (
           <LoadingState message="Loading Shed Daily Feed Detail records..." />
         ) : feedDetails.length === 0 ? (
@@ -868,20 +869,20 @@ export default function BreederFeedDetailPage() {
           />
         ) : (
           <>
-            <div style={{ overflowX: 'auto' }}>
-              <table className="table" style={{ width: '100%', minWidth: '1080px' }}>
+            <div className="breeder-table-scroll">
+              <table className="data-table breeder-data-table" style={{ minWidth: '1120px' }}>
                 <thead>
                   <tr>
-                    <th style={{ whiteSpace: 'nowrap', width: '105px' }}>Feed #</th>
-                    <th style={{ whiteSpace: 'nowrap', width: '110px' }}>Daily Log #</th>
-                    <th style={{ whiteSpace: 'nowrap', width: '105px' }}>Date</th>
-                    <th style={{ minWidth: '165px' }}>Shed / Flock</th>
-                    <th style={{ minWidth: '165px' }}>Feed Item</th>
-                    <th style={{ minWidth: '150px' }}>Godown</th>
-                    <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Quantity</th>
-                    <th style={{ whiteSpace: 'nowrap' }}>Shift</th>
-                    <th style={{ whiteSpace: 'nowrap', width: '140px' }}>Status</th>
-                    <th style={{ textAlign: 'right', whiteSpace: 'nowrap', width: '155px' }}>Actions</th>
+                    <th style={{ width: '110px' }}>Feed #</th>
+                    <th style={{ width: '115px' }}>Daily Log #</th>
+                    <th style={{ width: '115px' }}>Date</th>
+                    <th style={{ minWidth: '185px' }}>Shed / Flock</th>
+                    <th style={{ minWidth: '235px' }}>Feed Item</th>
+                    <th style={{ minWidth: '190px' }}>Godown</th>
+                    <th style={{ textAlign: 'right', width: '115px' }}>Quantity</th>
+                    <th style={{ width: '105px' }}>Shift</th>
+                    <th style={{ width: '140px' }}>Status</th>
+                    <th style={{ textAlign: 'right', width: '155px' }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -889,6 +890,9 @@ export default function BreederFeedDetailPage() {
                     const badge = STATUS_BADGE_MAP[rec.status] || STATUS_BADGE_MAP.draft;
                     const isDraft = rec.status === 'draft';
                     const isPending = rec.status === 'pending_approval';
+                    const flockNameText = rec.flock?.flockName || '-';
+                    const flockCodeText = rec.flock?.flockCode || '';
+                    const showFlockCode = flockCodeText && !flockNameText.includes(flockCodeText);
 
                     return (
                       <tr key={rec._id}>
@@ -900,44 +904,62 @@ export default function BreederFeedDetailPage() {
                               backgroundColor: '#eff6ff',
                               color: '#1e40af',
                               border: '1px solid #bfdbfe',
-                              padding: '2px 8px',
-                              borderRadius: 4,
+                              padding: '3px 8px',
+                              borderRadius: 5,
                               fontSize: '0.78rem',
+                              display: 'inline-block',
                             }}
                           >
                             {rec.feedEntryNumber}
                           </span>
                         </td>
-                        <td style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', fontSize: '0.8rem', fontWeight: 600 }}>
+                        <td style={{ whiteSpace: 'nowrap', fontFamily: 'monospace', fontSize: '0.82rem', fontWeight: 600 }}>
                           {rec.dailyLog?.logNumber || '-'}
                         </td>
                         <td style={{ whiteSpace: 'nowrap', fontSize: '0.84rem', fontVariantNumeric: 'tabular-nums' }}>
                           {rec.logDateKey}
                         </td>
                         <td>
-                          <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-main)' }}>
+                          <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-main)' }}>
                             {rec.shed?.shedName || '-'}
                           </div>
-                          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                            {rec.flock?.flockName || '-'} {rec.flock?.flockCode ? `(${rec.flock.flockCode})` : ''}
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                            {flockNameText}{showFlockCode ? ` (${flockCodeText})` : ''}
                           </div>
                         </td>
                         <td>
-                          <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-main)' }}>
-                            {rec.feedItem?.name || '-'}
+                          <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-main)', display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span>{rec.feedItem?.name || '-'}</span>
+                            {(rec.isTestRecord || rec.feedItem?.isTestMaster) && (
+                              <span
+                                style={{
+                                  fontSize: '0.66rem',
+                                  fontWeight: 700,
+                                  padding: '1px 6px',
+                                  borderRadius: 4,
+                                  backgroundColor: '#fffbeb',
+                                  color: '#b45309',
+                                  border: '1px solid #fde68a',
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                TEST
+                              </span>
+                            )}
                           </div>
                           {rec.feedItem?.code && (
-                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
                               {rec.feedItem.code}
                             </div>
                           )}
                         </td>
                         <td>
-                          <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-main)' }}>
+                          <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-main)' }}>
                             {rec.godown?.name || '-'}
                           </div>
                           {rec.godown?.code && (
-                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
                               {rec.godown.code}
                             </div>
                           )}
@@ -945,14 +967,14 @@ export default function BreederFeedDetailPage() {
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontWeight: 700 }}>
                           {formatQty(rec.quantity)} {rec.unit}
                         </td>
-                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.83rem', color: 'var(--text-muted)' }}>
+                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
                           {rec.feedingShift || 'Full Day'}
                         </td>
                         <td style={{ whiteSpace: 'nowrap' }}>
                           <span
                             style={{
                               display: 'inline-block',
-                              padding: '2px 9px',
+                              padding: '3px 10px',
                               borderRadius: 999,
                               fontSize: '0.74rem',
                               fontWeight: 600,
@@ -964,25 +986,23 @@ export default function BreederFeedDetailPage() {
                             {badge.label}
                           </span>
                         </td>
-                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <td className="breeder-actions-cell">
                           <button
                             type="button"
-                            className="btn btn-sm btn-secondary"
+                            className="btn btn-sm btn-secondary breeder-action-btn"
                             title="View Details"
                             aria-label={`View ${rec.feedEntryNumber}`}
                             onClick={() => openViewModal(rec)}
-                            style={{ marginRight: 5 }}
                           >
                             <Eye size={14} aria-hidden="true" />
                           </button>
                           {isDraft && canUpdate && (
                             <button
                               type="button"
-                              className="btn btn-sm btn-secondary"
+                              className="btn btn-sm btn-secondary breeder-action-btn"
                               title="Edit Draft"
                               aria-label={`Edit ${rec.feedEntryNumber}`}
                               onClick={() => openEditModal(rec)}
-                              style={{ marginRight: 5 }}
                             >
                               <Edit2 size={14} aria-hidden="true" />
                             </button>
@@ -990,11 +1010,11 @@ export default function BreederFeedDetailPage() {
                           {isDraft && canSubmit && (
                             <button
                               type="button"
-                              className="btn btn-sm btn-secondary"
+                              className="btn btn-sm btn-secondary breeder-action-btn"
                               title="Submit for Approval"
                               aria-label={`Submit ${rec.feedEntryNumber} for approval`}
                               onClick={() => handleSubmitRow(rec)}
-                              style={{ marginRight: 5, color: '#1d4ed8' }}
+                              style={{ color: '#1d4ed8' }}
                             >
                               <Send size={14} aria-hidden="true" />
                             </button>
@@ -1002,11 +1022,11 @@ export default function BreederFeedDetailPage() {
                           {(isDraft || isPending) && canApprove && (
                             <button
                               type="button"
-                              className="btn btn-sm btn-secondary"
+                              className="btn btn-sm btn-secondary breeder-action-btn"
                               title="Approve Entry"
                               aria-label={`Approve ${rec.feedEntryNumber}`}
                               onClick={() => handleApproveRow(rec)}
-                              style={{ marginRight: 5, color: '#047857' }}
+                              style={{ color: '#047857' }}
                             >
                               <CheckCircle2 size={14} aria-hidden="true" />
                             </button>
@@ -1014,7 +1034,7 @@ export default function BreederFeedDetailPage() {
                           {canUpdate && (
                             <button
                               type="button"
-                              className="btn btn-sm btn-secondary"
+                              className="btn btn-sm btn-secondary breeder-action-btn"
                               title="Delete Feed Entry"
                               aria-label={`Delete ${rec.feedEntryNumber}`}
                               onClick={() => openDeleteModal(rec)}
@@ -1032,17 +1052,7 @@ export default function BreederFeedDetailPage() {
             </div>
 
             {pagination.pages > 1 && (
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '0.75rem 1rem',
-                  borderTop: '1px solid var(--border-light)',
-                  fontSize: '0.84rem',
-                  color: 'var(--text-muted)',
-                }}
-              >
+              <div className="breeder-pagination-bar">
                 <span>
                   Page {pagination.page} of {pagination.pages} ({pagination.total} entries)
                 </span>
@@ -1096,6 +1106,27 @@ export default function BreederFeedDetailPage() {
                 }}
               >
                 {formError}
+              </div>
+            )}
+
+            {(feedItems.length === 0 || godowns.length === 0) && (
+              <div
+                style={{
+                  padding: '0.75rem 0.9rem',
+                  borderRadius: 6,
+                  backgroundColor: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  color: '#92400e',
+                  fontSize: '0.84rem',
+                }}
+              >
+                Active Inventory{' '}
+                {feedItems.length === 0 && godowns.length === 0
+                  ? 'Feed Items and Godowns / Warehouses'
+                  : feedItems.length === 0
+                  ? 'Feed Items'
+                  : 'Godowns / Warehouses'}{' '}
+                are required from Inventory Masters before saving feed records.
               </div>
             )}
 
@@ -1244,7 +1275,11 @@ export default function BreederFeedDetailPage() {
                           onChange={(e) => updateLineField(idx, 'feedItem', e.target.value)}
                           required
                         >
-                          <option value="">-- Select Feed Item --</option>
+                          <option value="">
+                            {feedItems.length === 0
+                              ? '-- No Active Feed Stock Items Found --'
+                              : '-- Select Feed Item --'}
+                          </option>
                           {feedItems.map((fi) => (
                             <option key={fi._id} value={fi._id}>
                               {formatMasterOptionLabel(fi)}
@@ -1264,7 +1299,11 @@ export default function BreederFeedDetailPage() {
                           onChange={(e) => updateLineField(idx, 'godown', e.target.value)}
                           required
                         >
-                          <option value="">-- Select Godown --</option>
+                          <option value="">
+                            {godowns.length === 0
+                              ? '-- No Active Godowns Found --'
+                              : '-- Select Godown --'}
+                          </option>
                           {godowns.map((g) => (
                             <option key={g._id} value={g._id}>
                               {formatMasterOptionLabel(g)}

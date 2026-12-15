@@ -154,6 +154,18 @@ async function validateShedAndFlock(companyId, shedId, flockId) {
     throw createServiceError(`Flock ${flockDoc.flockCode} is ${flockDoc.status} and cannot accept daily performance logs.`, 'FLOCK_INACTIVE', 400);
   }
 
+  const belongsToShed =
+    String(flockDoc.shed || '') === String(shedDoc._id) ||
+    (Array.isArray(flockDoc.currentSheds) &&
+      flockDoc.currentSheds.some((s) => String(s?.shed || '') === String(shedDoc._id)));
+  if (!belongsToShed) {
+    throw createServiceError(
+      `Selected Flock / Batch "${flockDoc.flockName || flockDoc.flockCode}" (${flockDoc.flockCode}) is not assigned to Shed "${shedDoc.shedName || shedDoc.shedCode}" (${shedDoc.shedCode}).`,
+      'INVALID_SHED_FLOCK_RELATION',
+      400
+    );
+  }
+
   return { shedDoc, flockDoc };
 }
 
@@ -609,6 +621,30 @@ function assertBranchMatchesScope(docBranchId, scopedBranchId) {
       403
     );
   }
+}
+
+export async function listFlockOptionsForDailyLog(companyId, filters = {}) {
+  const query = { company: companyId, status: 'active' };
+  const shedId = filters.shedId || filters.shed_id || filters.shed;
+  if (shedId) {
+    if (!isValidObjectId(shedId)) {
+      throw createServiceError('Invalid shed ID filter.', 'INVALID_ID', 400);
+    }
+    query.$or = [{ shed: shedId }, { 'currentSheds.shed': shedId }];
+  } else if (filters.branchId && isValidObjectId(filters.branchId)) {
+    query.branch = filters.branchId;
+  }
+
+  const flocks = await BreederFlock.find(query)
+    .select(
+      '_id branch shed currentSheds flockCode flockName placementDate breed openingFemaleCount openingMaleCount liveFemaleCount liveMaleCount lifecycleStage birdStage status'
+    )
+    .populate('shed', 'shedCode shedName')
+    .populate('breed', 'breedCode breedName')
+    .sort({ placementDate: -1, flockCode: 1 })
+    .lean();
+
+  return { flocks };
 }
 
 export async function getOpeningBirdCounts(companyId, { shedId, flockId, logDate } = {}) {

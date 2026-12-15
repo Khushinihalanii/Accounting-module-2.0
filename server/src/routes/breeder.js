@@ -31,10 +31,16 @@ router.get(
   breederMasterController.getHomeDashboard
 );
 
-// Read-only reference lookups for Breeder screens (Branches, Warehouses, Cost Categories, Ledgers)
+// Read-only reference lookups for Breeder screens (Branches, Warehouses, StockItems, Cost Categories, Ledgers)
 router.get(
   '/lookups',
-  requirePermission(['breeder_masters.read', 'breeder_sheds.read', 'breeder_flocks.read']),
+  requirePermission([
+    'breeder_masters.read',
+    'breeder_sheds.read',
+    'breeder_flocks.read',
+    'breeder_production.read',
+    'breeder_vaccination.read',
+  ]),
   breederMasterController.getLookupMasters
 );
 

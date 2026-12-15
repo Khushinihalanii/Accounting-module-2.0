@@ -7,6 +7,12 @@ import BreederFlock from '../models/BreederFlock.js';
 import StockItem from '../models/StockItem.js';
 import UnitOfMeasurement from '../models/UnitOfMeasurement.js';
 import AuditLog from '../models/AuditLog.js';
+import { isBreederTestMastersEnabled } from '../config/env.js';
+import {
+  ensureTestInventoryMastersForCompany,
+  findTestInventoryMasterById,
+  hydrateMedicineRefs,
+} from './breederTestMasterService.js';
 import {
   parseSelectedDateParam,
   formatLocalDateKey,
@@ -175,15 +181,29 @@ async function validateFlockRef(companyId, flockId, scopedBranchId = null) {
   return { flockDoc, primaryShedId };
 }
 
-async function validateMedicineRef(companyId, medicineId) {
+async function validateMedicineRef(companyId, medicineId, { allowTestMastersOnExisting = false } = {}) {
   if (!medicineId || !isValidObjectId(medicineId)) {
     throw createServiceError('Valid Medicine / Vaccine Item reference is required.', 'VALIDATION_ERROR', 400);
   }
 
-  const medicineDoc = await StockItem.findOne({ _id: medicineId, company: companyId })
+  let medicineDoc = await StockItem.findOne({ _id: medicineId, company: companyId })
     .select('_id name code status uom')
     .populate('uom', 'name symbol code status')
     .lean();
+
+  let medicineItemSource = 'inventory';
+  if (!medicineDoc) {
+    const testMed = await findTestInventoryMasterById(companyId, medicineId, 'medicine_item', {
+      allowExistingReadOnly: allowTestMastersOnExisting,
+    });
+    if (testMed) {
+      medicineDoc = {
+        ...testMed,
+        uom: null,
+      };
+      medicineItemSource = 'test_master';
+    }
+  }
 
   if (!medicineDoc) {
     throw createServiceError(
@@ -200,7 +220,11 @@ async function validateMedicineRef(companyId, medicineId) {
     );
   }
 
-  return medicineDoc;
+  return {
+    medicineDoc,
+    medicineItemSource,
+    isTestRecord: medicineItemSource === 'test_master',
+  };
 }
 
 /**
@@ -373,11 +397,6 @@ function populateVaccinationQuery(query) {
   return query
     .populate('flock', 'flockCode flockName lifecycleStage status')
     .populate('shed', 'shedCode shedName shedType')
-    .populate({
-      path: 'medicineItem',
-      select: 'name code status uom',
-      populate: { path: 'uom', select: 'name symbol code' },
-    })
     .populate('branch', 'name code')
     .populate('createdBy', 'name email')
     .populate('submittedBy', 'name email')
@@ -397,6 +416,65 @@ export async function listFlockOptionsForVaccination(companyId, filters = {}) {
     .lean();
 
   return { flocks };
+}
+
+export async function listMedicineOptionsForVaccination(companyId) {
+  const testingModeEnabled = isBreederTestMastersEnabled();
+  const [allActiveItems, testMeds] = await Promise.all([
+    StockItem.find({ company: companyId, status: 'active' })
+      .select('_id name code status category uom')
+      .populate('category', 'name code')
+      .populate('uom', 'name symbol code status')
+      .sort({ name: 1 })
+      .lean(),
+    testingModeEnabled
+      ? ensureTestInventoryMastersForCompany(companyId, ['medicine_item'])
+      : [],
+  ]);
+
+  const isMedicineCat = (item) =>
+    /\b(medicine|medicines|vaccine|vaccines|veterinary|pharma|pharmaceutical|health)\b/i.test(
+      String(item?.category?.name || '')
+    );
+  const isFeedCat = (item) =>
+    /\b(feed|feeds|ration|mash|pellet)\b/i.test(String(item?.category?.name || ''));
+
+  const categorizedMeds = allActiveItems.filter(isMedicineCat);
+  const nonFeedItems = allActiveItems.filter((item) => !isFeedCat(item));
+  const selected = categorizedMeds.length > 0
+    ? [
+        ...categorizedMeds,
+        ...allActiveItems.filter((item) => !isMedicineCat(item) && !isFeedCat(item)),
+      ]
+    : nonFeedItems.length > 0
+      ? nonFeedItems
+      : allActiveItems;
+
+  const prodMedicineItems = selected.map((item) => {
+    const validUom = item.uom && item.uom.status !== 'inactive' ? item.uom : null;
+    return {
+      ...item,
+      uomSymbol: validUom?.symbol || validUom?.name || '',
+      hasConfiguredUom: Boolean(validUom && (validUom.symbol || validUom.name)),
+      isTestMaster: false,
+    };
+  });
+
+  const testMedicineItems = testMeds.map((t) => ({
+    _id: t._id,
+    code: t.code,
+    name: t.name,
+    status: t.status,
+    uom: null,
+    uomSymbol: t.defaultUnit || 'Doses',
+    hasConfiguredUom: false,
+    isTestMaster: true,
+  }));
+
+  return {
+    medicineItems: [...prodMedicineItems, ...testMedicineItems],
+    testingModeEnabled,
+  };
 }
 
 export async function listApprovedUnitsForVaccination(companyId) {
@@ -480,6 +558,8 @@ export async function listVaccinationLogs(companyId, filters = {}) {
     BreederVaccinationLog.countDocuments({ ...baseScope, status: 'approved' }),
   ]);
 
+  await hydrateMedicineRefs(vaccinationLogs, { StockItemModel: StockItem });
+
   return {
     vaccinationLogs,
     stats: {
@@ -508,6 +588,7 @@ export async function getVaccinationLogById(companyId, id, scopedBranchId = null
     throw createServiceError('Vaccination / medicine log record not found.', 'NOT_FOUND', 404);
   }
   assertBranchMatchesScope(doc.branch?._id || doc.branch, scopedBranchId);
+  await hydrateMedicineRefs([doc], { StockItemModel: StockItem });
   return doc;
 }
 
@@ -516,7 +597,7 @@ export async function createVaccinationLog(companyId, payload = {}, userId = nul
   const medicineId = payload.medicineItem || payload.medicineItemId || payload.medicine_item_id;
 
   const { flockDoc, primaryShedId } = await validateFlockRef(companyId, flockId, scopedBranchId);
-  const medicineDoc = await validateMedicineRef(companyId, medicineId);
+  const { medicineDoc, medicineItemSource, isTestRecord } = await validateMedicineRef(companyId, medicineId);
   const validated = await validateVaccinationPayload(companyId, medicineDoc, payload);
 
   const branchId = flockDoc.branch || scopedBranchId || null;
@@ -531,9 +612,11 @@ export async function createVaccinationLog(companyId, payload = {}, userId = nul
         flock: flockDoc._id,
         shed: primaryShedId,
         medicineItem: medicineDoc._id,
+        medicineItemSource,
+        isTestRecord,
         ...validated,
         status: 'draft',
-        inventorySyncStatus: 'pending_integration',
+        inventorySyncStatus: isTestRecord ? 'not_applicable' : 'pending_integration',
         inventoryVoucherRef: null,
         createdBy: userId || null,
         updatedBy: userId || null,
@@ -598,13 +681,20 @@ export async function updateVaccinationLog(companyId, id, payload = {}, userId =
   const nextMedicineId = payload.medicineItem ?? payload.medicineItemId ?? payload.medicine_item_id ?? doc.medicineItem;
 
   const { flockDoc, primaryShedId } = await validateFlockRef(companyId, nextFlockId, scopedBranchId);
-  const medicineDoc = await validateMedicineRef(companyId, nextMedicineId);
+  const { medicineDoc, medicineItemSource, isTestRecord } = await validateMedicineRef(
+    companyId,
+    nextMedicineId,
+    { allowTestMastersOnExisting: Boolean(doc.isTestRecord) && String(nextMedicineId) === String(doc.medicineItem) }
+  );
   const validated = await validateVaccinationPayload(companyId, medicineDoc, payload, doc);
 
   doc.flock = flockDoc._id;
   doc.shed = primaryShedId;
   doc.branch = flockDoc.branch || scopedBranchId || null;
   doc.medicineItem = medicineDoc._id;
+  doc.medicineItemSource = medicineItemSource;
+  doc.isTestRecord = isTestRecord;
+  doc.inventorySyncStatus = isTestRecord ? 'not_applicable' : 'pending_integration';
   doc.stockBatchLotId = validated.stockBatchLotId;
   doc.scheduledAge = validated.scheduledAge;
   doc.scheduledAgeUnit = validated.scheduledAgeUnit;
@@ -651,7 +741,9 @@ export async function submitVaccinationLog(companyId, id, userId = null, scopedB
   }
 
   await validateFlockRef(companyId, doc.flock, scopedBranchId);
-  await validateMedicineRef(companyId, doc.medicineItem);
+  await validateMedicineRef(companyId, doc.medicineItem, {
+    allowTestMastersOnExisting: Boolean(doc.isTestRecord),
+  });
 
   const oldSnapshot = doc.toObject();
   doc.status = 'pending_approval';
@@ -689,7 +781,9 @@ export async function approveVaccinationLog(companyId, id, userId = null, scoped
   }
 
   await validateFlockRef(companyId, doc.flock, scopedBranchId);
-  await validateMedicineRef(companyId, doc.medicineItem);
+  const { isTestRecord } = await validateMedicineRef(companyId, doc.medicineItem, {
+    allowTestMastersOnExisting: Boolean(doc.isTestRecord),
+  });
 
   const oldSnapshot = doc.toObject();
   doc.status = 'approved';
@@ -697,25 +791,31 @@ export async function approveVaccinationLog(companyId, id, userId = null, scoped
   doc.approvedAt = new Date();
   doc.updatedBy = userId || null;
 
-  // Documented no-op hook for future Inventory FEFO lot allocation (never deducts stock)
-  const hookResult = await notifyInventoryOnVaccinationApproval({
-    companyId: String(companyId),
-    branchId: doc.branch ? String(doc.branch) : null,
-    vaccinationLogObjectId: String(doc._id),
-    vaccLogId: doc.vaccLogId,
-    flockId: String(doc.flock),
-    shedId: doc.shed ? String(doc.shed) : null,
-    medicineItemId: String(doc.medicineItem),
-    stockBatchLotId: doc.stockBatchLotId || null,
-    administeredDate: doc.administeredDate,
-    administeredDateKey: doc.administeredDateKey,
-    doseQuantity: doc.doseQuantity,
-    unit: doc.unit,
-    approvedByUserId: userId ? String(userId) : null,
-  });
+  if (doc.isTestRecord || isTestRecord) {
+    doc.isTestRecord = true;
+    doc.inventorySyncStatus = 'not_applicable';
+    doc.inventoryVoucherRef = null;
+  } else {
+    // Documented no-op hook for future Inventory FEFO lot allocation (never deducts stock)
+    const hookResult = await notifyInventoryOnVaccinationApproval({
+      companyId: String(companyId),
+      branchId: doc.branch ? String(doc.branch) : null,
+      vaccinationLogObjectId: String(doc._id),
+      vaccLogId: doc.vaccLogId,
+      flockId: String(doc.flock),
+      shedId: doc.shed ? String(doc.shed) : null,
+      medicineItemId: String(doc.medicineItem),
+      stockBatchLotId: doc.stockBatchLotId || null,
+      administeredDate: doc.administeredDate,
+      administeredDateKey: doc.administeredDateKey,
+      doseQuantity: doc.doseQuantity,
+      unit: doc.unit,
+      approvedByUserId: userId ? String(userId) : null,
+    });
 
-  doc.inventorySyncStatus = hookResult?.inventorySyncStatus || 'pending_integration';
-  doc.inventoryVoucherRef = hookResult?.inventoryVoucherId || null;
+    doc.inventorySyncStatus = hookResult?.inventorySyncStatus || 'pending_integration';
+    doc.inventoryVoucherRef = hookResult?.inventoryVoucherId || null;
+  }
 
   await doc.save();
 

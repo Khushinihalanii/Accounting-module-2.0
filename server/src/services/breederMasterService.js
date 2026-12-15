@@ -6,6 +6,7 @@ import BreederShed from '../models/BreederShed.js';
 import BreederFlock from '../models/BreederFlock.js';
 import Branch from '../models/Branch.js';
 import Warehouse from '../models/Warehouse.js';
+import StockItem from '../models/StockItem.js';
 import CostCategory from '../models/CostCategory.js';
 import CostCentre from '../models/CostCentre.js';
 import Ledger from '../models/Ledger.js';
@@ -164,13 +165,19 @@ function populateUnitQuery(query) {
  * restricted accounting/branch routes directly.
  */
 export async function getBreederLookupMasters(companyId) {
-  const [branches, warehouses, costCategories, ledgers, unitConfig] = await Promise.all([
+  const [branches, warehouses, stockItems, costCategories, ledgers, unitConfig] = await Promise.all([
     Branch.find({ company: companyId, status: { $ne: 'inactive' } })
       .select('_id name code status')
       .sort({ name: 1 })
       .lean(),
     Warehouse.find({ company: companyId, status: { $ne: 'inactive' } })
-      .select('_id name code status')
+      .select('_id name code branch status')
+      .sort({ name: 1 })
+      .lean(),
+    StockItem.find({ company: companyId, status: 'active' })
+      .select('_id name code status category uom')
+      .populate('category', 'name code')
+      .populate('uom', 'name symbol code status')
       .sort({ name: 1 })
       .lean(),
     CostCategory.find({ company: companyId, status: { $ne: 'inactive' } })
@@ -188,6 +195,7 @@ export async function getBreederLookupMasters(companyId) {
   return {
     branches,
     warehouses,
+    stockItems,
     costCategories,
     ledgers,
     unitBranchId: unitConfig?.branch ? String(unitConfig.branch) : null,
@@ -611,9 +619,52 @@ function parsePositiveCapacity(raw) {
   return num;
 }
 
-function serializeShedDoc(doc) {
+/**
+ * Aggregate live bird occupancy per Shed from active BreederFlock allocations.
+ * Uses each active flock's per-shed currentSheds balances (updated by daily performance logs),
+ * falling back to liveFemaleCount + liveMaleCount for legacy single-shed flocks.
+ * Closed and inactive flocks occupy 0 capacity; deduplicates shed entries per flock.
+ */
+async function computeShedOccupancyMap(companyId, { excludeFlockId = null } = {}) {
+  const query = { company: companyId, status: 'active' };
+  if (excludeFlockId && isValidObjectId(excludeFlockId)) {
+    query._id = { $ne: new mongoose.Types.ObjectId(excludeFlockId) };
+  }
+
+  const activeFlocks = await BreederFlock.find(query)
+    .select('_id shed liveFemaleCount liveMaleCount openingFemaleCount openingMaleCount currentSheds')
+    .lean();
+
+  const occupancyMap = new Map();
+
+  for (const flock of activeFlocks) {
+    if (Array.isArray(flock.currentSheds) && flock.currentSheds.length > 0) {
+      const seenSheds = new Set();
+      for (const alloc of flock.currentSheds) {
+        const sId = alloc?.shed ? String(alloc.shed) : '';
+        if (!sId || seenSheds.has(sId)) continue;
+        seenSheds.add(sId);
+        const birds = Math.max(0, Number(alloc.femaleCount || 0)) + Math.max(0, Number(alloc.maleCount || 0));
+        occupancyMap.set(sId, (occupancyMap.get(sId) || 0) + birds);
+      }
+    } else if (flock.shed) {
+      const sId = String(flock.shed);
+      const birds =
+        Math.max(0, Number(flock.liveFemaleCount ?? flock.openingFemaleCount ?? 0)) +
+        Math.max(0, Number(flock.liveMaleCount ?? flock.openingMaleCount ?? 0));
+      occupancyMap.set(sId, (occupancyMap.get(sId) || 0) + birds);
+    }
+  }
+
+  return occupancyMap;
+}
+
+function serializeShedDoc(doc, occupiedBirds = 0) {
   if (!doc) return doc;
   const branchId = doc.branch?._id ? doc.branch._id.toString() : doc.branch ? doc.branch.toString() : null;
+  const maxCap = Math.max(0, Number(doc.capacityBirds || 0));
+  const occupied = Math.max(0, Number(occupiedBirds || 0));
+  const available = Math.max(0, maxCap - occupied);
   return {
     ...doc,
     shed_id: doc._id ? doc._id.toString() : undefined,
@@ -622,6 +673,10 @@ function serializeShedDoc(doc) {
     shed_name: doc.shedName,
     shed_type: doc.shedType,
     max_bird_capacity: doc.capacityBirds,
+    occupiedBirds: occupied,
+    occupied_birds: occupied,
+    availableCapacity: available,
+    available_capacity: available,
     statusLabel: STATUS_DISPLAY_LABELS[doc.status] || doc.status,
   };
 }
@@ -763,7 +818,7 @@ export async function listSheds(companyId, filters = {}) {
     const limit = Math.min(100, Math.max(1, Number.parseInt(filters.limit, 10) || 10));
     const skip = (page - 1) * limit;
 
-    const [docs, total] = await Promise.all([
+    const [docs, total, occupancyMap] = await Promise.all([
       BreederShed.find(query)
         .populate('branch', 'name code')
         .populate('costCentre', 'name code status')
@@ -772,10 +827,11 @@ export async function listSheds(companyId, filters = {}) {
         .limit(limit)
         .lean(),
       BreederShed.countDocuments(query),
+      computeShedOccupancyMap(companyId),
     ]);
 
     return {
-      sheds: docs.map(serializeShedDoc),
+      sheds: docs.map((d) => serializeShedDoc(d, occupancyMap.get(String(d._id)) || 0)),
       pagination: {
         page,
         limit,
@@ -785,27 +841,33 @@ export async function listSheds(companyId, filters = {}) {
     };
   }
 
-  const docs = await BreederShed.find(query)
-    .populate('branch', 'name code')
-    .populate('costCentre', 'name code status')
-    .sort({ shedCode: 1 })
-    .lean();
+  const [docs, occupancyMap] = await Promise.all([
+    BreederShed.find(query)
+      .populate('branch', 'name code')
+      .populate('costCentre', 'name code status')
+      .sort({ shedCode: 1 })
+      .lean(),
+    computeShedOccupancyMap(companyId),
+  ]);
 
-  return docs.map(serializeShedDoc);
+  return docs.map((d) => serializeShedDoc(d, occupancyMap.get(String(d._id)) || 0));
 }
 
 export async function getShedById(companyId, shedId) {
   if (!isValidObjectId(shedId)) {
     throw createServiceError('Invalid shed ID.', 'INVALID_ID', 400);
   }
-  const doc = await BreederShed.findOne({ _id: shedId, company: companyId })
-    .populate('branch', 'name code city state status')
-    .populate('costCentre', 'name code status')
-    .lean();
+  const [doc, occupancyMap] = await Promise.all([
+    BreederShed.findOne({ _id: shedId, company: companyId })
+      .populate('branch', 'name code city state status')
+      .populate('costCentre', 'name code status')
+      .lean(),
+    computeShedOccupancyMap(companyId),
+  ]);
   if (!doc) {
     throw createServiceError('Shed not found.', 'NOT_FOUND', 404);
   }
-  return serializeShedDoc(doc);
+  return serializeShedDoc(doc, occupancyMap.get(String(doc._id)) || 0);
 }
 
 export async function createShed(companyId, payload = {}, userId = null) {
@@ -952,7 +1014,17 @@ export async function updateShed(companyId, shedId, payload = {}, userId = null)
 
   const submittedCap = payload.max_bird_capacity !== undefined ? payload.max_bird_capacity : payload.capacityBirds;
   if (submittedCap !== undefined) {
-    doc.capacityBirds = parsePositiveCapacity(submittedCap);
+    const nextCapacity = parsePositiveCapacity(submittedCap);
+    const occupancyMap = await computeShedOccupancyMap(companyId);
+    const occupied = occupancyMap.get(String(doc._id)) || 0;
+    if (nextCapacity < occupied) {
+      throw createServiceError(
+        `Maximum bird capacity (${nextCapacity}) cannot be less than currently occupied birds (${occupied}) in Shed ${doc.shedCode}.`,
+        'SHED_CAPACITY_EXCEEDED',
+        400
+      );
+    }
+    doc.capacityBirds = nextCapacity;
   }
 
   if (payload.status !== undefined) {
@@ -1336,9 +1408,12 @@ async function resolveAndValidateFlockShed({ companyId, shedId, totalOpeningBird
     );
   }
 
-  if (totalOpeningBirds > shedDoc.capacityBirds) {
+  const occupancyMap = await computeShedOccupancyMap(companyId);
+  const occupied = occupancyMap.get(String(shedDoc._id)) || 0;
+  const available = Math.max(0, Number(shedDoc.capacityBirds || 0) - occupied);
+  if (totalOpeningBirds > available) {
     throw createServiceError(
-      `Allocated birds (${totalOpeningBirds}) exceed maximum capacity (${shedDoc.capacityBirds}) of Shed ${shedDoc.shedCode}.`,
+      `Allocated birds (${totalOpeningBirds}) exceed available capacity (${available}) of Shed ${shedDoc.shedCode} (Maximum: ${shedDoc.capacityBirds}, Occupied: ${occupied}).`,
       'SHED_CAPACITY_EXCEEDED',
       400
     );
@@ -1347,8 +1422,9 @@ async function resolveAndValidateFlockShed({ companyId, shedId, totalOpeningBird
   return shedDoc;
 }
 
-async function normalizeShedAllocations(companyId, currentSheds = []) {
+async function normalizeShedAllocations(companyId, currentSheds = [], { excludeFlockId = null, skipOccupiedCheck = false } = {}) {
   if (!Array.isArray(currentSheds)) return [];
+  const occupancyMap = skipOccupiedCheck ? new Map() : await computeShedOccupancyMap(companyId, { excludeFlockId });
   const normalized = [];
   const seenSheds = new Set();
 
@@ -1375,9 +1451,11 @@ async function normalizeShedAllocations(companyId, currentSheds = []) {
 
     const maleCount = Math.max(0, Number(row.maleCount || 0));
     const femaleCount = Math.max(0, Number(row.femaleCount || 0));
-    if (maleCount + femaleCount > shedDoc.capacityBirds) {
+    const occupied = occupancyMap.get(String(shedDoc._id)) || 0;
+    const available = Math.max(0, Number(shedDoc.capacityBirds || 0) - occupied);
+    if (maleCount + femaleCount > available) {
       throw createServiceError(
-        `Allocated birds (${maleCount + femaleCount}) exceed capacity (${shedDoc.capacityBirds}) of Shed ${shedDoc.shedCode}.`,
+        `Allocated birds (${maleCount + femaleCount}) exceed available capacity (${available}) of Shed ${shedDoc.shedCode} (Maximum: ${shedDoc.capacityBirds}, Occupied: ${occupied}).`,
         'SHED_CAPACITY_EXCEEDED',
         400
       );
@@ -1647,18 +1725,26 @@ export async function createFlock(companyId, payload = {}, userId = null) {
           ? payload.currentSheds[0].shed
           : null;
 
+  const allocCheckTotal =
+    status === 'active'
+      ? Math.max(0, liveFemaleCount) + Math.max(0, liveMaleCount)
+      : 0;
+
   const shedDoc = await resolveAndValidateFlockShed({
     companyId,
     shedId: requestedShedId,
-    totalOpeningBirds: openingFemaleCount + openingMaleCount,
+    totalOpeningBirds:
+      Array.isArray(payload.currentSheds) && payload.currentSheds.length > 0 ? 0 : allocCheckTotal,
     unitConfig,
   });
 
   let normalizedSheds;
   if (Array.isArray(payload.currentSheds) && payload.currentSheds.length > 0) {
-    normalizedSheds = await normalizeShedAllocations(companyId, payload.currentSheds);
+    normalizedSheds = await normalizeShedAllocations(companyId, payload.currentSheds, {
+      skipOccupiedCheck: status !== 'active',
+    });
   } else {
-    normalizedSheds = [{ shed: shedDoc._id, maleCount: openingMaleCount, femaleCount: openingFemaleCount }];
+    normalizedSheds = [{ shed: shedDoc._id, maleCount: liveMaleCount, femaleCount: liveFemaleCount }];
   }
 
   const branchId = payload.branch || shedDoc.branch || unitConfig?.branch || null;
@@ -1868,6 +1954,9 @@ export async function updateFlock(companyId, flockId, payload = {}, userId = nul
   const rawMaleCount =
     payload.opening_male_count !== undefined ? payload.opening_male_count : payload.openingMaleCount;
 
+  const prevOpeningFemale = Number(doc.openingFemaleCount || 0);
+  const prevOpeningMale = Number(doc.openingMaleCount || 0);
+
   if (rawFemaleCount !== undefined) {
     doc.openingFemaleCount = parseNonNegativeBirdCount(rawFemaleCount, 'Opening Female Count');
   }
@@ -1875,30 +1964,62 @@ export async function updateFlock(companyId, flockId, payload = {}, userId = nul
     doc.openingMaleCount = parseNonNegativeBirdCount(rawMaleCount, 'Opening Male Count');
   }
 
-  const effectiveShedId = existingShedId || submittedShed;
-  if ((rawFemaleCount !== undefined || rawMaleCount !== undefined) && effectiveShedId) {
-    const shedDoc = await BreederShed.findOne({ _id: effectiveShedId, company: companyId }).select(
-      '_id shedCode capacityBirds'
-    );
-    if (shedDoc && doc.openingFemaleCount + doc.openingMaleCount > shedDoc.capacityBirds) {
-      throw createServiceError(
-        `Opening birds (${doc.openingFemaleCount + doc.openingMaleCount}) exceed maximum capacity (${shedDoc.capacityBirds}) of Shed ${shedDoc.shedCode}.`,
-        'SHED_CAPACITY_EXCEEDED',
-        400
-      );
-    }
+  if (payload.liveMaleCount !== undefined) {
+    doc.liveMaleCount = Math.max(0, Number(payload.liveMaleCount));
+  } else if (rawMaleCount !== undefined) {
+    doc.liveMaleCount = Math.max(0, Number(doc.liveMaleCount ?? prevOpeningMale) + (doc.openingMaleCount - prevOpeningMale));
   }
 
-  if (payload.liveMaleCount !== undefined) doc.liveMaleCount = Math.max(0, Number(payload.liveMaleCount));
-  if (payload.liveFemaleCount !== undefined) doc.liveFemaleCount = Math.max(0, Number(payload.liveFemaleCount));
+  if (payload.liveFemaleCount !== undefined) {
+    doc.liveFemaleCount = Math.max(0, Number(payload.liveFemaleCount));
+  } else if (rawFemaleCount !== undefined) {
+    doc.liveFemaleCount = Math.max(0, Number(doc.liveFemaleCount ?? prevOpeningFemale) + (doc.openingFemaleCount - prevOpeningFemale));
+  }
+
   if (payload.currentSheds !== undefined) {
-    doc.currentSheds = await normalizeShedAllocations(companyId, payload.currentSheds);
+    doc.currentSheds = await normalizeShedAllocations(companyId, payload.currentSheds, {
+      excludeFlockId: doc._id,
+      skipOccupiedCheck: doc.status !== 'active',
+    });
     if (!doc.shed && doc.currentSheds[0]?.shed) {
       doc.shed = doc.currentSheds[0].shed;
     }
   } else if (doc.shed && (rawFemaleCount !== undefined || rawMaleCount !== undefined) && doc.currentSheds.length === 1) {
-    doc.currentSheds[0].femaleCount = doc.openingFemaleCount;
-    doc.currentSheds[0].maleCount = doc.openingMaleCount;
+    if (rawFemaleCount !== undefined) {
+      doc.currentSheds[0].femaleCount = Math.max(
+        0,
+        Number(doc.currentSheds[0].femaleCount ?? prevOpeningFemale) + (doc.openingFemaleCount - prevOpeningFemale)
+      );
+    }
+    if (rawMaleCount !== undefined) {
+      doc.currentSheds[0].maleCount = Math.max(
+        0,
+        Number(doc.currentSheds[0].maleCount ?? prevOpeningMale) + (doc.openingMaleCount - prevOpeningMale)
+      );
+    }
+  }
+
+  const effectiveShedId = existingShedId || submittedShed;
+  if (doc.status === 'active' && (rawFemaleCount !== undefined || rawMaleCount !== undefined || payload.liveFemaleCount !== undefined || payload.liveMaleCount !== undefined) && effectiveShedId && payload.currentSheds === undefined) {
+    const [shedDoc, occupancyMap] = await Promise.all([
+      BreederShed.findOne({ _id: effectiveShedId, company: companyId }).select('_id shedCode capacityBirds'),
+      computeShedOccupancyMap(companyId, { excludeFlockId: doc._id }),
+    ]);
+    if (shedDoc) {
+      const occupiedOthers = occupancyMap.get(String(shedDoc._id)) || 0;
+      const available = Math.max(0, Number(shedDoc.capacityBirds || 0) - occupiedOthers);
+      const alloc = doc.currentSheds?.find((s) => String(s.shed) === String(shedDoc._id));
+      const newInShed = alloc
+        ? Number(alloc.femaleCount || 0) + Number(alloc.maleCount || 0)
+        : Number(doc.liveFemaleCount || 0) + Number(doc.liveMaleCount || 0);
+      if (newInShed > available) {
+        throw createServiceError(
+          `Allocated birds (${newInShed}) exceed available capacity (${available}) of Shed ${shedDoc.shedCode} (Maximum: ${shedDoc.capacityBirds}, Occupied by other flocks: ${occupiedOthers}).`,
+          'SHED_CAPACITY_EXCEEDED',
+          400
+        );
+      }
+    }
   }
 
   const currentBirdStage = deriveBirdStageFromDoc(doc);

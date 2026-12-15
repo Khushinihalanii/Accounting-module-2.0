@@ -3809,12 +3809,17 @@ dialog::backdrop {
   font-variant-numeric: tabular-nums;
 }
 
+/* Print-only formal A4 table layout for Breeder Reports */
+.breeder-print-only {
+  display: none;
+}
+
 @media print {
   @page {
     size: A4 portrait;
-    margin: 12mm 12mm 16mm 12mm;
+    margin: 12mm 11mm 15mm 11mm;
     @bottom-left {
-      content: 'MPWPCL FIDS ERP — Breeder Daily / Periodic Report';
+      content: 'MPWPCL FIDS ERP — JAMANI BREEDER UNIT';
       font-size: 8pt;
       color: #64748b;
     }
@@ -3826,7 +3831,101 @@ dialog::backdrop {
   }
 
   .breeder-print-root {
-    font-size: 10pt !important;
+    font-size: 9pt !important;
+  }
+
+  .breeder-print-only {
+    display: block !important;
+    width: 100% !important;
+    color: #0f172a !important;
+    font-family: Arial, Helvetica, sans-serif !important;
+  }
+
+  .breeder-print-header {
+    border: 1pt solid #334155;
+    border-top: 2.5pt solid #1e3a8a;
+    padding: 8pt 10pt;
+    margin-bottom: 10pt;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .breeder-print-section {
+    margin-bottom: 11pt !important;
+  }
+
+  .breeder-print-section-heading {
+    margin: 0 0 4pt 0;
+    padding: 3pt 6pt;
+    font-size: 9.5pt;
+    font-weight: 700;
+    color: #0f172a;
+    background-color: #f1f5f9 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    border: 0.75pt solid #475569;
+    border-left: 3pt solid #1e3a8a;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .breeder-print-subheading {
+    margin: 6pt 0 3pt 0;
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #1e293b;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .breeder-print-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 6pt;
+    page-break-inside: auto;
+  }
+
+  .breeder-print-table thead {
+    display: table-header-group;
+  }
+
+  .breeder-print-table tfoot {
+    display: table-row-group;
+  }
+
+  .breeder-print-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .breeder-print-table th,
+  .breeder-print-table td {
+    border: 0.6pt solid #64748b;
+    padding: 3.5pt 5.5pt !important;
+    font-size: 8pt !important;
+    text-align: left;
+    vertical-align: top;
+    word-break: break-word;
+  }
+
+  .breeder-print-table thead th {
+    background-color: #e2e8f0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    color: #0f172a !important;
+    font-weight: 700;
+    text-transform: uppercase;
+    font-size: 7.4pt !important;
+    letter-spacing: 0.02em;
+  }
+
+  .breeder-print-table tfoot td,
+  .breeder-print-total-row td {
+    background-color: #f8fafc !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    font-weight: 700;
+    border-top: 1.2pt solid #1e293b;
   }
 
   .breeder-report-section {

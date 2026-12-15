@@ -40,6 +40,10 @@ export function validateEnv() {
   }
 }
 
+export function isBreederTestMastersEnabled() {
+  return process.env.BREEDER_ALLOW_TEST_MASTERS !== 'false';
+}
+
 export const env = {
   port: parseInt(process.env.PORT, 10) || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -49,4 +53,5 @@ export const env = {
   sessionSecret: process.env.SESSION_SECRET || 'fids_session_secret_default_fallback_2026',
   superAdminSetupKey: process.env.SUPER_ADMIN_SETUP_KEY || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '24h',
+  breederAllowTestMasters: isBreederTestMastersEnabled(),
 };

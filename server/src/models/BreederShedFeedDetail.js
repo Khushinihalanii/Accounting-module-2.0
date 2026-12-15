@@ -71,10 +71,25 @@ const breederShedFeedDetailSchema = new Schema(
       required: [true, 'Feed Item reference is required'],
       index: true,
     },
+    feedItemSource: {
+      type: String,
+      enum: ['inventory', 'test_master'],
+      default: 'inventory',
+    },
     godown: {
       type: Schema.Types.ObjectId,
       ref: 'Warehouse',
       required: [true, 'Godown / Warehouse reference is required'],
+      index: true,
+    },
+    godownSource: {
+      type: String,
+      enum: ['inventory', 'test_master'],
+      default: 'inventory',
+    },
+    isTestRecord: {
+      type: Boolean,
+      default: false,
       index: true,
     },
     quantity: {

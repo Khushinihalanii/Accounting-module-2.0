@@ -600,7 +600,7 @@ export default function BreederBreedCurvesPage() {
 
               <div className="breeder-field">
                 <label className="form-label required breeder-field-label" htmlFor="curve-breed-select">
-                  Breed Master (breed_master_id)
+                  Breed Master 
                 </label>
                 <select
                   id="curve-breed-select"

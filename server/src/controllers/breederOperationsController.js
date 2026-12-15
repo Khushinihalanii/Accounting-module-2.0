@@ -23,6 +23,18 @@ function handleControllerError(res, err, next) {
 
 // --- Daily Shed Performance Entry ---
 
+export async function listDailyLogFlockOptions(req, res, next) {
+  try {
+    const data = await breederDailyLogService.listFlockOptionsForDailyLog(req.params.companyId, {
+      shedId: req.query.shedId || req.query.shed_id,
+      branchId: req.branchId || req.query.branchId,
+    });
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
 export async function getDailyLogOpeningCounts(req, res, next) {
   try {
     const data = await breederDailyLogService.getOpeningBirdCounts(req.params.companyId, {
@@ -133,6 +145,17 @@ export async function deleteDailyLog(req, res, next) {
 }
 
 // --- Shed Daily Feed Detail ---
+
+export async function listFeedMasterOptions(req, res, next) {
+  try {
+    const data = await breederFeedDetailService.listFeedMasterOptions(req.params.companyId, {
+      branchId: req.branchId || req.query.branchId,
+    });
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
 
 export async function listFeedDetails(req, res, next) {
   try {
@@ -360,6 +383,15 @@ export async function listVaccinationFlockOptions(req, res, next) {
     const data = await breederVaccinationService.listFlockOptionsForVaccination(req.params.companyId, {
       branchId: req.branchId || req.query.branchId,
     });
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function listVaccinationMedicineOptions(req, res, next) {
+  try {
+    const data = await breederVaccinationService.listMedicineOptionsForVaccination(req.params.companyId);
     return successResponse(res, data);
   } catch (err) {
     return handleControllerError(res, err, next);

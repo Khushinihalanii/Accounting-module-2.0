@@ -13,6 +13,8 @@ function buildQuery(params = {}) {
 
 export const breederOperationsApi = {
   dailyLogs: {
+    listFlockOptions: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/breeder/daily-logs/flock-options${buildQuery(params)}`),
     getOpeningCounts: (companyId, params = {}) =>
       apiRequest(`/companies/${companyId}/breeder/daily-logs/opening-counts${buildQuery(params)}`),
     list: (companyId, params = {}) =>
@@ -43,6 +45,8 @@ export const breederOperationsApi = {
       }),
   },
   feedDetails: {
+    listMasterOptions: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/breeder/feed-details/master-options${buildQuery(params)}`),
     list: (companyId, params = {}) =>
       apiRequest(`/companies/${companyId}/breeder/feed-details${buildQuery(params)}`),
     get: (companyId, id) =>
@@ -108,6 +112,8 @@ export const breederOperationsApi = {
   vaccinations: {
     listFlockOptions: (companyId, params = {}) =>
       apiRequest(`/companies/${companyId}/breeder/vaccinations/flock-options${buildQuery(params)}`),
+    listMedicineOptions: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/breeder/vaccinations/medicine-options${buildQuery(params)}`),
     listUnitOptions: (companyId) =>
       apiRequest(`/companies/${companyId}/breeder/vaccinations/unit-options`),
     list: (companyId, params = {}) =>

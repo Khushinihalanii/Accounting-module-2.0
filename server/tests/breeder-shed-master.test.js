@@ -480,4 +480,133 @@ describe('MPWPCL Breeder-Shed Master – Schema, PK/FK, Validations & Safe Deact
       assert.ok(await BreederShed.findById(linkedId).lean());
     }
   });
+
+  test('6. Dynamic Shed Available Capacity tracks flock allocations, daily movements, edit guard & closure without double counting', async () => {
+    const capShedRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        branch_id: branchA1Id,
+        shed_name: 'Dynamic Capacity Shed',
+        shed_type: 'Deep Litter',
+        max_bird_capacity: 5000,
+        status: 'Active',
+      });
+    assert.equal(capShedRes.status, 201);
+    const capShedId = capShedRes.body.data._id;
+    assert.equal(capShedRes.body.data.occupied_birds, 0);
+    assert.equal(capShedRes.body.data.available_capacity, 5000);
+
+    // Allocate Flock 1 with 500 birds (450F + 50M)
+    const f1Res = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/flocks`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        flockName: 'Cap Batch 1',
+        breed: breedId,
+        shed: capShedId,
+        housing_date: '2026-12-01',
+        opening_female_count: 450,
+        opening_male_count: 50,
+      });
+    assert.equal(f1Res.status, 201);
+    const f1Id = f1Res.body.data._id;
+
+    let shedCheck = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/sheds/${capShedId}`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(shedCheck.status, 200);
+    assert.equal(shedCheck.body.data.max_bird_capacity, 5000);
+    assert.equal(shedCheck.body.data.occupied_birds, 500);
+    assert.equal(shedCheck.body.data.available_capacity, 4500);
+
+    // Exceeding available capacity (4501 > 4500) must fail
+    const overCapRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/flocks`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        flockName: 'Over Capacity Batch',
+        breed: breedId,
+        shed: capShedId,
+        housing_date: '2026-12-02',
+        opening_female_count: 4501,
+        opening_male_count: 0,
+      });
+    assert.equal(overCapRes.status, 400);
+    assert.equal(overCapRes.body.error.code, 'SHED_CAPACITY_EXCEEDED');
+
+    // Allocate Flock 2 with 1000 birds (900F + 100M) -> occupied = 1500, available = 3500
+    const f2Res = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/flocks`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        flockName: 'Cap Batch 2',
+        breed: breedId,
+        shed: capShedId,
+        housing_date: '2026-12-02',
+        opening_female_count: 900,
+        opening_male_count: 100,
+      });
+    assert.equal(f2Res.status, 201);
+    const f2Id = f2Res.body.data._id;
+
+    shedCheck = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/sheds/${capShedId}`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(shedCheck.body.data.occupied_birds, 1500);
+    assert.equal(shedCheck.body.data.available_capacity, 3500);
+
+    // Reducing Shed max capacity below occupied (1400 < 1500) must be blocked
+    const reduceCapRes = await request(app)
+      .put(`/api/companies/${companyAId}/breeder/sheds/${capShedId}`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ max_bird_capacity: 1400 });
+    assert.equal(reduceCapRes.status, 400);
+    assert.equal(reduceCapRes.body.error.code, 'SHED_CAPACITY_EXCEEDED');
+
+    // Approve Daily Log on Flock 1 (+20 additions, -5 mortality, -10 culling = net +5 birds -> occupied = 1505, available = 3495)
+    const dailyRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/daily-logs`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        logDate: '2026-12-05',
+        shed: capShedId,
+        flock: f1Id,
+        additionsFemale: 20,
+        mortalityFemale: 5,
+        cullingFemale: 10,
+        cullingDisposition: 'Dead',
+      });
+    assert.equal(dailyRes.status, 201);
+    const approveDaily = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/daily-logs/${dailyRes.body.data._id}/approve`)
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    assert.equal(approveDaily.status, 200);
+
+    // Editing Flock 1 name must NOT cause duplicate capacity deductions
+    const editFlockRes = await request(app)
+      .put(`/api/companies/${companyAId}/breeder/flocks/${f1Id}`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ flockName: 'Cap Batch 1 Edited' });
+    assert.equal(editFlockRes.status, 200);
+
+    shedCheck = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/sheds/${capShedId}`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(shedCheck.body.data.occupied_birds, 1505);
+    assert.equal(shedCheck.body.data.available_capacity, 3495);
+
+    // Closing Flock 2 frees its 1000 birds without deleting historical records
+    const closeF2 = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/flocks/${f2Id}/close`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({ closureDate: '2026-12-06' });
+    assert.equal(closeF2.status, 200);
+
+    shedCheck = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/sheds/${capShedId}`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(shedCheck.body.data.occupied_birds, 505);
+    assert.equal(shedCheck.body.data.available_capacity, 4495);
+  });
 });

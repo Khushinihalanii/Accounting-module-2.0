@@ -22,7 +22,11 @@ import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederOperationsApi } from '../../api/breederOperations.js';
-import { breederMastersAdapter, formatMasterOptionLabel } from '../../api/breederMastersAdapter.js';
+import {
+  breederMastersAdapter,
+  formatMasterOptionLabel,
+  normalizeFlockOption,
+} from '../../api/breederMastersAdapter.js';
 import Modal from '../../components/common/Modal.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
@@ -169,6 +173,8 @@ export default function BreederDailyPerformancePage() {
   });
   const [sheds, setSheds] = useState([]);
   const [flocks, setFlocks] = useState([]);
+  const [shedFlocks, setShedFlocks] = useState([]);
+  const [loadingShedFlocks, setLoadingShedFlocks] = useState(false);
   const [masterError, setMasterError] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -369,23 +375,88 @@ export default function BreederDailyPerformancePage() {
     [companyId, flocks]
   );
 
+  const loadFlocksForSelectedShed = useCallback(
+    async (shedId, { preserveFlockId = '', autoPickFirst = false, logDate = '', updateCounts = false } = {}) => {
+      if (!companyId || !shedId) {
+        setShedFlocks([]);
+        return [];
+      }
+      setLoadingShedFlocks(true);
+      try {
+        const res = await breederOperationsApi.dailyLogs.listFlockOptions(companyId, {
+          shedId,
+        });
+        const rawList = Array.isArray(res?.flocks) ? res.flocks : Array.isArray(res?.data?.flocks) ? res.data.flocks : [];
+        const normalized = rawList.map(normalizeFlockOption).filter((f) => f && f.status === 'active');
+        setShedFlocks(normalized);
+
+        const currentBelongs = preserveFlockId && normalized.some((f) => f._id === preserveFlockId);
+        if (!currentBelongs) {
+          const nextFlockId = autoPickFirst && normalized[0]?._id ? normalized[0]._id : '';
+          setForm((prev) => {
+            if (prev.shed !== shedId) return prev;
+            if (!nextFlockId) {
+              return {
+                ...prev,
+                flock: '',
+                openingFemale: '',
+                openingMale: '',
+              };
+            }
+            return {
+              ...prev,
+              flock: nextFlockId,
+            };
+          });
+          if (!nextFlockId) {
+            setStandardPreview(null);
+          } else {
+            await fetchOpeningCountsForSelection(shedId, nextFlockId, logDate || getTodayDateKey(), {
+              updateCounts,
+            });
+          }
+        } else if (preserveFlockId) {
+          await fetchOpeningCountsForSelection(shedId, preserveFlockId, logDate || getTodayDateKey(), {
+            updateCounts,
+          });
+        }
+
+        return normalized;
+      } catch {
+        // Fallback to local shed matching if option endpoint fails unexpectedly
+        const localMatches = flocks.filter(
+          (f) => String(f.shedId || '') === String(shedId) || f.currentSheds?.some((s) => s.shedId === shedId)
+        );
+        setShedFlocks(localMatches);
+        return localMatches;
+      } finally {
+        setLoadingShedFlocks(false);
+      }
+    },
+    [companyId, flocks, fetchOpeningCountsForSelection]
+  );
+
   const openCreateModal = () => {
     const defaultShedId = sheds[0]?._id || '';
-    const defaultFlockId = flocks[0]?._id || '';
     const todayKey = getTodayDateKey();
     setEditing(null);
     setFormError('');
     setStandardPreview(null);
+    setShedFlocks([]);
     setForm({
       ...buildEmptyForm(),
       logDate: todayKey,
       shed: defaultShedId,
-      flock: defaultFlockId,
+      flock: '',
     });
     setModalOpen(true);
 
-    if (defaultShedId && defaultFlockId) {
-      fetchOpeningCountsForSelection(defaultShedId, defaultFlockId, todayKey, { updateCounts: true });
+    if (defaultShedId) {
+      loadFlocksForSelectedShed(defaultShedId, {
+        autoPickFirst: true,
+        logDate: todayKey,
+        updateCounts: true,
+      });
     }
   };
 
@@ -449,8 +520,14 @@ export default function BreederDailyPerformancePage() {
       remarks: log.remarks || '',
     });
     setModalOpen(true);
-    if (initShed && initFlock) {
-      fetchOpeningCountsForSelection(initShed, initFlock, initDate, { updateCounts: false });
+    if (initShed) {
+      loadFlocksForSelectedShed(initShed, {
+        preserveFlockId: initFlock,
+        logDate: initDate,
+        updateCounts: false,
+      });
+    } else {
+      setShedFlocks([]);
     }
   };
 
@@ -470,9 +547,44 @@ export default function BreederDailyPerformancePage() {
   };
 
   const handleFieldSelectionChange = (field, value) => {
+    if (field === 'shed') {
+      const currentFlockId = form.flock;
+      const stillBelongs =
+        Boolean(value) &&
+        shedFlocks.length > 0 &&
+        shedFlocks.some((f) => f._id === currentFlockId && (f.currentSheds?.some((s) => s.shedId === value)));
+
+      setForm((prev) => ({
+        ...prev,
+        shed: value,
+        flock: stillBelongs ? prev.flock : '',
+        openingFemale: stillBelongs ? prev.openingFemale : '',
+        openingMale: stillBelongs ? prev.openingMale : '',
+      }));
+      if (!stillBelongs) {
+        setStandardPreview(null);
+      }
+      if (value) {
+        loadFlocksForSelectedShed(value, {
+          preserveFlockId: currentFlockId,
+          autoPickFirst: false,
+          logDate: form.logDate,
+          updateCounts: !editing,
+        });
+      } else {
+        setShedFlocks([]);
+      }
+      return;
+    }
+
     const nextForm = { ...form, [field]: value };
     setForm(nextForm);
-    if (field === 'shed' || field === 'flock' || field === 'logDate') {
+    if (field === 'flock' || field === 'logDate') {
+      if (field === 'flock' && !value) {
+        setForm((prev) => ({ ...prev, flock: '', openingFemale: '', openingMale: '' }));
+        setStandardPreview(null);
+        return;
+      }
       if (nextForm.shed && nextForm.flock) {
         fetchOpeningCountsForSelection(nextForm.shed, nextForm.flock, nextForm.logDate, {
           updateCounts: !editing,
@@ -1462,12 +1574,19 @@ export default function BreederDailyPerformancePage() {
                     className="form-select"
                     value={form.flock}
                     onChange={(e) => handleFieldSelectionChange('flock', e.target.value)}
+                    disabled={!form.shed || loadingShedFlocks}
                     required
                   >
                     <option value="">
-                      {flocks.length === 0 ? '-- No Active Flocks Available --' : '-- Select Flock / Batch --'}
+                      {!form.shed
+                        ? '-- Select Shed First --'
+                        : loadingShedFlocks
+                        ? 'Loading flocks for shed...'
+                        : shedFlocks.length === 0
+                        ? '-- No Active Flocks in This Shed --'
+                        : '-- Select Flock / Batch --'}
                     </option>
-                    {flocks.map((f) => (
+                    {shedFlocks.map((f) => (
                       <option key={f._id} value={f._id}>
                         {formatMasterOptionLabel(f)}
                       </option>

@@ -377,7 +377,9 @@ export default function BreederShedsPage() {
                 <th>Shed Name</th>
                 <th>Branch</th>
                 <th>Shed Type</th>
-                <th style={{ textAlign: 'right' }}>Max Bird Capacity</th>
+                <th style={{ textAlign: 'right' }}>Max Capacity</th>
+                <th style={{ textAlign: 'right' }}>Occupied Birds</th>
+                <th style={{ textAlign: 'right' }}>Available Capacity</th>
                 <th>Status</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -385,13 +387,13 @@ export default function BreederShedsPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                  <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                     Loading Breeder-Shed Master records...
                   </td>
                 </tr>
               ) : sheds.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                  <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                     No sheds found in Breeder-Shed Master.
                   </td>
                 </tr>
@@ -426,6 +428,16 @@ export default function BreederShedsPage() {
                       <td>{s.shed_type || s.shedType}</td>
                       <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
                         {Number(s.max_bird_capacity ?? s.capacityBirds ?? 0).toLocaleString('en-IN')}
+                      </td>
+                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600, color: '#b45309' }}>
+                        {Number(s.occupied_birds ?? s.occupiedBirds ?? 0).toLocaleString('en-IN')}
+                      </td>
+                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 700, color: Number(s.available_capacity ?? s.availableCapacity ?? 0) > 0 ? '#047857' : '#dc2626' }}>
+                        {Number(
+                          s.available_capacity ??
+                            s.availableCapacity ??
+                            Math.max(0, Number(s.max_bird_capacity ?? s.capacityBirds ?? 0) - Number(s.occupied_birds ?? s.occupiedBirds ?? 0))
+                        ).toLocaleString('en-IN')}
                       </td>
                       <td>
                         <span
@@ -729,9 +741,25 @@ export default function BreederShedsPage() {
                   </div>
                 </div>
                 <div>
-                  <div className="breeder-detail-label">Max Bird Capacity</div>
+                  <div className="breeder-detail-label">Maximum Bird Capacity</div>
                   <div className="breeder-detail-value">
                     {Number(viewingShed.max_bird_capacity ?? viewingShed.capacityBirds ?? 0).toLocaleString('en-IN')} Birds
+                  </div>
+                </div>
+                <div>
+                  <div className="breeder-detail-label">Occupied Birds</div>
+                  <div className="breeder-detail-value" style={{ color: '#b45309' }}>
+                    {Number(viewingShed.occupied_birds ?? viewingShed.occupiedBirds ?? 0).toLocaleString('en-IN')} Birds
+                  </div>
+                </div>
+                <div>
+                  <div className="breeder-detail-label">Available Capacity</div>
+                  <div className="breeder-detail-value" style={{ color: '#047857' }}>
+                    {Number(
+                      viewingShed.available_capacity ??
+                        viewingShed.availableCapacity ??
+                        Math.max(0, Number(viewingShed.max_bird_capacity ?? viewingShed.capacityBirds ?? 0) - Number(viewingShed.occupied_birds ?? viewingShed.occupiedBirds ?? 0))
+                    ).toLocaleString('en-IN')} Birds
                   </div>
                 </div>
                 <div>

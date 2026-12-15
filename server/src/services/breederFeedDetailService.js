@@ -7,6 +7,12 @@ import BreederDailyLog from '../models/BreederDailyLog.js';
 import StockItem from '../models/StockItem.js';
 import Warehouse from '../models/Warehouse.js';
 import AuditLog from '../models/AuditLog.js';
+import { isBreederTestMastersEnabled } from '../config/env.js';
+import {
+  ensureTestInventoryMastersForCompany,
+  findTestInventoryMasterById,
+  hydrateFeedAndGodownRefs,
+} from './breederTestMasterService.js';
 import {
   parseSelectedDateParam,
   formatLocalDateKey,
@@ -111,7 +117,13 @@ async function validateDailyLogRef(companyId, dailyLogId, scopedBranchId = null)
   return dailyLogDoc;
 }
 
-async function validateFeedItemAndGodown(companyId, feedItemId, godownId, scopedBranchId = null) {
+async function validateFeedItemAndGodown(
+  companyId,
+  feedItemId,
+  godownId,
+  scopedBranchId = null,
+  { allowTestMastersOnExisting = false } = {}
+) {
   if (!feedItemId || !isValidObjectId(feedItemId)) {
     throw createServiceError('Valid Feed Item reference is required.', 'VALIDATION_ERROR', 400);
   }
@@ -119,10 +131,34 @@ async function validateFeedItemAndGodown(companyId, feedItemId, godownId, scoped
     throw createServiceError('Valid Godown / Warehouse reference is required.', 'VALIDATION_ERROR', 400);
   }
 
-  const [feedItemDoc, godownDoc] = await Promise.all([
+  const [prodFeedItemDoc, prodGodownDoc] = await Promise.all([
     StockItem.findOne({ _id: feedItemId, company: companyId }).select('_id name code status'),
     Warehouse.findOne({ _id: godownId, company: companyId }).select('_id name code branch status'),
   ]);
+
+  let feedItemDoc = prodFeedItemDoc;
+  let feedItemSource = 'inventory';
+  if (!feedItemDoc) {
+    const testFeed = await findTestInventoryMasterById(companyId, feedItemId, 'feed_item', {
+      allowExistingReadOnly: allowTestMastersOnExisting,
+    });
+    if (testFeed) {
+      feedItemDoc = testFeed;
+      feedItemSource = 'test_master';
+    }
+  }
+
+  let godownDoc = prodGodownDoc;
+  let godownSource = 'inventory';
+  if (!godownDoc) {
+    const testGodown = await findTestInventoryMasterById(companyId, godownId, 'godown', {
+      allowExistingReadOnly: allowTestMastersOnExisting,
+    });
+    if (testGodown) {
+      godownDoc = testGodown;
+      godownSource = 'test_master';
+    }
+  }
 
   if (!feedItemDoc) {
     throw createServiceError(
@@ -155,7 +191,9 @@ async function validateFeedItemAndGodown(companyId, feedItemId, godownId, scoped
   }
   assertBranchMatchesScope(godownDoc.branch, scopedBranchId);
 
-  return { feedItemDoc, godownDoc };
+  const isTestRecord = feedItemSource === 'test_master' || godownSource === 'test_master';
+
+  return { feedItemDoc, godownDoc, feedItemSource, godownSource, isTestRecord };
 }
 
 function validateLineValues(payload = {}) {
@@ -200,12 +238,76 @@ function populateFeedDetailQuery(query) {
     .populate('dailyLog', 'logNumber logDate logDateKey status')
     .populate('shed', 'shedCode shedName shedType')
     .populate('flock', 'flockCode flockName lifecycleStage')
-    .populate('feedItem', 'name code status')
-    .populate('godown', 'name code status')
     .populate('branch', 'name code')
     .populate('createdBy', 'name email')
     .populate('submittedBy', 'name email')
     .populate('approvedBy', 'name email');
+}
+
+export async function listFeedMasterOptions(companyId, filters = {}) {
+  const warehouseQuery = { company: companyId, status: 'active' };
+  if (filters.branchId && isValidObjectId(filters.branchId)) {
+    warehouseQuery.$or = [{ branch: filters.branchId }, { branch: null }];
+  }
+
+  const testingModeEnabled = isBreederTestMastersEnabled();
+
+  const [allActiveItems, warehouses, testMasters] = await Promise.all([
+    StockItem.find({ company: companyId, status: 'active' })
+      .select('_id name code status category uom defaultWarehouse')
+      .populate('category', 'name code')
+      .populate('uom', 'name symbol code status')
+      .sort({ name: 1 })
+      .lean(),
+    Warehouse.find(warehouseQuery)
+      .select('_id name code branch status isDefault')
+      .populate('branch', 'name code')
+      .sort({ isDefault: -1, name: 1 })
+      .lean(),
+    testingModeEnabled
+      ? ensureTestInventoryMastersForCompany(companyId, ['feed_item', 'godown'])
+      : [],
+  ]);
+
+  const isMedicineCategory = (item) =>
+    /\b(medicine|medicines|vaccine|vaccines|veterinary|pharma|pharmaceutical)\b/i.test(
+      String(item?.category?.name || '')
+    );
+
+  const nonMedicineItems = allActiveItems.filter((item) => !isMedicineCategory(item));
+  const prodFeedItems = (nonMedicineItems.length > 0 ? nonMedicineItems : allActiveItems).map((i) => ({
+    ...i,
+    isTestMaster: false,
+  }));
+  const prodGodowns = warehouses.map((w) => ({ ...w, isTestMaster: false }));
+
+  const testFeedItems = testMasters
+    .filter((t) => t.optionType === 'feed_item')
+    .map((t) => ({
+      _id: t._id,
+      code: t.code,
+      name: t.name,
+      status: t.status,
+      uom: t.defaultUnit ? { symbol: t.defaultUnit, name: t.defaultUnit } : null,
+      isTestMaster: true,
+    }));
+
+  const testGodowns = testMasters
+    .filter((t) => t.optionType === 'godown')
+    .map((t) => ({
+      _id: t._id,
+      code: t.code,
+      name: t.name,
+      branch: null,
+      status: t.status,
+      isTestMaster: true,
+    }));
+
+  return {
+    feedItems: [...prodFeedItems, ...testFeedItems],
+    godowns: [...prodGodowns, ...testGodowns],
+    testingModeEnabled,
+  };
 }
 
 export async function listFeedDetails(companyId, filters = {}) {
@@ -295,6 +397,11 @@ export async function listFeedDetails(companyId, filters = {}) {
     BreederShedFeedDetail.countDocuments({ ...baseScope, status: 'approved' }),
   ]);
 
+  await hydrateFeedAndGodownRefs(feedDetails, {
+    StockItemModel: StockItem,
+    WarehouseModel: Warehouse,
+  });
+
   return {
     feedDetails,
     stats: {
@@ -323,6 +430,10 @@ export async function getFeedDetailById(companyId, id, scopedBranchId = null) {
     throw createServiceError('Shed daily feed detail record not found.', 'NOT_FOUND', 404);
   }
   assertBranchMatchesScope(doc.branch?._id || doc.branch, scopedBranchId);
+  await hydrateFeedAndGodownRefs([doc], {
+    StockItemModel: StockItem,
+    WarehouseModel: Warehouse,
+  });
   return doc;
 }
 
@@ -331,6 +442,9 @@ async function persistSingleFeedRecord({
   dailyLogDoc,
   feedItemDoc,
   godownDoc,
+  feedItemSource = 'inventory',
+  godownSource = 'inventory',
+  isTestRecord = false,
   lineValues,
   userId,
   scopedBranchId,
@@ -350,10 +464,13 @@ async function persistSingleFeedRecord({
         shed: dailyLogDoc.shed,
         flock: dailyLogDoc.flock,
         feedItem: feedItemDoc._id,
+        feedItemSource,
         godown: godownDoc._id,
+        godownSource,
+        isTestRecord,
         ...lineValues,
         status: 'draft',
-        inventorySyncStatus: 'pending_integration',
+        inventorySyncStatus: isTestRecord ? 'not_applicable' : 'pending_integration',
         inventoryVoucherRef: null,
         createdBy: userId || null,
         updatedBy: userId || null,
@@ -385,7 +502,7 @@ export async function createFeedDetail(companyId, payload = {}, userId = null, s
   const godownId = payload.godown || payload.godownId || payload.warehouse || payload.warehouseId;
 
   const dailyLogDoc = await validateDailyLogRef(companyId, dailyLogId, scopedBranchId);
-  const { feedItemDoc, godownDoc } = await validateFeedItemAndGodown(
+  const { feedItemDoc, godownDoc, feedItemSource, godownSource, isTestRecord } = await validateFeedItemAndGodown(
     companyId,
     feedItemId,
     godownId,
@@ -398,6 +515,9 @@ export async function createFeedDetail(companyId, payload = {}, userId = null, s
     dailyLogDoc,
     feedItemDoc,
     godownDoc,
+    feedItemSource,
+    godownSource,
+    isTestRecord,
     lineValues,
     userId,
     scopedBranchId,
@@ -424,14 +544,14 @@ export async function createFeedDetailsBatch(companyId, payload = {}, userId = n
   for (const row of lines) {
     const feedItemId = row.feedItem || row.feedItemId;
     const godownId = row.godown || row.godownId || row.warehouse || row.warehouseId;
-    const { feedItemDoc, godownDoc } = await validateFeedItemAndGodown(
+    const { feedItemDoc, godownDoc, feedItemSource, godownSource, isTestRecord } = await validateFeedItemAndGodown(
       companyId,
       feedItemId,
       godownId,
       scopedBranchId
     );
     const lineValues = validateLineValues(row);
-    validatedLines.push({ feedItemDoc, godownDoc, lineValues });
+    validatedLines.push({ feedItemDoc, godownDoc, feedItemSource, godownSource, isTestRecord, lineValues });
   }
 
   const createdIds = [];
@@ -441,6 +561,9 @@ export async function createFeedDetailsBatch(companyId, payload = {}, userId = n
       dailyLogDoc,
       feedItemDoc: item.feedItemDoc,
       godownDoc: item.godownDoc,
+      feedItemSource: item.feedItemSource,
+      godownSource: item.godownSource,
+      isTestRecord: item.isTestRecord,
       lineValues: item.lineValues,
       userId,
       scopedBranchId,
@@ -494,11 +617,12 @@ export async function updateFeedDetail(companyId, id, payload = {}, userId = nul
   const nextGodownId = payload.godown ?? payload.godownId ?? payload.warehouse ?? payload.warehouseId ?? doc.godown;
 
   const dailyLogDoc = await validateDailyLogRef(companyId, nextDailyLogId, scopedBranchId);
-  const { feedItemDoc, godownDoc } = await validateFeedItemAndGodown(
+  const { feedItemDoc, godownDoc, feedItemSource, godownSource, isTestRecord } = await validateFeedItemAndGodown(
     companyId,
     nextFeedItemId,
     nextGodownId,
-    scopedBranchId
+    scopedBranchId,
+    { allowTestMastersOnExisting: Boolean(doc.isTestRecord) && String(nextFeedItemId) === String(doc.feedItem) && String(nextGodownId) === String(doc.godown) }
   );
 
   const lineValues = validateLineValues({
@@ -515,7 +639,11 @@ export async function updateFeedDetail(companyId, id, payload = {}, userId = nul
   doc.flock = dailyLogDoc.flock;
   doc.branch = dailyLogDoc.branch || godownDoc.branch || scopedBranchId || null;
   doc.feedItem = feedItemDoc._id;
+  doc.feedItemSource = feedItemSource;
   doc.godown = godownDoc._id;
+  doc.godownSource = godownSource;
+  doc.isTestRecord = isTestRecord;
+  doc.inventorySyncStatus = isTestRecord ? 'not_applicable' : 'pending_integration';
   doc.quantity = lineValues.quantity;
   doc.unit = lineValues.unit;
   doc.feedingShift = lineValues.feedingShift;
@@ -556,7 +684,9 @@ export async function submitFeedDetail(companyId, id, userId = null, scopedBranc
   }
 
   await validateDailyLogRef(companyId, doc.dailyLog, scopedBranchId);
-  await validateFeedItemAndGodown(companyId, doc.feedItem, doc.godown, scopedBranchId);
+  await validateFeedItemAndGodown(companyId, doc.feedItem, doc.godown, scopedBranchId, {
+    allowTestMastersOnExisting: Boolean(doc.isTestRecord),
+  });
 
   const oldSnapshot = doc.toObject();
   doc.status = 'pending_approval';
@@ -594,7 +724,13 @@ export async function approveFeedDetail(companyId, id, userId = null, scopedBran
   }
 
   await validateDailyLogRef(companyId, doc.dailyLog, scopedBranchId);
-  await validateFeedItemAndGodown(companyId, doc.feedItem, doc.godown, scopedBranchId);
+  const { isTestRecord } = await validateFeedItemAndGodown(
+    companyId,
+    doc.feedItem,
+    doc.godown,
+    scopedBranchId,
+    { allowTestMastersOnExisting: Boolean(doc.isTestRecord) }
+  );
 
   const oldSnapshot = doc.toObject();
   doc.status = 'approved';
@@ -602,26 +738,32 @@ export async function approveFeedDetail(companyId, id, userId = null, scopedBran
   doc.approvedAt = new Date();
   doc.updatedBy = userId || null;
 
-  // Documented no-op hook for future Inventory integration (never modifies stock)
-  const hookResult = await notifyInventoryOnFeedApproval({
-    companyId: String(companyId),
-    branchId: doc.branch ? String(doc.branch) : null,
-    feedDetailId: String(doc._id),
-    feedEntryNumber: doc.feedEntryNumber,
-    dailyLogId: String(doc.dailyLog),
-    logDate: doc.logDate,
-    logDateKey: doc.logDateKey,
-    shedId: String(doc.shed),
-    flockId: String(doc.flock),
-    feedItemId: String(doc.feedItem),
-    godownId: String(doc.godown),
-    quantity: doc.quantity,
-    unit: doc.unit,
-    approvedByUserId: userId ? String(userId) : null,
-  });
+  if (doc.isTestRecord || isTestRecord) {
+    doc.isTestRecord = true;
+    doc.inventorySyncStatus = 'not_applicable';
+    doc.inventoryVoucherRef = null;
+  } else {
+    // Documented no-op hook for future Inventory integration (never modifies stock)
+    const hookResult = await notifyInventoryOnFeedApproval({
+      companyId: String(companyId),
+      branchId: doc.branch ? String(doc.branch) : null,
+      feedDetailId: String(doc._id),
+      feedEntryNumber: doc.feedEntryNumber,
+      dailyLogId: String(doc.dailyLog),
+      logDate: doc.logDate,
+      logDateKey: doc.logDateKey,
+      shedId: String(doc.shed),
+      flockId: String(doc.flock),
+      feedItemId: String(doc.feedItem),
+      godownId: String(doc.godown),
+      quantity: doc.quantity,
+      unit: doc.unit,
+      approvedByUserId: userId ? String(userId) : null,
+    });
 
-  doc.inventorySyncStatus = hookResult?.inventorySyncStatus || 'pending_integration';
-  doc.inventoryVoucherRef = hookResult?.inventoryVoucherId || null;
+    doc.inventorySyncStatus = hookResult?.inventorySyncStatus || 'pending_integration';
+    doc.inventoryVoucherRef = hookResult?.inventoryVoucherId || null;
+  }
 
   await doc.save();
 

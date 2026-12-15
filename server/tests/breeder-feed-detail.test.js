@@ -11,6 +11,7 @@ import StockItem from '../src/models/StockItem.js';
 import Warehouse from '../src/models/Warehouse.js';
 import StockMovement from '../src/models/StockMovement.js';
 import InventoryVoucher from '../src/models/InventoryVoucher.js';
+import BreederTestInventoryMaster from '../src/models/BreederTestInventoryMaster.js';
 import { ensureDefaultRoles, bootstrapSuperAdmin } from '../src/services/bootstrapService.js';
 import { env } from '../src/config/env.js';
 import { generateToken } from '../src/utils/token.js';
@@ -488,5 +489,215 @@ describe('Breeder Operations – Shed Daily Feed Detail API, Workflow & Inventor
     assert.equal(fi2After.currentStock, 3000);
     assert.equal(moveCount, 0);
     assert.equal(voucherCount, 0);
+  });
+
+  test('5. Breeder-only operator fetches real Inventory Feed Items & Godowns via /feed-details/master-options and saves TEST record', async () => {
+    // Create clearly labelled TEST Inventory records through Mongoose masters (simulating Inventory setup)
+    const [testWh, testFeed] = await Promise.all([
+      Warehouse.create({
+        company: companyAId,
+        branch: branchAId,
+        name: 'TEST - Poultry Feed Store',
+        code: 'TEST-WH-FD',
+        status: 'active',
+      }),
+      StockItem.create({
+        company: companyAId,
+        name: 'TEST - Breeder Pre-Lay Feed',
+        code: 'TEST-FEED-99',
+        currentStock: 1000,
+        status: 'active',
+      }),
+    ]);
+
+    // Entry supervisor WITHOUT ledgers.read / companies.read MUST succeed via /feed-details/master-options
+    const optRes = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/feed-details/master-options`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+      .set('X-Branch-Id', branchAId);
+    assert.equal(optRes.status, 200);
+    const fetchedFeed = optRes.body.data.feedItems.find((i) => String(i._id) === String(testFeed._id));
+    const fetchedWh = optRes.body.data.godowns.find((g) => String(g._id) === String(testWh._id));
+    assert.ok(fetchedFeed);
+    assert.ok(fetchedWh);
+
+    const saveRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/feed-details`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+      .set('X-Branch-Id', branchAId)
+      .send({
+        dailyLog: dailyLogId,
+        feedItem: fetchedFeed._id,
+        godown: fetchedWh._id,
+        quantity: 75,
+        unit: 'Kg',
+      });
+    assert.equal(saveRes.status, 201);
+    assert.equal(String(saveRes.body.data.feedItem._id), String(testFeed._id));
+    assert.equal(String(saveRes.body.data.godown._id), String(testWh._id));
+  });
+
+  test('6. Designated temporary TEST Feed Items & Godowns persist in isolated collection, hydrate in listings/reports, and block new saves when disabled', async () => {
+    const stockItemsBefore = await StockItem.countDocuments({ company: companyAId });
+    const warehousesBefore = await Warehouse.countDocuments({ company: companyAId });
+
+    // Fetch master options — designated TEST options are seeded strictly into BreederTestInventoryMaster
+    const optRes = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/feed-details/master-options`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+      .set('X-Branch-Id', branchAId);
+    assert.equal(optRes.status, 200);
+    assert.equal(optRes.body.data.testingModeEnabled, true);
+
+    const expectedFeeds = [
+      'TEST - Pre-Starter Feed',
+      'TEST - Starter Feed',
+      'TEST - Layer Feed',
+    ];
+    const expectedGodowns = [
+      'TEST - Main Feed Godown',
+      'TEST - Breeder Feed Store',
+    ];
+
+    for (const feedName of expectedFeeds) {
+      const match = optRes.body.data.feedItems.find((i) => i.name === feedName);
+      assert.ok(match, `Missing test feed option: ${feedName}`);
+      assert.equal(match.isTestMaster, true);
+      assert.ok(mongoose.Types.ObjectId.isValid(match._id));
+    }
+    for (const gdnName of expectedGodowns) {
+      const match = optRes.body.data.godowns.find((g) => g.name === gdnName);
+      assert.ok(match, `Missing test godown option: ${gdnName}`);
+      assert.equal(match.isTestMaster, true);
+      assert.ok(mongoose.Types.ObjectId.isValid(match._id));
+    }
+
+    // Production StockItem & Warehouse collections must NOT have been touched
+    const [stockItemsAfter, warehousesAfter, testMasterCount] = await Promise.all([
+      StockItem.countDocuments({ company: companyAId }),
+      Warehouse.countDocuments({ company: companyAId }),
+      BreederTestInventoryMaster.countDocuments({ company: companyAId }),
+    ]);
+    assert.equal(stockItemsAfter, stockItemsBefore);
+    assert.equal(warehousesAfter, warehousesBefore);
+    assert.equal(testMasterCount, 5); // 3 feed items + 2 godowns seeded for feed master-options
+
+    const testFeedOpt = optRes.body.data.feedItems.find((i) => i.name === 'TEST - Starter Feed');
+    const testGdnOpt = optRes.body.data.godowns.find((g) => g.name === 'TEST - Main Feed Godown');
+
+    // Create, submit, and approve a Feed Detail using the designated test options
+    const createTestRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/feed-details`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+      .set('X-Branch-Id', branchAId)
+      .send({
+        dailyLog: dailyLogId,
+        feedItem: testFeedOpt._id,
+        godown: testGdnOpt._id,
+        quantity: 60,
+        unit: 'Kg',
+        remarks: 'Temporary test master consumption entry',
+      });
+    assert.equal(createTestRes.status, 201);
+    assert.equal(createTestRes.body.data.isTestRecord, true);
+    assert.equal(createTestRes.body.data.feedItemSource, 'test_master');
+    assert.equal(createTestRes.body.data.godownSource, 'test_master');
+    assert.equal(createTestRes.body.data.inventorySyncStatus, 'not_applicable');
+    assert.equal(createTestRes.body.data.feedItem.name, 'TEST - Starter Feed');
+    assert.equal(createTestRes.body.data.feedItem.isTestMaster, true);
+    assert.equal(createTestRes.body.data.godown.name, 'TEST - Main Feed Godown');
+    assert.equal(createTestRes.body.data.godown.isTestMaster, true);
+
+    const testFeedRecId = createTestRes.body.data._id;
+
+    // Cross-company isolation: company B cannot use company A's test master IDs
+    // (tested implicitly by strict company scoping in validateFeedItemAndGodown)
+    const submitTestRes = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/feed-details/${testFeedRecId}/submit`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`);
+    assert.equal(submitTestRes.status, 200);
+    assert.equal(submitTestRes.body.data.feedItem.name, 'TEST - Starter Feed');
+
+    const approveTestRes = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/feed-details/${testFeedRecId}/approve`)
+      .set('Authorization', `Bearer ${fullSupToken}`);
+    assert.equal(approveTestRes.status, 200);
+    assert.equal(approveTestRes.body.data.status, 'approved');
+    assert.equal(approveTestRes.body.data.isTestRecord, true);
+    assert.equal(approveTestRes.body.data.inventorySyncStatus, 'not_applicable');
+    assert.equal(approveTestRes.body.data.inventoryVoucherRef, null);
+
+    // Consolidated report must hydrate the approved test feed item without crashing or nulling
+    const reportRes = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/reports/consolidated?date=2026-12-14`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('X-Branch-Id', branchAId);
+    assert.equal(reportRes.status, 200);
+    const reportFeedLine = reportRes.body.data.sections.feedAndMedicineSummary.feedByItem.find(
+      (item) => item.feedItemName === 'TEST - Starter Feed'
+    );
+    assert.ok(reportFeedLine, 'Approved test feed item must hydrate in consolidated report');
+    assert.equal(reportFeedLine.totalQuantity, 60);
+
+    // Ensure zero Inventory side effects
+    const [moveCountAfterTest, voucherCountAfterTest] = await Promise.all([
+      StockMovement.countDocuments({ company: companyAId }),
+      InventoryVoucher.countDocuments({ company: companyAId }),
+    ]);
+    assert.equal(moveCountAfterTest, 0);
+    assert.equal(voucherCountAfterTest, 0);
+
+    // Disabling BREEDER_ALLOW_TEST_MASTERS removes test options, blocks new test saves, and preserves old record hydration
+    const prevFlag = process.env.BREEDER_ALLOW_TEST_MASTERS;
+    process.env.BREEDER_ALLOW_TEST_MASTERS = 'false';
+    try {
+      const disabledOptsRes = await request(app)
+        .get(`/api/companies/${companyAId}/breeder/feed-details/master-options`)
+        .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+        .set('X-Branch-Id', branchAId);
+      assert.equal(disabledOptsRes.status, 200);
+      assert.equal(disabledOptsRes.body.data.testingModeEnabled, false);
+      assert.equal(disabledOptsRes.body.data.feedItems.some((i) => i.isTestMaster), false);
+      assert.equal(disabledOptsRes.body.data.godowns.some((g) => g.isTestMaster), false);
+
+      const rejectedRes = await request(app)
+        .post(`/api/companies/${companyAId}/breeder/feed-details`)
+        .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+        .set('X-Branch-Id', branchAId)
+        .send({
+          dailyLog: dailyLogId,
+          feedItem: testFeedOpt._id,
+          godown: testGdnOpt._id,
+          quantity: 15,
+          unit: 'Kg',
+        });
+      assert.equal(rejectedRes.status, 400);
+
+      // Historical saved test records remain readable & hydrated even when test mode is turned off
+      const [listRes, getRes] = await Promise.all([
+        request(app)
+          .get(`/api/companies/${companyAId}/breeder/feed-details`)
+          .set('Authorization', `Bearer ${readOnlySupToken}`),
+        request(app)
+          .get(`/api/companies/${companyAId}/breeder/feed-details/${testFeedRecId}`)
+          .set('Authorization', `Bearer ${readOnlySupToken}`),
+      ]);
+      assert.equal(listRes.status, 200);
+      const listMatch = listRes.body.data.feedDetails.find((r) => String(r._id) === String(testFeedRecId));
+      assert.ok(listMatch);
+      assert.equal(listMatch.feedItem.name, 'TEST - Starter Feed');
+      assert.equal(listMatch.godown.name, 'TEST - Main Feed Godown');
+      assert.equal(listMatch.isTestRecord, true);
+
+      assert.equal(getRes.status, 200);
+      assert.equal(getRes.body.data.feedItem.name, 'TEST - Starter Feed');
+      assert.equal(getRes.body.data.godown.name, 'TEST - Main Feed Godown');
+    } finally {
+      if (prevFlag === undefined) {
+        delete process.env.BREEDER_ALLOW_TEST_MASTERS;
+      } else {
+        process.env.BREEDER_ALLOW_TEST_MASTERS = prevFlag;
+      }
+    }
   });
 });

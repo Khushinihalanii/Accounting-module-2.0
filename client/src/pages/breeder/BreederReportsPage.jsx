@@ -427,7 +427,9 @@ export default function BreederReportsPage() {
           />
         </div>
       ) : (
-        <div className="breeder-report-sheet" style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
+        <>
+          {/* Screen Dashboard View (hidden on print; retains interactive cards & summary boxes) */}
+          <div className="breeder-report-sheet no-print" style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
           {/* Formal ERP Report Header */}
           <div
             className="card breeder-report-header-card"
@@ -923,7 +925,499 @@ export default function BreederReportsPage() {
               </div>
             </div>
           </section>
-        </div>
+          </div>
+
+          {/* Dedicated Formal A4 Table-Based Print Layout */}
+          <div className="breeder-print-only">
+            <div className="breeder-print-header">
+              <div style={{ textAlign: 'center', borderBottom: '0.75pt solid #cbd5e1', paddingBottom: '5pt', marginBottom: '5pt' }}>
+                <div style={{ fontSize: '12.5pt', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                  {selectedCompany?.name || header?.companyName}
+                </div>
+                <div style={{ fontSize: '10pt', fontWeight: 700, color: '#1e3a8a', marginTop: '1.5pt' }}>
+                  {header?.unitName || 'JAMANI BREEDER UNIT'}
+                </div>
+                <div style={{ fontSize: '10pt', fontWeight: 700, marginTop: '2pt', letterSpacing: '0.04em' }}>
+                  {header?.reportTitle || 'BREEDER DAILY / PERIODIC REPORT'}
+                </div>
+              </div>
+              <table className="breeder-print-table" style={{ marginBottom: 0 }}>
+                <tbody>
+                  <tr>
+                    <td style={{ width: '50%' }}>
+                      <strong>Report Date / Period:</strong> {header?.period?.label || '-'}
+                    </td>
+                    <td style={{ width: '50%' }}>
+                      <strong>Branch Scope:</strong> {selectedBranch ? `${selectedBranch.name} (${selectedBranch.code || ''})` : 'Consolidated (All Assigned Branches)'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <strong>Filters Applied:</strong>{' '}
+                      Shed: {shedId ? (sheds.find((s) => s._id === shedId)?.shedCode || shedId) : 'All'} | Flock:{' '}
+                      {flockId ? (flocks.find((f) => f._id === flockId)?.flockCode || flockId) : 'All'}
+                    </td>
+                    <td>
+                      <strong>Generated At:</strong> {formatTimestamp(header?.generatedAt)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            {/* 1. Bird Stock Summary */}
+            <div className="breeder-print-section">
+              <h2 className="breeder-print-section-heading">1. Bird Stock Summary</h2>
+              <table className="breeder-print-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '36%' }}>Stock Parameter</th>
+                    <th style={{ width: '14%', textAlign: 'right' }}>Count</th>
+                    <th style={{ width: '36%' }}>Stage / Culling Parameter</th>
+                    <th style={{ width: '14%', textAlign: 'right' }}>Count</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Opening Birds</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.openingBirds)}</td>
+                    <td>Brooding Closing Count</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.broodingBirdCount)}</td>
+                  </tr>
+                  <tr>
+                    <td>Additions</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.additions)}</td>
+                    <td>Growing Closing Count</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.growingBirdCount)}</td>
+                  </tr>
+                  <tr>
+                    <td>Mortality</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.mortality)}</td>
+                    <td>Layering Closing Count</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.layeringBirdCount)}</td>
+                  </tr>
+                  <tr>
+                    <td>Total Culling (Sold / Dead-Disposal / Other)</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {formatInt(stock.culling)} (
+                      {formatInt(stock.cullingDispositionTotals?.Sold || 0)} /{' '}
+                      {formatInt(stock.cullingDispositionTotals?.Dead || 0)} /{' '}
+                      {formatInt((stock.cullingDispositionTotals?.Other || 0) + (stock.cullingDispositionTotals?.Unspecified || 0))})
+                    </td>
+                    <td>Legacy Sales / Transfers Out</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.salesTransfers)}</td>
+                  </tr>
+                </tbody>
+                <tfoot>
+                  <tr className="breeder-print-total-row">
+                    <td>Closing Bird Balance (Total Active)</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.closingBirdBalance)}</td>
+                    <td>Reconciled Formula</td>
+                    <td style={{ textAlign: 'right' }}>Open + Add - Mort - Cull</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {/* 2. Stage-wise Bird Performance */}
+            <div className="breeder-print-section">
+              <h2 className="breeder-print-section-heading">2. Stage-Wise Bird Performance</h2>
+              <table className="breeder-print-table">
+                <thead>
+                  <tr>
+                    <th>Bird Stage</th>
+                    <th style={{ textAlign: 'right' }}>Flocks</th>
+                    <th style={{ textAlign: 'right' }}>Opening</th>
+                    <th style={{ textAlign: 'right' }}>Additions</th>
+                    <th style={{ textAlign: 'right' }}>Mortality</th>
+                    <th style={{ textAlign: 'right' }}>Culling (F / M)</th>
+                    <th style={{ textAlign: 'right' }}>Total Culling</th>
+                    <th style={{ textAlign: 'right' }}>Closing Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(stock.stageWiseBreakdown || []).map((row) => (
+                    <tr key={row.stage}>
+                      <td style={{ fontWeight: 700 }}>{row.stage}</td>
+                      <td style={{ textAlign: 'right' }}>{formatInt(row.flockCount)}</td>
+                      <td style={{ textAlign: 'right' }}>{formatInt(row.opening)}</td>
+                      <td style={{ textAlign: 'right' }}>{formatInt(row.additions)}</td>
+                      <td style={{ textAlign: 'right' }}>{formatInt(row.mortality)}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        {formatInt(row.cullingFemale || 0)} / {formatInt(row.cullingMale || 0)}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>{formatInt(row.culling)}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatInt(row.closing)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="breeder-print-total-row">
+                    <td>Total Across All Stages</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {formatInt((stock.stageWiseBreakdown || []).reduce((s, r) => s + Number(r.flockCount || 0), 0))}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.openingBirds)}</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.additions)}</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.mortality)}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {formatInt((stock.stageWiseBreakdown || []).reduce((s, r) => s + Number(r.cullingFemale || 0), 0))} /{' '}
+                      {formatInt((stock.stageWiseBreakdown || []).reduce((s, r) => s + Number(r.cullingMale || 0), 0))}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.culling)}</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(stock.closingBirdBalance)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {/* 3. Weight and Performance */}
+            <div className="breeder-print-section">
+              <h2 className="breeder-print-section-heading">3. Weight and Performance</h2>
+              <table className="breeder-print-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '36%' }}>Performance / Weight Metric</th>
+                    <th style={{ width: '14%', textAlign: 'right' }}>Value</th>
+                    <th style={{ width: '36%' }}>Metric</th>
+                    <th style={{ width: '14%', textAlign: 'right' }}>Value</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Average Bird Weight (Overall)</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {perf.averageBirdWeightGrams !== null && perf.averageBirdWeightGrams !== undefined
+                        ? formatDec(perf.averageBirdWeightGrams, ' g')
+                        : 'Unavailable'}
+                    </td>
+                    <td>Hen-Day Production (HDP %)</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {perf.hdpPct !== null && perf.hdpPct !== undefined ? formatDec(perf.hdpPct, '%') : 'Unavailable'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Average Female / Male Weight</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {perf.weightAvailable
+                        ? `${formatDec(perf.avgFemaleWeightGrams, ' g')} / ${formatDec(perf.avgMaleWeightGrams, ' g')}`
+                        : 'Unavailable'}
+                    </td>
+                    <td>Mortality % / Culling %</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {`${perf.mortalityPct !== null && perf.mortalityPct !== undefined ? formatDec(perf.mortalityPct, '%') : 'Unavailable'} / ${
+                        perf.cullingPct !== null && perf.cullingPct !== undefined ? formatDec(perf.cullingPct, '%') : 'Unavailable'
+                      }`}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              {Array.isArray(perf.weightDetails) && perf.weightDetails.length > 0 && (
+                <>
+                  <div className="breeder-print-subheading">Recorded Bird Weight Measurements</div>
+                  <table className="breeder-print-table">
+                    <thead>
+                      <tr>
+                        <th>Log #</th>
+                        <th>Date</th>
+                        <th>Shed</th>
+                        <th>Flock</th>
+                        <th>Stage</th>
+                        <th style={{ textAlign: 'right' }}>Female Avg (g)</th>
+                        <th style={{ textAlign: 'right' }}>Male Avg (g)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {perf.weightDetails.map((w, idx) => (
+                        <tr key={`prt-w-${w.logNumber}-${idx}`}>
+                          <td>{w.logNumber}</td>
+                          <td>{w.logDateKey}</td>
+                          <td>{w.shedCode || '-'}</td>
+                          <td>{w.flockCode || '-'}</td>
+                          <td>{w.birdStage}</td>
+                          <td style={{ textAlign: 'right' }}>{formatDec(w.avgFemaleWeightGrams, ' g')}</td>
+                          <td style={{ textAlign: 'right' }}>{formatDec(w.avgMaleWeightGrams, ' g')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </>
+              )}
+            </div>
+
+            {/* 4. Feed and Medicine Details */}
+            <div className="breeder-print-section">
+              <h2 className="breeder-print-section-heading">4. Feed and Medicine Details</h2>
+              <div className="breeder-print-subheading">Feed Consumption by Item ({formatInt(feedMed.feedEntryCount || 0)} Approved Entries)</div>
+              <table className="breeder-print-table">
+                <thead>
+                  <tr>
+                    <th>Feed Item Code</th>
+                    <th>Feed Item Name</th>
+                    <th style={{ textAlign: 'right' }}>Entries</th>
+                    <th style={{ textAlign: 'right' }}>Total Consumed</th>
+                    <th>Unit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(feedMed.feedByItem || []).length > 0 ? (
+                    (feedMed.feedByItem || []).map((item, idx) => (
+                      <tr key={`prt-feed-${item.feedItemCode}-${idx}`}>
+                        <td>{item.feedItemCode}</td>
+                        <td>{item.feedItemName}</td>
+                        <td style={{ textAlign: 'right' }}>{formatInt(item.entryCount)}</td>
+                        <td style={{ textAlign: 'right' }}>{formatDec(item.totalQuantity)}</td>
+                        <td>{item.unit}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: 'center', color: '#475569' }}>
+                        No approved feed consumption recorded in this period.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                {(feedMed.totalsByUnit || []).length > 0 && (
+                  <tfoot>
+                    <tr className="breeder-print-total-row">
+                      <td colSpan={2}>Total Feed Consumed</td>
+                      <td style={{ textAlign: 'right' }}>{formatInt(feedMed.feedEntryCount || 0)}</td>
+                      <td colSpan={2} style={{ textAlign: 'right' }}>
+                        {(feedMed.totalsByUnit || []).map((u) => `${formatDec(u.totalQuantity)} ${u.unit}`).join(' | ')}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+
+              <div className="breeder-print-subheading">
+                Vaccination &amp; Medicine Administrations ({formatInt(feedMed.vaccinationCount || 0)} Approved Entries)
+              </div>
+              <table className="breeder-print-table">
+                <thead>
+                  <tr>
+                    <th>Vacc Log ID</th>
+                    <th>Date</th>
+                    <th>Flock</th>
+                    <th>Medicine / Vaccine</th>
+                    <th style={{ textAlign: 'right' }}>Dose Quantity</th>
+                    <th>Stock Lot Ref</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(feedMed.vaccinationDetails || []).length > 0 ? (
+                    (feedMed.vaccinationDetails || []).map((v) => (
+                      <tr key={`prt-vacc-${v.vaccLogId}`}>
+                        <td>{v.vaccLogId}</td>
+                        <td>{v.administeredDateKey}</td>
+                        <td>
+                          {v.flockName} ({v.flockCode})
+                        </td>
+                        <td>
+                          {v.medicineName} ({v.medicineCode})
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          {formatDec(v.doseQuantity)} {v.unit}
+                        </td>
+                        <td>{v.stockBatchLotId || 'Pending Integration'}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', color: '#475569' }}>
+                        No approved vaccination or medicine administrations recorded in this period.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* 5. Egg Production and Grading */}
+            <div className="breeder-print-section">
+              <h2 className="breeder-print-section-heading">5. Egg Production and Grading</h2>
+              <table className="breeder-print-table">
+                <thead>
+                  <tr>
+                    <th>Egg Category</th>
+                    <th style={{ textAlign: 'right' }}>Quantity (Eggs)</th>
+                    <th style={{ textAlign: 'right' }}>Share (%)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Hatching Eggs</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(eggProd.hatchingEggs || 0)}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {eggProd.hatchingPct !== null && eggProd.hatchingPct !== undefined ? `${eggProd.hatchingPct}%` : '-'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Commercial / Table Eggs</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(eggProd.commercialTableEggs || 0)}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {eggProd.commercialPct !== null && eggProd.commercialPct !== undefined ? `${eggProd.commercialPct}%` : '-'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Cracked Eggs</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(eggProd.crackedEggs || 0)}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {eggProd.crackedPct !== null && eggProd.crackedPct !== undefined ? `${eggProd.crackedPct}%` : '-'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Waste Eggs</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(eggProd.wasteEggs || 0)}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      {eggProd.wastePct !== null && eggProd.wastePct !== undefined ? `${eggProd.wastePct}%` : '-'}
+                    </td>
+                  </tr>
+                </tbody>
+                <tfoot>
+                  <tr className="breeder-print-total-row">
+                    <td>Total Eggs Collected / Graded ({formatInt(eggProd.gradingCount || 0)} Approved Entries)</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(eggProd.totalEggsCollected || 0)}</td>
+                    <td style={{ textAlign: 'right' }}>{eggProd.totalEggsCollected > 0 ? '100%' : '-'}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {/* 6. Hatching Egg Dispatch */}
+            <div className="breeder-print-section">
+              <h2 className="breeder-print-section-heading">6. Hatching Egg Dispatch</h2>
+              <table className="breeder-print-table">
+                <thead>
+                  <tr>
+                    <th>Destination Hatchery / Branch</th>
+                    <th style={{ textAlign: 'right' }}>Dispatches</th>
+                    <th style={{ textAlign: 'right' }}>Quantity Dispatched</th>
+                    <th style={{ textAlign: 'right' }}>Quantity Received</th>
+                    <th style={{ textAlign: 'right' }}>Breakage Count</th>
+                    <th style={{ textAlign: 'right' }}>Pending Reconciliation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(dispatchSec.destinationWiseDispatch || []).length > 0 ? (
+                    (dispatchSec.destinationWiseDispatch || []).map((row, idx) => (
+                      <tr key={`prt-dsp-${row.branchCode}-${idx}`}>
+                        <td>
+                          {row.branchName} ({row.branchCode})
+                        </td>
+                        <td style={{ textAlign: 'right' }}>{formatInt(row.dispatchCount)}</td>
+                        <td style={{ textAlign: 'right' }}>{formatInt(row.quantityDispatched)}</td>
+                        <td style={{ textAlign: 'right' }}>{formatInt(row.quantityReceived)}</td>
+                        <td style={{ textAlign: 'right' }}>{formatInt(row.breakageCount)}</td>
+                        <td style={{ textAlign: 'right' }}>{formatInt(row.pendingReconciliation)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', color: '#475569' }}>
+                        No approved hatching egg dispatches recorded in this period.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                <tfoot>
+                  <tr className="breeder-print-total-row">
+                    <td>Total Hatching Egg Dispatches</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(dispatchSec.dispatchCount || 0)}</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(dispatchSec.totalDispatched || 0)}</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(dispatchSec.totalReceived || 0)}</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(dispatchSec.totalBreakage || 0)}</td>
+                    <td style={{ textAlign: 'right' }}>{formatInt(dispatchSec.pendingReconciliation || 0)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {/* 7. Closing Balances */}
+            <div className="breeder-print-section">
+              <h2 className="breeder-print-section-heading">7. Closing Balances</h2>
+              <div className="breeder-print-subheading">Flock &amp; Stage-Wise Closing Live Bird Balance</div>
+              <table className="breeder-print-table">
+                <thead>
+                  <tr>
+                    <th>Flock Code</th>
+                    <th>Flock Name</th>
+                    <th>Shed</th>
+                    <th>Bird Stage</th>
+                    <th style={{ textAlign: 'right' }}>Closing Female</th>
+                    <th style={{ textAlign: 'right' }}>Closing Male</th>
+                    <th style={{ textAlign: 'right' }}>Total Closing Birds</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(closingSec.closingBirdsByStageAndFlock || []).length > 0 ? (
+                    (closingSec.closingBirdsByStageAndFlock || []).map((row) => (
+                      <tr key={`prt-cls-${row.flockId}`}>
+                        <td>{row.flockCode}</td>
+                        <td>{row.flockName}</td>
+                        <td>{row.shedCode || '-'}</td>
+                        <td>{row.birdStage}</td>
+                        <td style={{ textAlign: 'right' }}>{formatInt(row.closingFemale)}</td>
+                        <td style={{ textAlign: 'right' }}>{formatInt(row.closingMale)}</td>
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatInt(row.closingTotal)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', color: '#475569' }}>
+                        No active flocks matched for the selected period/filters.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                {(closingSec.closingBirdsByStageAndFlock || []).length > 0 && (
+                  <tfoot>
+                    <tr className="breeder-print-total-row">
+                      <td colSpan={4}>Total Closing Birds</td>
+                      <td style={{ textAlign: 'right' }}>
+                        {formatInt((closingSec.closingBirdsByStageAndFlock || []).reduce((s, r) => s + Number(r.closingFemale || 0), 0))}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        {formatInt((closingSec.closingBirdsByStageAndFlock || []).reduce((s, r) => s + Number(r.closingMale || 0), 0))}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        {formatInt((closingSec.closingBirdsByStageAndFlock || []).reduce((s, r) => s + Number(r.closingTotal || 0), 0))}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+
+              <div className="breeder-print-subheading">Inventory Closing Balances (Eggs, Feed &amp; Medicine)</div>
+              <table className="breeder-print-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '28%' }}>Stock Category</th>
+                    <th style={{ width: '24%' }}>Closing Balance Status</th>
+                    <th style={{ width: '48%' }}>Operational Notes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td style={{ fontWeight: 700 }}>Egg Stock Balance</td>
+                    <td>Unavailable (Pending Inventory)</td>
+                    <td>
+                      Period Graded Hatching Eggs: {formatInt(closingSec.eggBalance?.periodGradedHatchingEggs || 0)}; Period Dispatched:{' '}
+                      {formatInt(closingSec.eggBalance?.periodDispatchedEggs || 0)}. {closingSec.eggBalance?.reason}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style={{ fontWeight: 700 }}>Feed &amp; Medicine Stock Balance</td>
+                    <td>Unavailable (Pending Inventory)</td>
+                    <td>{closingSec.feedAndMedicineStockBalance?.reason}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       )}
     </div>
   );

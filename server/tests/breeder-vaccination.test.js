@@ -12,6 +12,7 @@ import UnitOfMeasurement from '../src/models/UnitOfMeasurement.js';
 import StockMovement from '../src/models/StockMovement.js';
 import InventoryVoucher from '../src/models/InventoryVoucher.js';
 import BreederVaccinationLog from '../src/models/BreederVaccinationLog.js';
+import BreederTestInventoryMaster from '../src/models/BreederTestInventoryMaster.js';
 import { ensureDefaultRoles, bootstrapSuperAdmin } from '../src/services/bootstrapService.js';
 import { env } from '../src/config/env.js';
 import { generateToken } from '../src/utils/token.js';
@@ -29,6 +30,7 @@ describe('Breeder Operations – Vaccination / Medicine Log API, Validations, Wo
   let fullSupToken;
   let readOnlySupToken;
   let creatorNoApproveToken;
+  let supCoBToken;
   let accountantToken;
 
   let activeFlockId;
@@ -240,7 +242,7 @@ describe('Breeder Operations – Vaccination / Medicine Log API, Validations, Wo
     fullSupToken = generateToken(fullSupUser);
     readOnlySupToken = generateToken(readSupUser);
     creatorNoApproveToken = generateToken(creatorSupUser);
-    const supCoBToken = generateToken(supCoBUser);
+    supCoBToken = generateToken(supCoBUser);
     accountantToken = generateToken(accUser);
 
     // Seed Company A Masters
@@ -712,5 +714,184 @@ describe('Breeder Operations – Vaccination / Medicine Log API, Validations, Wo
     assert.equal(vacDocAfter.currentStock, 5000);
     assert.equal(movementCount, 0);
     assert.equal(invVoucherCount, 0);
+  });
+
+  test('5. Breeder-only operator fetches real Inventory Medicine Items via /vaccinations/medicine-options and saves TEST vaccination log', async () => {
+    const testMed = await StockItem.create({
+      company: companyAId,
+      name: 'TEST - Marek Live Vaccine',
+      code: 'TEST-MED-99',
+      currentStock: 800,
+      status: 'active',
+    });
+
+    const optRes = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/vaccinations/medicine-options`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+      .set('X-Branch-Id', branchAId);
+    assert.equal(optRes.status, 200);
+    const fetchedMed = optRes.body.data.medicineItems.find((m) => String(m._id) === String(testMed._id));
+    assert.ok(fetchedMed);
+
+    const saveRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/vaccinations`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+      .set('X-Branch-Id', branchAId)
+      .send({
+        flock: activeFlockId,
+        medicineItem: fetchedMed._id,
+        administeredDate: '2026-12-15',
+        doseQuantity: 500,
+        unit: 'Doses',
+        remarks: 'TEST medicine verification',
+      });
+    assert.equal(saveRes.status, 201);
+    assert.equal(String(saveRes.body.data.medicineItem._id), String(testMed._id));
+  });
+
+  test('6. Designated temporary TEST Medicine items persist in isolated collection, allow optional stockBatchLotId, and preserve historical records when disabled', async () => {
+    const stockItemsBefore = await StockItem.countDocuments({ company: companyAId });
+
+    const optRes = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/vaccinations/medicine-options`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+      .set('X-Branch-Id', branchAId);
+    assert.equal(optRes.status, 200);
+    assert.equal(optRes.body.data.testingModeEnabled, true);
+
+    const expectedMedicines = [
+      "TEST - Marek's Vaccine",
+      'TEST - Newcastle Disease Vaccine',
+      'TEST - Infectious Bronchitis Vaccine',
+    ];
+    for (const medName of expectedMedicines) {
+      const match = optRes.body.data.medicineItems.find((m) => m.name === medName);
+      assert.ok(match, `Missing test medicine option: ${medName}`);
+      assert.equal(match.isTestMaster, true);
+      assert.ok(mongoose.Types.ObjectId.isValid(match._id));
+    }
+
+    const [stockItemsAfter, testMedCount] = await Promise.all([
+      StockItem.countDocuments({ company: companyAId }),
+      BreederTestInventoryMaster.countDocuments({ company: companyAId, optionType: 'medicine_item' }),
+    ]);
+    assert.equal(stockItemsAfter, stockItemsBefore);
+    assert.equal(testMedCount, 3);
+
+    const newcastleOpt = optRes.body.data.medicineItems.find(
+      (m) => m.name === 'TEST - Newcastle Disease Vaccine'
+    );
+
+    const createTestVaccRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/vaccinations`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+      .set('X-Branch-Id', branchAId)
+      .send({
+        flock: activeFlockId,
+        medicineItem: newcastleOpt._id,
+        stockBatchLotId: null,
+        scheduledAge: 4,
+        scheduledAgeUnit: 'Weeks',
+        scheduledDate: '2026-12-10',
+        administeredDate: '2026-12-15',
+        doseQuantity: 1000,
+        unit: 'Doses',
+        remarks: 'Temporary test vaccine log',
+      });
+    assert.equal(createTestVaccRes.status, 201);
+    assert.equal(createTestVaccRes.body.data.isTestRecord, true);
+    assert.equal(createTestVaccRes.body.data.medicineItemSource, 'test_master');
+    assert.equal(createTestVaccRes.body.data.inventorySyncStatus, 'not_applicable');
+    assert.equal(createTestVaccRes.body.data.stockBatchLotId, null);
+    assert.equal(createTestVaccRes.body.data.medicineItem.name, 'TEST - Newcastle Disease Vaccine');
+    assert.equal(createTestVaccRes.body.data.medicineItem.isTestMaster, true);
+
+    const testVaccId = createTestVaccRes.body.data._id;
+
+    // Cross-company isolation: company B supervisor cannot use company A's test medicine master ID
+    const crossCoCreateRes = await request(app)
+      .post(`/api/companies/${companyBId}/breeder/vaccinations`)
+      .set('Authorization', `Bearer ${supCoBToken}`)
+      .send({
+        flock: crossCoFlockId,
+        medicineItem: newcastleOpt._id,
+        administeredDate: '2026-12-15',
+        doseQuantity: 200,
+        unit: 'Doses',
+      });
+    assert.equal(crossCoCreateRes.status, 400);
+
+    // Submit & approve workflow works while skipping Inventory FEFO sync
+    const submitRes = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/vaccinations/${testVaccId}/submit`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`);
+    assert.equal(submitRes.status, 200);
+    assert.equal(submitRes.body.data.medicineItem.name, 'TEST - Newcastle Disease Vaccine');
+
+    const approveRes = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/vaccinations/${testVaccId}/approve`)
+      .set('Authorization', `Bearer ${fullSupToken}`);
+    assert.equal(approveRes.status, 200);
+    assert.equal(approveRes.body.data.status, 'approved');
+    assert.equal(approveRes.body.data.isTestRecord, true);
+    assert.equal(approveRes.body.data.inventorySyncStatus, 'not_applicable');
+    assert.equal(approveRes.body.data.inventoryVoucherRef, null);
+
+    // Zero Inventory movement or voucher writes
+    const [movementCount, invVoucherCount] = await Promise.all([
+      StockMovement.countDocuments({ company: companyAId }),
+      InventoryVoucher.countDocuments({ company: companyAId }),
+    ]);
+    assert.equal(movementCount, 0);
+    assert.equal(invVoucherCount, 0);
+
+    // Turning off BREEDER_ALLOW_TEST_MASTERS removes test options, blocks new test logs, and retains old log hydration
+    const prevFlag = process.env.BREEDER_ALLOW_TEST_MASTERS;
+    process.env.BREEDER_ALLOW_TEST_MASTERS = 'false';
+    try {
+      const disabledOptsRes = await request(app)
+        .get(`/api/companies/${companyAId}/breeder/vaccinations/medicine-options`)
+        .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+        .set('X-Branch-Id', branchAId);
+      assert.equal(disabledOptsRes.status, 200);
+      assert.equal(disabledOptsRes.body.data.testingModeEnabled, false);
+      assert.equal(disabledOptsRes.body.data.medicineItems.some((m) => m.isTestMaster), false);
+
+      const rejectedRes = await request(app)
+        .post(`/api/companies/${companyAId}/breeder/vaccinations`)
+        .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+        .set('X-Branch-Id', branchAId)
+        .send({
+          flock: activeFlockId,
+          medicineItem: newcastleOpt._id,
+          administeredDate: '2026-12-15',
+          doseQuantity: 100,
+          unit: 'Doses',
+        });
+      assert.equal(rejectedRes.status, 400);
+
+      const [listRes, getRes] = await Promise.all([
+        request(app)
+          .get(`/api/companies/${companyAId}/breeder/vaccinations`)
+          .set('Authorization', `Bearer ${readOnlySupToken}`),
+        request(app)
+          .get(`/api/companies/${companyAId}/breeder/vaccinations/${testVaccId}`)
+          .set('Authorization', `Bearer ${readOnlySupToken}`),
+      ]);
+      assert.equal(listRes.status, 200);
+      const listMatch = listRes.body.data.vaccinationLogs.find((r) => String(r._id) === String(testVaccId));
+      assert.ok(listMatch);
+      assert.equal(listMatch.medicineItem.name, 'TEST - Newcastle Disease Vaccine');
+      assert.equal(listMatch.isTestRecord, true);
+
+      assert.equal(getRes.status, 200);
+      assert.equal(getRes.body.data.medicineItem.name, 'TEST - Newcastle Disease Vaccine');
+    } finally {
+      if (prevFlag === undefined) {
+        delete process.env.BREEDER_ALLOW_TEST_MASTERS;
+      } else {
+        process.env.BREEDER_ALLOW_TEST_MASTERS = prevFlag;
+      }
+    }
   });
 });

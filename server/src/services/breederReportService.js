@@ -8,6 +8,12 @@ import BreederShedFeedDetail from '../models/BreederShedFeedDetail.js';
 import BreederEggGrading from '../models/BreederEggGrading.js';
 import BreederVaccinationLog from '../models/BreederVaccinationLog.js';
 import BreederEggDispatch from '../models/BreederEggDispatch.js';
+import StockItem from '../models/StockItem.js';
+import Warehouse from '../models/Warehouse.js';
+import {
+  hydrateFeedAndGodownRefs,
+  hydrateMedicineRefs,
+} from './breederTestMasterService.js';
 import {
   parseSelectedDateParam,
   getTodayLocalDateKey,
@@ -157,8 +163,6 @@ export async function getConsolidatedBreederReport(companyId, filters = {}) {
       ...opCommonFilter,
       logDateKey: { $gte: fromDateKey, $lte: toDateKey },
     })
-      .populate('feedItem', 'name code')
-      .populate('godown', 'name code')
       .populate('shed', 'shedCode shedName')
       .populate('flock', 'flockCode flockName')
       .sort({ logDateKey: 1, createdAt: 1 })
@@ -177,7 +181,6 @@ export async function getConsolidatedBreederReport(companyId, filters = {}) {
     })
       .populate('flock', 'flockCode flockName')
       .populate('shed', 'shedCode shedName')
-      .populate('medicineItem', 'name code')
       .sort({ administeredDateKey: 1, createdAt: 1 })
       .lean(),
     BreederEggDispatch.find({
@@ -223,6 +226,11 @@ export async function getConsolidatedBreederReport(companyId, filters = {}) {
       dispatchDateKey: { $gte: fromDateKey, $lte: toDateKey },
       status: { $in: ['draft', 'pending_approval'] },
     }),
+  ]);
+
+  await Promise.all([
+    hydrateFeedAndGodownRefs(feedDetails, { StockItemModel: StockItem, WarehouseModel: Warehouse }),
+    hydrateMedicineRefs(vaccinations, { StockItemModel: StockItem }),
   ]);
 
   // Exclude flocks housed strictly after the report's toDateKey

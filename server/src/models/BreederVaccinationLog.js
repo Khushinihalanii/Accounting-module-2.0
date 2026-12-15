@@ -73,6 +73,16 @@ const breederVaccinationLogSchema = new Schema(
       required: [true, 'Medicine / Vaccine Item reference is required'],
       index: true,
     },
+    medicineItemSource: {
+      type: String,
+      enum: ['inventory', 'test_master'],
+      default: 'inventory',
+    },
+    isTestRecord: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     stockBatchLotId: {
       type: String,
       trim: true,

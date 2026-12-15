@@ -468,8 +468,23 @@ describe('Breeder Operations – Daily Shed Performance Entry API, Validations, 
     assert.equal(dupRes.status, 409);
     assert.equal(dupRes.body.error.code, 'DUPLICATE_DAILY_LOG');
 
-    // Same date with a DIFFERENT shed succeeds
-    const diffShedRes = await request(app)
+    // Shed-dependent Flock dropdown API returns only active flocks assigned to the requested Shed
+    const [shed1FlocksRes, shed2FlocksRes] = await Promise.all([
+      request(app)
+        .get(`/api/companies/${companyAId}/breeder/daily-logs/flock-options?shedId=${activeShedId}`)
+        .set('Authorization', `Bearer ${creatorNoApproveToken}`),
+      request(app)
+        .get(`/api/companies/${companyAId}/breeder/daily-logs/flock-options?shedId=${secondShedId}`)
+        .set('Authorization', `Bearer ${creatorNoApproveToken}`),
+    ]);
+    assert.equal(shed1FlocksRes.status, 200);
+    assert.equal(shed1FlocksRes.body.data.flocks.length, 1);
+    assert.equal(String(shed1FlocksRes.body.data.flocks[0]._id), String(activeFlockId));
+    assert.equal(shed2FlocksRes.status, 200);
+    assert.equal(shed2FlocksRes.body.data.flocks.length, 0);
+
+    // Selecting an unlinked shed + flock pair MUST be rejected by backend (400 INVALID_SHED_FLOCK_RELATION)
+    const mismatchedRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/daily-logs`)
       .set('Authorization', `Bearer ${fullSupToken}`)
       .send({
@@ -479,11 +494,45 @@ describe('Breeder Operations – Daily Shed Performance Entry API, Validations, 
         openingFemale: 0,
         openingMale: 0,
       });
-    assert.equal(diffShedRes.status, 201);
+    assert.equal(mismatchedRes.status, 400);
+    assert.equal(mismatchedRes.body.error.code, 'INVALID_SHED_FLOCK_RELATION');
+
+    // Create a linked flock on secondShedId and verify shed-dependent dropdown & daily log work together
+    const shed2FlockRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/flocks`)
+      .set('Authorization', `Bearer ${fullSupToken}`)
+      .send({
+        flockName: 'Batch B-2026',
+        breed: breedId,
+        placementDate: '2026-07-01',
+        openingMaleCount: 40,
+        openingFemaleCount: 400,
+        shed: secondShedId,
+      });
+    assert.equal(shed2FlockRes.status, 201);
+    const secondFlockId = shed2FlockRes.body.data._id;
+
+    const shed2FlocksAfter = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/daily-logs/flock-options?shedId=${secondShedId}`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`);
+    assert.equal(shed2FlocksAfter.status, 200);
+    assert.equal(shed2FlocksAfter.body.data.flocks.length, 1);
+    assert.equal(String(shed2FlocksAfter.body.data.flocks[0]._id), String(secondFlockId));
+
+    const validShed2Log = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/daily-logs`)
+      .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+      .send({
+        logDate: '2026-12-10',
+        shed: secondShedId,
+        flock: secondFlockId,
+        mortalityFemale: 1,
+      });
+    assert.equal(validShed2Log.status, 201);
 
     // Delete that extra draft cleanly
     const delDraftRes = await request(app)
-      .delete(`/api/companies/${companyAId}/breeder/daily-logs/${diffShedRes.body.data._id}`)
+      .delete(`/api/companies/${companyAId}/breeder/daily-logs/${validShed2Log.body.data._id}`)
       .set('Authorization', `Bearer ${creatorNoApproveToken}`);
     assert.equal(delDraftRes.status, 200);
   });

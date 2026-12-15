@@ -759,8 +759,23 @@ export default function BreederVaccinationPage() {
                           </div>
                         </td>
                         <td>
-                          <div style={{ fontWeight: 600, fontSize: '0.86rem' }}>
-                            {rec.medicineItem?.name || '-'}
+                          <div style={{ fontWeight: 600, fontSize: '0.86rem', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span>{rec.medicineItem?.name || '-'}</span>
+                            {(rec.isTestRecord || rec.medicineItem?.isTestMaster) && (
+                              <span
+                                style={{
+                                  fontSize: '0.66rem',
+                                  fontWeight: 700,
+                                  padding: '1px 6px',
+                                  borderRadius: 4,
+                                  backgroundColor: '#fffbeb',
+                                  color: '#b45309',
+                                  border: '1px solid #fde68a',
+                                }}
+                              >
+                                TEST
+                              </span>
+                            )}
                           </div>
                           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                             {rec.medicineItem?.code || ''}
@@ -933,6 +948,21 @@ export default function BreederVaccinationPage() {
               </div>
             )}
 
+            {medicineItems.length === 0 && (
+              <div
+                style={{
+                  padding: '0.75rem 0.9rem',
+                  borderRadius: 6,
+                  backgroundColor: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  color: '#92400e',
+                  fontSize: '0.84rem',
+                }}
+              >
+                No active Medicine / Vaccine Stock Items were found in Inventory Masters for this company. Create a Medicine Stock Item in Inventory Masters before saving.
+              </div>
+            )}
+
             {/* A. Flock & Medicine Selection */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="vacc-section-master">
               <div id="vacc-section-master" style={FORM_SECTION_TITLE_STYLE}>
@@ -979,7 +1009,11 @@ export default function BreederVaccinationPage() {
                     onChange={(e) => updateField('medicineItem', e.target.value)}
                     required
                   >
-                    <option value="">-- Select Medicine / Vaccine --</option>
+                    <option value="">
+                      {medicineItems.length === 0
+                        ? '-- No Active Medicine Stock Items Found --'
+                        : '-- Select Medicine / Vaccine --'}
+                    </option>
                     {medicineItems.map((m) => (
                       <option key={m._id} value={m._id}>
                         {formatMasterOptionLabel(m)}
