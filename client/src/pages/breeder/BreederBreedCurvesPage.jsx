@@ -6,6 +6,7 @@ import {
   Eye,
   Edit2,
   Save,
+  Trash2,
   ChevronLeft,
   ChevronRight,
   Info,
@@ -16,7 +17,15 @@ import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
 
+const EMPTY_WEEK_ROW = {
+  age_week: '',
+  std_hdp_pct: '',
+  std_hatchable_egg_pct: '',
+  std_cum_mortality_pct: '',
+};
+
 const EMPTY_FORM = {
+  curve_id: '',
   breed_master_id: '',
   age_week: '',
   std_hdp_pct: '',
@@ -57,6 +66,8 @@ export default function BreederBreedCurvesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [createRows, setCreateRows] = useState([{ ...EMPTY_WEEK_ROW }]);
+  const [loadingCode, setLoadingCode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -93,17 +104,33 @@ export default function BreederBreedCurvesPage() {
     loadData();
   }, [loadData]);
 
-  const openCreateModal = () => {
+  const openCreateModal = async () => {
     setEditing(null);
     setForm(EMPTY_FORM);
+    setCreateRows([{ ...EMPTY_WEEK_ROW }]);
     setFormError('');
     setModalOpen(true);
+    if (!companyId) return;
+    setLoadingCode(true);
+    try {
+      const res = await breederApi.getNextBreedStandardCurveCode(companyId);
+      setForm((prev) => ({
+        ...prev,
+        curve_id: res?.code || res?.nextCode || res?.data?.code || '',
+      }));
+    } catch {
+      // ignore preview failure; backend allocates on save
+    } finally {
+      setLoadingCode(false);
+    }
   };
 
   const openEditModal = (curve) => {
     setEditing(curve);
     setFormError('');
+    setLoadingCode(false);
     setForm({
+      curve_id: curve.curve_id || curve.curveCode || curve._id || '',
       breed_master_id: curve.breed_master_id || curve.breed?._id || curve.breed || '',
       age_week: String(curve.age_week ?? curve.ageWeek ?? ''),
       std_hdp_pct: String(curve.std_hdp_pct ?? curve.stdHdpPct ?? ''),
@@ -128,6 +155,18 @@ export default function BreederBreedCurvesPage() {
     }
   };
 
+  const addCreateRow = () => {
+    setCreateRows((prev) => [...prev, { ...EMPTY_WEEK_ROW }]);
+  };
+
+  const updateCreateRow = (idx, field, value) => {
+    setCreateRows((prev) => prev.map((row, i) => (i === idx ? { ...row, [field]: value } : row)));
+  };
+
+  const removeCreateRow = (idx) => {
+    setCreateRows((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
     if (!companyId) return;
@@ -138,44 +177,108 @@ export default function BreederBreedCurvesPage() {
       return;
     }
 
-    const weekNum = Number(form.age_week);
-    if (!Number.isFinite(weekNum) || !Number.isInteger(weekNum) || weekNum < 1) {
-      setFormError('Age Week must be a valid positive whole number (>= 1).');
+    if (editing?.curve_id || editing?._id) {
+      const weekNum = Number(form.age_week);
+      if (!Number.isFinite(weekNum) || !Number.isInteger(weekNum) || weekNum < 1) {
+        setFormError('Age Week must be a valid positive whole number (>= 1).');
+        return;
+      }
+
+      const hdpErr = validatePctInput(form.std_hdp_pct, 'Standard HDP %');
+      if (hdpErr) {
+        setFormError(hdpErr);
+        return;
+      }
+      const hatchErr = validatePctInput(form.std_hatchable_egg_pct, 'Standard Hatchable Egg %');
+      if (hatchErr) {
+        setFormError(hatchErr);
+        return;
+      }
+      const mortErr = validatePctInput(form.std_cum_mortality_pct, 'Standard Cumulative Mortality %');
+      if (mortErr) {
+        setFormError(mortErr);
+        return;
+      }
+
+      setSaving(true);
+      try {
+        const payload = {
+          breed_master_id: form.breed_master_id,
+          age_week: weekNum,
+          std_hdp_pct: Number(form.std_hdp_pct),
+          std_hatchable_egg_pct: Number(form.std_hatchable_egg_pct),
+          std_cum_mortality_pct: Number(form.std_cum_mortality_pct),
+        };
+        await breederApi.updateBreedStandardCurve(companyId, editing.curve_id || editing._id, payload);
+        notify.success('Breeder-Breed Standard Curve Master record updated successfully.');
+        setModalOpen(false);
+        await loadData();
+      } catch (err) {
+        setFormError(err.message || 'Failed to save standard curve record.');
+      } finally {
+        setSaving(false);
+      }
       return;
     }
 
-    const hdpErr = validatePctInput(form.std_hdp_pct, 'Standard HDP %');
-    if (hdpErr) {
-      setFormError(hdpErr);
+    if (!Array.isArray(createRows) || createRows.length === 0) {
+      setFormError('At least one week row is required.');
       return;
     }
-    const hatchErr = validatePctInput(form.std_hatchable_egg_pct, 'Standard Hatchable Egg %');
-    if (hatchErr) {
-      setFormError(hatchErr);
-      return;
-    }
-    const mortErr = validatePctInput(form.std_cum_mortality_pct, 'Standard Cumulative Mortality %');
-    if (mortErr) {
-      setFormError(mortErr);
-      return;
+
+    const seenWeeks = new Set();
+    const cleanedRows = [];
+    for (let i = 0; i < createRows.length; i += 1) {
+      const row = createRows[i];
+      const weekNum = Number(row.age_week);
+      if (row.age_week === '' || !Number.isFinite(weekNum) || !Number.isInteger(weekNum) || weekNum < 1) {
+        setFormError(`Row #${i + 1}: Age Week must be a valid positive whole number (>= 1).`);
+        return;
+      }
+      if (seenWeeks.has(weekNum)) {
+        setFormError(`Duplicate Age Week (${weekNum}) within the same breed is not allowed.`);
+        return;
+      }
+      seenWeeks.add(weekNum);
+
+      const hdpErr = validatePctInput(row.std_hdp_pct, `Week ${weekNum} Standard HDP %`);
+      if (hdpErr) {
+        setFormError(hdpErr);
+        return;
+      }
+      const hatchErr = validatePctInput(row.std_hatchable_egg_pct, `Week ${weekNum} Standard Hatchable Egg %`);
+      if (hatchErr) {
+        setFormError(hatchErr);
+        return;
+      }
+      const mortErr = validatePctInput(row.std_cum_mortality_pct, `Week ${weekNum} Standard Cumulative Mortality %`);
+      if (mortErr) {
+        setFormError(mortErr);
+        return;
+      }
+
+      cleanedRows.push({
+        age_week: weekNum,
+        std_hdp_pct: Number(row.std_hdp_pct),
+        std_hatchable_egg_pct: Number(row.std_hatchable_egg_pct),
+        std_cum_mortality_pct: Number(row.std_cum_mortality_pct),
+      });
     }
 
     setSaving(true);
     try {
-      const payload = {
-        breed_master_id: form.breed_master_id,
-        age_week: weekNum,
-        std_hdp_pct: Number(form.std_hdp_pct),
-        std_hatchable_egg_pct: Number(form.std_hatchable_egg_pct),
-        std_cum_mortality_pct: Number(form.std_cum_mortality_pct),
-      };
-
-      if (editing?.curve_id || editing?._id) {
-        await breederApi.updateBreedStandardCurve(companyId, editing.curve_id || editing._id, payload);
-        notify.success('Breeder-Breed Standard Curve Master record updated successfully.');
-      } else {
-        await breederApi.createBreedStandardCurve(companyId, payload);
+      if (cleanedRows.length === 1) {
+        await breederApi.createBreedStandardCurve(companyId, {
+          breed_master_id: form.breed_master_id,
+          ...cleanedRows[0],
+        });
         notify.success('Breeder-Breed Standard Curve Master record created successfully.');
+      } else {
+        await breederApi.createBreedStandardCurvesBulk(companyId, {
+          breed_master_id: form.breed_master_id,
+          rows: cleanedRows,
+        });
+        notify.success(`${cleanedRows.length} Breeder-Breed Standard Curve Master records created successfully.`);
       }
       setModalOpen(false);
       await loadData();
@@ -307,25 +410,27 @@ export default function BreederBreedCurvesPage() {
                 </tr>
               ) : (
                 curves.map((c) => {
-                  const idStr = c.curve_id || c._id || '';
-                  const shortId = idStr.length > 10 ? `...${idStr.slice(-8)}` : idStr;
+                  const idStr = c.curve_id || c.curveCode || c._id || '';
+                  const displayId = idStr.length > 12 ? `...${idStr.slice(-8)}` : idStr;
 
                   return (
-                    <tr key={idStr}>
+                    <tr key={c._id || idStr}>
                       <td>
                         <span
                           title={idStr}
                           style={{
+                            display: 'inline-block',
+                            whiteSpace: 'nowrap',
                             fontFamily: 'monospace',
-                            fontSize: '0.78rem',
-                            color: '#475569',
-                            backgroundColor: '#f8fafc',
-                            padding: '2px 6px',
+                            fontSize: '0.8rem',
+                            fontWeight: 700,
+                            color: '#065f46',
+                            backgroundColor: '#ecfdf5',
+                            padding: '2px 8px',
                             borderRadius: 4,
-                            border: '1px solid #e2e8f0',
                           }}
                         >
-                          {shortId}
+                          {displayId}
                         </span>
                       </td>
                       <td style={{ fontWeight: 600, color: '#0f172a' }}>
@@ -411,8 +516,8 @@ export default function BreederBreedCurvesPage() {
             ? `Edit Breeder-Breed Standard Curve Master — Week ${editing.age_week ?? editing.ageWeek}`
             : 'Add Standard Curve — Breeder-Breed Standard Curve Master'
         }
-        maxWidth="640px"
-        className="breeder-modal"
+        maxWidth={editing ? '640px' : '780px'}
+        className={editing ? 'breeder-modal' : 'breeder-modal breeder-modal-lg'}
       >
         <form onSubmit={handleSave}>
           <div className="modal-body">
@@ -423,17 +528,30 @@ export default function BreederBreedCurvesPage() {
             )}
 
             <div className="breeder-form-grid">
-              <div className="breeder-field breeder-field-full">
+              <div className={editing ? 'breeder-field breeder-field-full' : 'breeder-field'}>
                 <label className="form-label breeder-field-label" htmlFor="curve-pk-id">
-                  Curve ID (curve_id — Primary Key)
+                  Curve ID
                 </label>
                 <input
                   id="curve-pk-id"
                   className="form-input"
-                  value={editing ? editing.curve_id || editing._id || '' : 'Auto-assigned unique ID upon save'}
+                  value={
+                    loadingCode
+                      ? 'Generating...'
+                      : !editing && createRows.length > 1 && form.curve_id
+                        ? `${form.curve_id} (+${createRows.length - 1} more)`
+                        : form.curve_id
+                  }
                   disabled
                   readOnly
-                  style={{ fontFamily: 'monospace', backgroundColor: '#f8fafc', color: '#475569' }}
+                  style={{
+                    fontFamily: 'monospace',
+                    fontWeight: 700,
+                    backgroundColor: '#f1f5f9',
+                    borderColor: '#cbd5e1',
+                    color: '#1e293b',
+                    cursor: 'not-allowed',
+                  }}
                 />
               </div>
 
@@ -457,76 +575,200 @@ export default function BreederBreedCurvesPage() {
                 </select>
               </div>
 
-              <div className="breeder-field">
-                <label className="form-label required breeder-field-label" htmlFor="curve-age-week">
-                  Age Week (age_week)
-                </label>
-                <input
-                  id="curve-age-week"
-                  type="number"
-                  min="1"
-                  step="1"
-                  className="form-input"
-                  value={form.age_week}
-                  onChange={(e) => setForm((p) => ({ ...p, age_week: e.target.value }))}
-                  placeholder="Enter age in weeks"
-                  required
-                />
-              </div>
+              {editing ? (
+                <>
+                  <div className="breeder-field">
+                    <label className="form-label required breeder-field-label" htmlFor="curve-age-week">
+                      Age Week (age_week)
+                    </label>
+                    <input
+                      id="curve-age-week"
+                      type="number"
+                      min="1"
+                      step="1"
+                      className="form-input"
+                      value={form.age_week}
+                      onChange={(e) => setForm((p) => ({ ...p, age_week: e.target.value }))}
+                      placeholder="Enter age in weeks"
+                      required
+                    />
+                  </div>
 
-              <div className="breeder-field">
-                <label className="form-label required breeder-field-label" htmlFor="curve-std-hdp">
-                  Standard HDP % (std_hdp_pct)
-                </label>
-                <input
-                  id="curve-std-hdp"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.01"
-                  className="form-input"
-                  value={form.std_hdp_pct}
-                  onChange={(e) => setForm((p) => ({ ...p, std_hdp_pct: e.target.value }))}
-                  placeholder="0.00 - 100.00"
-                  required
-                />
-              </div>
+                  <div className="breeder-field">
+                    <label className="form-label required breeder-field-label" htmlFor="curve-std-hdp">
+                      Standard HDP % (std_hdp_pct)
+                    </label>
+                    <input
+                      id="curve-std-hdp"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      className="form-input"
+                      value={form.std_hdp_pct}
+                      onChange={(e) => setForm((p) => ({ ...p, std_hdp_pct: e.target.value }))}
+                      placeholder="0.00 - 100.00"
+                      required
+                    />
+                  </div>
 
-              <div className="breeder-field">
-                <label className="form-label required breeder-field-label" htmlFor="curve-std-hatch">
-                  Standard Hatchable Egg %
-                </label>
-                <input
-                  id="curve-std-hatch"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.01"
-                  className="form-input"
-                  value={form.std_hatchable_egg_pct}
-                  onChange={(e) => setForm((p) => ({ ...p, std_hatchable_egg_pct: e.target.value }))}
-                  placeholder="0.00 - 100.00"
-                  required
-                />
-              </div>
+                  <div className="breeder-field">
+                    <label className="form-label required breeder-field-label" htmlFor="curve-std-hatch">
+                      Standard Hatchable Egg %
+                    </label>
+                    <input
+                      id="curve-std-hatch"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      className="form-input"
+                      value={form.std_hatchable_egg_pct}
+                      onChange={(e) => setForm((p) => ({ ...p, std_hatchable_egg_pct: e.target.value }))}
+                      placeholder="0.00 - 100.00"
+                      required
+                    />
+                  </div>
 
-              <div className="breeder-field breeder-field-full">
-                <label className="form-label required breeder-field-label" htmlFor="curve-std-mort">
-                  Standard Cumulative Mortality % (std_cum_mortality_pct)
-                </label>
-                <input
-                  id="curve-std-mort"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.01"
-                  className="form-input"
-                  value={form.std_cum_mortality_pct}
-                  onChange={(e) => setForm((p) => ({ ...p, std_cum_mortality_pct: e.target.value }))}
-                  placeholder="0.00 - 100.00"
-                  required
-                />
-              </div>
+                  <div className="breeder-field breeder-field-full">
+                    <label className="form-label required breeder-field-label" htmlFor="curve-std-mort">
+                      Standard Cumulative Mortality % (std_cum_mortality_pct)
+                    </label>
+                    <input
+                      id="curve-std-mort"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      className="form-input"
+                      value={form.std_cum_mortality_pct}
+                      onChange={(e) => setForm((p) => ({ ...p, std_cum_mortality_pct: e.target.value }))}
+                      placeholder="0.00 - 100.00"
+                      required
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="breeder-field breeder-field-full" style={{ marginTop: 6 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: 8,
+                      gap: 8,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span className="form-label breeder-field-label" style={{ marginBottom: 0 }}>
+                      Week-Wise Standard Rows (no default values pre-filled)
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      onClick={addCreateRow}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      <span>Add Week Row</span>
+                    </button>
+                  </div>
+                  <div className="breeder-table-card" style={{ maxHeight: 280, overflowY: 'auto' }}>
+                    <div className="breeder-table-scroll">
+                      <table className="data-table breeder-data-table" style={{ fontSize: '0.82rem' }}>
+                        <thead>
+                          <tr>
+                            <th>Week # *</th>
+                            <th>Expected HDP % *</th>
+                            <th>Hatchable Egg % *</th>
+                            <th>Normal Cum. Mort. % *</th>
+                            <th style={{ width: 48 }} />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {createRows.map((row, idx) => (
+                            <tr key={idx}>
+                              <td>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="1"
+                                  className="form-input"
+                                  aria-label={`Row ${idx + 1} Age Week`}
+                                  placeholder="e.g. 24"
+                                  style={{ width: 92, height: 34 }}
+                                  value={row.age_week}
+                                  onChange={(e) => updateCreateRow(idx, 'age_week', e.target.value)}
+                                  required
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="100"
+                                  step="0.01"
+                                  className="form-input"
+                                  aria-label={`Row ${idx + 1} Standard HDP %`}
+                                  placeholder="0.00 - 100"
+                                  style={{ width: 120, height: 34 }}
+                                  value={row.std_hdp_pct}
+                                  onChange={(e) => updateCreateRow(idx, 'std_hdp_pct', e.target.value)}
+                                  required
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="100"
+                                  step="0.01"
+                                  className="form-input"
+                                  aria-label={`Row ${idx + 1} Standard Hatchable Egg %`}
+                                  placeholder="0.00 - 100"
+                                  style={{ width: 128, height: 34 }}
+                                  value={row.std_hatchable_egg_pct}
+                                  onChange={(e) => updateCreateRow(idx, 'std_hatchable_egg_pct', e.target.value)}
+                                  required
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="100"
+                                  step="0.01"
+                                  className="form-input"
+                                  aria-label={`Row ${idx + 1} Standard Cumulative Mortality %`}
+                                  placeholder="0.00 - 100"
+                                  style={{ width: 136, height: 34 }}
+                                  value={row.std_cum_mortality_pct}
+                                  onChange={(e) => updateCreateRow(idx, 'std_cum_mortality_pct', e.target.value)}
+                                  required
+                                />
+                              </td>
+                              <td style={{ textAlign: 'center' }}>
+                                {createRows.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-secondary breeder-action-btn"
+                                    onClick={() => removeCreateRow(idx)}
+                                    style={{ color: '#dc2626' }}
+                                    title="Remove Row"
+                                    aria-label={`Remove Row ${idx + 1}`}
+                                  >
+                                    <Trash2 size={14} aria-hidden="true" />
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

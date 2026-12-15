@@ -2,6 +2,13 @@ import mongoose from 'mongoose';
 import BreederBreed from '../models/BreederBreed.js';
 import BreederBreedStandardCurve from '../models/BreederBreedStandardCurve.js';
 import AuditLog from '../models/AuditLog.js';
+import {
+  MASTER_CODE_CONFIG,
+  previewNextCode,
+  allocateNextCode,
+  assertCodeImmutable,
+  saveWithCodeRetry,
+} from './codeGeneratorService.js';
 
 function createServiceError(message, code = 'BREEDER_CURVE_VALIDATION_ERROR', statusCode = 400) {
   const err = new Error(message);
@@ -98,13 +105,25 @@ function serializeCurveDoc(doc) {
   const breedId = doc.breed?._id ? doc.breed._id.toString() : doc.breed ? doc.breed.toString() : null;
   return {
     ...doc,
-    curve_id: doc._id ? doc._id.toString() : undefined,
+    curve_id: doc.curveCode || (doc._id ? doc._id.toString() : undefined),
     breed_master_id: breedId,
     age_week: doc.ageWeek,
     std_hdp_pct: doc.stdHdpPct,
     std_hatchable_egg_pct: doc.stdHatchableEggPct,
     std_cum_mortality_pct: doc.stdCumMortalityPct,
   };
+}
+
+export async function getNextCurveCode(companyId) {
+  if (!isValidObjectId(companyId)) {
+    throw createServiceError('Invalid company ID.', 'INVALID_ID', 400);
+  }
+  return previewNextCode({
+    companyId,
+    branchId: null,
+    ...MASTER_CODE_CONFIG.BreederBreedStandardCurve,
+    model: BreederBreedStandardCurve,
+  });
 }
 
 export async function listBreedStandardCurves(companyId, filters = {}) {
@@ -137,20 +156,12 @@ export async function listBreedStandardCurves(companyId, filters = {}) {
       .lean();
     const breedIds = matchingBreeds.map((b) => b._id);
 
-    const orClauses = [];
+    const orClauses = [{ curveCode: regex }];
     if (breedIds.length > 0) {
       orClauses.push({ breed: { $in: breedIds } });
     }
     if (isValidObjectId(trimmed)) {
       orClauses.push({ _id: new mongoose.Types.ObjectId(trimmed) });
-    }
-    if (orClauses.length === 0) {
-      const pageNum = Math.max(1, Number.parseInt(filters.page, 10) || 1);
-      const limitNum = Math.min(100, Math.max(1, Number.parseInt(filters.limit, 10) || 10));
-      return {
-        curves: [],
-        pagination: { page: pageNum, limit: limitNum, total: 0, pages: 1 },
-      };
     }
     query.$or = orClauses;
   }
@@ -181,10 +192,13 @@ export async function listBreedStandardCurves(companyId, filters = {}) {
 }
 
 export async function getBreedStandardCurveById(companyId, curveId) {
-  if (!isValidObjectId(curveId)) {
+  if (!curveId || (!isValidObjectId(curveId) && !String(curveId).trim())) {
     throw createServiceError('Invalid Curve ID.', 'INVALID_ID', 400);
   }
-  const doc = await BreederBreedStandardCurve.findOne({ _id: curveId, company: companyId })
+  const filter = isValidObjectId(curveId)
+    ? { _id: curveId, company: companyId }
+    : { curveCode: String(curveId).trim().toUpperCase(), company: companyId };
+  const doc = await BreederBreedStandardCurve.findOne(filter)
     .populate('breed', 'breedCode breedName speciesCategory status')
     .lean();
   if (!doc) {
@@ -208,41 +222,150 @@ export async function createBreedStandardCurve(companyId, payload = {}, userId =
 
   await assertUniqueBreedAgeWeek(companyId, breedDoc._id, ageWeek);
 
-  const created = await BreederBreedStandardCurve.create({
-    company: companyId,
-    breed: breedDoc._id,
-    ageWeek,
-    stdHdpPct,
-    stdHatchableEggPct,
-    stdCumMortalityPct,
-    createdBy: userId || null,
-    updatedBy: userId || null,
-  });
+  const created = await saveWithCodeRetry(
+    async (assignedCode) => {
+      return BreederBreedStandardCurve.create({
+        company: companyId,
+        curveCode: assignedCode,
+        breed: breedDoc._id,
+        ageWeek,
+        stdHdpPct,
+        stdHatchableEggPct,
+        stdCumMortalityPct,
+        createdBy: userId || null,
+        updatedBy: userId || null,
+      });
+    },
+    async () =>
+      allocateNextCode({
+        companyId,
+        branchId: null,
+        ...MASTER_CODE_CONFIG.BreederBreedStandardCurve,
+        model: BreederBreedStandardCurve,
+      })
+  );
 
   await writeAudit({
     action: 'BREEDER_CURVE_CREATED',
     targetId: created._id,
-    targetName: `${breedDoc.breedName} - Week ${ageWeek}`,
+    targetName: `${created.curveCode} — ${breedDoc.breedName} (Week ${ageWeek})`,
     companyId,
     userId,
     newValues: created.toObject(),
-    description: `Created Breeder-Breed Standard Curve Master record for ${breedDoc.breedCode} Week ${ageWeek}`,
+    description: `Created Breeder-Breed Standard Curve Master record ${created.curveCode} for ${breedDoc.breedCode} Week ${ageWeek}`,
   });
 
   return getBreedStandardCurveById(companyId, created._id);
 }
 
+export async function createBreedStandardCurvesBulk(companyId, payload = {}, userId = null) {
+  const breedDoc = await resolveValidBreed(companyId, payload.breed_master_id ?? payload.breed);
+  const rawRows = Array.isArray(payload.rows) ? payload.rows : [];
+  if (rawRows.length === 0) {
+    throw createServiceError('At least one standard curve week row is required.', 'VALIDATION_ERROR', 400);
+  }
+
+  const seenWeeks = new Set();
+  const parsedRows = rawRows.map((row) => {
+    const ageWeek = parsePositiveWeek(row?.age_week ?? row?.ageWeek);
+    if (seenWeeks.has(ageWeek)) {
+      throw createServiceError(
+        `Duplicate Age Week ${ageWeek} in submitted rows for ${breedDoc.breedName}.`,
+        'DUPLICATE_BREED_AGE_WEEK',
+        409
+      );
+    }
+    seenWeeks.add(ageWeek);
+    return {
+      ageWeek,
+      stdHdpPct: parseApprovedPercentage(row?.std_hdp_pct ?? row?.stdHdpPct, `Week ${ageWeek} Standard HDP %`),
+      stdHatchableEggPct: parseApprovedPercentage(
+        row?.std_hatchable_egg_pct ?? row?.stdHatchableEggPct,
+        `Week ${ageWeek} Standard Hatchable Egg %`
+      ),
+      stdCumMortalityPct: parseApprovedPercentage(
+        row?.std_cum_mortality_pct ?? row?.stdCumMortalityPct,
+        `Week ${ageWeek} Standard Cumulative Mortality %`
+      ),
+    };
+  });
+
+  const existingConflicts = await BreederBreedStandardCurve.find({
+    company: companyId,
+    breed: breedDoc._id,
+    ageWeek: { $in: Array.from(seenWeeks) },
+  })
+    .select('ageWeek')
+    .sort({ ageWeek: 1 })
+    .lean();
+
+  if (existingConflicts.length > 0) {
+    const conflictWeeks = existingConflicts.map((c) => `Week ${c.ageWeek}`).join(', ');
+    throw createServiceError(
+      `Standard curve record(s) already exist for ${breedDoc.breedName} at ${conflictWeeks}.`,
+      'DUPLICATE_BREED_AGE_WEEK',
+      409
+    );
+  }
+
+  const createdDocs = [];
+  for (const row of parsedRows) {
+    const created = await saveWithCodeRetry(
+      async (assignedCode) =>
+        BreederBreedStandardCurve.create({
+          company: companyId,
+          curveCode: assignedCode,
+          breed: breedDoc._id,
+          ageWeek: row.ageWeek,
+          stdHdpPct: row.stdHdpPct,
+          stdHatchableEggPct: row.stdHatchableEggPct,
+          stdCumMortalityPct: row.stdCumMortalityPct,
+          createdBy: userId || null,
+          updatedBy: userId || null,
+        }),
+      async () =>
+        allocateNextCode({
+          companyId,
+          branchId: null,
+          ...MASTER_CODE_CONFIG.BreederBreedStandardCurve,
+          model: BreederBreedStandardCurve,
+        })
+    );
+
+    await writeAudit({
+      action: 'BREEDER_CURVE_CREATED',
+      targetId: created._id,
+      targetName: `${created.curveCode} — ${breedDoc.breedName} (Week ${row.ageWeek})`,
+      companyId,
+      userId,
+      newValues: created.toObject(),
+      description: `Created Breeder-Breed Standard Curve Master record ${created.curveCode} for ${breedDoc.breedCode} Week ${row.ageWeek}`,
+    });
+
+    createdDocs.push(await getBreedStandardCurveById(companyId, created._id));
+  }
+
+  return {
+    createdCount: createdDocs.length,
+    curves: createdDocs,
+  };
+}
+
 export async function updateBreedStandardCurve(companyId, curveId, payload = {}, userId = null) {
-  if (!isValidObjectId(curveId)) {
+  const filter = isValidObjectId(curveId)
+    ? { _id: curveId, company: companyId }
+    : { curveCode: String(curveId || '').trim().toUpperCase(), company: companyId };
+  if (!isValidObjectId(curveId) && !String(curveId || '').trim()) {
     throw createServiceError('Invalid Curve ID.', 'INVALID_ID', 400);
   }
-  const doc = await BreederBreedStandardCurve.findOne({ _id: curveId, company: companyId });
+  const doc = await BreederBreedStandardCurve.findOne(filter);
   if (!doc) {
     throw createServiceError('Breed Standard Curve record not found.', 'NOT_FOUND', 404);
   }
 
-  if (payload.curve_id !== undefined && String(payload.curve_id) !== String(doc._id)) {
-    throw createServiceError('Curve ID (curve_id) is immutable and cannot be modified.', 'IMMUTABLE_KEY', 400);
+  const submittedCurveId = payload.curve_id !== undefined ? payload.curve_id : payload.curveCode;
+  if (submittedCurveId !== undefined && String(submittedCurveId) !== String(doc._id)) {
+    assertCodeImmutable(doc.curveCode, submittedCurveId, 'Curve ID');
   }
 
   const oldSnapshot = doc.toObject();

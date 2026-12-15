@@ -4,14 +4,16 @@ import User from '../models/User.js';
 import Branch from '../models/Branch.js';
 import Company from '../models/Company.js';
 import { getOrCreateGlobalSettings } from '../models/SystemSettings.js';
-import { isModuleEnabledForCompany } from '../config/modulesRegistry.js';
+import { isModuleEnabledForCompany, BREEDER_MODULE_IDS } from '../config/modulesRegistry.js';
 import {
   aggregateUserAuthorization,
   getRequestedCompanyId,
+  getRequestedRoleContext,
   resolveAssignedCompanyIds,
   isUserDocCompanyAdmin,
   isUserDocBreederSupervisor,
   resolveBreederApplicationRole,
+  isBreederPermission,
   isRoleDocCompanyAdmin,
 } from '../utils/tenantScope.js';
 import { getUserBranchAuthContext } from '../utils/branchAccess.js';
@@ -100,10 +102,12 @@ export async function authenticate(req, res, next) {
         .lean();
     }
 
+    const requestedRoleContext = getRequestedRoleContext(req);
     const authContext = aggregateUserAuthorization({
       user,
       company: activeCompany,
       systemSettings,
+      activeRoleContext: requestedRoleContext,
     });
 
     // Ensure non-Super Admin accounts with assigned companies have at least one active assigned company
@@ -126,6 +130,9 @@ export async function authenticate(req, res, next) {
     req.userPermissions = authContext.effectivePermissions;
     req.revokedPermissions = new Set(authContext.revokedPermissions);
     req.isSuperAdmin = authContext.isSuperAdmin;
+    req.activeRoleContext = authContext.activeRoleContext;
+    req.hasSupervisorRole = authContext.hasSupervisorRole;
+    req.hasErpRole = authContext.hasErpRole;
     req.isBreederSupervisor = isUserDocBreederSupervisor(user);
     req.breederActiveRole = resolveBreederApplicationRole(user, authContext.effectivePermissions);
     req.hasActiveRole = authContext.hasActiveRole;
@@ -192,7 +199,10 @@ export function requireModuleAccess(moduleId) {
     if (!req.user) {
       return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
     }
-    if (req.isSuperAdmin && !['system_settings', 'groups', 'companies', 'crm'].includes(moduleId)) {
+    const isSuperAdminAllowed =
+      ['system_settings', 'groups', 'companies', 'crm', 'breeder'].includes(moduleId) ||
+      BREEDER_MODULE_IDS.includes(moduleId);
+    if (req.isSuperAdmin && !isSuperAdminAllowed) {
       return errorResponse(
         res,
         'Forbidden. Super Admin accounts cannot access company operational modules.',
@@ -232,6 +242,50 @@ export function requireOperationalUser(req, res, next) {
  * Rejects unauthenticated, inactive, Super Admin, and non-Supervisor users even if they
  * hold broad permissions in other roles.
  */
+/**
+ * Enforces integrated Breeder Module RBAC:
+ * - Super Admin & Company Admin / authorized ERP roles with breeder_* permissions are allowed.
+ * - Supervisor active role context strictly requires an active Supervisor role with Breeder permissions.
+ * - Accountant-only / users lacking Breeder permissions in the active role context receive 403 Forbidden.
+ */
+export function requireBreederAccess(req, res, next) {
+  if (!req.user) {
+    return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
+  }
+  if (req.user.status !== 'active') {
+    return errorResponse(res, 'User account is disabled. Access denied.', 'ACCOUNT_DISABLED', 403);
+  }
+
+  const revokedSet = req.revokedPermissions instanceof Set ? req.revokedPermissions : new Set();
+  const userPerms = Array.isArray(req.userPermissions) ? req.userPermissions : [];
+  const hasBreederPerm = userPerms.some((p) => isBreederPermission(p) && !revokedSet.has(p));
+
+  if (req.activeRoleContext === 'supervisor') {
+    const verifiedSupervisorRole = resolveBreederApplicationRole(req.user, userPerms);
+    if (!isUserDocBreederSupervisor(req.user) || !verifiedSupervisorRole || !hasBreederPerm) {
+      return errorResponse(
+        res,
+        'Forbidden. Access to Breeder operations requires an active Supervisor role with Breeder permissions.',
+        'BREEDER_SUPERVISOR_REQUIRED',
+        403
+      );
+    }
+    req.breederActiveRole = verifiedSupervisorRole;
+    return next();
+  }
+
+  if (!hasBreederPerm) {
+    return errorResponse(
+      res,
+      'Forbidden. You do not have Breeder Module permissions in your active role context.',
+      'FORBIDDEN',
+      403
+    );
+  }
+
+  next();
+}
+
 export function requireBreederSupervisor(req, res, next) {
   if (!req.user) {
     return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
@@ -436,7 +490,9 @@ async function _checkBranchAccess(req, res, next, options = {}) {
       return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
     }
 
-    if (req.isSuperAdmin) {
+    const { required = false, allowConsolidated = true, allowSuperAdmin = false } = options;
+
+    if (req.isSuperAdmin && !allowSuperAdmin) {
       return errorResponse(
         res,
         'Forbidden. Super Admin accounts cannot access company operational branches.',
@@ -444,8 +500,6 @@ async function _checkBranchAccess(req, res, next, options = {}) {
         403
       );
     }
-
-    const { required = false, allowConsolidated = true } = options;
 
     // 1. Resolve Company ID from route params, query, body, or header
     const companyId =

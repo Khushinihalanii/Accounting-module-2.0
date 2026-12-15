@@ -142,6 +142,14 @@ export const MASTER_CODE_CONFIG = {
     companyField: 'company',
     codeField: 'breedCode',
   },
+  BreederBreedStandardCurve: {
+    entityType: 'BreederBreedStandardCurve',
+    entityPrefix: 'CUR',
+    unitScoped: false,
+    padLength: 3,
+    companyField: 'company',
+    codeField: 'curveCode',
+  },
   BreederShed: {
     entityType: 'BreederShed',
     entityPrefix: 'SHD',

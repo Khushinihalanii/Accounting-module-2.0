@@ -85,7 +85,7 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Branch-Id', 'X-Company-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Branch-Id', 'X-Company-Id', 'X-Active-Role-Context'],
   })
 );
 

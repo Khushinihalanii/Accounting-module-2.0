@@ -153,14 +153,14 @@ describe('MPWPCL Breeder-Shed Master – Schema, PK/FK, Validations & Safe Deact
     await disconnectDB();
   });
 
-  test('1. Authorization: Super Admin and Accountant-only users are blocked (403) from Breeder-Shed Master', async () => {
+  test('1. Authorization: Super Admin is allowed (200) while Accountant-only users are blocked (403) from Breeder-Shed Master', async () => {
     const unauth = await request(app).get(`/api/companies/${companyAId}/breeder/sheds`);
     assert.equal(unauth.status, 401);
 
     const sa = await request(app)
       .get(`/api/companies/${companyAId}/breeder/sheds`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(sa.status, 403);
+    assert.equal(sa.status, 200);
 
     const acc = await request(app)
       .post(`/api/companies/${companyAId}/breeder/sheds`)

@@ -2,9 +2,7 @@ import React from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import AppLayout from '../components/layout/AppLayout.jsx';
-import BreederAppLayout from '../components/layout/BreederAppLayout.jsx';
 import LoginPage from '../pages/LoginPage.jsx';
-import BreederLoginPage from '../pages/breeder/BreederLoginPage.jsx';
 import ForcePasswordChangeScreen from '../components/auth/ForcePasswordChangeScreen.jsx';
 import SetupAdminPage from '../pages/SetupAdminPage.jsx';
 import DashboardPage from '../pages/DashboardPage.jsx';
@@ -67,7 +65,6 @@ import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
 import OperationalBatchesPage from '../pages/masters/OperationalBatchesPage.jsx';
 import InventoryMastersPage from '../pages/inventory/InventoryMastersPage.jsx';
 import BreederEntryPage from '../pages/breeder/BreederEntryPage.jsx';
-import BreederUnitSetupPage from '../pages/breeder/BreederUnitSetupPage.jsx';
 import BreederBreedsPage from '../pages/breeder/BreederBreedsPage.jsx';
 import BreederShedsPage from '../pages/breeder/BreederShedsPage.jsx';
 import BreederFlocksPage from '../pages/breeder/BreederFlocksPage.jsx';
@@ -112,10 +109,17 @@ function ProtectedRoute({
   permission,
   superAdminOnly = false,
   allowSuperAdmin = false,
-  requireBreederSupervisor = false,
   loginPath = '/login',
 }) {
-  const { user, isAuthenticated, loading, isSuperAdmin, isBreederSupervisor, hasPermission } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    loading,
+    isSuperAdmin,
+    isBreederSupervisor,
+    activeRoleContext,
+    hasPermission,
+  } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -140,23 +144,28 @@ function ProtectedRoute({
     );
   }
 
-  if (requireBreederSupervisor) {
-    if (isSuperAdmin) {
-      return (
-        <UnauthorizedPage reason="Access denied. Super Admin accounts are restricted from Breeder operations. Only active Supervisor accounts are permitted." />
-      );
-    }
-    if (!isBreederSupervisor) {
-      return (
-        <UnauthorizedPage reason="Access denied. Breeder Application access requires an active Supervisor role." />
-      );
-    }
+  const isBreederRoute = location.pathname.startsWith('/breeder');
+  const isSupervisorContext = !isSuperAdmin && activeRoleContext === 'supervisor';
+
+  if (isSupervisorContext && !isBreederRoute && location.pathname !== '/') {
+    return (
+      <UnauthorizedPage
+        reason="Your active Supervisor role context grants access only to the Breeder Module. Accounting and administrative modules are restricted."
+        requiredPermission={permission || null}
+      />
+    );
+  }
+
+  if (isSupervisorContext && isBreederRoute && !isBreederSupervisor) {
+    return (
+      <UnauthorizedPage reason="Access denied. Breeder Supervisor access requires an active Supervisor role." />
+    );
   }
 
   if (permission) {
     if (isSuperAdmin && !allowSuperAdmin && !superAdminOnly) {
       return (
-        <UnauthorizedPage reason="Super Admin accounts administer the platform, companies, CRM, and system settings and cannot access company operational accounting modules." />
+        <UnauthorizedPage reason="Super Admin accounts administer the platform, companies, CRM, Breeder operations, and system settings and cannot access company operational accounting modules." />
       );
     }
     const hasAccess = Array.isArray(permission)
@@ -176,7 +185,7 @@ function ProtectedRoute({
 }
 
 export default function AppRoutes() {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, pendingRoleSelection, defaultLandingPath, activeRoleContext } = useAuth();
 
   if (loading) {
     return <LoadingState message="Initializing FIDS ERP..." />;
@@ -186,12 +195,21 @@ export default function AppRoutes() {
     <Routes>
       <Route
         path="/login"
-        element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />}
+        element={
+          isAuthenticated && !pendingRoleSelection ? (
+            <Navigate to={defaultLandingPath} replace />
+          ) : (
+            <LoginPage />
+          )
+        }
       />
-      <Route path="/breeder/login" element={<BreederLoginPage />} />
+      <Route
+        path="/breeder/login"
+        element={<Navigate to="/login" replace state={{ from: { pathname: '/breeder' } }} />}
+      />
       <Route path="/setup" element={<SetupAdminPage />} />
 
-      {/* Protected ERP Application Shell */}
+      {/* Unified ERP Application Shell (Accounting + Breeder Integrated) */}
       <Route
         path="/"
         element={
@@ -200,7 +218,16 @@ export default function AppRoutes() {
           </ProtectedRoute>
         }
       >
-        <Route index element={<DashboardPage />} />
+        <Route
+          index
+          element={
+            activeRoleContext === 'supervisor' ? (
+              <Navigate to="/breeder" replace />
+            ) : (
+              <DashboardPage />
+            )
+          }
+        />
         {/* Master Records - Group Master & Accounts Master */}
         <Route
           path="master-records/groups"
@@ -952,167 +979,111 @@ export default function AppRoutes() {
             </ProtectedRoute>
           }
         />
-      </Route>
-
-      {/* Dedicated Separated Breeder Application Shell (/breeder) */}
-      <Route
-        path="/breeder"
-        element={
-          <ProtectedRoute
-            permission={[
-              'breeder_masters.read',
-              'breeder_sheds.read',
-              'breeder_flocks.read',
-              'breeder_production.read',
-              'breeder_egg_grading.read',
-              'breeder_vaccination.read',
-              'breeder_dispatch.read',
-              'breeder_reports.read',
-            ]}
-            requireBreederSupervisor
-            loginPath="/breeder/login"
-          >
-            <BreederAppLayout />
-          </ProtectedRoute>
-        }
-      >
-        <Route index element={<BreederEntryPage />} />
+        {/* Integrated Breeder Module Routes (/breeder/*) inside unified ERP Shell */}
         <Route
-          path="unit-setup"
+          path="breeder"
           element={
             <ProtectedRoute
-              permission="breeder_masters.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
+              permission={[
+                'breeder_masters.read',
+                'breeder_sheds.read',
+                'breeder_flocks.read',
+                'breeder_production.read',
+                'breeder_egg_grading.read',
+                'breeder_vaccination.read',
+                'breeder_dispatch.read',
+                'breeder_reports.read',
+              ]}
+              allowSuperAdmin
             >
-              <BreederUnitSetupPage />
+              <BreederEntryPage />
             </ProtectedRoute>
           }
         />
+        <Route path="breeder/unit-setup" element={<Navigate to="/breeder" replace />} />
         <Route
-          path="breeds"
+          path="breeder/breeds"
           element={
-            <ProtectedRoute
-              permission="breeder_masters.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
-            >
+            <ProtectedRoute permission="breeder_masters.read" allowSuperAdmin>
               <BreederBreedsPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="sheds"
+          path="breeder/sheds"
           element={
-            <ProtectedRoute
-              permission="breeder_sheds.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
-            >
+            <ProtectedRoute permission="breeder_sheds.read" allowSuperAdmin>
               <BreederShedsPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="flocks"
+          path="breeder/flocks"
           element={
-            <ProtectedRoute
-              permission="breeder_flocks.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
-            >
+            <ProtectedRoute permission="breeder_flocks.read" allowSuperAdmin>
               <BreederFlocksPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="breed-standard-curves"
+          path="breeder/breed-standard-curves"
           element={
-            <ProtectedRoute
-              permission="breeder_masters.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
-            >
+            <ProtectedRoute permission="breeder_masters.read" allowSuperAdmin>
               <BreederBreedCurvesPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="daily-performance"
+          path="breeder/daily-performance"
           element={
-            <ProtectedRoute
-              permission="breeder_production.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
-            >
+            <ProtectedRoute permission="breeder_production.read" allowSuperAdmin>
               <BreederDailyPerformancePage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="feed-details"
+          path="breeder/feed-details"
           element={
-            <ProtectedRoute
-              permission="breeder_production.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
-            >
+            <ProtectedRoute permission="breeder_production.read" allowSuperAdmin>
               <BreederFeedDetailPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="egg-grading"
+          path="breeder/egg-grading"
           element={
-            <ProtectedRoute
-              permission="breeder_egg_grading.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
-            >
+            <ProtectedRoute permission="breeder_egg_grading.read" allowSuperAdmin>
               <BreederEggGradingPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="vaccination"
+          path="breeder/vaccination"
           element={
-            <ProtectedRoute
-              permission="breeder_vaccination.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
-            >
+            <ProtectedRoute permission="breeder_vaccination.read" allowSuperAdmin>
               <BreederVaccinationPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="dispatch"
+          path="breeder/dispatch"
           element={
-            <ProtectedRoute
-              permission="breeder_dispatch.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
-            >
+            <ProtectedRoute permission="breeder_dispatch.read" allowSuperAdmin>
               <BreederDispatchPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="reports"
+          path="breeder/reports"
           element={
-            <ProtectedRoute
-              permission="breeder_reports.read"
-              requireBreederSupervisor
-              loginPath="/breeder/login"
-            >
+            <ProtectedRoute permission="breeder_reports.read" allowSuperAdmin>
               <BreederReportsPage />
             </ProtectedRoute>
           }
         />
-        <Route path="*" element={<Navigate to="/breeder" replace />} />
       </Route>
 
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to={defaultLandingPath} replace />} />
     </Routes>
   );
 }

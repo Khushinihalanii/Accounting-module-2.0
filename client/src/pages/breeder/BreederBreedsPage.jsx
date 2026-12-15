@@ -106,21 +106,17 @@ export default function BreederBreedsPage() {
   };
 
   const addStandardRow = () => {
-    const nextWeek =
-      form.weeklyStandards.length > 0
-        ? Math.max(...form.weeklyStandards.map((w) => Number(w.weekNumber || 0))) + 1
-        : Number(form.layStartWeek || 24);
     setForm((prev) => ({
       ...prev,
       weeklyStandards: [
         ...prev.weeklyStandards,
         {
-          weekNumber: nextWeek,
-          stdHenDayPct: 75,
-          stdHatchingEggPct: 85,
-          stdMortalityPct: 0.15,
-          stdFeedGmsPerBird: 155,
-          stdBodyWeightGms: 3400,
+          weekNumber: '',
+          stdHenDayPct: '',
+          stdHatchingEggPct: '',
+          stdMortalityPct: '',
+          stdFeedGmsPerBird: '',
+          stdBodyWeightGms: '',
         },
       ],
     }));
@@ -145,15 +141,64 @@ export default function BreederBreedsPage() {
   const handleSave = async (e) => {
     e.preventDefault();
     if (!companyId) return;
-    setSaving(true);
     setFormError('');
+
+    const seenWeeks = new Set();
+    const cleanedStandards = [];
+    for (let i = 0; i < (form.weeklyStandards || []).length; i += 1) {
+      const row = form.weeklyStandards[i];
+      const wk = Number(row.weekNumber);
+      if (row.weekNumber === '' || !Number.isInteger(wk) || wk < 1 || wk > 120) {
+        setFormError(`Weekly target row #${i + 1}: Week Number must be a whole number between 1 and 120.`);
+        return;
+      }
+      if (seenWeeks.has(wk)) {
+        setFormError(`Duplicate Week Number (${wk}) is not allowed for the same breed.`);
+        return;
+      }
+      seenWeeks.add(wk);
+
+      const hdp = Number(row.stdHenDayPct);
+      const hatch = Number(row.stdHatchingEggPct);
+      const mort = Number(row.stdMortalityPct);
+      if (
+        row.stdHenDayPct === '' ||
+        !Number.isFinite(hdp) ||
+        hdp < 0 ||
+        hdp > 100 ||
+        row.stdHatchingEggPct === '' ||
+        !Number.isFinite(hatch) ||
+        hatch < 0 ||
+        hatch > 100 ||
+        row.stdMortalityPct === '' ||
+        !Number.isFinite(mort) ||
+        mort < 0 ||
+        mort > 100
+      ) {
+        setFormError(`Weekly target Week ${wk}: HDP %, Hatch Egg %, and Mortality % must be between 0 and 100.`);
+        return;
+      }
+
+      cleanedStandards.push({
+        weekNumber: wk,
+        stdHenDayPct: hdp,
+        stdHatchingEggPct: hatch,
+        stdMortalityPct: mort,
+        stdFeedGmsPerBird: row.stdFeedGmsPerBird === '' ? 0 : Math.max(0, Number(row.stdFeedGmsPerBird)),
+        stdBodyWeightGms: row.stdBodyWeightGms === '' ? 0 : Math.max(0, Number(row.stdBodyWeightGms)),
+      });
+    }
+
+    setSaving(true);
     try {
       const payload = {
         ...form,
+        remarks: String(form.remarks || '').trim(),
         maleFemaleRatio: Number(form.maleFemaleRatio),
         layStartWeek: Number(form.layStartWeek),
         peakLayWeek: Number(form.peakLayWeek),
         depletionWeek: Number(form.depletionWeek),
+        weeklyStandards: cleanedStandards,
       };
       if (editing?._id) {
         await breederApi.updateBreed(companyId, editing._id, payload);
@@ -259,7 +304,12 @@ export default function BreederBreedsPage() {
                         {b.breedCode}
                       </span>
                     </td>
-                    <td style={{ fontWeight: 600, color: '#0f172a' }}>{b.breedName}</td>
+                    <td style={{ color: '#0f172a' }}>
+                      <div style={{ fontWeight: 600 }}>{b.breedName}</div>
+                      {b.remarks && (
+                        <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: 2 }}>{b.remarks}</div>
+                      )}
+                    </td>
                     <td>{b.speciesCategory}</td>
                     <td>1 : {b.maleFemaleRatio}</td>
                     <td>Wk {b.layStartWeek} / {b.peakLayWeek} / {b.depletionWeek}</td>
@@ -432,6 +482,20 @@ export default function BreederBreedsPage() {
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
                 </select>
+              </div>
+              <div className="breeder-field breeder-field-full">
+                <label className="form-label breeder-field-label" htmlFor="breed-remarks-input">
+                  Description (Optional)
+                </label>
+                <textarea
+                  id="breed-remarks-input"
+                  className="form-input"
+                  rows={2}
+                  value={form.remarks}
+                  onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))}
+                  placeholder="Optional strain characteristics, hatchery notes, or standard curve notes..."
+                  style={{ minHeight: 62, resize: 'vertical' }}
+                />
               </div>
             </div>
 

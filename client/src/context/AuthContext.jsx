@@ -8,14 +8,17 @@ export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem('fids_token'));
   const [loading, setLoading] = useState(true);
   const [setupRequired, setSetupRequired] = useState(false);
+  const [pendingRoleSelection, setPendingRoleSelection] = useState(false);
   const [connectionError, setConnectionError] = useState(null);
 
   const logout = useCallback(() => {
     localStorage.removeItem('fids_token');
     localStorage.removeItem('fids_active_company_id');
     localStorage.removeItem('fids_active_branch_id');
+    localStorage.removeItem('fids_active_role_context');
     setToken(null);
     setUser(null);
+    setPendingRoleSelection(false);
     setConnectionError(null);
     authApi.logout().catch(() => {});
   }, []);
@@ -36,8 +39,14 @@ export function AuthProvider({ children }) {
       const storedToken = localStorage.getItem('fids_token');
       if (storedToken) {
         const meData = await authApi.getMe();
+        if (meData.user?.activeRoleContext) {
+          localStorage.setItem('fids_active_role_context', meData.user.activeRoleContext);
+        } else {
+          localStorage.removeItem('fids_active_role_context');
+        }
         setUser(meData.user);
       } else {
+        localStorage.removeItem('fids_active_role_context');
         setUser(null);
       }
     } catch (err) {
@@ -76,13 +85,49 @@ export function AuthProvider({ children }) {
   }, [loadSession, logout]);
 
   const login = async (credentials) => {
-    const data = await authApi.login(credentials);
+    const requestedContext = credentials?.roleContext || '';
+    if (requestedContext) {
+      localStorage.setItem('fids_active_role_context', requestedContext);
+    } else {
+      localStorage.removeItem('fids_active_role_context');
+    }
+
+    const data = await authApi.login({
+      email: credentials.email,
+      password: credentials.password,
+      ...(requestedContext ? { roleContext: requestedContext } : {}),
+    });
     setConnectionError(null);
     localStorage.setItem('fids_token', data.token);
+    if (data.user?.activeRoleContext) {
+      localStorage.setItem('fids_active_role_context', data.user.activeRoleContext);
+    }
+    const availableContexts = Array.isArray(data.user?.availableRoleContexts)
+      ? data.user.availableRoleContexts
+      : [];
+    const needsRoleChoice =
+      !requestedContext && !credentials?.skipRolePrompt && availableContexts.length > 1;
+    setPendingRoleSelection(needsRoleChoice);
     setToken(data.token);
     setUser(data.user);
     return data.user;
   };
+
+  const switchRoleContext = useCallback(async (nextContext) => {
+    if (!nextContext) return null;
+    localStorage.setItem('fids_active_role_context', nextContext);
+    const meData = await authApi.getMe();
+    if (meData.user?.activeRoleContext) {
+      localStorage.setItem('fids_active_role_context', meData.user.activeRoleContext);
+    }
+    setPendingRoleSelection(false);
+    setUser(meData.user);
+    return meData.user;
+  }, []);
+
+  const clearPendingRoleSelection = useCallback(() => {
+    setPendingRoleSelection(false);
+  }, []);
 
   const changePassword = async (payload) => {
     const data = await authApi.changePassword(payload);
@@ -107,10 +152,11 @@ export function AuthProvider({ children }) {
     return false;
   };
 
-  const getActiveRoleLabel = (appContext = 'accounting') => {
+  const getActiveRoleLabel = (appContext = null) => {
     if (!user) return '';
     if (user.isSuperAdmin) return 'Super Admin';
-    if (appContext === 'breeder') {
+    const effectiveApp = appContext || (user.activeRoleContext === 'supervisor' ? 'breeder' : 'accounting');
+    if (effectiveApp === 'breeder') {
       return user.breederActiveRole?.displayLabel || (user.isBreederSupervisor ? 'SUPERVISOR' : 'Breeder Staff');
     }
     return (
@@ -121,6 +167,10 @@ export function AuthProvider({ children }) {
     );
   };
 
+  const activeRoleContext = user?.activeRoleContext || 'erp';
+  const availableRoleContexts = Array.isArray(user?.availableRoleContexts) ? user.availableRoleContexts : [];
+  const defaultLandingPath = activeRoleContext === 'supervisor' ? '/breeder' : '/';
+
   return (
     <AuthContext.Provider
       value={{
@@ -130,6 +180,10 @@ export function AuthProvider({ children }) {
         isSuperAdmin: !!user?.isSuperAdmin,
         isCompanyAdmin: !!user?.isCompanyAdmin,
         isBreederSupervisor: !!user?.isBreederSupervisor,
+        activeRoleContext,
+        availableRoleContexts,
+        defaultLandingPath,
+        pendingRoleSelection,
         breederActiveRole: user?.breederActiveRole || null,
         accountingActiveRole: user?.accountingActiveRole || null,
         loading,
@@ -139,6 +193,8 @@ export function AuthProvider({ children }) {
         hasPermission,
         getActiveRoleLabel,
         login,
+        switchRoleContext,
+        clearPendingRoleSelection,
         logout,
         changePassword,
         refreshUser: loadSession,

@@ -48,12 +48,19 @@ export const breederApi = {
     }),
 
   // Breeder-Breed Standard Curve Master
+  getNextBreedStandardCurveCode: (companyId) =>
+    apiRequest(`/companies/${companyId}/breeder/breed-standard-curves/next-code`),
   listBreedStandardCurves: (companyId, params = {}) =>
     apiRequest(`/companies/${companyId}/breeder/breed-standard-curves${buildQuery(params)}`),
   getBreedStandardCurve: (companyId, id) =>
     apiRequest(`/companies/${companyId}/breeder/breed-standard-curves/${id}`),
   createBreedStandardCurve: (companyId, data) =>
     apiRequest(`/companies/${companyId}/breeder/breed-standard-curves`, {
+      method: 'POST',
+      body: data,
+    }),
+  createBreedStandardCurvesBulk: (companyId, data) =>
+    apiRequest(`/companies/${companyId}/breeder/breed-standard-curves/bulk`, {
       method: 'POST',
       body: data,
     }),

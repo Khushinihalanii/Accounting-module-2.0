@@ -23,8 +23,10 @@ import {
   aggregateUserAuthorization,
   enforceEffectivePermissionsCeiling,
   buildNavigationModuleAccess,
+  buildAvailableRoleContexts,
   resolveAssignedCompanyIds,
   getRequestedCompanyId,
+  getRequestedRoleContext,
   getClientIp,
 } from '../utils/tenantScope.js';
 import { serializePublicSettings } from '../services/systemSettingsService.js';
@@ -232,20 +234,28 @@ export async function login(req, res, next) {
       ? await Company.findById(activeCompanyId).select('name enabledModules permissionCeilings').lean()
       : null;
 
+    const requestedRoleContext = getRequestedRoleContext(req);
     const authContext = aggregateUserAuthorization({
       user,
       company: activeCompany,
       systemSettings,
+      activeRoleContext: requestedRoleContext,
     });
     const permissions = authContext.effectivePermissions;
     const isCompanyAdmin = isUserDocCompanyAdmin(user, permissions);
     const isBreederSupervisor = isUserDocBreederSupervisor(user);
     const breederActiveRole = resolveBreederApplicationRole(user, permissions);
     const accountingActiveRole = resolveAccountingApplicationRole(user);
+    const availableRoleContexts = buildAvailableRoleContexts({
+      user,
+      company: activeCompany,
+      systemSettings,
+    });
     const canAccessAllBranches = authContext.canAccessAllBranches;
     const moduleAccess = buildNavigationModuleAccess({
       isSuperAdmin: authContext.isSuperAdmin,
       isBreederSupervisor,
+      activeRoleContext: authContext.activeRoleContext,
       userPermissions: permissions,
       company: activeCompany,
       systemSettings,
@@ -264,6 +274,8 @@ export async function login(req, res, next) {
         isSuperAdmin: authContext.isSuperAdmin,
         isCompanyAdmin,
         isBreederSupervisor,
+        activeRoleContext: authContext.activeRoleContext,
+        availableRoleContexts,
         breederActiveRole,
         accountingActiveRole,
         roles: user.roles,
@@ -322,9 +334,15 @@ export async function getCurrentUser(req, res, next) {
     const isBreederSupervisor = isUserDocBreederSupervisor(req.user);
     const breederActiveRole = resolveBreederApplicationRole(req.user, permissions);
     const accountingActiveRole = resolveAccountingApplicationRole(req.user);
+    const availableRoleContexts = buildAvailableRoleContexts({
+      user: req.user,
+      company: activeCompany,
+      systemSettings,
+    });
     const moduleAccess = buildNavigationModuleAccess({
       isSuperAdmin: req.isSuperAdmin,
       isBreederSupervisor,
+      activeRoleContext: req.activeRoleContext,
       userPermissions: permissions,
       company: activeCompany,
       systemSettings,
@@ -342,6 +360,8 @@ export async function getCurrentUser(req, res, next) {
         isSuperAdmin: req.isSuperAdmin,
         isCompanyAdmin,
         isBreederSupervisor,
+        activeRoleContext: req.activeRoleContext || 'erp',
+        availableRoleContexts,
         breederActiveRole,
         accountingActiveRole,
         roles: req.user.roles,

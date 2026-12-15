@@ -257,7 +257,7 @@ describe('MPWPCL Breeder-Flock / Batch Master – Schema, PK/FK, CostCentre, Age
           .get(`/api/companies/${companyAId}/breeder/flocks`)
           .set('Authorization', `Bearer ${superAdminToken}`)
       ).status,
-      403
+      200
     );
     assert.equal(
       (

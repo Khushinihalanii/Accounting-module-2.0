@@ -6,16 +6,14 @@ export default function UnauthorizedPage({
   reason = 'You do not have permission to access this module or page.',
   requiredPermission = null,
 }) {
-  const { user, isSuperAdmin, logout } = useAuth();
+  const { activeRoleContext, getActiveRoleLabel, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
   const isBreederPath = location.pathname.startsWith('/breeder');
+  const isSupervisorContext = activeRoleContext === 'supervisor';
 
-  const roleName =
-    user?.roles?.[0]?.name ||
-    user?.role?.name ||
-    (isSuperAdmin ? 'Super Admin' : user?.isCompanyAdmin ? 'Company Admin' : 'User');
+  const roleName = getActiveRoleLabel() || 'User';
 
   return (
     <div
@@ -132,19 +130,15 @@ export default function UnauthorizedPage({
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          {isBreederPath ? (
-            <button
-              type="button"
-              onClick={() => {
-                logout();
-                navigate('/breeder/login', { replace: true });
-              }}
+          {isSupervisorContext ? (
+            <Link
+              to="/breeder"
               className="btn btn-primary"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', backgroundColor: '#059669', borderColor: '#059669' }}
             >
-              <LogOut size={16} />
-              Sign In with Supervisor Account
-            </button>
+              <ArrowLeft size={16} />
+              Return to Breeder Home
+            </Link>
           ) : (
             <Link
               to="/"
@@ -154,6 +148,20 @@ export default function UnauthorizedPage({
               <ArrowLeft size={16} />
               Return to Dashboard
             </Link>
+          )}
+          {isBreederPath && !isSupervisorContext && (
+            <button
+              type="button"
+              onClick={() => {
+                logout();
+                navigate('/login', { replace: true });
+              }}
+              className="btn btn-secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+            >
+              <LogOut size={16} />
+              Sign In with Another Account
+            </button>
           )}
         </div>
       </div>

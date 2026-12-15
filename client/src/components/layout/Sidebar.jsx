@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Tag,
@@ -44,17 +44,44 @@ import {
   Building,
   MapPin,
   Settings,
+  Repeat,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
 import EnterpriseModulesMenu from './EnterpriseModulesMenu.jsx';
+import BreederSidebarMenu from './BreederSidebarMenu.jsx';
 
 export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
-  const { user, isSuperAdmin, hasPermission, getActiveRoleLabel, logout } = useAuth();
+  const {
+    user,
+    isSuperAdmin,
+    activeRoleContext,
+    availableRoleContexts,
+    switchRoleContext,
+    hasPermission,
+    getActiveRoleLabel,
+    logout,
+  } = useAuth();
   const { settings } = useSystemSettings();
   const location = useLocation();
+  const navigate = useNavigate();
+  const [switchingContext, setSwitchingContext] = useState(false);
+
+  const isSupervisorContext = !isSuperAdmin && activeRoleContext === 'supervisor';
+
+  const handleContextSwitch = async (ctx) => {
+    if (!ctx || ctx.id === activeRoleContext || switchingContext) return;
+    setSwitchingContext(true);
+    try {
+      const updated = await switchRoleContext(ctx.id);
+      const nextPath = updated?.activeRoleContext === 'supervisor' ? '/breeder' : '/';
+      navigate(nextPath, { replace: true });
+    } finally {
+      setSwitchingContext(false);
+    }
+  };
 
   // Collapsible sections state
   const isAccountingMastersActive = [
@@ -139,6 +166,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
     if (isArActive) keysToExpand.push('financial_accounting', 'transactions', 'accounts_receivable');
     if (isApActive) keysToExpand.push('financial_accounting', 'transactions', 'accounts_payable');
     if (isReportsActive) keysToExpand.push('reports_statements');
+    if (location.pathname.startsWith('/breeder')) keysToExpand.push('breeder_module');
     if (isAdminActive) keysToExpand.push('administration');
 
     if (keysToExpand.length > 0) {
@@ -443,7 +471,9 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
               ? `${settings?.branding?.erpName || 'FIDS'} ${settings?.branding?.erpSubtitle || ''}`.trim()
               : settings?.branding?.erpSubtitle || 'Accounting ERP'}
           </div>
-          <div className="brand-subtitle">Enterprise Edition</div>
+          <div className="brand-subtitle">
+            {isSupervisorContext ? 'Breeder Operations' : 'Enterprise Edition'}
+          </div>
         </div>
         {typeof onCloseMobile === 'function' && (
           <button
@@ -458,8 +488,12 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       </div>
 
       <nav className="sidebar-nav" aria-label="Main Modules">
-        {/* General / Dashboard */}
-        {visibleGeneralNav.map((item) => {
+        {isSupervisorContext ? (
+          <BreederSidebarMenu accordion={accordion} supervisorOnly />
+        ) : (
+          <>
+            {/* General / Dashboard */}
+            {visibleGeneralNav.map((item) => {
           const Icon = item.icon;
           return (
             <NavLink
@@ -1091,6 +1125,9 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
           </div>
         )}
 
+        {/* Breeder Module (Integrated Operational Module) */}
+        <BreederSidebarMenu accordion={accordion} />
+
         {/* Planned ERP Modules */}
         <EnterpriseModulesMenu accordion={accordion} />
 
@@ -1144,7 +1181,76 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
             )}
           </div>
         )}
+          </>
+        )}
       </nav>
+
+      {/* Multi-Role Active Context Switcher */}
+      {availableRoleContexts.length > 1 && (
+        <div
+          className="sidebar-role-switcher"
+          style={{
+            margin: '0 0.75rem 0.55rem',
+            padding: '0.5rem 0.6rem',
+            borderRadius: '8px',
+            backgroundColor: 'rgba(15, 23, 42, 0.55)',
+            border: '1px solid rgba(148, 163, 184, 0.22)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              fontSize: '0.67rem',
+              fontWeight: 700,
+              letterSpacing: '0.05em',
+              textTransform: 'uppercase',
+              color: '#94a3b8',
+              marginBottom: '0.35rem',
+            }}
+          >
+            <Repeat size={11} aria-hidden="true" />
+            <span>Switch Role Context</span>
+          </div>
+          <div style={{ display: 'flex', gap: '0.35rem' }}>
+            {availableRoleContexts.map((ctx) => {
+              const isActiveCtx = ctx.id === activeRoleContext;
+              return (
+                <button
+                  key={ctx.id}
+                  type="button"
+                  disabled={switchingContext || isActiveCtx}
+                  onClick={() => handleContextSwitch(ctx)}
+                  title={`Switch to ${ctx.label} (${ctx.id === 'supervisor' ? 'Breeder Only' : 'Accounting ERP'})`}
+                  style={{
+                    flex: 1,
+                    padding: '0.32rem 0.45rem',
+                    fontSize: '0.72rem',
+                    fontWeight: 600,
+                    borderRadius: '6px',
+                    border: isActiveCtx
+                      ? '1px solid rgba(56, 189, 248, 0.6)'
+                      : '1px solid rgba(148, 163, 184, 0.22)',
+                    backgroundColor: isActiveCtx
+                      ? ctx.id === 'supervisor'
+                        ? 'rgba(5, 150, 105, 0.28)'
+                        : 'rgba(37, 99, 235, 0.28)'
+                      : 'transparent',
+                    color: isActiveCtx ? '#f8fafc' : '#cbd5e1',
+                    cursor: isActiveCtx || switchingContext ? 'default' : 'pointer',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {ctx.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Footer Profile */}
       <div className="sidebar-footer">
@@ -1155,7 +1261,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
           <div className="user-info">
             <span className="user-name">{user?.name || 'User'}</span>
             <span className="user-role">
-              {getActiveRoleLabel('accounting')}
+              {getActiveRoleLabel()}
             </span>
           </div>
         </div>

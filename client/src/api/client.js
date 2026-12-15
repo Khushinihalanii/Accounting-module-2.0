@@ -21,7 +21,10 @@ export async function apiRequest(endpoint, options = {}) {
   const token = localStorage.getItem('fids_token');
   const activeCompanyId = localStorage.getItem('fids_active_company_id');
   const activeBranchId = localStorage.getItem('fids_active_branch_id');
+  const activeRoleContext = localStorage.getItem('fids_active_role_context');
   const isValidBranchId = Boolean(activeBranchId && /^[a-fA-F0-9]{24}$/.test(activeBranchId));
+  const isValidRoleContext =
+    activeRoleContext === 'supervisor' || activeRoleContext === 'erp' || activeRoleContext === 'super_admin';
   const retryCount = options._retryCount || 0;
 
   const headers = {
@@ -29,6 +32,7 @@ export async function apiRequest(endpoint, options = {}) {
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(activeCompanyId ? { 'X-Company-Id': activeCompanyId } : {}),
     ...(isValidBranchId ? { 'X-Branch-Id': activeBranchId } : {}),
+    ...(isValidRoleContext ? { 'X-Active-Role-Context': activeRoleContext } : {}),
     ...(options.headers || {}),
   };
 

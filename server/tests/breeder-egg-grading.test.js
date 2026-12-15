@@ -356,11 +356,11 @@ describe('Breeder Operations – Daily Egg Grading API, Validations, Workflow & 
   });
 
   test('1. RBAC, Company & Branch Data Isolation', async () => {
-    // Super Admin & Accountant blocked from Breeder egg grading APIs
+    // Super Admin allowed & Accountant blocked from Breeder egg grading APIs
     const saRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/egg-gradings`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saRes.status, 403);
+    assert.equal(saRes.status, 200);
 
     const accRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/egg-gradings`)

@@ -68,6 +68,52 @@ export function isRoleDocSupervisor(roleDoc) {
   );
 }
 
+export function isBreederPermission(perm) {
+  if (typeof perm !== 'string') return false;
+  const [modId] = perm.split('.');
+  return Boolean(modId && BREEDER_MODULE_IDS.includes(modId));
+}
+
+export function getRequestedRoleContext(req) {
+  const raw =
+    req?.headers?.['x-active-role-context'] ||
+    req?.query?.roleContext ||
+    req?.body?.roleContext ||
+    '';
+  const normalized = String(raw).trim().toLowerCase();
+  if (normalized === 'supervisor' || normalized === 'erp' || normalized === 'super_admin') {
+    return normalized;
+  }
+  return null;
+}
+
+export function resolveUserRoleContextCapabilities(userDoc) {
+  const isSuperAdmin = isUserDocSuperAdmin(userDoc);
+  const activeRoles = (userDoc?.roles || []).filter((r) => r && r.status !== 'inactive');
+  const supervisorRoles = isSuperAdmin ? [] : activeRoles.filter((r) => isRoleDocSupervisor(r));
+  const erpRoles = isSuperAdmin ? [] : activeRoles.filter((r) => !isRoleDocSupervisor(r));
+  return {
+    isSuperAdmin,
+    activeRoles,
+    supervisorRoles,
+    erpRoles,
+    hasSupervisorRole: supervisorRoles.length > 0,
+    hasErpRole: erpRoles.length > 0,
+  };
+}
+
+export function resolveRequestedRoleContext(userDoc, requestedContext = null) {
+  const { isSuperAdmin, hasSupervisorRole, hasErpRole } = resolveUserRoleContextCapabilities(userDoc);
+  if (isSuperAdmin) return 'super_admin';
+  if (hasSupervisorRole && !hasErpRole) return 'supervisor';
+  if (!hasSupervisorRole && hasErpRole) return 'erp';
+  if (hasSupervisorRole && hasErpRole) {
+    const normalized = String(requestedContext || '').trim().toLowerCase();
+    return normalized === 'supervisor' ? 'supervisor' : 'erp';
+  }
+  return 'erp';
+}
+
 export function isUserDocBreederSupervisor(userDoc) {
   if (!userDoc || userDoc.status !== 'active' || isUserDocSuperAdmin(userDoc)) {
     return false;
@@ -395,41 +441,61 @@ const DATA_SCOPE_PRIORITY = {
 
 /**
  * Deterministic permission, role, and data-scope aggregation for an authenticated user.
+ * Respects verified active role context (`super_admin`, `supervisor`, or `erp`) so
+ * restricted Supervisor sessions never inherit unrelated Accounting/ERP permissions.
  * Mandatory deny rules (-permission in permissionOverrides) ALWAYS override positive grants.
  */
-export function aggregateUserAuthorization({ user, company = null, systemSettings = null }) {
+export function aggregateUserAuthorization({
+  user,
+  company = null,
+  systemSettings = null,
+  activeRoleContext = null,
+}) {
   const revokedPermissions = new Set();
   const expandedSet = new Set();
-  let isSuperAdmin = false;
-  let hasActiveRole = false;
+  const {
+    isSuperAdmin,
+    activeRoles,
+    hasSupervisorRole,
+    hasErpRole,
+  } = resolveUserRoleContextCapabilities(user);
+  const resolvedContext = resolveRequestedRoleContext(user, activeRoleContext);
+
+  let hasActiveRole = activeRoles.length > 0;
   let resolvedRoleScope = null;
   const scopedBranchIds = new Set();
 
-  if (Array.isArray(user?.roles)) {
-    for (const role of user.roles) {
-      if (!role || role.status === 'inactive') continue;
-      hasActiveRole = true;
-      if (role.key === 'super_admin') {
-        isSuperAdmin = true;
-      }
+  const rolesForContext = isSuperAdmin
+    ? activeRoles
+    : resolvedContext === 'supervisor'
+      ? activeRoles.filter((r) => isRoleDocSupervisor(r))
+      : hasErpRole
+        ? activeRoles.filter((r) => !isRoleDocSupervisor(r))
+        : activeRoles;
 
-      const rolePerms = Array.isArray(role.permissions) ? role.permissions : [];
-      const isV2 = Number(role.schemaVersion || 1) >= 2;
-      const expandedRolePerms = expandEffectivePermissions(rolePerms, {
-        legacyAliasExpand: !isV2,
-      });
-      expandedRolePerms.forEach((p) => expandedSet.add(p));
+  for (const role of rolesForContext) {
+    if (!role || role.status === 'inactive') continue;
 
-      const rawRoleScope = role.dataAccessScope || role._doc?.dataAccessScope;
-      const rScope = rawRoleScope?.type;
-      if (rScope && DATA_SCOPE_PRIORITY[rScope]) {
-        if (!resolvedRoleScope || DATA_SCOPE_PRIORITY[rScope] > DATA_SCOPE_PRIORITY[resolvedRoleScope]) {
-          resolvedRoleScope = rScope;
-        }
+    const rolePerms = Array.isArray(role.permissions) ? role.permissions : [];
+    const isV2 = Number(role.schemaVersion || 1) >= 2;
+    const expandedRolePerms = expandEffectivePermissions(rolePerms, {
+      legacyAliasExpand: !isV2,
+    });
+    expandedRolePerms.forEach((p) => {
+      if (resolvedContext !== 'supervisor' || isBreederPermission(p)) {
+        expandedSet.add(p);
       }
-      if (Array.isArray(rawRoleScope?.branchIds)) {
-        rawRoleScope.branchIds.forEach((bid) => scopedBranchIds.add(bid.toString()));
+    });
+
+    const rawRoleScope = role.dataAccessScope || role._doc?.dataAccessScope;
+    const rScope = rawRoleScope?.type;
+    if (rScope && DATA_SCOPE_PRIORITY[rScope]) {
+      if (!resolvedRoleScope || DATA_SCOPE_PRIORITY[rScope] > DATA_SCOPE_PRIORITY[resolvedRoleScope]) {
+        resolvedRoleScope = rScope;
       }
+    }
+    if (Array.isArray(rawRoleScope?.branchIds)) {
+      rawRoleScope.branchIds.forEach((bid) => scopedBranchIds.add(bid.toString()));
     }
   }
 
@@ -441,21 +507,27 @@ export function aggregateUserAuthorization({ user, company = null, systemSetting
       if (!trimmed) continue;
       if (trimmed.startsWith('-')) {
         revokedPermissions.add(trimmed.slice(1).trim());
-      } else {
+      } else if (resolvedContext !== 'supervisor' || isBreederPermission(trimmed)) {
         positiveOverrides.push(trimmed);
       }
     }
   }
 
   if (positiveOverrides.length > 0) {
-    expandEffectivePermissions(positiveOverrides, { legacyAliasExpand: true }).forEach((p) =>
-      expandedSet.add(p)
-    );
+    expandEffectivePermissions(positiveOverrides, { legacyAliasExpand: true }).forEach((p) => {
+      if (resolvedContext !== 'supervisor' || isBreederPermission(p)) {
+        expandedSet.add(p);
+      }
+    });
   }
 
   // Mandatory deny wins over any role or override grant
   const sourceList = isSuperAdmin ? SUPER_ADMIN_PLATFORM_PERMISSIONS : Array.from(expandedSet);
-  const unclipped = sourceList.filter((p) => !revokedPermissions.has(p));
+  const unclipped = sourceList.filter((p) => {
+    if (revokedPermissions.has(p)) return false;
+    if (resolvedContext === 'supervisor') return isBreederPermission(p);
+    return true;
+  });
 
   const effectivePermissions = enforceEffectivePermissionsCeiling({
     permissions: unclipped,
@@ -464,13 +536,13 @@ export function aggregateUserAuthorization({ user, company = null, systemSetting
     systemSettings,
   });
 
-  // Resolve final data access scope
-  const hasSupervisorRole = !isSuperAdmin && isUserDocBreederSupervisor(user);
+  // Resolve final data access scope (Supervisor active role context accesses all company farm branches)
+  const isSupervisorCtxActive = resolvedContext === 'supervisor' && hasSupervisorRole;
   const userScopeOverride = user?.dataAccessScope;
   let dataAccessScope =
     userScopeOverride && userScopeOverride !== 'role_default'
       ? userScopeOverride
-      : resolvedRoleScope || (user?.allBranchesAccess || hasSupervisorRole ? 'all_branches' : 'own_branch');
+      : resolvedRoleScope || (user?.allBranchesAccess || isSupervisorCtxActive ? 'all_branches' : 'own_branch');
 
   if (isSuperAdmin) {
     dataAccessScope = 'own_records';
@@ -478,7 +550,7 @@ export function aggregateUserAuthorization({ user, company = null, systemSetting
 
   const canAccessAllBranches =
     !isSuperAdmin &&
-    (hasSupervisorRole ||
+    (isSupervisorCtxActive ||
       user?.allBranchesAccess === true ||
       dataAccessScope === 'all_branches' ||
       (user?.allBranchesAccess !== false &&
@@ -488,12 +560,68 @@ export function aggregateUserAuthorization({ user, company = null, systemSetting
   return {
     isSuperAdmin,
     hasActiveRole,
+    activeRoleContext: resolvedContext,
+    hasSupervisorRole,
+    hasErpRole,
     revokedPermissions: Array.from(revokedPermissions),
     effectivePermissions,
     dataAccessScope,
     roleScopedBranchIds: Array.from(scopedBranchIds),
     canAccessAllBranches: Boolean(canAccessAllBranches),
   };
+}
+
+export function buildAvailableRoleContexts({ user, company = null, systemSettings = null }) {
+  const { isSuperAdmin, hasSupervisorRole, hasErpRole } = resolveUserRoleContextCapabilities(user);
+  if (!user || user.status !== 'active') return [];
+
+  if (isSuperAdmin) {
+    return [
+      {
+        id: 'super_admin',
+        label: 'Super Admin',
+        activeRole: 'Super Admin',
+        type: 'erp',
+        landingPath: '/',
+        hasBreederAccess: true,
+      },
+    ];
+  }
+
+  const contexts = [];
+  if (hasErpRole) {
+    const accRole = resolveAccountingApplicationRole(user);
+    contexts.push({
+      id: 'erp',
+      label: accRole?.displayLabel || accRole?.name || 'Staff',
+      activeRole: accRole?.activeRole || accRole?.name || 'Staff',
+      type: 'erp',
+      landingPath: '/',
+      hasBreederAccess: false,
+    });
+  }
+
+  if (hasSupervisorRole) {
+    const supAuth = aggregateUserAuthorization({
+      user,
+      company,
+      systemSettings,
+      activeRoleContext: 'supervisor',
+    });
+    const supBreederRole = resolveBreederApplicationRole(user, supAuth.effectivePermissions);
+    if (supBreederRole || !hasErpRole) {
+      contexts.push({
+        id: 'supervisor',
+        label: supBreederRole?.displayLabel || 'SUPERVISOR',
+        activeRole: supBreederRole?.activeRole || 'Supervisor',
+        type: 'breeder',
+        landingPath: '/breeder',
+        hasBreederAccess: Boolean(supBreederRole),
+      });
+    }
+  }
+
+  return contexts;
 }
 
 export function getClientIp(req) {
@@ -508,33 +636,32 @@ export function getClientIp(req) {
 export function buildNavigationModuleAccess({
   isSuperAdmin = false,
   isBreederSupervisor = false,
+  activeRoleContext = 'erp',
   userPermissions = [],
   company = null,
   systemSettings = null,
 }) {
   const permSet = new Set(userPermissions || []);
+  const isSupervisorCtx = !isSuperAdmin && activeRoleContext === 'supervisor';
 
-  // Super Admin has access strictly to platform administration modules (System Settings & CRM),
-  // never to Financial Accounting or company operational modules.
+  // Super Admin has access strictly to platform administration + Breeder (never Financial Accounting).
+  // Supervisor context strictly hides Accounting, Financial, Reports, Planned Modules, and Admin settings.
   const hasAnyFinPerm =
     !isSuperAdmin &&
+    !isSupervisorCtx &&
     FINANCIAL_ACCOUNTING_MODULE_IDS.some((modId) =>
       Array.from(permSet).some((p) => p.startsWith(`${modId}.`))
     );
 
   const finEnabled =
     !isSuperAdmin &&
+    !isSupervisorCtx &&
     isModuleEnabledForCompany('financial_accounting', company, systemSettings);
 
-  const hasAnyBreederPerm =
-    !isSuperAdmin &&
-    isBreederSupervisor &&
-    BREEDER_MODULE_IDS.some((modId) =>
-      Array.from(permSet).some((p) => p.startsWith(`${modId}.`))
-    );
-  const breederEnabled =
-    !isSuperAdmin &&
-    isModuleEnabledForCompany('breeder', company, systemSettings);
+  const hasAnyBreederPerm = BREEDER_MODULE_IDS.some((modId) =>
+    Array.from(permSet).some((p) => p.startsWith(`${modId}.`))
+  );
+  const breederEnabled = isModuleEnabledForCompany('breeder', company, systemSettings);
 
   const result = {
     financial_accounting: {
@@ -566,7 +693,7 @@ export function buildNavigationModuleAccess({
       continue;
     }
 
-    if (isSuperAdmin) {
+    if (isSuperAdmin || isSupervisorCtx) {
       result[modId] = {
         visible: false,
         enabled: false,

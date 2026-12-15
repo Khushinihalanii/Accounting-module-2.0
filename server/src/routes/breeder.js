@@ -1,8 +1,7 @@
 import { Router } from 'express';
 import {
   authenticate,
-  requireOperationalUser,
-  requireBreederSupervisor,
+  requireBreederAccess,
   requireCompanyAccess,
   requireModuleAccess,
   requirePermission,
@@ -13,9 +12,8 @@ import breederOperationsRoutes from './breederOperations.js';
 const router = Router({ mergeParams: true });
 
 router.use(authenticate);
-router.use(requireOperationalUser);
-router.use(requireBreederSupervisor);
-router.use(requireCompanyAccess('companyId'));
+router.use(requireBreederAccess);
+router.use(requireCompanyAccess('companyId', { allowSuperAdmin: true }));
 router.use(requireModuleAccess('breeder'));
 
 // Breeder Home Dashboard (aggregated KPIs & trends)
@@ -53,6 +51,11 @@ router.delete('/breeds/:id', requirePermission('breeder_masters.delete'), breede
 
 // Breeder-Breed Standard Curve Master
 router.get(
+  '/breed-standard-curves/next-code',
+  requirePermission('breeder_masters.create'),
+  breederMasterController.previewBreedStandardCurveCode
+);
+router.get(
   '/breed-standard-curves',
   requirePermission('breeder_masters.read'),
   breederMasterController.listBreedStandardCurves
@@ -61,6 +64,11 @@ router.get(
   '/breed-standard-curves/:id',
   requirePermission('breeder_masters.read'),
   breederMasterController.getBreedStandardCurve
+);
+router.post(
+  '/breed-standard-curves/bulk',
+  requirePermission('breeder_masters.create'),
+  breederMasterController.createBreedStandardCurvesBulk
 );
 router.post(
   '/breed-standard-curves',

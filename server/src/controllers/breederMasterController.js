@@ -263,6 +263,15 @@ export async function deleteFlock(req, res, next) {
 
 // --- Breeder-Breed Standard Curve Master ---
 
+export async function previewBreedStandardCurveCode(req, res, next) {
+  try {
+    const data = await breederBreedCurveService.getNextCurveCode(req.params.companyId);
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
 export async function listBreedStandardCurves(req, res, next) {
   try {
     const data = await breederBreedCurveService.listBreedStandardCurves(req.params.companyId, req.query);
@@ -285,6 +294,15 @@ export async function createBreedStandardCurve(req, res, next) {
   try {
     const data = await breederBreedCurveService.createBreedStandardCurve(req.params.companyId, req.body, req.user?._id);
     return successResponse(res, data, 'Breeder-Breed Standard Curve Master record created successfully', 201);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function createBreedStandardCurvesBulk(req, res, next) {
+  try {
+    const data = await breederBreedCurveService.createBreedStandardCurvesBulk(req.params.companyId, req.body, req.user?._id);
+    return successResponse(res, data, `${data.createdCount} Breeder-Breed Standard Curve Master record(s) created successfully`, 201);
   } catch (err) {
     return handleControllerError(res, err, next);
   }

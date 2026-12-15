@@ -254,36 +254,64 @@ describe('MPWPCL Breeder Phase 3 – Dedicated Login & Supervisor-Only Authentic
     assert.equal(ledgerRes.status, 200);
   });
 
-  test('5. Super Admin has zero Breeder permissions, is denied (403) on Breeder APIs, and still manages Companies', async () => {
+  test('5. Super Admin has integrated Breeder permissions, accesses Breeder APIs (200), still manages Companies, and stays blocked on Accounting', async () => {
     const loginRes = await request(app)
       .post('/api/auth/login')
       .send({ email: 'Admin@fids.local', password: 'superadmin' });
     assert.equal(loginRes.status, 200);
     assert.equal(loginRes.body.data.user.isSuperAdmin, true);
     assert.equal(loginRes.body.data.user.isBreederSupervisor, false);
-    assert.equal(loginRes.body.data.user.moduleAccess.breeder.visible, false);
+    assert.equal(loginRes.body.data.user.activeRoleContext, 'super_admin');
+    assert.equal(loginRes.body.data.user.moduleAccess.breeder.visible, true);
     assert.equal(
-      loginRes.body.data.user.permissions.some((p) => p.startsWith('breeder')),
-      false
+      loginRes.body.data.user.permissions.some((p) => p.startsWith('breeder_')),
+      true
     );
 
     const breederRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/unit`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(breederRes.status, 403);
+    assert.equal(breederRes.status, 200);
 
     const companiesRes = await request(app)
       .get('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`);
     assert.equal(companiesRes.status, 200);
+
+    const ledgerRes = await request(app)
+      .get(`/api/companies/${companyAId}/ledgers`)
+      .set('Authorization', `Bearer ${superAdminToken}`);
+    assert.equal(ledgerRes.status, 403);
   });
 
-  test('6. Company Admin without Supervisor role is denied (403) from Breeder APIs', async () => {
+  test('6. Company Admin with Breeder permissions accesses Breeder APIs (200) while Supervisor stays blocked from Accounting APIs (403)', async () => {
     const res = await request(app)
       .get(`/api/companies/${companyAId}/breeder/unit`)
       .set('Authorization', `Bearer ${compAdminNonSupToken}`);
-    assert.equal(res.status, 403);
-    assert.equal(res.body.error.code, 'BREEDER_SUPERVISOR_REQUIRED');
+    assert.equal(res.status, 200);
+
+    // Pure Supervisor directly calling unauthorized Accounting APIs receives 403 Forbidden
+    const supLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'supervisor.breeder@mpwpcl.local', password: TEST_PASS });
+    assert.equal(supLogin.status, 200);
+    assert.equal(supLogin.body.data.user.activeRoleContext, 'supervisor');
+    const supTok = supLogin.body.data.token;
+
+    const supLedgerRes = await request(app)
+      .get(`/api/companies/${companyAId}/ledgers`)
+      .set('Authorization', `Bearer ${supTok}`);
+    assert.equal(supLedgerRes.status, 403);
+
+    const supVoucherRes = await request(app)
+      .get(`/api/companies/${companyAId}/vouchers`)
+      .set('Authorization', `Bearer ${supTok}`);
+    assert.equal(supVoucherRes.status, 403);
+
+    const supReportRes = await request(app)
+      .get(`/api/companies/${companyAId}/reports/trial-balance`)
+      .set('Authorization', `Bearer ${supTok}`);
+    assert.equal(supReportRes.status, 403);
   });
 
   test('7. Inactive Supervisor is rejected at login and blocked from direct Breeder API calls', async () => {
@@ -310,7 +338,7 @@ describe('MPWPCL Breeder Phase 3 – Dedicated Login & Supervisor-Only Authentic
     assert.equal(crossRes.status, 403);
   });
 
-  test('9. Multi-role user (ACCOUNTANT 3 + Supervisor) resolves application-specific active role regardless of array order', async () => {
+  test('9. Multi-role user (ACCOUNTANT 3 + Supervisor) enforces active role context isolation regardless of array order', async () => {
     const accRole3 = await Role.create({
       name: 'ACCOUNTANT 3',
       key: `accountant3_${companyAId}`,
@@ -329,7 +357,7 @@ describe('MPWPCL Breeder Phase 3 – Dedicated Login & Supervisor-Only Authentic
       status: 'active',
     });
 
-    // Put ACCOUNTANT 3 first in roles array (reproduces Rahul's bug case)
+    // Put ACCOUNTANT 3 first in roles array
     const rahul = await User.create({
       name: 'Rahul MultiRole',
       email: 'rahul.multirole@mpwpcl.local',
@@ -348,36 +376,62 @@ describe('MPWPCL Breeder Phase 3 – Dedicated Login & Supervisor-Only Authentic
     const u = loginRes.body.data.user;
     assert.equal(u.isBreederSupervisor, true);
     assert.equal(u.roles.length, 2);
-    assert.equal(u.breederActiveRole?.displayLabel, 'SUPERVISOR');
-    assert.equal(u.breederActiveRole?.activeRole, 'Supervisor');
+    assert.equal(u.availableRoleContexts.length, 2);
+    assert.equal(u.activeRoleContext, 'erp');
     assert.equal(u.accountingActiveRole?.displayLabel, 'ACCOUNTANT 3');
+    assert.equal(u.moduleAccess.financial_accounting.visible, true);
+    assert.equal(u.moduleAccess.breeder.visible, false);
 
     const token = loginRes.body.data.token;
-    const meRes = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
-    assert.equal(meRes.status, 200);
-    assert.equal(meRes.body.data.user.breederActiveRole?.displayLabel, 'SUPERVISOR');
-    assert.equal(meRes.body.data.user.accountingActiveRole?.displayLabel, 'ACCOUNTANT 3');
 
-    // Both Breeder & Accounting APIs work simultaneously
-    const breederRes = await request(app)
-      .get(`/api/companies/${companyAId}/breeder/unit`)
-      .set('Authorization', `Bearer ${token}`);
-    assert.equal(breederRes.status, 200);
-
-    const ledgerRes = await request(app)
+    // In ERP/Accountant context: Accounting API works (200), Breeder API is blocked (403)
+    const ledgerInErp = await request(app)
       .get(`/api/companies/${companyAId}/ledgers`)
-      .set('Authorization', `Bearer ${token}`);
-    assert.equal(ledgerRes.status, 200);
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Active-Role-Context', 'erp');
+    assert.equal(ledgerInErp.status, 200);
 
-    // Reverse role order: [Supervisor, ACCOUNTANT 3] -> Accounting still resolves ACCOUNTANT 3 & Breeder resolves SUPERVISOR
+    const breederInErp = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/unit`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Active-Role-Context', 'erp');
+    assert.equal(breederInErp.status, 403);
+
+    // Switch to Supervisor context: ONLY Breeder module & APIs active; Accounting blocked (403)
+    const meSup = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Active-Role-Context', 'supervisor');
+    assert.equal(meSup.status, 200);
+    assert.equal(meSup.body.data.user.activeRoleContext, 'supervisor');
+    assert.equal(meSup.body.data.user.breederActiveRole?.displayLabel, 'SUPERVISOR');
+    assert.equal(meSup.body.data.user.moduleAccess.breeder.visible, true);
+    assert.equal(meSup.body.data.user.moduleAccess.financial_accounting.visible, false);
+
+    const breederInSup = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/unit`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Active-Role-Context', 'supervisor');
+    assert.equal(breederInSup.status, 200);
+
+    const ledgerInSup = await request(app)
+      .get(`/api/companies/${companyAId}/ledgers`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Active-Role-Context', 'supervisor');
+    assert.equal(ledgerInSup.status, 403);
+
+    // Reverse role order in DB: [Supervisor, ACCOUNTANT 3] -> behavior stays identical
     rahul.roles = [supRole._id, accRole3._id];
     await rahul.save();
 
-    const reversedLogin = await request(app)
-      .post('/api/auth/login')
-      .send({ email: 'rahul.multirole@mpwpcl.local', password: TEST_PASS });
-    assert.equal(reversedLogin.status, 200);
-    assert.equal(reversedLogin.body.data.user.breederActiveRole?.displayLabel, 'SUPERVISOR');
-    assert.equal(reversedLogin.body.data.user.accountingActiveRole?.displayLabel, 'ACCOUNTANT 3');
+    const reversedSupMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Active-Role-Context', 'supervisor');
+    assert.equal(reversedSupMe.status, 200);
+    assert.equal(reversedSupMe.body.data.user.breederActiveRole?.displayLabel, 'SUPERVISOR');
+    assert.equal(reversedSupMe.body.data.user.accountingActiveRole?.displayLabel, 'ACCOUNTANT 3');
+    assert.equal(reversedSupMe.body.data.user.moduleAccess.breeder.visible, true);
+    assert.equal(reversedSupMe.body.data.user.moduleAccess.financial_accounting.visible, false);
   });
 });

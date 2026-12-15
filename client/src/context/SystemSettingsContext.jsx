@@ -127,7 +127,7 @@ function applyThemeToDocument(settings) {
 }
 
 export function SystemSettingsProvider({ children }) {
-  const { isAuthenticated, isSuperAdmin } = useAuth();
+  const { isAuthenticated, isSuperAdmin, user, activeRoleContext } = useAuth();
   const { selectedCompany } = useCompany();
 
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
@@ -187,7 +187,7 @@ export function SystemSettingsProvider({ children }) {
     } catch {
       // Keep previous settings on transient error
     }
-  }, [isAuthenticated, selectedCompany?._id]);
+  }, [isAuthenticated, selectedCompany?._id, activeRoleContext, user?.permissions?.length]);
 
   useEffect(() => {
     loadBootstrap();
@@ -216,13 +216,17 @@ export function SystemSettingsProvider({ children }) {
 
   const isModuleVisible = useCallback(
     (moduleId) => {
+      if (activeRoleContext === 'supervisor') {
+        if (moduleId !== 'breeder') return false;
+        return Boolean(moduleAccess?.breeder?.visible);
+      }
       if (moduleId === 'system_settings') return Boolean(isSuperAdmin);
       if (moduleAccess && moduleAccess[moduleId] !== undefined) {
         return Boolean(moduleAccess[moduleId].visible);
       }
       return Boolean(isSuperAdmin);
     },
-    [moduleAccess, isSuperAdmin]
+    [moduleAccess, isSuperAdmin, activeRoleContext]
   );
 
   return (

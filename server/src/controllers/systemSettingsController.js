@@ -39,6 +39,7 @@ export async function getUserSystemContext(req, res, next) {
     const moduleAccess = buildNavigationModuleAccess({
       isSuperAdmin: req.isSuperAdmin,
       isBreederSupervisor: Boolean(req.isBreederSupervisor),
+      activeRoleContext: req.activeRoleContext || 'erp',
       userPermissions: req.userPermissions,
       company,
       systemSettings: settingsDoc,

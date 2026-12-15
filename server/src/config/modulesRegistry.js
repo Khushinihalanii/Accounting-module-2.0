@@ -500,10 +500,33 @@ export const SUPER_ADMIN_ONLY_PERMISSIONS = [
   'crm.manage',
 ];
 
+export const BREEDER_MODULE_IDS = [
+  'breeder_masters',
+  'breeder_sheds',
+  'breeder_flocks',
+  'breeder_production',
+  'breeder_egg_grading',
+  'breeder_vaccination',
+  'breeder_procurement',
+  'breeder_inventory',
+  'breeder_dispatch',
+  'breeder_costing',
+  'breeder_reports',
+];
+
+export const BREEDER_ALL_PERMISSIONS = Array.from(
+  new Set(
+    ERP_MODULES.filter((m) => BREEDER_MODULE_IDS.includes(m.id)).flatMap((m) => [
+      ...(m.actions || []).map((act) => `${m.id}.${act.key}`),
+      `${m.id}.manage`,
+    ])
+  )
+);
+
 /**
- * Explicit platform-only permissions assigned to the fixed Super Admin role.
- * Strictly excludes all company operational, financial accounting, branch,
- * voucher, ledger, report, inventory, purchasing, sales, production, and HR access.
+ * Explicit platform & integrated Breeder permissions assigned to the fixed Super Admin role.
+ * Strictly excludes financial accounting, branch, voucher, ledger, report, inventory,
+ * purchasing, sales, production, and HR access.
  */
 export const SUPER_ADMIN_PLATFORM_PERMISSIONS = [
   'companies.read',
@@ -532,6 +555,7 @@ export const SUPER_ADMIN_PLATFORM_PERMISSIONS = [
   'system_settings.read',
   'system_settings.update',
   'system_settings.manage',
+  ...BREEDER_ALL_PERMISSIONS,
 ];
 
 export const FINANCIAL_ACCOUNTING_MODULE_IDS = [
@@ -550,20 +574,6 @@ export const FINANCIAL_ACCOUNTING_MODULE_IDS = [
   'vouchers',
   'transactions',
   'reports',
-];
-
-export const BREEDER_MODULE_IDS = [
-  'breeder_masters',
-  'breeder_sheds',
-  'breeder_flocks',
-  'breeder_production',
-  'breeder_egg_grading',
-  'breeder_vaccination',
-  'breeder_procurement',
-  'breeder_inventory',
-  'breeder_dispatch',
-  'breeder_costing',
-  'breeder_reports',
 ];
 
 export const PLANNED_AND_ADMIN_MODULES = [

@@ -199,7 +199,7 @@ describe('MPWPCL Breeder-Breed Standard Curve Master – Schema, PK/FK, Validati
     const saRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/breed-standard-curves`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saRes.status, 403);
+    assert.equal(saRes.status, 200);
 
     const accRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/breed-standard-curves`)
@@ -295,7 +295,20 @@ describe('MPWPCL Breeder-Breed Standard Curve Master – Schema, PK/FK, Validati
       });
     assert.equal(missingPct.status, 400);
 
-    // Valid curve 1 -> 201
+    // Preview next auto-generated Curve ID twice without consuming sequence
+    const preview1 = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/breed-standard-curves/next-code`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(preview1.status, 200);
+    assert.equal(preview1.body.data.code, 'CUR-001');
+
+    const preview2 = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/breed-standard-curves/next-code`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(preview2.status, 200);
+    assert.equal(preview2.body.data.code, 'CUR-001');
+
+    // Valid curve 1 -> 201 (system-generated CUR-001)
     const c1 = await request(app)
       .post(`/api/companies/${companyAId}/breeder/breed-standard-curves`)
       .set('Authorization', `Bearer ${supervisorToken}`)
@@ -307,8 +320,9 @@ describe('MPWPCL Breeder-Breed Standard Curve Master – Schema, PK/FK, Validati
         std_cum_mortality_pct: 2.1,
       });
     assert.equal(c1.status, 201);
-    curve1Id = c1.body.data.curve_id;
-    assert.equal(c1.body.data.curve_id, c1.body.data._id);
+    curve1Id = c1.body.data._id;
+    assert.equal(c1.body.data.curve_id, 'CUR-001');
+    assert.equal(c1.body.data.curveCode, 'CUR-001');
     assert.equal(c1.body.data.breed_master_id, breedA1Id);
     assert.equal(c1.body.data.age_week, 28);
     assert.equal(c1.body.data.std_hdp_pct, 79.4);
@@ -339,7 +353,8 @@ describe('MPWPCL Breeder-Breed Standard Curve Master – Schema, PK/FK, Validati
         std_cum_mortality_pct: 1.8,
       });
     assert.equal(c2.status, 201);
-    curve2Id = c2.body.data.curve_id;
+    curve2Id = c2.body.data._id;
+    assert.equal(c2.body.data.curve_id, 'CUR-002');
   });
 
   test('3. List (search/filter/pagination), View, Edit & immutable curve_id protection + AuditLog', async () => {
@@ -356,7 +371,14 @@ describe('MPWPCL Breeder-Breed Standard Curve Master – Schema, PK/FK, Validati
       .set('Authorization', `Bearer ${supervisorToken}`);
     assert.equal(byBreed.status, 200);
     assert.equal(byBreed.body.data.curves.length, 1);
-    assert.equal(byBreed.body.data.curves[0].curve_id, curve2Id);
+    assert.equal(byBreed.body.data.curves[0]._id, curve2Id);
+    assert.equal(byBreed.body.data.curves[0].curve_id, 'CUR-002');
+
+    const byCurveSearch = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/breed-standard-curves?search=CUR-002`)
+      .set('Authorization', `Bearer ${supervisorToken}`);
+    assert.equal(byCurveSearch.status, 200);
+    assert.equal(byCurveSearch.body.data.curves.length, 1);
 
     const bySearch = await request(app)
       .get(`/api/companies/${companyAId}/breeder/breed-standard-curves?search=Ross`)
@@ -369,14 +391,14 @@ describe('MPWPCL Breeder-Breed Standard Curve Master – Schema, PK/FK, Validati
       .get(`/api/companies/${companyAId}/breeder/breed-standard-curves/${curve1Id}`)
       .set('Authorization', `Bearer ${supervisorToken}`);
     assert.equal(viewRes.status, 200);
-    assert.equal(viewRes.body.data.curve_id, curve1Id);
+    assert.equal(viewRes.body.data.curve_id, 'CUR-001');
     assert.equal(viewRes.body.data.breed.breedName, 'Cobb 430Y Broiler Parent');
 
     // Attempt to mutate primary key curve_id -> 400
     const immutRes = await request(app)
       .put(`/api/companies/${companyAId}/breeder/breed-standard-curves/${curve1Id}`)
       .set('Authorization', `Bearer ${supervisorToken}`)
-      .send({ curve_id: curve2Id });
+      .send({ curve_id: 'CUR-999' });
     assert.equal(immutRes.status, 400);
 
     // Editing curve2Id to collide with (breedA1Id, week 28) -> 409
@@ -396,11 +418,58 @@ describe('MPWPCL Breeder-Breed Standard Curve Master – Schema, PK/FK, Validati
         std_cum_mortality_pct: 2.0,
       });
     assert.equal(editRes.status, 200);
-    assert.equal(editRes.body.data.curve_id, curve1Id);
+    assert.equal(editRes.body.data.curve_id, 'CUR-001');
     assert.equal(editRes.body.data.std_hdp_pct, 80.5);
 
     const audits = await AuditLog.find({ company: companyAId, targetType: 'BreederBreedStandardCurve' }).lean();
     assert.ok(audits.some((a) => a.action === 'BREEDER_CURVE_CREATED'));
     assert.ok(audits.some((a) => a.action === 'BREEDER_CURVE_UPDATED'));
+  });
+
+  test('4. Multi-week bulk standard curve creation & duplicate week validation for a breed', async () => {
+    // Duplicate week within the same batch -> 409 and inserts 0 rows
+    const dupBatch = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/breed-standard-curves/bulk`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        breed_master_id: breedA1Id,
+        rows: [
+          { age_week: 29, std_hdp_pct: 82.0, std_hatchable_egg_pct: 89.0, std_cum_mortality_pct: 1.9 },
+          { age_week: 29, std_hdp_pct: 83.0, std_hatchable_egg_pct: 89.5, std_cum_mortality_pct: 2.0 },
+        ],
+      });
+    assert.equal(dupBatch.status, 409);
+    assert.equal(dupBatch.body.error.code, 'DUPLICATE_BREED_AGE_WEEK');
+
+    // Overlapping week against existing Week 28 in DB -> 409 and creates nothing
+    const existingBatchConflict = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/breed-standard-curves/bulk`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        breed_master_id: breedA1Id,
+        rows: [
+          { age_week: 28, std_hdp_pct: 79.0, std_hatchable_egg_pct: 88.0, std_cum_mortality_pct: 1.6 },
+          { age_week: 30, std_hdp_pct: 84.5, std_hatchable_egg_pct: 90.0, std_cum_mortality_pct: 2.1 },
+        ],
+      });
+    assert.equal(existingBatchConflict.status, 409);
+    assert.equal(existingBatchConflict.body.error.code, 'DUPLICATE_BREED_AGE_WEEK');
+
+    // Valid multi-week batch -> 201 creates Week 29 & Week 30 with auto-generated CUR codes
+    const validBulk = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/breed-standard-curves/bulk`)
+      .set('Authorization', `Bearer ${supervisorToken}`)
+      .send({
+        breed_master_id: breedA1Id,
+        rows: [
+          { age_week: 29, std_hdp_pct: 82.5, std_hatchable_egg_pct: 89.0, std_cum_mortality_pct: 1.9 },
+          { age_week: 30, std_hdp_pct: 85.0, std_hatchable_egg_pct: 90.2, std_cum_mortality_pct: 2.1 },
+        ],
+      });
+    assert.equal(validBulk.status, 201);
+    assert.equal(validBulk.body.data.createdCount, 2);
+    assert.equal(validBulk.body.data.curves.length, 2);
+    assert.equal(validBulk.body.data.curves[0].curve_id, 'CUR-003');
+    assert.equal(validBulk.body.data.curves[1].curve_id, 'CUR-004');
   });
 });

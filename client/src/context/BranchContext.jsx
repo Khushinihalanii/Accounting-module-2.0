@@ -28,6 +28,16 @@ export function BranchProvider({ children }) {
     }
 
     const activeCompanyId = selectedCompany._id;
+    if (isSuperAdmin) {
+      setAuthorizedBranches([]);
+      setSelectedBranchState(null);
+      setCanAccessAllBranches(true);
+      setHasBranchesInCompany(true);
+      setResolvedCompanyId(activeCompanyId);
+      setBranchError('');
+      setLoadingBranches(false);
+      return;
+    }
     try {
       setLoadingBranches(true);
       setBranchError('');
@@ -39,7 +49,7 @@ export function BranchProvider({ children }) {
           res.canAccessAll ||
           user?.allBranchesAccess ||
           user?.canAccessAllBranches ||
-          user?.isBreederSupervisor
+          user?.activeRoleContext === 'supervisor'
       );
       const companyHasAny =
         res.hasBranchesInCompany !== undefined

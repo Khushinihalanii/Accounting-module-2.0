@@ -277,7 +277,7 @@ describe('Breeder Operations – Shed Daily Feed Detail API, Workflow & Inventor
     const sa = await request(app)
       .get(`/api/companies/${companyAId}/breeder/feed-details`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(sa.status, 403);
+    assert.equal(sa.status, 200);
 
     const acc = await request(app)
       .get(`/api/companies/${companyAId}/breeder/feed-details`)

@@ -20,6 +20,12 @@ const breederBreedStandardCurveSchema = new Schema(
       required: [true, 'Company reference is required'],
       index: true,
     },
+    curveCode: {
+      type: String,
+      required: [true, 'Curve ID is required'],
+      trim: true,
+      uppercase: true,
+    },
     breed: {
       type: Schema.Types.ObjectId,
       ref: 'BreederBreed',
@@ -73,7 +79,7 @@ const breederBreedStandardCurveSchema = new Schema(
 );
 
 breederBreedStandardCurveSchema.virtual('curve_id').get(function getCurveId() {
-  return this._id ? this._id.toString() : undefined;
+  return this.curveCode || (this._id ? this._id.toString() : undefined);
 });
 
 breederBreedStandardCurveSchema.virtual('breed_master_id').get(function getBreedMasterId() {
@@ -98,6 +104,7 @@ breederBreedStandardCurveSchema.virtual('std_cum_mortality_pct').get(function ge
 });
 
 // Confirmed business rule: enforce unique approved standard curve row per Breed + Age Week
+breederBreedStandardCurveSchema.index({ company: 1, curveCode: 1 }, { unique: true });
 breederBreedStandardCurveSchema.index({ company: 1, breed: 1, ageWeek: 1 }, { unique: true });
 breederBreedStandardCurveSchema.index({ company: 1, ageWeek: 1 });
 
