@@ -30,13 +30,26 @@ import { LoadingState, EmptyState, AlertBanner } from '../../components/common/F
 const WATER_UNITS = ['Liters', 'Gallons', 'mL'];
 const TEMP_UNITS = ['C', 'F'];
 const BIRD_STAGES = ['Brooding', 'Growing', 'Layering'];
-const CULLING_DISPOSITIONS = [
-  { value: '', label: 'None / Not Specified' },
-  { value: 'Sold', label: 'Sold (Traceable to Sales / Accounting)' },
-  { value: 'Dead', label: 'Dead / Disposal' },
-  { value: 'Transferred', label: 'Transferred' },
-  { value: 'Other', label: 'Other' },
-];
+function getAllowedCullingDispositions(birdStage) {
+  if (birdStage === 'Brooding') {
+    return [
+      { value: 'Dead', label: 'Dead / Disposal' },
+      { value: 'Other', label: 'Other Disposal' },
+    ];
+  }
+  return [
+    { value: '', label: 'Select Disposition' },
+    { value: 'Sold', label: 'Sold' },
+    { value: 'Dead', label: 'Dead / Disposal' },
+    { value: 'Other', label: 'Other Disposal' },
+  ];
+}
+
+function formatCullingDispositionLabel(val) {
+  if (!val) return '';
+  if (val === 'Dead' || val === 'Disposal') return 'Dead / Disposal';
+  return val;
+}
 
 const STATUS_BADGE_MAP = {
   draft: {
@@ -101,11 +114,6 @@ function buildEmptyForm() {
     cullingFemale: 0,
     cullingMale: 0,
     cullingDisposition: '',
-    culledSaleRef: '',
-    salesFemale: 0,
-    salesMale: 0,
-    transfersOutFemale: 0,
-    transfersOutMale: 0,
     avgFemaleWeightGrams: '',
     avgMaleWeightGrams: '',
     waterIntake: '',
@@ -153,6 +161,12 @@ export default function BreederDailyPerformancePage() {
   const [logs, setLogs] = useState([]);
   const [stats, setStats] = useState({ total: 0, draft: 0, pendingApproval: 0, approved: 0 });
   const [stageSummary, setStageSummary] = useState({ Brooding: 0, Growing: 0, Layering: 0 });
+  const [cullingSummaryByStage, setCullingSummaryByStage] = useState({
+    Brooding: { female: 0, male: 0, total: 0 },
+    Growing: { female: 0, male: 0, total: 0 },
+    Layering: { female: 0, male: 0, total: 0 },
+    total: { female: 0, male: 0, total: 0 },
+  });
   const [sheds, setSheds] = useState([]);
   const [flocks, setFlocks] = useState([]);
   const [masterError, setMasterError] = useState('');
@@ -216,6 +230,14 @@ export default function BreederDailyPerformancePage() {
           }
         );
         setStageSummary(logRes?.stageSummary || { Brooding: 0, Growing: 0, Layering: 0 });
+        setCullingSummaryByStage(
+          logRes?.cullingSummaryByStage || {
+            Brooding: { female: 0, male: 0, total: 0 },
+            Growing: { female: 0, male: 0, total: 0 },
+            Layering: { female: 0, male: 0, total: 0 },
+            total: { female: 0, male: 0, total: 0 },
+          }
+        );
         setPagination(logRes?.pagination || { page: 1, limit: 15, total: 0, pages: 1 });
         setSheds(shedMeta.items || []);
         setFlocks(flockMeta.items || []);
@@ -267,6 +289,14 @@ export default function BreederDailyPerformancePage() {
           }
         );
         setStageSummary(logRes?.stageSummary || { Brooding: 0, Growing: 0, Layering: 0 });
+        setCullingSummaryByStage(
+          logRes?.cullingSummaryByStage || {
+            Brooding: { female: 0, male: 0, total: 0 },
+            Growing: { female: 0, male: 0, total: 0 },
+            Layering: { female: 0, male: 0, total: 0 },
+            total: { female: 0, male: 0, total: 0 },
+          }
+        );
         setPagination(logRes?.pagination || { page: 1, limit: 15, total: 0, pages: 1 });
         setSheds(shedMeta.items || []);
         setFlocks(flockMeta.items || []);
@@ -307,9 +337,16 @@ export default function BreederDailyPerformancePage() {
         if (updateCounts) {
           setForm((prev) => {
             if (prev.shed !== shedId || prev.flock !== flockId) return prev;
+            const nextStage = res?.birdStage || prev.birdStage || 'Brooding';
+            const totalCull = Number(prev.cullingFemale || 0) + Number(prev.cullingMale || 0);
+            let nextDisp = prev.cullingDisposition;
+            if (nextStage === 'Brooding' && nextDisp === 'Sold') {
+              nextDisp = totalCull > 0 ? 'Dead' : '';
+            }
             return {
               ...prev,
-              birdStage: res?.birdStage || prev.birdStage || 'Brooding',
+              birdStage: nextStage,
+              cullingDisposition: nextDisp,
               openingFemale: String(res?.openingFemale ?? 0),
               openingMale: String(res?.openingMale ?? 0),
             };
@@ -390,12 +427,11 @@ export default function BreederDailyPerformancePage() {
       mortalityMale: log.mortalityMale ?? 0,
       cullingFemale: log.cullingFemale ?? 0,
       cullingMale: log.cullingMale ?? 0,
-      cullingDisposition: log.cullingDisposition || '',
-      culledSaleRef: log.culledSaleRef || '',
-      salesFemale: log.salesFemale ?? 0,
-      salesMale: log.salesMale ?? 0,
-      transfersOutFemale: log.transfersOutFemale ?? 0,
-      transfersOutMale: log.transfersOutMale ?? 0,
+      cullingDisposition:
+        (log.birdStage === 'Brooding' && log.cullingDisposition === 'Sold') ||
+        log.cullingDisposition === 'Transferred'
+          ? 'Dead'
+          : log.cullingDisposition || '',
       avgFemaleWeightGrams:
         log.avgFemaleWeightGrams !== undefined && log.avgFemaleWeightGrams !== null
           ? String(log.avgFemaleWeightGrams)
@@ -456,7 +492,7 @@ export default function BreederDailyPerformancePage() {
 
   const hasActiveFilters = Boolean(search || dateFilter || shedFilter || flockFilter || statusFilter);
 
-  // Live Closing Bird Calculations
+  // Live Closing Bird Calculations (Opening + Additions - Mortality - Culling)
   const openFNum = form.openingFemale === '' ? 0 : Number(form.openingFemale);
   const openMNum = form.openingMale === '' ? 0 : Number(form.openingMale);
   const addFNum = Number(form.additionsFemale || 0);
@@ -465,16 +501,12 @@ export default function BreederDailyPerformancePage() {
   const mortMNum = Number(form.mortalityMale || 0);
   const cullFNum = Number(form.cullingFemale || 0);
   const cullMNum = Number(form.cullingMale || 0);
-  const saleFNum = Number(form.salesFemale || 0);
-  const saleMNum = Number(form.salesMale || 0);
-  const transFNum = Number(form.transfersOutFemale || 0);
-  const transMNum = Number(form.transfersOutMale || 0);
 
   const computedClosingFemale = Number.isFinite(openFNum)
-    ? openFNum + addFNum - mortFNum - cullFNum - saleFNum - transFNum
+    ? openFNum + addFNum - mortFNum - cullFNum
     : 0;
   const computedClosingMale = Number.isFinite(openMNum)
-    ? openMNum + addMNum - mortMNum - cullMNum - saleMNum - transMNum
+    ? openMNum + addMNum - mortMNum - cullMNum
     : 0;
 
   const validateFormClient = () => {
@@ -491,10 +523,6 @@ export default function BreederDailyPerformancePage() {
       ['Male mortality', mortMNum],
       ['Female culling', cullFNum],
       ['Male culling', cullMNum],
-      ['Female sales', saleFNum],
-      ['Male sales', saleMNum],
-      ['Female transfers out', transFNum],
-      ['Male transfers out', transMNum],
     ];
 
     for (const [label, val] of checkWhole) {
@@ -503,11 +531,31 @@ export default function BreederDailyPerformancePage() {
       }
     }
 
-    if (mortFNum + cullFNum + saleFNum + transFNum > openFNum + addFNum) {
-      return `Female outflows (${mortFNum + cullFNum + saleFNum + transFNum}) cannot exceed available female birds (${openFNum + addFNum}).`;
+    const availF = openFNum + addFNum;
+    if (mortFNum > availF) {
+      return `Female mortality (${mortFNum}) cannot exceed available ${form.birdStage} female birds (${availF}).`;
     }
-    if (mortMNum + cullMNum + saleMNum + transMNum > openMNum + addMNum) {
-      return `Male outflows (${mortMNum + cullMNum + saleMNum + transMNum}) cannot exceed available male birds (${openMNum + addMNum}).`;
+    if (cullFNum > availF - mortFNum) {
+      return `Female culling (${cullFNum}) cannot exceed available ${form.birdStage} female birds (${availF - mortFNum} after mortality).`;
+    }
+
+    const availM = openMNum + addMNum;
+    if (mortMNum > availM) {
+      return `Male mortality (${mortMNum}) cannot exceed available ${form.birdStage} male birds (${availM}).`;
+    }
+    if (cullMNum > availM - mortMNum) {
+      return `Male culling (${cullMNum}) cannot exceed available ${form.birdStage} male birds (${availM - mortMNum} after mortality).`;
+    }
+
+    const totalCullNum = cullFNum + cullMNum;
+    if (form.birdStage === 'Brooding' && form.cullingDisposition === 'Sold') {
+      return 'Brooding culling cannot be marked as Sold. Record Brooding culled birds as Dead / Disposal.';
+    }
+    if (totalCullNum > 0 && !form.cullingDisposition) {
+      return 'Please select a Culling Disposition for culled birds.';
+    }
+    if (totalCullNum === 0 && form.cullingDisposition === 'Sold') {
+      return 'Sold disposition requires Female or Male Culling quantity greater than 0.';
     }
 
     if (form.avgFemaleWeightGrams !== '' && (!Number.isFinite(Number(form.avgFemaleWeightGrams)) || Number(form.avgFemaleWeightGrams) < 0)) {
@@ -554,12 +602,10 @@ export default function BreederDailyPerformancePage() {
     mortalityMale: Number(form.mortalityMale || 0),
     cullingFemale: Number(form.cullingFemale || 0),
     cullingMale: Number(form.cullingMale || 0),
-    cullingDisposition: form.cullingDisposition || '',
-    culledSaleRef: String(form.culledSaleRef || '').trim(),
-    salesFemale: Number(form.salesFemale || 0),
-    salesMale: Number(form.salesMale || 0),
-    transfersOutFemale: Number(form.transfersOutFemale || 0),
-    transfersOutMale: Number(form.transfersOutMale || 0),
+    cullingDisposition:
+      Number(form.cullingFemale || 0) + Number(form.cullingMale || 0) > 0
+        ? form.cullingDisposition || (form.birdStage === 'Brooding' ? 'Dead' : '')
+        : '',
     avgFemaleWeightGrams: form.avgFemaleWeightGrams === '' ? null : Number(form.avgFemaleWeightGrams),
     avgMaleWeightGrams: form.avgMaleWeightGrams === '' ? null : Number(form.avgMaleWeightGrams),
     waterIntake: form.waterIntake === '' ? 0 : Number(form.waterIntake),
@@ -692,47 +738,28 @@ export default function BreederDailyPerformancePage() {
   const noMastersConfigured = !loading && !masterError && (sheds.length === 0 || flocks.length === 0);
 
   return (
-    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+    <div className="breeder-page">
       {/* Page Header */}
-      <div
-        className="page-header"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          marginBottom: 0,
-        }}
-      >
+      <div className="breeder-page-header">
         <div>
-          <h1
-            className="page-title"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.55rem',
-              margin: 0,
-            }}
-          >
-            <ClipboardList size={22} style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
+          <h1 className="breeder-page-title">
+            <ClipboardList size={22} style={{ color: 'var(--color-primary)', flexShrink: 0 }} aria-hidden="true" />
             <span>Daily Shed Performance</span>
           </h1>
-          <p style={{ margin: '0.25rem 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+          <p className="breeder-page-subtitle">
             Daily bird mortality, culling, live bird closing balances, water intake, and shed environment for{' '}
             <strong style={{ color: 'var(--text-main)' }}>{selectedCompany.name}</strong>
             {selectedBranch ? ` • ${selectedBranch.name}` : ' • All Branches'}
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="btn btn-secondary"
+            className="btn btn-secondary breeder-modal-btn"
             onClick={() => reloadAll({ showSpinner: true })}
             disabled={refreshing || loading}
             title="Refresh entries"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
           >
             <RefreshCw size={15} className={refreshing ? 'spin' : ''} aria-hidden="true" />
             <span>Refresh</span>
@@ -741,9 +768,8 @@ export default function BreederDailyPerformancePage() {
           {canCreate && (
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-primary breeder-modal-btn"
               onClick={openCreateModal}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
             >
               <Plus size={16} aria-hidden="true" />
               <span>New Daily Entry</span>
@@ -765,112 +791,176 @@ export default function BreederDailyPerformancePage() {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: '0.85rem',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gap: '1rem',
         }}
       >
-        <div className="card" style={{ padding: '0.9rem 1.05rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div className="card" style={{ padding: '1rem 1.15rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '3px solid #2563eb' }}>
           <div>
             <div style={{ fontSize: '0.73rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Total Entries
             </div>
-            <div style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-main)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: '1.45rem', fontWeight: 700, color: 'var(--text-main)', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
               {formatInt(stats.total)}
             </div>
           </div>
-          <div style={{ padding: '0.55rem', borderRadius: '8px', backgroundColor: '#eff6ff', color: '#2563eb' }}>
+          <div style={{ padding: '0.6rem', borderRadius: '8px', backgroundColor: '#eff6ff', color: '#2563eb' }}>
             <Layers size={18} aria-hidden="true" />
           </div>
         </div>
 
-        <div className="card" style={{ padding: '0.9rem 1.05rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div className="card" style={{ padding: '1rem 1.15rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '3px solid #d97706' }}>
           <div>
             <div style={{ fontSize: '0.73rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Draft
             </div>
-            <div style={{ fontSize: '1.4rem', fontWeight: 700, color: '#b45309', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: '1.45rem', fontWeight: 700, color: '#b45309', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
               {formatInt(stats.draft)}
             </div>
           </div>
-          <div style={{ padding: '0.55rem', borderRadius: '8px', backgroundColor: '#fffbeb', color: '#b45309' }}>
+          <div style={{ padding: '0.6rem', borderRadius: '8px', backgroundColor: '#fffbeb', color: '#b45309' }}>
             <FileEdit size={18} aria-hidden="true" />
           </div>
         </div>
 
-        <div className="card" style={{ padding: '0.9rem 1.05rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div className="card" style={{ padding: '1rem 1.15rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '3px solid #1d4ed8' }}>
           <div>
             <div style={{ fontSize: '0.73rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Pending Approval
             </div>
-            <div style={{ fontSize: '1.4rem', fontWeight: 700, color: '#1d4ed8', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: '1.45rem', fontWeight: 700, color: '#1d4ed8', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
               {formatInt(stats.pendingApproval)}
             </div>
           </div>
-          <div style={{ padding: '0.55rem', borderRadius: '8px', backgroundColor: '#eff6ff', color: '#1d4ed8' }}>
+          <div style={{ padding: '0.6rem', borderRadius: '8px', backgroundColor: '#eff6ff', color: '#1d4ed8' }}>
             <Clock size={18} aria-hidden="true" />
           </div>
         </div>
 
-        <div className="card" style={{ padding: '0.9rem 1.05rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div className="card" style={{ padding: '1rem 1.15rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '3px solid #059669' }}>
           <div>
             <div style={{ fontSize: '0.73rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
               Approved
             </div>
-            <div style={{ fontSize: '1.4rem', fontWeight: 700, color: '#047857', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: '1.45rem', fontWeight: 700, color: '#047857', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
               {formatInt(stats.approved)}
             </div>
           </div>
-          <div style={{ padding: '0.55rem', borderRadius: '8px', backgroundColor: '#ecfdf5', color: '#047857' }}>
+          <div style={{ padding: '0.6rem', borderRadius: '8px', backgroundColor: '#ecfdf5', color: '#047857' }}>
             <CheckCircle2 size={18} aria-hidden="true" />
           </div>
         </div>
       </div>
 
-      {/* Stage-wise Active Bird Counts */}
+      {/* Stage-wise Active Bird Counts & Stage-Wise Culling Summary */}
       <div
-        className="card"
         style={{
-          padding: '0.75rem 1rem',
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '0.85rem',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+          gap: '1rem',
         }}
       >
-        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-          Stage-Wise Live Birds
+        {/* Stage-Wise Live Birds Card */}
+        <div
+          className="card"
+          style={{
+            padding: '0.95rem 1.15rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.7rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+            <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Stage-Wise Live Birds
+            </span>
+            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#1e40af', backgroundColor: '#eff6ff', padding: '2px 8px', borderRadius: 999, border: '1px solid #bfdbfe' }}>
+              Total: {formatInt(Number(stageSummary.Brooding || 0) + Number(stageSummary.Growing || 0) + Number(stageSummary.Layering || 0))}
+            </span>
+          </div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+              gap: '0.65rem',
+            }}
+          >
+            <div style={{ padding: '0.55rem 0.7rem', borderRadius: 8, backgroundColor: '#f0f9ff', border: '1px solid #bae6fd' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#0369a1' }}>Brooding</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0c4a6e', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                {formatInt(stageSummary.Brooding)}
+              </div>
+            </div>
+            <div style={{ padding: '0.55rem 0.7rem', borderRadius: 8, backgroundColor: '#fffbeb', border: '1px solid #fde68a' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#b45309' }}>Growing</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#78350f', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                {formatInt(stageSummary.Growing)}
+              </div>
+            </div>
+            <div style={{ padding: '0.55rem 0.7rem', borderRadius: 8, backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#047857' }}>Layering</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#064e3b', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                {formatInt(stageSummary.Layering)}
+              </div>
+            </div>
+          </div>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.25rem', fontSize: '0.86rem' }}>
-          <span>
-            Brooding: <strong style={{ color: '#0369a1' }}>{formatInt(stageSummary.Brooding)}</strong>
-          </span>
-          <span>
-            Growing: <strong style={{ color: '#b45309' }}>{formatInt(stageSummary.Growing)}</strong>
-          </span>
-          <span>
-            Layering: <strong style={{ color: '#047857' }}>{formatInt(stageSummary.Layering)}</strong>
-          </span>
+
+        {/* Stage-Wise Culling (F / M) Card */}
+        <div
+          className="card"
+          style={{
+            padding: '0.95rem 1.15rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.7rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Stage-Wise Culling (Female / Male)
+            </span>
+            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#b45309', backgroundColor: '#fffbeb', padding: '2px 8px', borderRadius: 999, border: '1px solid #fde68a', fontVariantNumeric: 'tabular-nums' }}>
+              Total: {formatInt(cullingSummaryByStage.total?.female)} / {formatInt(cullingSummaryByStage.total?.male)} ({formatInt(cullingSummaryByStage.total?.total)})
+            </span>
+          </div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+              gap: '0.65rem',
+            }}
+          >
+            <div style={{ padding: '0.55rem 0.7rem', borderRadius: 8, backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#0369a1' }}>Brooding</div>
+              <div style={{ fontSize: '0.98rem', fontWeight: 700, color: '#0f172a', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                {formatInt(cullingSummaryByStage.Brooding?.female)} / {formatInt(cullingSummaryByStage.Brooding?.male)}
+              </div>
+            </div>
+            <div style={{ padding: '0.55rem 0.7rem', borderRadius: 8, backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#b45309' }}>Growing</div>
+              <div style={{ fontSize: '0.98rem', fontWeight: 700, color: '#0f172a', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                {formatInt(cullingSummaryByStage.Growing?.female)} / {formatInt(cullingSummaryByStage.Growing?.male)}
+              </div>
+            </div>
+            <div style={{ padding: '0.55rem 0.7rem', borderRadius: 8, backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.72rem', fontWeight: 600, color: '#047857' }}>Layering</div>
+              <div style={{ fontSize: '0.98rem', fontWeight: 700, color: '#0f172a', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                {formatInt(cullingSummaryByStage.Layering?.female)} / {formatInt(cullingSummaryByStage.Layering?.male)}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
       {/* Search & Filters */}
-      <div
-        className="card"
-        style={{
-          padding: '0.9rem 1rem',
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))',
-          gap: '0.7rem',
-          alignItems: 'center',
-        }}
-      >
-        <div style={{ position: 'relative', minWidth: 0 }}>
+      <div className="breeder-filter-bar">
+        <div className="breeder-search-wrap">
           <Search
             size={15}
             style={{
               position: 'absolute',
-              left: 10,
+              left: 11,
               top: '50%',
               transform: 'translateY(-50%)',
               color: 'var(--text-dim)',
@@ -888,31 +978,30 @@ export default function BreederDailyPerformancePage() {
               setPage(1);
               setSearch(e.target.value);
             }}
-            style={{ paddingLeft: '2rem', height: 36 }}
           />
         </div>
 
         <input
           type="date"
-          className="form-input"
+          className="form-input breeder-filter-control"
           aria-label="Filter by Entry Date"
           value={dateFilter}
           onChange={(e) => {
             setPage(1);
             setDateFilter(e.target.value);
           }}
-          style={{ height: 36 }}
+          style={{ width: 160 }}
         />
 
         <select
-          className="form-select"
+          className="form-select breeder-filter-control"
           aria-label="Filter by Shed"
           value={shedFilter}
           onChange={(e) => {
             setPage(1);
             setShedFilter(e.target.value);
           }}
-          style={{ height: 36 }}
+          style={{ minWidth: 175, flex: '1 1 175px', maxWidth: 230 }}
         >
           <option value="">All Sheds</option>
           {sheds.map((s) => (
@@ -923,14 +1012,14 @@ export default function BreederDailyPerformancePage() {
         </select>
 
         <select
-          className="form-select"
+          className="form-select breeder-filter-control"
           aria-label="Filter by Flock"
           value={flockFilter}
           onChange={(e) => {
             setPage(1);
             setFlockFilter(e.target.value);
           }}
-          style={{ height: 36 }}
+          style={{ minWidth: 185, flex: '1 1 185px', maxWidth: 245 }}
         >
           <option value="">All Flocks</option>
           {flocks.map((f) => (
@@ -940,40 +1029,38 @@ export default function BreederDailyPerformancePage() {
           ))}
         </select>
 
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          <select
-            className="form-select"
-            aria-label="Filter by Status"
-            value={statusFilter}
-            onChange={(e) => {
-              setPage(1);
-              setStatusFilter(e.target.value);
-            }}
-            style={{ height: 36, flex: 1 }}
-          >
-            <option value="">All Statuses</option>
-            <option value="draft">Draft</option>
-            <option value="pending_approval">Pending Approval</option>
-            <option value="approved">Approved</option>
-          </select>
+        <select
+          className="form-select breeder-filter-control"
+          aria-label="Filter by Status"
+          value={statusFilter}
+          onChange={(e) => {
+            setPage(1);
+            setStatusFilter(e.target.value);
+          }}
+          style={{ width: 155 }}
+        >
+          <option value="">All Statuses</option>
+          <option value="draft">Draft</option>
+          <option value="pending_approval">Pending Approval</option>
+          <option value="approved">Approved</option>
+        </select>
 
-          {hasActiveFilters && (
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary"
-              onClick={resetFilters}
-              title="Reset filters"
-              style={{ height: 36, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-            >
-              <RotateCcw size={13} aria-hidden="true" />
-              <span>Reset</span>
-            </button>
-          )}
-        </div>
+        {hasActiveFilters && (
+          <button
+            type="button"
+            className="btn btn-sm btn-secondary"
+            onClick={resetFilters}
+            title="Reset filters"
+            style={{ height: 38, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>Reset</span>
+          </button>
+        )}
       </div>
 
       {/* Table / Empty State */}
-      <div className="card" style={{ overflow: 'hidden', padding: 0 }}>
+      <div className="breeder-table-card">
         {loading ? (
           <LoadingState message="Loading Daily Shed Performance entries..." />
         ) : logs.length === 0 ? (
@@ -1000,25 +1087,25 @@ export default function BreederDailyPerformancePage() {
           />
         ) : (
           <>
-            <div style={{ overflowX: 'auto' }}>
-              <table className="table" style={{ width: '100%', minWidth: '1080px' }}>
+            <div className="breeder-table-scroll" style={{ WebkitOverflowScrolling: 'touch' }}>
+              <table className="data-table breeder-data-table" style={{ minWidth: '1460px' }}>
                 <thead>
                   <tr>
-                    <th style={{ whiteSpace: 'nowrap', width: '105px' }}>Log #</th>
-                    <th style={{ whiteSpace: 'nowrap', width: '110px' }}>Date</th>
-                    <th style={{ minWidth: '150px' }}>Shed</th>
-                    <th style={{ minWidth: '165px' }}>Flock / Batch</th>
-                    <th style={{ whiteSpace: 'nowrap' }}>Age / Wk</th>
-                    <th style={{ whiteSpace: 'nowrap' }}>Stage</th>
-                    <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Opening (F / M)</th>
-                    <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Mortality (F / M)</th>
-                    <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Culling (F / M)</th>
-                    <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Closing (F / M)</th>
-                    <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Water</th>
-                    <th style={{ whiteSpace: 'nowrap' }}>Temp</th>
-                    <th style={{ whiteSpace: 'nowrap' }}>Vs Standard</th>
-                    <th style={{ whiteSpace: 'nowrap', width: '140px' }}>Status</th>
-                    <th style={{ textAlign: 'right', whiteSpace: 'nowrap', width: '155px' }}>Actions</th>
+                    <th style={{ minWidth: '120px' }}>Log Number</th>
+                    <th style={{ minWidth: '110px' }}>Date</th>
+                    <th style={{ minWidth: '170px' }}>Shed</th>
+                    <th style={{ minWidth: '190px' }}>Flock / Batch</th>
+                    <th style={{ minWidth: '110px' }}>Age / Week</th>
+                    <th style={{ minWidth: '105px' }}>Stage</th>
+                    <th style={{ textAlign: 'right', minWidth: '130px' }}>Opening (F / M)</th>
+                    <th style={{ textAlign: 'right', minWidth: '130px' }}>Mortality (F / M)</th>
+                    <th style={{ textAlign: 'right', minWidth: '145px' }}>Culling (F / M)</th>
+                    <th style={{ textAlign: 'right', minWidth: '130px' }}>Closing (F / M)</th>
+                    <th style={{ textAlign: 'right', minWidth: '120px' }}>Water Intake</th>
+                    <th style={{ minWidth: '120px' }}>Temperature</th>
+                    <th style={{ minWidth: '135px' }}>Vs Standard</th>
+                    <th style={{ minWidth: '140px' }}>Status</th>
+                    <th style={{ textAlign: 'right', minWidth: '160px' }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1029,6 +1116,12 @@ export default function BreederDailyPerformancePage() {
                     const hasTemp =
                       (log.minTemp !== null && log.minTemp !== undefined) ||
                       (log.maxTemp !== null && log.maxTemp !== undefined);
+                    const stageColors =
+                      log.birdStage === 'Layering'
+                        ? { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' }
+                        : log.birdStage === 'Growing'
+                        ? { bg: '#fffbeb', color: '#b45309', border: '#fde68a' }
+                        : { bg: '#f0f9ff', color: '#0369a1', border: '#bae6fd' };
 
                     return (
                       <tr key={log._id}>
@@ -1040,7 +1133,7 @@ export default function BreederDailyPerformancePage() {
                               backgroundColor: '#eff6ff',
                               color: '#1e40af',
                               border: '1px solid #bfdbfe',
-                              padding: '2px 8px',
+                              padding: '3px 8px',
                               borderRadius: 4,
                               fontSize: '0.78rem',
                             }}
@@ -1052,31 +1145,31 @@ export default function BreederDailyPerformancePage() {
                           {log.logDateKey}
                         </td>
                         <td>
-                          <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-main)' }}>
+                          <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-main)', lineHeight: 1.3 }}>
                             {log.shed?.shedName || '-'}
                           </div>
                           {log.shed?.shedCode && (
-                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
                               {log.shed.shedCode}
                             </div>
                           )}
                         </td>
                         <td>
-                          <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-main)' }}>
+                          <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-main)', lineHeight: 1.3 }}>
                             {log.flock?.flockName || '-'}
                           </div>
                           {log.flock?.flockCode && (
-                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: 2 }}>
                               {log.flock.flockCode}
                             </div>
                           )}
                         </td>
-                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>
+                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.82rem' }}>
                           {log.flockAge?.weeks !== null && log.flockAge?.weeks !== undefined ? (
                             <div>
                               <span style={{ fontWeight: 700, color: '#0f172a' }}>{log.flockAge.label}</span>
                               {log.flockAge.curveAgeWeek && (
-                                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
                                   Wk {log.flockAge.curveAgeWeek}
                                 </div>
                               )}
@@ -1085,17 +1178,37 @@ export default function BreederDailyPerformancePage() {
                             <span style={{ color: 'var(--text-muted)' }}>-</span>
                           )}
                         </td>
-                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem', fontWeight: 600, color: '#0369a1' }}>
-                          {log.birdStage || 'Brooding'}
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              padding: '2px 9px',
+                              borderRadius: 999,
+                              fontSize: '0.74rem',
+                              fontWeight: 600,
+                              backgroundColor: stageColors.bg,
+                              color: stageColors.color,
+                              border: `1px solid ${stageColors.border}`,
+                            }}
+                          >
+                            {log.birdStage || 'Brooding'}
+                          </span>
                         </td>
-                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontWeight: 500 }}>
                           {formatInt(log.openingFemale)} / {formatInt(log.openingMale)}
                         </td>
-                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: '#b91c1c' }}>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: '#b91c1c', fontWeight: 500 }}>
                           {formatInt(log.mortalityFemale)} / {formatInt(log.mortalityMale)}
                         </td>
-                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: '#b45309' }}>
-                          {formatInt(log.cullingFemale)} / {formatInt(log.cullingMale)}
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: '#b45309', fontWeight: 500 }}>
+                          <div>
+                            {formatInt(log.cullingFemale)} / {formatInt(log.cullingMale)}
+                          </div>
+                          {log.cullingDisposition && (Number(log.cullingFemale || 0) > 0 || Number(log.cullingMale || 0) > 0) && (
+                            <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                              {formatCullingDispositionLabel(log.cullingDisposition)}
+                            </div>
+                          )}
                         </td>
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontWeight: 700, color: '#047857' }}>
                           {formatInt(log.closingFemale)} / {formatInt(log.closingMale)}
@@ -1103,7 +1216,7 @@ export default function BreederDailyPerformancePage() {
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                           {Number(log.waterIntake || 0).toLocaleString('en-IN')} {log.waterUnit || 'Liters'}
                         </td>
-                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.82rem', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
                           {hasTemp
                             ? `${log.minTemp ?? '-'}–${log.maxTemp ?? '-'} °${log.tempUnit || 'C'}`
                             : '-'}
@@ -1122,9 +1235,9 @@ export default function BreederDailyPerformancePage() {
                                 }
                                 style={{
                                   display: 'inline-block',
-                                  padding: '2px 8px',
+                                  padding: '3px 9px',
                                   borderRadius: 999,
-                                  fontSize: '0.71rem',
+                                  fontSize: '0.72rem',
                                   fontWeight: 600,
                                   backgroundColor: st.bg,
                                   color: st.color,
@@ -1140,7 +1253,7 @@ export default function BreederDailyPerformancePage() {
                           <span
                             style={{
                               display: 'inline-block',
-                              padding: '2px 9px',
+                              padding: '3px 9px',
                               borderRadius: 999,
                               fontSize: '0.74rem',
                               fontWeight: 600,
@@ -1152,25 +1265,23 @@ export default function BreederDailyPerformancePage() {
                             {badge.label}
                           </span>
                         </td>
-                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <td className="breeder-actions-cell">
                           <button
                             type="button"
-                            className="btn btn-sm btn-secondary"
+                            className="btn btn-sm btn-secondary breeder-action-btn"
                             title="View Details"
                             aria-label={`View ${log.logNumber}`}
                             onClick={() => openViewModal(log)}
-                            style={{ marginRight: 5 }}
                           >
                             <Eye size={14} aria-hidden="true" />
                           </button>
                           {isDraft && canUpdate && (
                             <button
                               type="button"
-                              className="btn btn-sm btn-secondary"
+                              className="btn btn-sm btn-secondary breeder-action-btn"
                               title="Edit Draft"
                               aria-label={`Edit ${log.logNumber}`}
                               onClick={() => openEditModal(log)}
-                              style={{ marginRight: 5 }}
                             >
                               <Edit2 size={14} aria-hidden="true" />
                             </button>
@@ -1178,11 +1289,11 @@ export default function BreederDailyPerformancePage() {
                           {isDraft && canSubmit && (
                             <button
                               type="button"
-                              className="btn btn-sm btn-secondary"
+                              className="btn btn-sm btn-secondary breeder-action-btn"
                               title="Submit for Approval"
                               aria-label={`Submit ${log.logNumber} for approval`}
                               onClick={() => handleSubmitRow(log)}
-                              style={{ marginRight: 5, color: '#1d4ed8' }}
+                              style={{ color: '#1d4ed8' }}
                             >
                               <Send size={14} aria-hidden="true" />
                             </button>
@@ -1190,11 +1301,11 @@ export default function BreederDailyPerformancePage() {
                           {(isDraft || isPending) && canApprove && (
                             <button
                               type="button"
-                              className="btn btn-sm btn-secondary"
+                              className="btn btn-sm btn-secondary breeder-action-btn"
                               title="Approve Entry"
                               aria-label={`Approve ${log.logNumber}`}
                               onClick={() => handleApproveRow(log)}
-                              style={{ marginRight: 5, color: '#047857' }}
+                              style={{ color: '#047857' }}
                             >
                               <CheckCircle2 size={14} aria-hidden="true" />
                             </button>
@@ -1202,7 +1313,7 @@ export default function BreederDailyPerformancePage() {
                           {canUpdate && (
                             <button
                               type="button"
-                              className="btn btn-sm btn-secondary"
+                              className="btn btn-sm btn-secondary breeder-action-btn"
                               title="Delete Entry"
                               aria-label={`Delete ${log.logNumber}`}
                               onClick={() => openDeleteModal(log)}
@@ -1220,19 +1331,9 @@ export default function BreederDailyPerformancePage() {
             </div>
 
             {pagination.pages > 1 && (
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '0.75rem 1rem',
-                  borderTop: '1px solid var(--border-light)',
-                  fontSize: '0.84rem',
-                  color: 'var(--text-muted)',
-                }}
-              >
+              <div className="breeder-pagination-bar">
                 <span>
-                  Page {pagination.page} of {pagination.pages} ({pagination.total} entries)
+                  Page <strong>{pagination.page}</strong> of <strong>{pagination.pages}</strong> ({pagination.total} entries)
                 </span>
                 <div style={{ display: 'flex', gap: '0.4rem' }}>
                   <button
@@ -1240,16 +1341,18 @@ export default function BreederDailyPerformancePage() {
                     className="btn btn-sm btn-secondary"
                     disabled={pagination.page <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                   >
-                    <ChevronLeft size={14} /> Prev
+                    <ChevronLeft size={14} aria-hidden="true" /> Prev
                   </button>
                   <button
                     type="button"
                     className="btn btn-sm btn-secondary"
                     disabled={pagination.page >= pagination.pages}
                     onClick={() => setPage((p) => p + 1)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                   >
-                    Next <ChevronRight size={14} />
+                    Next <ChevronRight size={14} aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -1380,7 +1483,19 @@ export default function BreederDailyPerformancePage() {
                     id="daily-log-stage"
                     className="form-select"
                     value={form.birdStage}
-                    onChange={(e) => setForm((p) => ({ ...p, birdStage: e.target.value }))}
+                    onChange={(e) => {
+                      const nextStage = e.target.value;
+                      setForm((p) => {
+                        const totalCull = Number(p.cullingFemale || 0) + Number(p.cullingMale || 0);
+                        let nextDisp = p.cullingDisposition;
+                        if (nextStage === 'Brooding' && nextDisp === 'Sold') {
+                          nextDisp = totalCull > 0 ? 'Dead' : '';
+                        } else if (nextStage === 'Brooding' && totalCull > 0 && !nextDisp) {
+                          nextDisp = 'Dead';
+                        }
+                        return { ...p, birdStage: nextStage, cullingDisposition: nextDisp };
+                      });
+                    }}
                     required
                   >
                     {BIRD_STAGES.map((st) => (
@@ -1512,7 +1627,19 @@ export default function BreederDailyPerformancePage() {
                     step="1"
                     className="form-input"
                     value={form.cullingFemale}
-                    onChange={(e) => setForm((p) => ({ ...p, cullingFemale: e.target.value }))}
+                    onChange={(e) => {
+                      const nextF = e.target.value;
+                      setForm((p) => {
+                        const totalCull = Number(nextF || 0) + Number(p.cullingMale || 0);
+                        let nextDisp = p.cullingDisposition;
+                        if (totalCull === 0) {
+                          nextDisp = '';
+                        } else if (p.birdStage === 'Brooding' && (!nextDisp || nextDisp === 'Sold')) {
+                          nextDisp = 'Dead';
+                        }
+                        return { ...p, cullingFemale: nextF, cullingDisposition: nextDisp };
+                      });
+                    }}
                     required
                   />
                 </div>
@@ -1579,7 +1706,19 @@ export default function BreederDailyPerformancePage() {
                     step="1"
                     className="form-input"
                     value={form.cullingMale}
-                    onChange={(e) => setForm((p) => ({ ...p, cullingMale: e.target.value }))}
+                    onChange={(e) => {
+                      const nextM = e.target.value;
+                      setForm((p) => {
+                        const totalCull = Number(p.cullingFemale || 0) + Number(nextM || 0);
+                        let nextDisp = p.cullingDisposition;
+                        if (totalCull === 0) {
+                          nextDisp = '';
+                        } else if (p.birdStage === 'Brooding' && (!nextDisp || nextDisp === 'Sold')) {
+                          nextDisp = 'Dead';
+                        }
+                        return { ...p, cullingMale: nextM, cullingDisposition: nextDisp };
+                      });
+                    }}
                     required
                   />
                 </div>
@@ -1645,68 +1784,11 @@ export default function BreederDailyPerformancePage() {
                 </div>
 
                 <div style={{ minWidth: 0 }}>
-                  <label className="form-label" htmlFor="daily-sales-female">
-                    Sales Out (Female)
-                  </label>
-                  <input
-                    id="daily-sales-female"
-                    type="number"
-                    min="0"
-                    step="1"
-                    className="form-input"
-                    value={form.salesFemale}
-                    onChange={(e) => setForm((p) => ({ ...p, salesFemale: e.target.value }))}
-                  />
-                </div>
-
-                <div style={{ minWidth: 0 }}>
-                  <label className="form-label" htmlFor="daily-sales-male">
-                    Sales Out (Male)
-                  </label>
-                  <input
-                    id="daily-sales-male"
-                    type="number"
-                    min="0"
-                    step="1"
-                    className="form-input"
-                    value={form.salesMale}
-                    onChange={(e) => setForm((p) => ({ ...p, salesMale: e.target.value }))}
-                  />
-                </div>
-
-                <div style={{ minWidth: 0 }}>
-                  <label className="form-label" htmlFor="daily-trans-female">
-                    Transfers Out (Female)
-                  </label>
-                  <input
-                    id="daily-trans-female"
-                    type="number"
-                    min="0"
-                    step="1"
-                    className="form-input"
-                    value={form.transfersOutFemale}
-                    onChange={(e) => setForm((p) => ({ ...p, transfersOutFemale: e.target.value }))}
-                  />
-                </div>
-
-                <div style={{ minWidth: 0 }}>
-                  <label className="form-label" htmlFor="daily-trans-male">
-                    Transfers Out (Male)
-                  </label>
-                  <input
-                    id="daily-trans-male"
-                    type="number"
-                    min="0"
-                    step="1"
-                    className="form-input"
-                    value={form.transfersOutMale}
-                    onChange={(e) => setForm((p) => ({ ...p, transfersOutMale: e.target.value }))}
-                  />
-                </div>
-
-                <div style={{ minWidth: 0 }}>
-                  <label className="form-label" htmlFor="daily-culling-disp">
-                    Culling Disposition
+                  <label
+                    className={cullFNum + cullMNum > 0 ? 'form-label required' : 'form-label'}
+                    htmlFor="daily-culling-disp"
+                  >
+                    Culling Disposition ({form.birdStage})
                   </label>
                   <select
                     id="daily-culling-disp"
@@ -1714,27 +1796,12 @@ export default function BreederDailyPerformancePage() {
                     value={form.cullingDisposition}
                     onChange={(e) => setForm((p) => ({ ...p, cullingDisposition: e.target.value }))}
                   >
-                    {CULLING_DISPOSITIONS.map((opt) => (
+                    {getAllowedCullingDispositions(form.birdStage).map((opt) => (
                       <option key={opt.value || 'none'} value={opt.value}>
                         {opt.label}
                       </option>
                     ))}
                   </select>
-                </div>
-
-                <div style={{ minWidth: 0 }}>
-                  <label className="form-label" htmlFor="daily-cull-sale-ref">
-                    Sales / Bill Traceability Ref
-                  </label>
-                  <input
-                    id="daily-cull-sale-ref"
-                    type="text"
-                    maxLength={120}
-                    className="form-input"
-                    placeholder="Invoice / Voucher ref (if Sold)"
-                    value={form.culledSaleRef}
-                    onChange={(e) => setForm((p) => ({ ...p, culledSaleRef: e.target.value }))}
-                  />
                 </div>
 
                 <div style={{ minWidth: 0 }}>
@@ -1768,6 +1835,22 @@ export default function BreederDailyPerformancePage() {
                     onChange={(e) => setForm((p) => ({ ...p, avgMaleWeightGrams: e.target.value }))}
                   />
                 </div>
+              </div>
+
+              <div
+                style={{
+                  fontSize: '0.78rem',
+                  color: '#475569',
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid var(--border-light, #e2e8f0)',
+                  borderRadius: 6,
+                  padding: '0.45rem 0.7rem',
+                }}
+              >
+                {form.birdStage === 'Brooding'
+                  ? 'Brooding Culling Rule: Culled brooding birds are recorded as Dead / Disposal (selling not allowed).'
+                  : `${form.birdStage} Culling Rule: Culled ${form.birdStage.toLowerCase()} birds may be Sold or Dead / Disposal (deducted once via culling quantity).`}
+                {' '}Closing = Opening + Additions - Mortality - Culling.
               </div>
 
               {/* Calculated Flock Age & Matched Breed Standard Curve */}
@@ -2113,7 +2196,8 @@ export default function BreederDailyPerformancePage() {
                     {viewingLog.standardComparison?.message || 'Standard data not configured for this flock age'}
                   </div>
                 ) : (
-                  <table className="table" style={{ width: '100%', fontSize: '0.82rem' }}>
+                  <div className="breeder-table-scroll">
+                    <table className="data-table breeder-data-table" style={{ width: '100%', fontSize: '0.82rem' }}>
                     <thead>
                       <tr>
                         <th>Performance Metric</th>
@@ -2217,11 +2301,13 @@ export default function BreederDailyPerformancePage() {
                         );
                       })}
                     </tbody>
-                  </table>
+                    </table>
+                  </div>
                 )}
               </div>
 
-              <table className="table" style={{ width: '100%' }}>
+              <div className="breeder-table-card">
+                <table className="data-table breeder-data-table" style={{ width: '100%' }}>
                 <thead>
                   <tr>
                     <th>Metric</th>
@@ -2236,12 +2322,20 @@ export default function BreederDailyPerformancePage() {
                     <td style={{ textAlign: 'right' }}>{formatInt(viewingLog.openingMale)}</td>
                   </tr>
                   <tr>
+                    <td>Additions</td>
+                    <td style={{ textAlign: 'right', color: '#1d4ed8' }}>{formatInt(viewingLog.additionsFemale)}</td>
+                    <td style={{ textAlign: 'right', color: '#1d4ed8' }}>{formatInt(viewingLog.additionsMale)}</td>
+                  </tr>
+                  <tr>
                     <td>Mortality</td>
                     <td style={{ textAlign: 'right', color: '#b91c1c' }}>{formatInt(viewingLog.mortalityFemale)}</td>
                     <td style={{ textAlign: 'right', color: '#b91c1c' }}>{formatInt(viewingLog.mortalityMale)}</td>
                   </tr>
                   <tr>
-                    <td>Culling</td>
+                    <td>
+                      Culling ({viewingLog.birdStage || 'Brooding'}
+                      {viewingLog.cullingDisposition ? ` — ${formatCullingDispositionLabel(viewingLog.cullingDisposition)}` : ''})
+                    </td>
                     <td style={{ textAlign: 'right', color: '#b45309' }}>{formatInt(viewingLog.cullingFemale)}</td>
                     <td style={{ textAlign: 'right', color: '#b45309' }}>{formatInt(viewingLog.cullingMale)}</td>
                   </tr>
@@ -2251,7 +2345,8 @@ export default function BreederDailyPerformancePage() {
                     <td style={{ textAlign: 'right', color: '#047857' }}>{formatInt(viewingLog.closingMale)}</td>
                   </tr>
                 </tbody>
-              </table>
+                </table>
+              </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.75rem' }}>
                 <div>

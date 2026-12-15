@@ -346,7 +346,7 @@ describe('Breeder Enhancements – Bird Stages, Culling Traceability, Strict Dis
     assert.equal(openRes.body.data.openingFemale, 1000);
     assert.equal(openRes.body.data.openingMale, 100);
 
-    // Outflows exceeding opening + additions must be rejected
+    // Outflows (mortality + culling) exceeding opening + additions must be rejected
     const excessRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/daily-logs`)
       .set('Authorization', `Bearer ${fullSupToken}`)
@@ -358,12 +358,25 @@ describe('Breeder Enhancements – Bird Stages, Culling Traceability, Strict Dis
         openingMale: 100,
         additionsFemale: 0,
         mortalityFemale: 900,
-        cullingFemale: 50,
-        salesFemale: 60,
+        cullingFemale: 101,
       });
     assert.equal(excessRes.status, 400);
 
-    // Day 1 Log (2026-12-10): additions +10F, mortality 2F/1M, culling 3F Sold (linked to Accounting Voucher SLS-2026-009)
+    // Deprecated general Sales Out / Transfers Out must be rejected
+    const legacySalesRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/daily-logs`)
+      .set('Authorization', `Bearer ${fullSupToken}`)
+      .send({
+        logDate: '2026-12-10',
+        shed: shedLayerId,
+        flock: flock1Id,
+        openingFemale: 1000,
+        openingMale: 100,
+        salesFemale: 5,
+      });
+    assert.equal(legacySalesRes.status, 400);
+
+    // Day 1 Log (2026-12-10): additions +10F, mortality 2F/1M, culling 3F Sold (deducted once via culling)
     // Closing: 1000 + 10 - 2 - 3 = 1005F, 100 - 1 = 99M
     const day1Res = await request(app)
       .post(`/api/companies/${companyAId}/breeder/daily-logs`)
@@ -378,8 +391,6 @@ describe('Breeder Enhancements – Bird Stages, Culling Traceability, Strict Dis
         mortalityMale: 1,
         cullingFemale: 3,
         cullingDisposition: 'Sold',
-        culledSaleVoucher: voucherId,
-        culledSaleRef: 'SLS-2026-009',
         avgFemaleWeightGrams: 1850,
         avgMaleWeightGrams: 2450,
       });
@@ -388,6 +399,8 @@ describe('Breeder Enhancements – Bird Stages, Culling Traceability, Strict Dis
     assert.equal(day1Res.body.data.closingFemale, 1005);
     assert.equal(day1Res.body.data.closingMale, 99);
     assert.equal(day1Res.body.data.cullingDisposition, 'Sold');
+    assert.equal(day1Res.body.data.salesFemale, 0);
+    assert.equal(day1Res.body.data.culledSaleRef, '');
 
     // Approve Day 1 and verify Flock live counts sync ONCE
     const approve1 = await request(app)
@@ -407,7 +420,7 @@ describe('Breeder Enhancements – Bird Stages, Culling Traceability, Strict Dis
     assert.equal(reApprove.status, 409);
 
     // Day 2 Log (2026-12-11): opening auto-carried from Day 1 closing (1005F / 99M)
-    // Mortality 5F, direct sales 5F -> Closing 995F / 99M
+    // Mortality 5F, Layering culling 5F Sold (deducted once) -> Closing 995F / 99M
     const day2Res = await request(app)
       .post(`/api/companies/${companyAId}/breeder/daily-logs`)
       .set('Authorization', `Bearer ${fullSupToken}`)
@@ -416,7 +429,8 @@ describe('Breeder Enhancements – Bird Stages, Culling Traceability, Strict Dis
         shed: shedLayerId,
         flock: flock1Id,
         mortalityFemale: 5,
-        salesFemale: 5,
+        cullingFemale: 5,
+        cullingDisposition: 'Sold',
       });
     assert.equal(day2Res.status, 201);
     assert.equal(day2Res.body.data.openingFemale, 1005);
@@ -564,19 +578,19 @@ describe('Breeder Enhancements – Bird Stages, Culling Traceability, Strict Dis
     assert.equal(r.header.reportTitle, 'BREEDER DAILY / PERIODIC REPORT');
     assert.equal(r.header.period.label, '2026-12-10 to 2026-12-11');
 
-    // Section A: Bird Stock Summary across Flock 1 (1100 open + 10 add - 8 mort - 3 cull - 5 sales = 1094) + Flock 2 (550 Brooding)
+    // Section A: Bird Stock Summary across Flock 1 (1100 open + 10 add - 8 mort - 8 cull = 1094) + Flock 2 (550 Brooding)
     const sA = r.sections.birdStockSummary;
     assert.equal(sA.openingBirds, 1650);
     assert.equal(sA.additions, 10);
     assert.equal(sA.mortality, 8);
-    assert.equal(sA.culling, 3);
-    assert.equal(sA.salesTransfers, 5);
+    assert.equal(sA.culling, 8);
+    assert.equal(sA.salesTransfers, 0);
     assert.equal(sA.closingBirdBalance, 1644);
     assert.equal(sA.layeringBirdCount, 1094);
     assert.equal(sA.broodingBirdCount, 550);
     assert.equal(sA.growingBirdCount, 0);
-    assert.equal(sA.culledSaleTraceability.length, 1);
-    assert.equal(sA.culledSaleTraceability[0].voucherNumber, 'SLS-2026-009');
+    assert.equal(sA.culledSaleTraceability.length, 2);
+    assert.equal(sA.culledSaleTraceability[0].disposition, 'Sold');
 
     // Section B: Weight & Performance (Day 1 weights 1850/2450 present; HDP computed across 2 days: 900 / ((1002.5 + 1000)) = 44.94%)
     const sB = r.sections.birdWeightAndPerformance;
@@ -621,5 +635,148 @@ describe('Breeder Enhancements – Bird Stages, Culling Traceability, Strict Dis
     assert.equal(single.sections.birdStockSummary.closingBirdBalance, 1104);
     assert.equal(single.sections.birdWeightAndPerformance.hdpPct, null);
     assert.equal(single.sections.birdWeightAndPerformance.hdpStatus, 'unavailable_no_egg_grading');
+  });
+
+  test('5. Stage-wise Culling across Brooding, Growing & Layering (Brooding Sold blocked, F/M balances, carry-forward & reconciliation)', async () => {
+    // 1. BROODING STAGE (flock2Id on shedBroodId: 500F / 50M)
+    // Brooding culling MUST reject 'Sold' disposition
+    const broodSoldRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/daily-logs`)
+      .set('Authorization', `Bearer ${fullSupToken}`)
+      .send({
+        logDate: '2026-12-12',
+        shed: shedBroodId,
+        flock: flock2Id,
+        birdStage: 'Brooding',
+        cullingFemale: 4,
+        cullingDisposition: 'Sold',
+      });
+    assert.equal(broodSoldRes.status, 400);
+
+    // Valid Brooding culling: additions +10F/+5M, mortality 3F, culling 4F/2M -> defaults to 'Dead' (Dead / Disposal)
+    // Closing: F = 500 + 10 - 3 - 4 = 503, M = 50 + 5 - 0 - 2 = 53
+    const broodOkRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/daily-logs`)
+      .set('Authorization', `Bearer ${fullSupToken}`)
+      .send({
+        logDate: '2026-12-12',
+        shed: shedBroodId,
+        flock: flock2Id,
+        birdStage: 'Brooding',
+        additionsFemale: 10,
+        additionsMale: 5,
+        mortalityFemale: 3,
+        cullingFemale: 4,
+        cullingMale: 2,
+      });
+    assert.equal(broodOkRes.status, 201);
+    assert.equal(broodOkRes.body.data.closingFemale, 503);
+    assert.equal(broodOkRes.body.data.closingMale, 53);
+    assert.equal(broodOkRes.body.data.cullingDisposition, 'Dead');
+
+    const broodApprove = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/daily-logs/${broodOkRes.body.data._id}/approve`)
+      .set('Authorization', `Bearer ${fullSupToken}`);
+    assert.equal(broodApprove.status, 200);
+
+    // Verify next-day opening count for Brooding flock carries forward exact closing (503F / 53M)
+    const broodNextOpen = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/daily-logs/opening-counts?shedId=${shedBroodId}&flockId=${flock2Id}&logDate=2026-12-13`)
+      .set('Authorization', `Bearer ${fullSupToken}`);
+    assert.equal(broodNextOpen.status, 200);
+    assert.equal(broodNextOpen.body.data.openingFemale, 503);
+    assert.equal(broodNextOpen.body.data.openingMale, 53);
+
+    // 2. GROWING STAGE (Create shed + flock in Growing stage: 400F / 40M)
+    const shedGrowRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/sheds`)
+      .set('Authorization', `Bearer ${fullSupToken}`)
+      .send({ shedName: 'Grower House 3', branch_id: farmBranchId, shedType: 'Deep Litter', capacityBirds: 1000, status: 'active' });
+    assert.equal(shedGrowRes.status, 201);
+    const shedGrowId = shedGrowRes.body.data._id;
+
+    const flockGrowRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/flocks`)
+      .set('Authorization', `Bearer ${fullSupToken}`)
+      .send({
+        flockName: 'Grower Batch 2026-03',
+        branch_id: farmBranchId,
+        breed: breedId,
+        bird_stage: 'Growing',
+        placementDate: '2026-11-01',
+        openingFemaleCount: 400,
+        openingMaleCount: 40,
+        shed: shedGrowId,
+      });
+    assert.equal(flockGrowRes.status, 201);
+    const flockGrowId = flockGrowRes.body.data._id;
+
+    // Excess culling above available birds (after mortality) in Growing stage MUST fail
+    const growExcess = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/daily-logs`)
+      .set('Authorization', `Bearer ${fullSupToken}`)
+      .send({
+        logDate: '2026-12-12',
+        shed: shedGrowId,
+        flock: flockGrowId,
+        birdStage: 'Growing',
+        mortalityFemale: 10,
+        cullingFemale: 391,
+        cullingDisposition: 'Sold',
+      });
+    assert.equal(growExcess.status, 400);
+
+    // Valid Growing culling marked 'Sold': 400 + 0 - 10 - 5 = 385F, 40 + 0 - 1 - 2 = 37M (no double deduction)
+    const growOkRes = await request(app)
+      .post(`/api/companies/${companyAId}/breeder/daily-logs`)
+      .set('Authorization', `Bearer ${fullSupToken}`)
+      .send({
+        logDate: '2026-12-12',
+        shed: shedGrowId,
+        flock: flockGrowId,
+        birdStage: 'Growing',
+        mortalityFemale: 10,
+        mortalityMale: 1,
+        cullingFemale: 5,
+        cullingMale: 2,
+        cullingDisposition: 'Sold',
+      });
+    assert.equal(growOkRes.status, 201);
+    assert.equal(growOkRes.body.data.closingFemale, 385);
+    assert.equal(growOkRes.body.data.closingMale, 37);
+    assert.equal(growOkRes.body.data.cullingDisposition, 'Sold');
+
+    const growApprove = await request(app)
+      .patch(`/api/companies/${companyAId}/breeder/daily-logs/${growOkRes.body.data._id}/approve`)
+      .set('Authorization', `Bearer ${fullSupToken}`);
+    assert.equal(growApprove.status, 200);
+
+    // Verify Flock live counts synced ONCE (385F / 37M) and carried forward to 2026-12-13
+    const growFlockAfter = await BreederFlock.findById(flockGrowId).lean();
+    assert.equal(growFlockAfter.liveFemaleCount, 385);
+    assert.equal(growFlockAfter.liveMaleCount, 37);
+
+    const growNextOpen = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/daily-logs/opening-counts?shedId=${shedGrowId}&flockId=${flockGrowId}&logDate=2026-12-13`)
+      .set('Authorization', `Bearer ${fullSupToken}`);
+    assert.equal(growNextOpen.status, 200);
+    assert.equal(growNextOpen.body.data.openingFemale, 385);
+    assert.equal(growNextOpen.body.data.openingMale, 37);
+
+    // 3. Stage-wise culling reconciliation check across Brooding (4F/2M), Growing (5F/2M), Layering (8F/0M)
+    const listAllRes = await request(app)
+      .get(`/api/companies/${companyAId}/breeder/daily-logs`)
+      .set('Authorization', `Bearer ${fullSupToken}`);
+    assert.equal(listAllRes.status, 200);
+    const cs = listAllRes.body.data.cullingSummaryByStage;
+    assert.equal(cs.Brooding.female, 4);
+    assert.equal(cs.Brooding.male, 2);
+    assert.equal(cs.Growing.female, 5);
+    assert.equal(cs.Growing.male, 2);
+    assert.equal(cs.Layering.female, 8);
+    assert.equal(cs.Layering.male, 0);
+    assert.equal(cs.total.female, cs.Brooding.female + cs.Growing.female + cs.Layering.female);
+    assert.equal(cs.total.male, cs.Brooding.male + cs.Growing.male + cs.Layering.male);
+    assert.equal(cs.total.total, 21);
   });
 });

@@ -252,9 +252,9 @@ export async function getConsolidatedBreederReport(companyId, filters = {}) {
 
   // Section A & F: Bird Stock Reconciliation per Flock and Stage
   const stageAccumulator = {
-    Brooding: { stage: 'Brooding', flockCount: 0, opening: 0, additions: 0, mortality: 0, culling: 0, salesTransfers: 0, closing: 0 },
-    Growing: { stage: 'Growing', flockCount: 0, opening: 0, additions: 0, mortality: 0, culling: 0, salesTransfers: 0, closing: 0 },
-    Layering: { stage: 'Layering', flockCount: 0, opening: 0, additions: 0, mortality: 0, culling: 0, salesTransfers: 0, closing: 0 },
+    Brooding: { stage: 'Brooding', flockCount: 0, opening: 0, additions: 0, mortality: 0, culling: 0, cullingFemale: 0, cullingMale: 0, salesTransfers: 0, closing: 0 },
+    Growing: { stage: 'Growing', flockCount: 0, opening: 0, additions: 0, mortality: 0, culling: 0, cullingFemale: 0, cullingMale: 0, salesTransfers: 0, closing: 0 },
+    Layering: { stage: 'Layering', flockCount: 0, opening: 0, additions: 0, mortality: 0, culling: 0, cullingFemale: 0, cullingMale: 0, salesTransfers: 0, closing: 0 },
   };
 
   const flockClosingRows = [];
@@ -340,6 +340,8 @@ export async function getConsolidatedBreederReport(companyId, filters = {}) {
     bucket.additions += additionsTotal;
     bucket.mortality += mortalityTotal;
     bucket.culling += cullingTotal;
+    bucket.cullingFemale += cullF;
+    bucket.cullingMale += cullM;
     bucket.salesTransfers += salesTransfersTotal;
     bucket.closing += closingTotal;
 
@@ -369,7 +371,8 @@ export async function getConsolidatedBreederReport(companyId, filters = {}) {
   for (const log of periodLogs) {
     const culledCount = Number(log.cullingFemale || 0) + Number(log.cullingMale || 0);
     if (culledCount > 0) {
-      const key = log.cullingDisposition || 'Unspecified';
+      const rawDisp = log.cullingDisposition || 'Unspecified';
+      const key = rawDisp === 'Disposal' ? 'Dead' : rawDisp;
       if (cullingDispositionTotals[key] !== undefined) {
         cullingDispositionTotals[key] += culledCount;
       } else {

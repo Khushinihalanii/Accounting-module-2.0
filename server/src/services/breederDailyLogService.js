@@ -10,7 +10,6 @@ import BreederFlock from '../models/BreederFlock.js';
 import BreederEggGrading from '../models/BreederEggGrading.js';
 import BreederShedFeedDetail from '../models/BreederShedFeedDetail.js';
 import BreederBreedStandardCurve from '../models/BreederBreedStandardCurve.js';
-import Voucher from '../models/Voucher.js';
 import AuditLog from '../models/AuditLog.js';
 import {
   parseSelectedDateParam,
@@ -232,39 +231,66 @@ function normalizeDailyBirdStage(rawStage, flockDoc, dateKey) {
   throw createServiceError('Bird stage must be Brooding, Growing, or Layering.', 'VALIDATION_ERROR', 400);
 }
 
-async function validateCullingAndWeight(companyId, payload = {}) {
+const ACTIVE_CULLING_DISPOSITIONS = ['', 'Sold', 'Dead', 'Disposal', 'Other'];
+
+function rejectUnsupportedGeneralOutflows(payload = {}) {
+  const legacyFields = [
+    ['salesFemale', 'Sales Out (Female)'],
+    ['salesMale', 'Sales Out (Male)'],
+    ['transfersOutFemale', 'Transfers Out (Female)'],
+    ['transfersOutMale', 'Transfers Out (Male)'],
+  ];
+  for (const [key, label] of legacyFields) {
+    if (payload[key] !== undefined && payload[key] !== null && payload[key] !== '') {
+      const parsed = Number(payload[key]);
+      if (!Number.isFinite(parsed) || parsed !== 0) {
+        throw createServiceError(
+          `${label} is not active in Daily Shed Performance. Record Growing or Layering bird sales only through Culling with Sold disposition.`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+    }
+  }
+}
+
+async function validateCullingAndWeight(companyId, payload = {}, context = {}) {
+  const birdStage = context.birdStage || payload.birdStage || payload.bird_stage || 'Brooding';
+  const cullingFemale = Number(context.cullingFemale ?? payload.cullingFemale ?? 0);
+  const cullingMale = Number(context.cullingMale ?? payload.cullingMale ?? 0);
+  const totalCulling = cullingFemale + cullingMale;
+
   const rawDisp = payload.cullingDisposition !== undefined ? payload.cullingDisposition : '';
-  const cullingDisposition = String(rawDisp || '').trim();
-  if (!CULLING_DISPOSITIONS.includes(cullingDisposition)) {
+  let cullingDisposition = String(rawDisp || '').trim();
+
+  if (!ACTIVE_CULLING_DISPOSITIONS.includes(cullingDisposition)) {
     throw createServiceError(
-      'Culling disposition must be Sold, Dead, Transferred, or Other.',
+      'Culling disposition must be Sold, Dead / Disposal, or Other.',
       'VALIDATION_ERROR',
       400
     );
   }
 
-  let culledSaleVoucher = null;
-  const rawVoucherId = payload.culledSaleVoucher ?? payload.culledSaleVoucherId;
-  if (rawVoucherId !== undefined && rawVoucherId !== null && String(rawVoucherId).trim() !== '') {
-    if (!isValidObjectId(rawVoucherId)) {
-      throw createServiceError('Invalid Sales/Accounting voucher traceability ID.', 'VALIDATION_ERROR', 400);
-    }
-    const voucherDoc = await Voucher.findOne({ _id: rawVoucherId, company: companyId })
-      .select('_id voucherNumber voucherType')
-      .lean();
-    if (!voucherDoc) {
-      throw createServiceError(
-        'Referenced Sales/Accounting voucher does not belong to this company or was not found.',
-        'INVALID_REFERENCE',
-        400
-      );
-    }
-    culledSaleVoucher = voucherDoc._id;
+  if (birdStage === 'Brooding' && cullingDisposition === 'Sold') {
+    throw createServiceError(
+      'Brooding culling cannot be marked as Sold. Brooding culled birds must be recorded as Dead / Disposal.',
+      'VALIDATION_ERROR',
+      400
+    );
   }
 
-  const culledSaleRef = String(payload.culledSaleRef || '').trim();
-  if (culledSaleRef.length > 120) {
-    throw createServiceError('Sales traceability reference cannot exceed 120 characters.', 'VALIDATION_ERROR', 400);
+  if (totalCulling === 0 && cullingDisposition === 'Sold') {
+    throw createServiceError(
+      'Sold culling disposition requires female or male culling quantity greater than 0.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  if (totalCulling === 0) {
+    cullingDisposition = '';
+  } else if (birdStage === 'Brooding' && !cullingDisposition) {
+    cullingDisposition = 'Dead';
   }
 
   const avgFemaleWeightGrams = parseOptionalFiniteNumber(
@@ -285,8 +311,8 @@ async function validateCullingAndWeight(companyId, payload = {}) {
 
   return {
     cullingDisposition,
-    culledSaleVoucher,
-    culledSaleRef,
+    culledSaleVoucher: null,
+    culledSaleRef: '',
     avgFemaleWeightGrams,
     avgMaleWeightGrams,
   };
@@ -301,10 +327,7 @@ function validateAndComputeCounts({
   mortalityMale,
   cullingFemale,
   cullingMale,
-  salesFemale,
-  salesMale,
-  transfersOutFemale,
-  transfersOutMale,
+  birdStage = 'Brooding',
 }) {
   const openF = parseNonNegativeInt(openingFemale, 'Opening female bird count');
   const openM = parseNonNegativeInt(openingMale, 'Opening male bird count');
@@ -314,26 +337,38 @@ function validateAndComputeCounts({
   const mortM = parseNonNegativeInt(mortalityMale, 'Male mortality', 0);
   const cullF = parseNonNegativeInt(cullingFemale, 'Female culling', 0);
   const cullM = parseNonNegativeInt(cullingMale, 'Male culling', 0);
-  const saleF = parseNonNegativeInt(salesFemale, 'Female sales', 0);
-  const saleM = parseNonNegativeInt(salesMale, 'Male sales', 0);
-  const transF = parseNonNegativeInt(transfersOutFemale, 'Female transfers out', 0);
-  const transM = parseNonNegativeInt(transfersOutMale, 'Male transfers out', 0);
+
+  const stageLabel = DAILY_BIRD_STAGES.includes(birdStage) ? birdStage : 'stage';
 
   const availF = openF + addF;
-  const outF = mortF + cullF + saleF + transF;
-  if (outF > availF) {
+  if (mortF > availF) {
     throw createServiceError(
-      `Female outflows (${outF}: mortality+culling+sales+transfers) cannot exceed available female birds (${availF}).`,
+      `Female mortality (${mortF}) cannot exceed available ${stageLabel} female birds (${availF}).`,
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+  const remFemaleAfterMort = availF - mortF;
+  if (cullF > remFemaleAfterMort) {
+    throw createServiceError(
+      `Female culling (${cullF}) cannot exceed available ${stageLabel} female birds (${remFemaleAfterMort} after mortality). Closing balance cannot be negative.`,
       'VALIDATION_ERROR',
       400
     );
   }
 
   const availM = openM + addM;
-  const outM = mortM + cullM + saleM + transM;
-  if (outM > availM) {
+  if (mortM > availM) {
     throw createServiceError(
-      `Male outflows (${outM}: mortality+culling+sales+transfers) cannot exceed available male birds (${availM}).`,
+      `Male mortality (${mortM}) cannot exceed available ${stageLabel} male birds (${availM}).`,
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+  const remMaleAfterMort = availM - mortM;
+  if (cullM > remMaleAfterMort) {
+    throw createServiceError(
+      `Male culling (${cullM}) cannot exceed available ${stageLabel} male birds (${remMaleAfterMort} after mortality). Closing balance cannot be negative.`,
       'VALIDATION_ERROR',
       400
     );
@@ -348,12 +383,12 @@ function validateAndComputeCounts({
     mortalityMale: mortM,
     cullingFemale: cullF,
     cullingMale: cullM,
-    salesFemale: saleF,
-    salesMale: saleM,
-    transfersOutFemale: transF,
-    transfersOutMale: transM,
-    closingFemale: availF - outF,
-    closingMale: availM - outM,
+    salesFemale: 0,
+    salesMale: 0,
+    transfersOutFemale: 0,
+    transfersOutMale: 0,
+    closingFemale: availF - mortF - cullF,
+    closingMale: availM - mortM - cullM,
   };
 }
 
@@ -653,7 +688,15 @@ export async function listDailyLogs(companyId, filters = {}) {
   const limit = Math.min(100, Math.max(1, Number.parseInt(filters.limit, 10) || 20));
   const skip = (page - 1) * limit;
 
-  const [logs, total, draftCount, pendingCount, approvedCount, stageTotals] = await Promise.all([
+  const cullingMatch = {
+    ...query,
+    company: new mongoose.Types.ObjectId(companyId),
+  };
+  if (cullingMatch.branch) cullingMatch.branch = new mongoose.Types.ObjectId(cullingMatch.branch);
+  if (cullingMatch.shed) cullingMatch.shed = new mongoose.Types.ObjectId(cullingMatch.shed);
+  if (cullingMatch.flock) cullingMatch.flock = new mongoose.Types.ObjectId(cullingMatch.flock);
+
+  const [logs, total, draftCount, pendingCount, approvedCount, stageTotals, cullingAgg] = await Promise.all([
     populateDailyLogQuery(
       BreederDailyLog.find(query)
         .sort({ logDateKey: -1, createdAt: -1 })
@@ -698,12 +741,57 @@ export async function listDailyLogs(companyId, filters = {}) {
         },
       },
     ]),
+    BreederDailyLog.aggregate([
+      { $match: cullingMatch },
+      {
+        $group: {
+          _id: {
+            stage: { $ifNull: ['$birdStage', 'Brooding'] },
+            disposition: { $ifNull: ['$cullingDisposition', ''] },
+          },
+          female: { $sum: { $ifNull: ['$cullingFemale', 0] } },
+          male: { $sum: { $ifNull: ['$cullingMale', 0] } },
+        },
+      },
+    ]),
   ]);
 
   const stageSummary = { Brooding: 0, Growing: 0, Layering: 0 };
   for (const row of stageTotals) {
     if (stageSummary[row._id] !== undefined) {
       stageSummary[row._id] = row.liveBirds;
+    }
+  }
+
+  const makeEmptyStageCull = () => ({ female: 0, male: 0, total: 0, sold: 0, deadDisposal: 0, other: 0 });
+  const cullingSummaryByStage = {
+    Brooding: makeEmptyStageCull(),
+    Growing: makeEmptyStageCull(),
+    Layering: makeEmptyStageCull(),
+    total: { female: 0, male: 0, total: 0, sold: 0, deadDisposal: 0, other: 0 },
+  };
+  for (const row of cullingAgg) {
+    const st = DAILY_BIRD_STAGES.includes(row._id?.stage) ? row._id.stage : 'Brooding';
+    const disp = String(row._id?.disposition || '');
+    const f = Number(row.female || 0);
+    const m = Number(row.male || 0);
+    const t = f + m;
+    const bucket = cullingSummaryByStage[st];
+    bucket.female += f;
+    bucket.male += m;
+    bucket.total += t;
+    cullingSummaryByStage.total.female += f;
+    cullingSummaryByStage.total.male += m;
+    cullingSummaryByStage.total.total += t;
+    if (disp === 'Sold') {
+      bucket.sold += t;
+      cullingSummaryByStage.total.sold += t;
+    } else if (disp === 'Dead' || disp === 'Disposal') {
+      bucket.deadDisposal += t;
+      cullingSummaryByStage.total.deadDisposal += t;
+    } else if (t > 0) {
+      bucket.other += t;
+      cullingSummaryByStage.total.other += t;
     }
   }
 
@@ -718,6 +806,7 @@ export async function listDailyLogs(companyId, filters = {}) {
       approved: approvedCount,
     },
     stageSummary,
+    cullingSummaryByStage,
     pagination: {
       page,
       limit,
@@ -767,6 +856,8 @@ export async function createDailyLog(companyId, payload = {}, userId = null, sco
     );
   }
 
+  rejectUnsupportedGeneralOutflows(payload);
+
   const hasExplicitOpenF =
     payload.openingFemale !== undefined && payload.openingFemale !== null && payload.openingFemale !== '';
   const hasExplicitOpenM =
@@ -777,6 +868,7 @@ export async function createDailyLog(companyId, payload = {}, userId = null, sco
     resolvedOpen = await resolveOpeningCountsInternal(companyId, shedDoc, flockDoc, dateKey);
   }
 
+  const birdStage = normalizeDailyBirdStage(payload.birdStage ?? payload.bird_stage, flockDoc, dateKey);
   const counts = validateAndComputeCounts({
     openingFemale: hasExplicitOpenF ? payload.openingFemale : resolvedOpen.openingFemale,
     openingMale: hasExplicitOpenM ? payload.openingMale : resolvedOpen.openingMale,
@@ -786,14 +878,14 @@ export async function createDailyLog(companyId, payload = {}, userId = null, sco
     mortalityMale: payload.mortalityMale,
     cullingFemale: payload.cullingFemale,
     cullingMale: payload.cullingMale,
-    salesFemale: payload.salesFemale,
-    salesMale: payload.salesMale,
-    transfersOutFemale: payload.transfersOutFemale,
-    transfersOutMale: payload.transfersOutMale,
+    birdStage,
   });
 
-  const birdStage = normalizeDailyBirdStage(payload.birdStage ?? payload.bird_stage, flockDoc, dateKey);
-  const cullAndWeight = await validateCullingAndWeight(companyId, payload);
+  const cullAndWeight = await validateCullingAndWeight(companyId, payload, {
+    birdStage,
+    cullingFemale: counts.cullingFemale,
+    cullingMale: counts.cullingMale,
+  });
   const waterAndClimate = validateWaterAndClimate(payload);
   const ageAndStd = await computeLogAgeAndStandardSnapshot(companyId, flockDoc, dateKey);
   const remarks = String(payload.remarks || '').trim();
@@ -911,6 +1003,14 @@ export async function updateDailyLog(companyId, logId, payload = {}, userId = nu
     );
   }
 
+  rejectUnsupportedGeneralOutflows(payload);
+
+  const birdStage = normalizeDailyBirdStage(
+    payload.birdStage !== undefined ? payload.birdStage : payload.bird_stage !== undefined ? payload.bird_stage : doc.birdStage,
+    flockDoc,
+    nextDate.dateKey
+  );
+
   const counts = validateAndComputeCounts({
     openingFemale: payload.openingFemale !== undefined ? payload.openingFemale : doc.openingFemale,
     openingMale: payload.openingMale !== undefined ? payload.openingMale : doc.openingMale,
@@ -920,26 +1020,24 @@ export async function updateDailyLog(companyId, logId, payload = {}, userId = nu
     mortalityMale: payload.mortalityMale !== undefined ? payload.mortalityMale : doc.mortalityMale,
     cullingFemale: payload.cullingFemale !== undefined ? payload.cullingFemale : doc.cullingFemale,
     cullingMale: payload.cullingMale !== undefined ? payload.cullingMale : doc.cullingMale,
-    salesFemale: payload.salesFemale !== undefined ? payload.salesFemale : doc.salesFemale,
-    salesMale: payload.salesMale !== undefined ? payload.salesMale : doc.salesMale,
-    transfersOutFemale: payload.transfersOutFemale !== undefined ? payload.transfersOutFemale : doc.transfersOutFemale,
-    transfersOutMale: payload.transfersOutMale !== undefined ? payload.transfersOutMale : doc.transfersOutMale,
+    birdStage,
   });
 
-  const birdStage = normalizeDailyBirdStage(
-    payload.birdStage !== undefined ? payload.birdStage : payload.bird_stage !== undefined ? payload.bird_stage : doc.birdStage,
-    flockDoc,
-    nextDate.dateKey
+  const cullAndWeight = await validateCullingAndWeight(
+    companyId,
+    {
+      cullingDisposition: payload.cullingDisposition !== undefined ? payload.cullingDisposition : doc.cullingDisposition,
+      avgFemaleWeightGrams:
+        payload.avgFemaleWeightGrams !== undefined ? payload.avgFemaleWeightGrams : doc.avgFemaleWeightGrams,
+      avgMaleWeightGrams:
+        payload.avgMaleWeightGrams !== undefined ? payload.avgMaleWeightGrams : doc.avgMaleWeightGrams,
+    },
+    {
+      birdStage,
+      cullingFemale: counts.cullingFemale,
+      cullingMale: counts.cullingMale,
+    }
   );
-  const cullAndWeight = await validateCullingAndWeight(companyId, {
-    cullingDisposition: payload.cullingDisposition !== undefined ? payload.cullingDisposition : doc.cullingDisposition,
-    culledSaleVoucher: payload.culledSaleVoucher !== undefined ? payload.culledSaleVoucher : doc.culledSaleVoucher,
-    culledSaleRef: payload.culledSaleRef !== undefined ? payload.culledSaleRef : doc.culledSaleRef,
-    avgFemaleWeightGrams:
-      payload.avgFemaleWeightGrams !== undefined ? payload.avgFemaleWeightGrams : doc.avgFemaleWeightGrams,
-    avgMaleWeightGrams:
-      payload.avgMaleWeightGrams !== undefined ? payload.avgMaleWeightGrams : doc.avgMaleWeightGrams,
-  });
 
   const waterAndClimate = validateWaterAndClimate({
     waterIntake: payload.waterIntake !== undefined ? payload.waterIntake : doc.waterIntake,
@@ -1094,11 +1192,22 @@ export async function approveDailyLog(companyId, logId, userId = null, scopedBra
     mortalityMale: doc.mortalityMale,
     cullingFemale: doc.cullingFemale,
     cullingMale: doc.cullingMale,
-    salesFemale: doc.salesFemale,
-    salesMale: doc.salesMale,
-    transfersOutFemale: doc.transfersOutFemale,
-    transfersOutMale: doc.transfersOutMale,
+    birdStage: doc.birdStage,
   });
+
+  await validateCullingAndWeight(
+    companyId,
+    {
+      cullingDisposition: doc.cullingDisposition,
+      avgFemaleWeightGrams: doc.avgFemaleWeightGrams,
+      avgMaleWeightGrams: doc.avgMaleWeightGrams,
+    },
+    {
+      birdStage: doc.birdStage,
+      cullingFemale: counts.cullingFemale,
+      cullingMale: counts.cullingMale,
+    }
+  );
 
   const oldSnapshot = doc.toObject();
   const shouldApplyMovement = !doc.birdMovementApplied;
@@ -1120,12 +1229,8 @@ export async function approveDailyLog(companyId, logId, userId = null, scopedBra
 
   // Synchronize live bird counts on the linked Flock master ONCE per daily log (no double counting)
   if (shouldApplyMovement) {
-    const femaleDelta =
-      counts.additionsFemale -
-      (counts.mortalityFemale + counts.cullingFemale + counts.salesFemale + counts.transfersOutFemale);
-    const maleDelta =
-      counts.additionsMale -
-      (counts.mortalityMale + counts.cullingMale + counts.salesMale + counts.transfersOutMale);
+    const femaleDelta = counts.additionsFemale - (counts.mortalityFemale + counts.cullingFemale);
+    const maleDelta = counts.additionsMale - (counts.mortalityMale + counts.cullingMale);
 
     if (femaleDelta !== 0 || maleDelta !== 0) {
       const nextLiveFemale = Math.max(0, Number(flockDoc.liveFemaleCount || 0) + femaleDelta);

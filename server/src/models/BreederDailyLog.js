@@ -6,7 +6,7 @@ export const DAILY_LOG_STATUSES = ['draft', 'pending_approval', 'approved'];
 export const WATER_UNITS = ['Liters', 'Gallons', 'mL'];
 export const TEMP_UNITS = ['C', 'F'];
 export const DAILY_BIRD_STAGES = ['Brooding', 'Growing', 'Layering'];
-export const CULLING_DISPOSITIONS = ['', 'Sold', 'Dead', 'Transferred', 'Other'];
+export const CULLING_DISPOSITIONS = ['', 'Sold', 'Dead', 'Disposal', 'Transferred', 'Other'];
 
 /**
  * Breeder Daily Shed Performance Entry
@@ -119,7 +119,7 @@ const breederDailyLogSchema = new Schema(
       type: String,
       enum: {
         values: CULLING_DISPOSITIONS,
-        message: 'Culling disposition must be Sold, Dead, Transferred, or Other.',
+        message: 'Culling disposition must be Sold, Dead / Disposal, or Other.',
       },
       default: '',
     },
