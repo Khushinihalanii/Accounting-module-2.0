@@ -77,6 +77,7 @@ import BreederFeedDetailPage from '../pages/breeder/BreederFeedDetailPage.jsx';
 import BreederEggGradingPage from '../pages/breeder/BreederEggGradingPage.jsx';
 import BreederVaccinationPage from '../pages/breeder/BreederVaccinationPage.jsx';
 import BreederDispatchPage from '../pages/breeder/BreederDispatchPage.jsx';
+import BreederReportsPage from '../pages/breeder/BreederReportsPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
@@ -1093,6 +1094,18 @@ export default function AppRoutes() {
               loginPath="/breeder/login"
             >
               <BreederDispatchPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="reports"
+          element={
+            <ProtectedRoute
+              permission="breeder_reports.read"
+              requireBreederSupervisor
+              loginPath="/breeder/login"
+            >
+              <BreederReportsPage />
             </ProtectedRoute>
           }
         />

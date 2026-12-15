@@ -97,8 +97,12 @@ const breederEggDispatchSchema = new Schema(
       default: null,
       validate: {
         validator: nonNegativeIntegerOrNullValidator,
-        message: 'Transit breakage must be a non-negative whole integer.',
+        message: 'Breakage count (transit breakage) must be a non-negative whole integer.',
       },
+    },
+    reconciliationCompleted: {
+      type: Boolean,
+      default: false,
     },
     remarks: {
       type: String,
@@ -158,8 +162,21 @@ const breederEggDispatchSchema = new Schema(
   {
     timestamps: true,
     collection: 'breeder_egg_dispatches',
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   }
 );
+
+breederEggDispatchSchema.virtual('transit_breakage').get(function getTransitBreakage() {
+  return this.transitBreakage;
+});
+
+breederEggDispatchSchema.virtual('pendingReconciliation').get(function getPendingReconciliation() {
+  const disp = Number(this.quantityDispatched || 0);
+  const rec = this.quantityReceived !== null && this.quantityReceived !== undefined ? Number(this.quantityReceived) : 0;
+  const brk = this.transitBreakage !== null && this.transitBreakage !== undefined ? Number(this.transitBreakage) : 0;
+  return Math.max(0, disp - (rec + brk));
+});
 
 breederEggDispatchSchema.index(
   { company: 1, dispatchId: 1 },

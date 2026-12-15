@@ -3770,6 +3770,83 @@ dialog::backdrop {
   }
 }
 
+/* Breeder Reports screen + A4 multi-page ERP print styles */
+.breeder-report-section-title {
+  margin: 0 0 0.75rem 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #1e3a8a;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 0.4rem;
+}
+
+.breeder-report-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.65rem;
+}
+
+.breeder-report-kpi {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 0.55rem 0.75rem;
+}
+
+.breeder-report-kpi-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.breeder-report-kpi-val {
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 12mm 16mm 12mm;
+    @bottom-left {
+      content: 'MPWPCL FIDS ERP — Breeder Daily / Periodic Report';
+      font-size: 8pt;
+      color: #64748b;
+    }
+    @bottom-right {
+      content: 'Page ' counter(page) ' of ' counter(pages);
+      font-size: 8pt;
+      color: #334155;
+    }
+  }
+
+  .breeder-print-root {
+    font-size: 10pt !important;
+  }
+
+  .breeder-report-section {
+    break-inside: avoid-page;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+    margin-bottom: 10pt !important;
+  }
+
+  .breeder-report-table thead {
+    display: table-header-group;
+  }
+
+  .breeder-report-table th,
+  .breeder-report-table td {
+    padding: 4pt 6pt !important;
+    font-size: 8.5pt !important;
+  }
+}
+
 /* RBAC Permission Toggle Switch Focus & Hover States */
 .erp-toggle-switch:focus-visible {
   outline: 2px solid #2563eb;

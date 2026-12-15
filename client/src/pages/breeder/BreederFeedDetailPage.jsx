@@ -96,7 +96,7 @@ function formatQty(val) {
 
 export default function BreederFeedDetailPage() {
   const { selectedCompany } = useCompany();
-  const { selectedBranch } = useBranch();
+  const { selectedBranch, loadingBranches, hasNoAssignedBranches } = useBranch();
   const { hasPermission } = useAuth();
   const { notify } = useNotification();
   const companyId = selectedCompany?._id;
@@ -139,7 +139,7 @@ export default function BreederFeedDetailPage() {
 
   const reloadAll = useCallback(
     async ({ showSpinner = false } = {}) => {
-      if (!companyId) {
+      if (!companyId || loadingBranches || hasNoAssignedBranches) {
         setLoading(false);
         return;
       }
@@ -191,6 +191,8 @@ export default function BreederFeedDetailPage() {
     [
       companyId,
       branchId,
+      loadingBranches,
+      hasNoAssignedBranches,
       page,
       search,
       dateFilter,
@@ -206,8 +208,12 @@ export default function BreederFeedDetailPage() {
   useEffect(() => {
     let cancelled = false;
     async function fetchInitial() {
-      if (!companyId) {
-        if (!cancelled) setLoading(false);
+      if (loadingBranches) return;
+      if (!companyId || hasNoAssignedBranches) {
+        if (!cancelled) {
+          setFeedDetails([]);
+          setLoading(false);
+        }
         return;
       }
       try {
@@ -262,6 +268,8 @@ export default function BreederFeedDetailPage() {
   }, [
     companyId,
     branchId,
+    loadingBranches,
+    hasNoAssignedBranches,
     page,
     search,
     dateFilter,

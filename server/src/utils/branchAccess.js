@@ -44,6 +44,7 @@ export function getUserBranchAuthContext(req) {
   const canAccessAllBranches =
     isSuperAdmin ||
     req?.canAccessAllBranches === true ||
+    req?.isBreederSupervisor === true ||
     req?.user?.allBranchesAccess === true ||
     (req?.user?.allBranchesAccess !== false &&
       (hasEffectivePermission(req, 'branches.manage') ||
@@ -59,6 +60,9 @@ export function getUserBranchAuthContext(req) {
     .map(toIdString)
     .filter((id) => mongoose.Types.ObjectId.isValid(id));
 
+  const defaultBranchId = toIdString(req?.user?.defaultBranch);
+  const hasValidDefault = mongoose.Types.ObjectId.isValid(defaultBranchId);
+
   const roleBranches = (Array.isArray(req?.roleScopedBranchIds) ? req.roleScopedBranchIds : [])
     .map(toIdString)
     .filter((id) => mongoose.Types.ObjectId.isValid(id));
@@ -67,11 +71,22 @@ export function getUserBranchAuthContext(req) {
   if (userAssigned.length > 0) {
     if (roleBranches.length > 0 && req?.dataAccessScope === 'selected_branches') {
       allowedList = userAssigned.filter((id) => roleBranches.includes(id));
+      if (hasValidDefault && roleBranches.includes(defaultBranchId)) {
+        allowedList.push(defaultBranchId);
+      }
     } else {
-      allowedList = userAssigned;
+      allowedList = [...userAssigned];
+      if (hasValidDefault) {
+        allowedList.push(defaultBranchId);
+      }
     }
-  } else if (req?.dataAccessScope === 'selected_branches' && roleBranches.length > 0) {
-    allowedList = roleBranches;
+  } else if (roleBranches.length > 0) {
+    allowedList = [...roleBranches];
+    if (hasValidDefault && (req?.dataAccessScope !== 'selected_branches' || roleBranches.includes(defaultBranchId))) {
+      allowedList.push(defaultBranchId);
+    }
+  } else if (hasValidDefault) {
+    allowedList = [defaultBranchId];
   }
 
   const allowedBranchIds = Array.from(new Set(allowedList));

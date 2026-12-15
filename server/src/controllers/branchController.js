@@ -6,6 +6,7 @@ import Voucher from '../models/Voucher.js';
 import Transaction from '../models/Transaction.js';
 import { GST_STATE_MAP, normalizeIndianState } from '../utils/gstUtils.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { getUserBranchAuthContext } from '../utils/branchAccess.js';
 import {
   previewNextCode,
   allocateNextCode,
@@ -386,12 +387,14 @@ export async function listBranches(req, res, next) {
       }
     }
 
-    const canAccessAll = req.isSuperAdmin || (req.user?.allBranchesAccess === true) || (
-      req.user?.allBranchesAccess !== false && (
-        (req.userPermissions || []).includes('branches.manage') ||
-        (req.userPermissions || []).includes('companies.manage')
-      )
-    );
+    const branchCtx = getUserBranchAuthContext(req);
+    const canManageUserBranchAssignment =
+      req.query.forAssignment === 'true' &&
+      ((req.userPermissions || []).includes('users.create') ||
+        (req.userPermissions || []).includes('users.update') ||
+        (req.userPermissions || []).includes('roles.create') ||
+        (req.userPermissions || []).includes('roles.update'));
+    const canAccessAll = req.isSuperAdmin || branchCtx.canAccessAllBranches || canManageUserBranchAssignment;
 
     const { status, search } = req.query;
     const query = { company: companyId };
@@ -410,11 +413,12 @@ export async function listBranches(req, res, next) {
       ];
     }
 
-    // If non-admin user lacks all-branches access, restrict to explicitly assigned branches
+    // If non-admin user lacks all-branches access, restrict to explicitly assigned / role-scoped / default branches
     if (!canAccessAll) {
-      const userAssignedBranchIds = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
-      query._id = { $in: userAssignedBranchIds };
+      query._id = { $in: branchCtx.allowedBranchIds };
     }
+
+    const totalCompanyBranches = await Branch.countDocuments({ company: companyId });
 
     const branches = await Branch.find(query)
       .populate('fpoId', FPO_POPULATE_FIELDS)
@@ -455,6 +459,8 @@ export async function listBranches(req, res, next) {
       canAccessAll: Boolean(canAccessAll),
       allBranchesAccess: Boolean(canAccessAll),
       defaultBranch: req.user?.defaultBranch || null,
+      hasBranchesInCompany: totalCompanyBranches > 0,
+      totalCompanyBranches,
     });
   } catch (err) {
     next(err);
@@ -758,23 +764,14 @@ export async function getBranch(req, res, next) {
         return errorResponse(res, 'Access denied.', 'FORBIDDEN', 403);
       }
 
-      const canAccessAll = (req.user?.allBranchesAccess === true) || (
-        req.user?.allBranchesAccess !== false && (
-          (req.userPermissions || []).includes('branches.manage') ||
-          (req.userPermissions || []).includes('companies.manage')
-        )
-      );
-
-      if (!canAccessAll) {
-        const userAssigned = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
-        if (!userAssigned.includes(branch._id.toString())) {
-          return errorResponse(
-            res,
-            'Access denied. You do not have permission to access records for this branch.',
-            'FORBIDDEN',
-            403
-          );
-        }
+      const branchCtx = getUserBranchAuthContext(req);
+      if (!branchCtx.canAccessAllBranches && !branchCtx.allowedBranchIds.includes(branch._id.toString())) {
+        return errorResponse(
+          res,
+          'Access denied. You do not have permission to access records for this branch.',
+          'FORBIDDEN',
+          403
+        );
       }
     }
 
@@ -800,23 +797,14 @@ export async function updateBranch(req, res, next) {
         return errorResponse(res, 'Access denied.', 'FORBIDDEN', 403);
       }
 
-      const canAccessAll = (req.user?.allBranchesAccess === true) || (
-        req.user?.allBranchesAccess !== false && (
-          (req.userPermissions || []).includes('branches.manage') ||
-          (req.userPermissions || []).includes('companies.manage')
-        )
-      );
-
-      if (!canAccessAll) {
-        const userAssigned = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
-        if (!userAssigned.includes(branch._id.toString())) {
-          return errorResponse(
-            res,
-            'Access denied. You do not have permission to manage this branch.',
-            'FORBIDDEN',
-            403
-          );
-        }
+      const branchCtx = getUserBranchAuthContext(req);
+      if (!branchCtx.canAccessAllBranches && !branchCtx.allowedBranchIds.includes(branch._id.toString())) {
+        return errorResponse(
+          res,
+          'Access denied. You do not have permission to manage this branch.',
+          'FORBIDDEN',
+          403
+        );
       }
     }
 
@@ -1056,23 +1044,14 @@ export async function updateBranchStatus(req, res, next) {
         return errorResponse(res, 'Access denied.', 'FORBIDDEN', 403);
       }
 
-      const canAccessAll = (req.user?.allBranchesAccess === true) || (
-        req.user?.allBranchesAccess !== false && (
-          (req.userPermissions || []).includes('branches.manage') ||
-          (req.userPermissions || []).includes('companies.manage')
-        )
-      );
-
-      if (!canAccessAll) {
-        const userAssigned = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
-        if (!userAssigned.includes(branch._id.toString())) {
-          return errorResponse(
-            res,
-            'Access denied. You do not have permission to manage this branch.',
-            'FORBIDDEN',
-            403
-          );
-        }
+      const branchCtx = getUserBranchAuthContext(req);
+      if (!branchCtx.canAccessAllBranches && !branchCtx.allowedBranchIds.includes(branch._id.toString())) {
+        return errorResponse(
+          res,
+          'Access denied. You do not have permission to manage this branch.',
+          'FORBIDDEN',
+          403
+        );
       }
     }
 
@@ -1111,23 +1090,14 @@ export async function deleteBranch(req, res, next) {
         return errorResponse(res, 'Access denied to branches of this company.', 'FORBIDDEN', 403);
       }
 
-      const canAccessAll = (req.user?.allBranchesAccess === true) || (
-        req.user?.allBranchesAccess !== false && (
-          (req.userPermissions || []).includes('branches.manage') ||
-          (req.userPermissions || []).includes('companies.manage')
-        )
-      );
-
-      if (!canAccessAll) {
-        const userAssigned = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
-        if (!userAssigned.includes(branch._id.toString())) {
-          return errorResponse(
-            res,
-            'Access denied. You do not have permission to delete this branch.',
-            'FORBIDDEN',
-            403
-          );
-        }
+      const branchCtx = getUserBranchAuthContext(req);
+      if (!branchCtx.canAccessAllBranches && !branchCtx.allowedBranchIds.includes(branch._id.toString())) {
+        return errorResponse(
+          res,
+          'Access denied. You do not have permission to delete this branch.',
+          'FORBIDDEN',
+          403
+        );
       }
     }
 

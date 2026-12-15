@@ -167,4 +167,8 @@ export const breederOperationsApi = {
         method: 'DELETE',
       }),
   },
+  reports: {
+    getConsolidated: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/breeder/reports/consolidated${buildQuery(params)}`),
+  },
 };

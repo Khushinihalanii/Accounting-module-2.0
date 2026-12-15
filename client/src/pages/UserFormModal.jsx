@@ -149,16 +149,17 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
           setLoadingRoles(false);
         });
 
-      // Load branches for target company (Company Admin / operational staff only)
+      // Load branches for target company (Company Admin / operational staff only; Super Admin is restricted from company branch ops)
       if (targetCompanyId && !isSuperAdmin) {
         setLoadingBranches(true);
         branchesApi
-          .listByCompany(targetCompanyId)
+          .listByCompany(targetCompanyId, { forAssignment: 'true' })
           .then((res) => {
             setAvailableBranches(res.branches || []);
           })
           .catch((err) => {
             console.warn('Failed to load branches for company:', err.message);
+            setAvailableBranches([]);
           })
           .finally(() => {
             setLoadingBranches(false);
@@ -173,6 +174,10 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
   const selectedRolesList = useMemo(() => {
     return roles.filter((r) => selectedRoleIds.includes(r._id));
   }, [roles, selectedRoleIds]);
+
+  const isTargetSuperAdmin = useMemo(() => {
+    return selectedRolesList.some((r) => r.key === 'super_admin');
+  }, [selectedRolesList]);
 
   const aggregatedPermsCount = useMemo(() => {
     const union = new Set();
@@ -536,152 +541,7 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
             </div>
           </div>
 
-          {/* Branch Authorization Scope (Company Users Only) */}
-          {!isSuperAdmin && (
-            <div
-              className="form-group"
-              style={{
-                marginBottom: '1.25rem',
-                padding: '1rem',
-                backgroundColor: '#f8fafc',
-                borderRadius: '8px',
-                border: '1px solid #e2e8f0',
-              }}
-            >
-            <label
-              className="form-label"
-              style={{
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                marginBottom: '0.6rem',
-              }}
-            >
-              <GitBranch size={15} color="#4f46e5" /> Branch Authorization & Scope
-            </label>
-
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: '0.5rem',
-                cursor: 'pointer',
-                marginBottom: '0.85rem',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={allBranchesAccess}
-                onChange={(e) => setAllBranchesAccess(e.target.checked)}
-                style={{ marginTop: '0.2rem' }}
-              />
-              <div>
-                <span style={{ fontWeight: 600, fontSize: '0.85rem', color: '#1e1b4b' }}>
-                  All Branches Access (Consolidated Admin View)
-                </span>
-                <span style={{ display: 'block', fontSize: '0.75rem', color: '#64748b', marginTop: '0.1rem' }}>
-                  User can access and switch between all branches of this company, and access consolidated reporting.
-                </span>
-              </div>
-            </label>
-
-            {!allBranchesAccess && (
-              <div style={{ marginTop: '0.5rem', borderTop: '1px solid #e2e8f0', paddingTop: '0.75rem' }}>
-                <span
-                  style={{
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                    color: '#334155',
-                    display: 'block',
-                    marginBottom: '0.4rem',
-                  }}
-                >
-                  Assigned Operational Branches:
-                </span>
-                {loadingBranches ? (
-                  <span style={{ fontSize: '0.8rem', color: '#64748b' }}>Loading company branches...</span>
-                ) : availableBranches.length === 0 ? (
-                  <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-                    No branches configured for this company.
-                  </span>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginBottom: '0.75rem' }}>
-                    {availableBranches.map((b) => {
-                      const isChecked = assignedBranches.includes(b._id);
-                      return (
-                        <label
-                          key={b._id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.5rem',
-                            fontSize: '0.85rem',
-                            cursor: 'pointer',
-                            background: isChecked ? '#eef2ff' : '#ffffff',
-                            padding: '0.35rem 0.6rem',
-                            borderRadius: '4px',
-                            border: `1px solid ${isChecked ? '#c7d2fe' : '#e2e8f0'}`,
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setAssignedBranches((prev) => [...prev, b._id]);
-                              } else {
-                                setAssignedBranches((prev) => prev.filter((id) => id !== b._id));
-                                if (defaultBranch === b._id) setDefaultBranch('');
-                              }
-                            }}
-                          />
-                          <span style={{ fontWeight: 500, color: isChecked ? '#3730a3' : '#334155' }}>
-                            {b.name} <span style={{ color: '#64748b', fontSize: '0.78rem' }}>({b.code})</span>
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Default Branch Selection */}
-                {assignedBranches.length > 0 && (
-                  <div style={{ marginTop: '0.6rem' }}>
-                    <label
-                      style={{
-                        fontSize: '0.78rem',
-                        fontWeight: 600,
-                        color: '#475569',
-                        display: 'block',
-                        marginBottom: '0.25rem',
-                      }}
-                    >
-                      Default Branch on Login:
-                    </label>
-                    <select
-                      className="form-select"
-                      value={defaultBranch}
-                      onChange={(e) => setDefaultBranch(e.target.value)}
-                      style={{ fontSize: '0.82rem', width: '100%', padding: '0.35rem 0.6rem' }}
-                    >
-                      <option value="">-- No Default Branch --</option>
-                      {availableBranches
-                        .filter((b) => assignedBranches.includes(b._id))
-                        .map((b) => (
-                          <option key={b._id} value={b._id}>
-                            {b.name} ({b.code})
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-            )}
-            </div>
-          )}
-
-          {/* Company Scope Context */}
+          {/* Company Scope Context (Placed before Branch Assignment so Company -> Branches flow is clear) */}
           <div className="form-group" style={{ marginBottom: '1.1rem' }}>
             <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <Building2 size={15} color="#2563eb" /> Assigned Company
@@ -735,6 +595,165 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
               </span>
             )}
           </div>
+
+          {/* Branch Authorization Scope (Company Users Only; Super Admin is platform-only) */}
+          {!isSuperAdmin && !isTargetSuperAdmin && (
+            <div
+              className="form-group"
+              style={{
+                marginBottom: '1.25rem',
+                padding: '1rem',
+                backgroundColor: '#f8fafc',
+                borderRadius: '8px',
+                border: '1px solid #e2e8f0',
+              }}
+            >
+            <label
+              className="form-label"
+              style={{
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                marginBottom: '0.6rem',
+              }}
+            >
+              <GitBranch size={15} color="#4f46e5" /> Branch Authorization &amp; Assignment
+            </label>
+
+            {canGrantAllBranches && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '0.5rem',
+                  cursor: 'pointer',
+                  marginBottom: '0.85rem',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={allBranchesAccess}
+                  onChange={(e) => setAllBranchesAccess(e.target.checked)}
+                  style={{ marginTop: '0.2rem' }}
+                />
+                <div>
+                  <span style={{ fontWeight: 600, fontSize: '0.85rem', color: '#1e1b4b' }}>
+                    All Branches Access (Consolidated Admin View)
+                  </span>
+                  <span style={{ display: 'block', fontSize: '0.75rem', color: '#64748b', marginTop: '0.1rem' }}>
+                    User can access and switch between all branches of this company, and access consolidated reporting.
+                  </span>
+                </div>
+              </label>
+            )}
+
+            {!allBranchesAccess && (
+              <div style={{ marginTop: '0.5rem', borderTop: canGrantAllBranches ? '1px solid #e2e8f0' : 'none', paddingTop: canGrantAllBranches ? '0.75rem' : 0 }}>
+                {!targetCompanyId ? (
+                  <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                    Select an Assigned Company above to load branches from Branch Master.
+                  </span>
+                ) : loadingBranches ? (
+                  <span style={{ fontSize: '0.8rem', color: '#64748b' }}>Loading company branches...</span>
+                ) : availableBranches.length === 0 ? (
+                  <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                    No branches exist under this company yet. Create branches in Branch Management first.
+                  </span>
+                ) : (
+                  <>
+                    <div style={{ marginBottom: '0.75rem' }}>
+                      <label
+                        htmlFor="user-default-branch-select"
+                        style={{
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          color: '#334155',
+                          display: 'block',
+                          marginBottom: '0.3rem',
+                        }}
+                      >
+                        Primary / Default Branch:
+                      </label>
+                      <select
+                        id="user-default-branch-select"
+                        className="form-select"
+                        value={defaultBranch}
+                        onChange={(e) => {
+                          const nextBranchId = e.target.value;
+                          setDefaultBranch(nextBranchId);
+                          if (nextBranchId && !assignedBranches.includes(nextBranchId)) {
+                            setAssignedBranches((prev) => [...prev, nextBranchId]);
+                          }
+                        }}
+                        style={{ fontSize: '0.84rem', width: '100%', padding: '0.4rem 0.65rem' }}
+                      >
+                        <option value="">-- Select Primary / Default Branch --</option>
+                        {availableBranches.map((b) => (
+                          <option key={b._id} value={b._id}>
+                            {b.name} ({b.code || 'BR'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <span
+                      style={{
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        color: '#334155',
+                        display: 'block',
+                        marginBottom: '0.35rem',
+                      }}
+                    >
+                      Assigned Operational Branches ({assignedBranches.length} selected):
+                    </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                      {availableBranches.map((b) => {
+                        const isChecked = assignedBranches.includes(b._id);
+                        return (
+                          <label
+                            key={b._id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.5rem',
+                              fontSize: '0.85rem',
+                              cursor: 'pointer',
+                              background: isChecked ? '#eef2ff' : '#ffffff',
+                              padding: '0.35rem 0.6rem',
+                              borderRadius: '4px',
+                              border: `1px solid ${isChecked ? '#c7d2fe' : '#e2e8f0'}`,
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setAssignedBranches((prev) => (prev.includes(b._id) ? prev : [...prev, b._id]));
+                                  if (!defaultBranch) {
+                                    setDefaultBranch(b._id);
+                                  }
+                                } else {
+                                  setAssignedBranches((prev) => prev.filter((id) => id !== b._id));
+                                  if (defaultBranch === b._id) setDefaultBranch('');
+                                }
+                              }}
+                            />
+                            <span style={{ fontWeight: 500, color: isChecked ? '#3730a3' : '#334155' }}>
+                              {b.name} <span style={{ color: '#64748b', fontSize: '0.78rem' }}>({b.code})</span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+            </div>
+          )}
 
           <div className="form-group" style={{ marginBottom: '0.5rem' }}>
             <label className="form-label" style={{ fontWeight: 600 }}>

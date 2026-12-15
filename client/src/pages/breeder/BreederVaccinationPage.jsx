@@ -110,7 +110,7 @@ function formatQty(val) {
 
 export default function BreederVaccinationPage() {
   const { selectedCompany } = useCompany();
-  const { selectedBranch } = useBranch();
+  const { selectedBranch, loadingBranches, hasNoAssignedBranches } = useBranch();
   const { hasPermission } = useAuth();
   const { notify } = useNotification();
   const companyId = selectedCompany?._id;
@@ -165,7 +165,7 @@ export default function BreederVaccinationPage() {
 
   const loadPageData = useCallback(
     async ({ silent = false } = {}) => {
-      if (!companyId) {
+      if (!companyId || loadingBranches || hasNoAssignedBranches) {
         setLoading(false);
         return;
       }
@@ -209,14 +209,18 @@ export default function BreederVaccinationPage() {
         setRefreshing(false);
       }
     },
-    [companyId, branchId, search, dateFilter, flockFilter, medicineFilter, statusFilter, page, notify]
+    [companyId, branchId, loadingBranches, hasNoAssignedBranches, search, dateFilter, flockFilter, medicineFilter, statusFilter, page, notify]
   );
 
   useEffect(() => {
     let cancelled = false;
     async function fetchInitial() {
-      if (!companyId) {
-        if (!cancelled) setLoading(false);
+      if (loadingBranches) return;
+      if (!companyId || hasNoAssignedBranches) {
+        if (!cancelled) {
+          setVaccinationLogs([]);
+          setLoading(false);
+        }
         return;
       }
       try {
@@ -261,7 +265,7 @@ export default function BreederVaccinationPage() {
     return () => {
       cancelled = true;
     };
-  }, [companyId, branchId, search, dateFilter, flockFilter, medicineFilter, statusFilter, page, notify]);
+  }, [companyId, branchId, loadingBranches, hasNoAssignedBranches, search, dateFilter, flockFilter, medicineFilter, statusFilter, page, notify]);
 
   const openCreateModal = () => {
     setEditing(null);

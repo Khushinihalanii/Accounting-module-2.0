@@ -207,6 +207,20 @@ async function validateFlockAndDestinationBranch(
   return { flockDoc, destBranchDoc, primaryShedId };
 }
 
+function attachDispatchAliases(doc) {
+  if (!doc) return doc;
+  const dispatched = Number(doc.quantityDispatched || 0);
+  const received = doc.quantityReceived !== null && doc.quantityReceived !== undefined ? Number(doc.quantityReceived) : null;
+  const breakage = doc.transitBreakage !== null && doc.transitBreakage !== undefined ? Number(doc.transitBreakage) : null;
+  const accounted = (received ?? 0) + (breakage ?? 0);
+  return {
+    ...doc,
+    transit_breakage: breakage,
+    breakageCount: breakage,
+    pendingReconciliation: doc.reconciliationCompleted ? 0 : Math.max(0, dispatched - accounted),
+  };
+}
+
 function populateDispatchQuery(query) {
   return query
     .populate('flock', 'flockCode flockName lifecycleStage status')
@@ -300,7 +314,7 @@ export async function listDispatches(companyId, filters = {}) {
   ]);
 
   return {
-    dispatches,
+    dispatches: dispatches.map(attachDispatchAliases),
     stats: {
       total: draftCount + pendingCount + approvedCount,
       draft: draftCount,
@@ -327,7 +341,7 @@ export async function getDispatchById(companyId, id, scopedBranchId = null) {
     throw createServiceError('Hatching egg dispatch record not found.', 'NOT_FOUND', 404);
   }
   assertBranchMatchesScope(doc.branch?._id || doc.branch, scopedBranchId);
-  return doc;
+  return attachDispatchAliases(doc);
 }
 
 export async function createDispatch(companyId, payload = {}, userId = null, scopedBranchId = null) {
@@ -337,14 +351,14 @@ export async function createDispatch(companyId, payload = {}, userId = null, sco
 
   // Receiving / reconciliation quantities cannot be recorded without an existing saved dispatch record
   const rawReceived = payload.quantityReceived ?? payload.quantity_received;
-  const rawBreakage = payload.transitBreakage ?? payload.transit_breakage;
+  const rawBreakage = payload.transitBreakage ?? payload.transit_breakage ?? payload.breakageCount;
   const hasReceivingInput =
     (rawReceived !== undefined && rawReceived !== null && String(rawReceived).trim() !== '') ||
     (rawBreakage !== undefined && rawBreakage !== null && String(rawBreakage).trim() !== '');
 
   if (hasReceivingInput) {
     throw createServiceError(
-      'Quantity received and transit breakage cannot be entered before a dispatch record exists.',
+      'Quantity received and breakage count cannot be entered before a dispatch record exists.',
       'VALIDATION_ERROR',
       400
     );
@@ -546,22 +560,44 @@ export async function updateDispatch(companyId, id, payload = {}, userId = null,
       ? payload.transitBreakage
       : payload.transit_breakage !== undefined
       ? payload.transit_breakage
+      : payload.breakageCount !== undefined
+      ? payload.breakageCount
       : doc.transitBreakage;
 
   const quantityReceived = parseStrictInteger(rawReceived, 'Quantity received', {
     min: 0,
     nullable: true,
   });
-  const transitBreakage = parseStrictInteger(rawBreakage, 'Transit breakage', {
+  const transitBreakage = parseStrictInteger(rawBreakage, 'Breakage count (transit breakage)', {
     min: 0,
     nullable: true,
   });
 
-  if (quantityReceived !== null || transitBreakage !== null) {
-    const reconciledTotal = (quantityReceived ?? 0) + (transitBreakage ?? 0);
-    if (reconciledTotal > quantityDispatched) {
+  const bothEntered = quantityReceived !== null && transitBreakage !== null;
+  const explicitComplete = payload.reconciliationCompleted === true;
+
+  if (explicitComplete && !bothEntered) {
+    throw createServiceError(
+      'Both Quantity Received and Breakage Count must be entered to complete reconciliation.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  if (bothEntered || explicitComplete) {
+    const reconciledTotal = quantityReceived + transitBreakage;
+    if (reconciledTotal !== quantityDispatched) {
       throw createServiceError(
-        `Quantity received (${quantityReceived ?? 0}) + transit breakage (${transitBreakage ?? 0}) = ${reconciledTotal} cannot exceed quantity dispatched (${quantityDispatched}).`,
+        `When reconciliation is completed, Quantity Received (${quantityReceived}) + Breakage Count (${transitBreakage}) = ${reconciledTotal} must equal Quantity Dispatched (${quantityDispatched}).`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+  } else if (quantityReceived !== null || transitBreakage !== null) {
+    const partialTotal = (quantityReceived ?? 0) + (transitBreakage ?? 0);
+    if (partialTotal > quantityDispatched) {
+      throw createServiceError(
+        `Partial receiving quantity (${partialTotal}) cannot exceed quantity dispatched (${quantityDispatched}).`,
         'VALIDATION_ERROR',
         400
       );
@@ -584,6 +620,7 @@ export async function updateDispatch(companyId, id, payload = {}, userId = null,
   doc.challanRef = nextChallanRef;
   doc.quantityReceived = quantityReceived;
   doc.transitBreakage = transitBreakage;
+  doc.reconciliationCompleted = bothEntered && quantityReceived + transitBreakage === quantityDispatched;
   doc.remarks = remarks;
   doc.updatedBy = userId || null;
 

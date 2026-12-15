@@ -92,6 +92,11 @@ router.get('/flocks', requirePermission('breeder_flocks.read'), breederMasterCon
 router.get('/flocks/:id', requirePermission('breeder_flocks.read'), breederMasterController.getFlock);
 router.post('/flocks', requirePermission('breeder_flocks.create'), breederMasterController.createFlock);
 router.put('/flocks/:id', requirePermission('breeder_flocks.update'), breederMasterController.updateFlock);
+router.patch(
+  '/flocks/:id/transition-stage',
+  requirePermission('breeder_flocks.update'),
+  breederMasterController.transitionFlockStage
+);
 router.patch('/flocks/:id/close', requirePermission('breeder_flocks.approve'), breederMasterController.closeFlock);
 router.delete('/flocks/:id', requirePermission('breeder_flocks.delete'), breederMasterController.deleteFlock);
 

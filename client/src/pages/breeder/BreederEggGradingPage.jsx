@@ -108,7 +108,7 @@ function parseStrictNonNegativeInt(rawValue, fieldLabel) {
 
 export default function BreederEggGradingPage() {
   const { selectedCompany } = useCompany();
-  const { selectedBranch } = useBranch();
+  const { selectedBranch, loadingBranches, hasNoAssignedBranches } = useBranch();
   const { hasPermission } = useAuth();
   const { notify } = useNotification();
   const companyId = selectedCompany?._id;
@@ -153,7 +153,7 @@ export default function BreederEggGradingPage() {
 
   const loadPageData = useCallback(
     async ({ silent = false } = {}) => {
-      if (!companyId) {
+      if (!companyId || loadingBranches || hasNoAssignedBranches) {
         setLoading(false);
         return;
       }
@@ -187,14 +187,18 @@ export default function BreederEggGradingPage() {
         setRefreshing(false);
       }
     },
-    [companyId, branchId, search, dateFilter, shedFilter, statusFilter, page, notify]
+    [companyId, branchId, loadingBranches, hasNoAssignedBranches, search, dateFilter, shedFilter, statusFilter, page, notify]
   );
 
   useEffect(() => {
     let cancelled = false;
     async function fetchInitial() {
-      if (!companyId) {
-        if (!cancelled) setLoading(false);
+      if (loadingBranches) return;
+      if (!companyId || hasNoAssignedBranches) {
+        if (!cancelled) {
+          setEggGradings([]);
+          setLoading(false);
+        }
         return;
       }
       try {
@@ -227,7 +231,7 @@ export default function BreederEggGradingPage() {
     return () => {
       cancelled = true;
     };
-  }, [companyId, branchId, search, dateFilter, shedFilter, statusFilter, page, notify]);
+  }, [companyId, branchId, loadingBranches, hasNoAssignedBranches, search, dateFilter, shedFilter, statusFilter, page, notify]);
 
   const selectedDailyLog = useMemo(
     () => dailyLogs.find((d) => String(d._id) === String(form.dailyLog)) || null,

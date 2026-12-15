@@ -12,6 +12,7 @@ export default function Topbar({ mobileSidebarOpen = false, onToggleMobileSideba
     canAccessAllBranches,
     isConsolidated,
     hasNoAssignedBranches,
+    hasBranchesInCompany,
     loadingBranches,
   } = useBranch();
 
@@ -73,7 +74,16 @@ export default function Topbar({ mobileSidebarOpen = false, onToggleMobileSideba
             {loadingBranches ? (
               <span className="topbar-empty-label">Loading Branches...</span>
             ) : hasNoAssignedBranches ? (
-              <span className="topbar-error-label">No Branch Assigned</span>
+              <span
+                className="topbar-error-label"
+                title={
+                  hasBranchesInCompany
+                    ? 'Branches exist under this company, but none are assigned to your user profile. Ask an Administrator to assign a branch in User Management.'
+                    : 'No branches have been created for this company yet.'
+                }
+              >
+                {hasBranchesInCompany ? 'No Branch Assigned' : 'No Branches Configured'}
+              </span>
             ) : (
               <select
                 className="branch-select"
@@ -82,7 +92,11 @@ export default function Topbar({ mobileSidebarOpen = false, onToggleMobileSideba
                 aria-label="Select Branch"
               >
                 {canAccessAllBranches && (
-                  <option value="all">All Branches (Consolidated)</option>
+                  <option value="all">
+                    {authorizedBranches.length === 0
+                      ? 'All Branches (No Branches Configured)'
+                      : 'All Branches (Consolidated)'}
+                  </option>
                 )}
 
                 {!canAccessAllBranches && !selectedBranch && (
@@ -129,7 +143,7 @@ export default function Topbar({ mobileSidebarOpen = false, onToggleMobileSideba
           ) : hasNoAssignedBranches ? (
             <div className="topbar-scope-pill is-danger">
               <AlertCircle size={13} aria-hidden="true" />
-              <span>Unassigned User</span>
+              <span>{hasBranchesInCompany ? 'Unassigned User' : 'No Branches'}</span>
             </div>
           ) : (
             <div className="topbar-scope-pill is-warning">

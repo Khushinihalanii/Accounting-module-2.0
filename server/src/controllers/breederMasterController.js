@@ -238,6 +238,20 @@ export async function closeFlock(req, res, next) {
   }
 }
 
+export async function transitionFlockStage(req, res, next) {
+  try {
+    const data = await breederMasterService.transitionFlockStage(
+      req.params.companyId,
+      req.params.id,
+      req.body,
+      req.user?._id
+    );
+    return successResponse(res, data, 'Flock bird stage transitioned successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
 export async function deleteFlock(req, res, next) {
   try {
     const data = await breederMasterService.deleteFlock(req.params.companyId, req.params.id, req.user?._id);

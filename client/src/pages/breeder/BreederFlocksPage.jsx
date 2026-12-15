@@ -5,6 +5,7 @@ import {
   Search,
   Eye,
   Edit2,
+  Repeat,
   CheckCircle2,
   Save,
   Info,
@@ -12,13 +13,15 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
+import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 
-const LIFECYCLE_PHASES = ['Brooding', 'Growing', 'Laying'];
+const BIRD_STAGES = ['Brooding', 'Growing', 'Layering'];
+const LIFECYCLE_PHASES = BIRD_STAGES;
 
 const STATUS_BADGE_MAP = {
   Active: { bg: '#dcfce7', color: '#166534' },
@@ -29,6 +32,7 @@ const STATUS_BADGE_MAP = {
 const PHASE_BADGE_MAP = {
   Brooding: { bg: '#e0f2fe', color: '#0369a1' },
   Growing: { bg: '#fef3c7', color: '#92400e' },
+  Layering: { bg: '#dcfce7', color: '#166534' },
   Laying: { bg: '#dcfce7', color: '#166534' },
   Closed: { bg: '#e2e8f0', color: '#475569' },
 };
@@ -53,8 +57,19 @@ function formatDateDisplay(val) {
 
 function toDateInputValue(val) {
   if (!val) return '';
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    if (/^\d{4}-\d{2}-\d{2}T00:00:00(?:\.000)?Z$/i.test(trimmed)) return trimmed.slice(0, 10);
+  }
   const dt = new Date(val);
   if (Number.isNaN(dt.getTime())) return '';
+  if (dt.getUTCHours() === 0 && dt.getUTCMinutes() === 0 && dt.getUTCSeconds() === 0) {
+    const uy = dt.getUTCFullYear();
+    const um = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const ud = String(dt.getUTCDate()).padStart(2, '0');
+    return `${uy}-${um}-${ud}`;
+  }
   const y = dt.getFullYear();
   const m = String(dt.getMonth() + 1).padStart(2, '0');
   const d = String(dt.getDate()).padStart(2, '0');
@@ -62,24 +77,27 @@ function toDateInputValue(val) {
 }
 
 function computeClientAgePreview(housingDateStr) {
-  if (!housingDateStr) return null;
-  const parts = String(housingDateStr).split('-').map((n) => Number.parseInt(n, 10));
+  const key = toDateInputValue(housingDateStr);
+  if (!key) return null;
+  const parts = key.split('-').map((n) => Number.parseInt(n, 10));
   if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
-  const startDay = new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+  const startUtcMs = Date.UTC(parts[0], parts[1] - 1, parts[2]);
   const now = new Date();
-  const todayDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-  const diffDays = Math.floor((todayDay.getTime() - startDay.getTime()) / 86400000);
+  const todayUtcMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((todayUtcMs - startUtcMs) / 86400000);
   if (diffDays < 0) return 'Future Housing Date';
   const weeks = Math.floor(diffDays / 7);
   const days = diffDays % 7;
-  return `${weeks} Week${weeks === 1 ? '' : 's'} ${days} Day${days === 1 ? '' : 's'}`;
+  return `${weeks} Week${weeks === 1 ? '' : 's'} ${days} Day${days === 1 ? '' : 's'} (Curve Week ${weeks + 1})`;
 }
 
 export default function BreederFlocksPage() {
   const { selectedCompany } = useCompany();
+  const { selectedBranch, loadingBranches } = useBranch();
   const { hasPermission } = useAuth();
   const { notify } = useNotification();
   const companyId = selectedCompany?._id;
+  const activeBranchId = selectedBranch?._id || '';
 
   const canCreate = hasPermission('breeder_flocks.create');
   const canUpdate = hasPermission('breeder_flocks.update');
@@ -111,8 +129,14 @@ export default function BreederFlocksPage() {
   const [viewingFlock, setViewingFlock] = useState(null);
   const [loadingView, setLoadingView] = useState(false);
 
+  const [stageModalOpen, setStageModalOpen] = useState(false);
+  const [stageTarget, setStageTarget] = useState(null);
+  const [stageForm, setStageForm] = useState({ bird_stage: 'Growing', effectiveDate: '', remarks: '' });
+  const [stageSaving, setStageSaving] = useState(false);
+  const [stageError, setStageError] = useState('');
+
   const loadData = useCallback(async () => {
-    if (!companyId) return;
+    if (!companyId || loadingBranches) return;
     setLoading(true);
     try {
       const [flockRes, breedRes, activeBreedRes, shedRes, lookupRes] = await Promise.all([
@@ -120,6 +144,7 @@ export default function BreederFlocksPage() {
           paginated: true,
           page,
           limit: 10,
+          branchId: activeBranchId || undefined,
           search: search || undefined,
           shed_id: shedFilter || undefined,
           breed_master_id: breedFilter || undefined,
@@ -128,7 +153,7 @@ export default function BreederFlocksPage() {
         }),
         breederApi.listBreeds(companyId).catch(() => []),
         breederApi.listBreeds(companyId, { status: 'active' }).catch(() => []),
-        breederApi.listSheds(companyId).catch(() => []),
+        breederApi.listSheds(companyId, { branch_id: activeBranchId || undefined }).catch(() => []),
         breederApi.getLookups(companyId).catch(() => ({})),
       ]);
 
@@ -154,18 +179,19 @@ export default function BreederFlocksPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, page, search, shedFilter, breedFilter, phaseFilter, statusFilter, notify]);
+  }, [companyId, loadingBranches, activeBranchId, page, search, shedFilter, breedFilter, phaseFilter, statusFilter, notify]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  // Eligible sheds for new flock: exclude inactive sheds and ensure valid unit branch if configured
+  // Eligible sheds for new flock: exclude inactive sheds and match active branch (or configured unit branch)
+  const targetShedBranchId = activeBranchId || unitBranchId;
   const eligibleCreateSheds = sheds.filter((s) => {
     if (String(s.status || '').toLowerCase() === 'inactive') return false;
-    if (unitBranchId) {
+    if (targetShedBranchId) {
       const sb = s.branch_id || s.branch?._id || s.branch;
-      return sb && String(sb) === String(unitBranchId);
+      return sb && String(sb) === String(targetShedBranchId);
     }
     return true;
   });
@@ -193,6 +219,7 @@ export default function BreederFlocksPage() {
   const openEditModal = (flock) => {
     setEditing(flock);
     setFormError('');
+    const resolvedStage = flock.bird_stage || flock.birdStage || (flock.lifecycle_phase === 'Laying' ? 'Layering' : flock.lifecycle_phase);
     setForm({
       flock_batch_id: flock.flock_batch_id || flock.flockCode || '',
       shed_id: flock.shed_id || flock.shed?._id || flock.currentSheds?.[0]?.shed?._id || '',
@@ -200,10 +227,55 @@ export default function BreederFlocksPage() {
       housing_date: toDateInputValue(flock.housing_date || flock.placementDate),
       opening_female_count: String(flock.opening_female_count ?? flock.openingFemaleCount ?? ''),
       opening_male_count: String(flock.opening_male_count ?? flock.openingMaleCount ?? ''),
-      lifecycle_phase: LIFECYCLE_PHASES.includes(flock.lifecycle_phase) ? flock.lifecycle_phase : 'Brooding',
+      lifecycle_phase: BIRD_STAGES.includes(resolvedStage) ? resolvedStage : 'Brooding',
       batch_status: flock.batch_status || 'Active',
     });
     setModalOpen(true);
+  };
+
+  const openStageModal = (flock) => {
+    const currentStage = flock.bird_stage || flock.birdStage || 'Brooding';
+    const nextDefault =
+      currentStage === 'Brooding' ? 'Growing' : currentStage === 'Growing' ? 'Layering' : 'Layering';
+    setStageTarget(flock);
+    setStageError('');
+    setStageForm({
+      bird_stage: nextDefault,
+      effectiveDate: toDateInputValue(new Date()),
+      remarks: '',
+    });
+    setStageModalOpen(true);
+  };
+
+  const handleStageTransition = async (e) => {
+    e.preventDefault();
+    if (!companyId || !stageTarget?._id) return;
+    setStageError('');
+    if (!BIRD_STAGES.includes(stageForm.bird_stage)) {
+      setStageError('Please select a valid bird stage (Brooding, Growing, or Layering).');
+      return;
+    }
+    if (!stageForm.effectiveDate) {
+      setStageError('Effective date is required.');
+      return;
+    }
+    setStageSaving(true);
+    try {
+      await breederApi.transitionFlockStage(companyId, stageTarget._id, {
+        bird_stage: stageForm.bird_stage,
+        effectiveDate: stageForm.effectiveDate,
+        remarks: stageForm.remarks.trim(),
+      });
+      notify.success(
+        `Flock ${stageTarget.flock_batch_id || stageTarget.flockCode} transitioned to ${stageForm.bird_stage}.`
+      );
+      setStageModalOpen(false);
+      await loadData();
+    } catch (err) {
+      setStageError(err?.message || 'Failed to transition bird stage.');
+    } finally {
+      setStageSaving(false);
+    }
   };
 
   const openViewModal = async (flock) => {
@@ -254,7 +326,7 @@ export default function BreederFlocksPage() {
       return;
     }
     if (!LIFECYCLE_PHASES.includes(form.lifecycle_phase)) {
-      setFormError('Please select a valid Lifecycle Phase (Brooding, Growing, or Laying).');
+      setFormError('Please select a valid Bird Stage (Brooding, Growing, or Layering).');
       return;
     }
 
@@ -273,7 +345,7 @@ export default function BreederFlocksPage() {
           housing_date: form.housing_date,
           opening_female_count: femCount,
           opening_male_count: maleCount,
-          lifecycle_phase: form.lifecycle_phase,
+          bird_stage: form.lifecycle_phase,
         };
         await breederApi.updateFlock(companyId, editing._id, updatePayload);
         notify.success('Breeder-Flock / Batch Master record updated successfully.');
@@ -285,7 +357,7 @@ export default function BreederFlocksPage() {
           housing_date: form.housing_date,
           opening_female_count: femCount,
           opening_male_count: maleCount,
-          lifecycle_phase: form.lifecycle_phase,
+          bird_stage: form.lifecycle_phase,
           batch_status: form.batch_status || 'Active',
         };
         await breederApi.createFlock(companyId, createPayload);
@@ -493,7 +565,8 @@ export default function BreederFlocksPage() {
                   const shedObj = f.shed || f.currentSheds?.[0]?.shed;
                   const batchStatus = f.batch_status || (f.status === 'closed' ? 'Closed' : 'Active');
                   const statusBadge = STATUS_BADGE_MAP[batchStatus] || STATUS_BADGE_MAP.Active;
-                  const phaseLabel = f.lifecycle_phase || f.lifecycleStage || 'Brooding';
+                  const phaseLabel =
+                    f.bird_stage || f.birdStage || (f.lifecycle_phase === 'Laying' ? 'Layering' : f.lifecycle_phase) || 'Brooding';
                   const phaseBadge = PHASE_BADGE_MAP[phaseLabel] || PHASE_BADGE_MAP.Brooding;
                   const isClosed = batchStatus === 'Closed';
 
@@ -599,6 +672,18 @@ export default function BreederFlocksPage() {
                             onClick={() => openEditModal(f)}
                           >
                             <Edit2 size={14} aria-hidden="true" />
+                          </button>
+                        )}
+                        {canUpdate && !isClosed && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary breeder-action-btn"
+                            title="Transition Bird Stage"
+                            aria-label={`Transition stage for ${batchId}`}
+                            onClick={() => openStageModal(f)}
+                            style={{ color: '#0369a1' }}
+                          >
+                            <Repeat size={14} aria-hidden="true" />
                           </button>
                         )}
                         {canClose && !isClosed && (
@@ -958,9 +1043,9 @@ export default function BreederFlocksPage() {
                   </div>
                 </div>
                 <div>
-                  <div className="breeder-detail-label">Lifecycle Phase</div>
+                  <div className="breeder-detail-label">Bird Stage (bird_stage)</div>
                   <div className="breeder-detail-value">
-                    {viewingFlock.lifecycle_phase || viewingFlock.lifecycleStage}
+                    {viewingFlock.bird_stage || viewingFlock.birdStage || viewingFlock.lifecycle_phase || viewingFlock.lifecycleStage}
                   </div>
                 </div>
                 {viewingFlock.closureDate && (
@@ -970,6 +1055,52 @@ export default function BreederFlocksPage() {
                   </div>
                 )}
               </div>
+
+              {Array.isArray(viewingFlock.stageHistory) && viewingFlock.stageHistory.length > 0 && (
+                <div
+                  style={{
+                    marginTop: '14px',
+                    padding: '12px 14px',
+                    backgroundColor: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: 10,
+                    fontSize: '0.82rem',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '8px' }}>
+                    Stage Transition History
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {viewingFlock.stageHistory.map((hist, idx) => (
+                      <div
+                        key={hist._id || idx}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: '8px',
+                          padding: '6px 8px',
+                          backgroundColor: '#ffffff',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: 6,
+                        }}
+                      >
+                        <div>
+                          <strong>{hist.stage}</strong>
+                          {hist.previousStage ? (
+                            <span style={{ color: '#64748b' }}> (from {hist.previousStage})</span>
+                          ) : null}
+                          {hist.remarks ? <span style={{ color: '#475569' }}> — {hist.remarks}</span> : null}
+                        </div>
+                        <span style={{ fontFamily: 'monospace', fontSize: '0.78rem', color: '#0369a1' }}>
+                          Effective: {hist.effectiveDateKey || formatDateDisplay(hist.effectiveDate)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div
                 style={{
@@ -1012,6 +1143,95 @@ export default function BreederFlocksPage() {
             </div>
           </>
         ) : null}
+      </Modal>
+
+      {/* Transition Bird Stage Modal */}
+      <Modal
+        isOpen={stageModalOpen}
+        onClose={() => setStageModalOpen(false)}
+        title={
+          stageTarget
+            ? `Transition Bird Stage — ${stageTarget.flock_batch_id || stageTarget.flockCode}`
+            : 'Transition Bird Stage'
+        }
+        maxWidth="500px"
+        className="breeder-modal"
+      >
+        <form onSubmit={handleStageTransition}>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            {stageError && (
+              <div className="breeder-form-error" role="alert">
+                {stageError}
+              </div>
+            )}
+
+            <div style={{ fontSize: '0.84rem', color: '#475569' }}>
+              Current Stage:{' '}
+              <strong>{stageTarget?.bird_stage || stageTarget?.birdStage || 'Brooding'}</strong>. Historical stage records will be preserved.
+            </div>
+
+            <div className="breeder-field">
+              <label className="form-label required breeder-field-label" htmlFor="transition-bird-stage">
+                New Bird Stage
+              </label>
+              <select
+                id="transition-bird-stage"
+                className="form-select"
+                value={stageForm.bird_stage}
+                onChange={(e) => setStageForm((p) => ({ ...p, bird_stage: e.target.value }))}
+                required
+              >
+                {BIRD_STAGES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="breeder-field">
+              <label className="form-label required breeder-field-label" htmlFor="transition-effective-date">
+                Effective Date
+              </label>
+              <input
+                id="transition-effective-date"
+                type="date"
+                className="form-input"
+                value={stageForm.effectiveDate}
+                onChange={(e) => setStageForm((p) => ({ ...p, effectiveDate: e.target.value }))}
+                required
+              />
+            </div>
+
+            <div className="breeder-field">
+              <label className="form-label breeder-field-label" htmlFor="transition-remarks">
+                Transition Remarks
+              </label>
+              <input
+                id="transition-remarks"
+                type="text"
+                className="form-input"
+                placeholder="e.g. Moved to layer feeding program"
+                value={stageForm.remarks}
+                onChange={(e) => setStageForm((p) => ({ ...p, remarks: e.target.value }))}
+              />
+            </div>
+          </div>
+
+          <div className="modal-footer">
+            <button
+              type="button"
+              className="btn btn-secondary breeder-modal-btn"
+              onClick={() => setStageModalOpen(false)}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary breeder-modal-btn" disabled={stageSaving}>
+              <Repeat size={15} aria-hidden="true" />
+              <span>{stageSaving ? 'Updating...' : 'Record Stage Transition'}</span>
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

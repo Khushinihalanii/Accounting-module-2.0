@@ -65,6 +65,7 @@ const auditLogSchema = new mongoose.Schema(
         'BREEDER_CURVE_UPDATED',
         'BREEDER_FLOCK_CREATED',
         'BREEDER_FLOCK_UPDATED',
+        'BREEDER_FLOCK_STAGE_TRANSITIONED',
         'BREEDER_FLOCK_CLOSED',
         'BREEDER_FLOCK_DELETED',
         'BREEDER_DAILY_LOG_CREATED',

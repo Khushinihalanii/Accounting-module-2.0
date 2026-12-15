@@ -465,11 +465,12 @@ export function aggregateUserAuthorization({ user, company = null, systemSetting
   });
 
   // Resolve final data access scope
+  const hasSupervisorRole = !isSuperAdmin && isUserDocBreederSupervisor(user);
   const userScopeOverride = user?.dataAccessScope;
   let dataAccessScope =
     userScopeOverride && userScopeOverride !== 'role_default'
       ? userScopeOverride
-      : resolvedRoleScope || (user?.allBranchesAccess ? 'all_branches' : 'own_branch');
+      : resolvedRoleScope || (user?.allBranchesAccess || hasSupervisorRole ? 'all_branches' : 'own_branch');
 
   if (isSuperAdmin) {
     dataAccessScope = 'own_records';
@@ -477,7 +478,8 @@ export function aggregateUserAuthorization({ user, company = null, systemSetting
 
   const canAccessAllBranches =
     !isSuperAdmin &&
-    (user?.allBranchesAccess === true ||
+    (hasSupervisorRole ||
+      user?.allBranchesAccess === true ||
       dataAccessScope === 'all_branches' ||
       (user?.allBranchesAccess !== false &&
         (effectivePermissions.includes('companies.manage') ||

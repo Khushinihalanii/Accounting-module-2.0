@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import BreederUnitConfig from '../models/BreederUnitConfig.js';
 import BreederShed from '../models/BreederShed.js';
 import BreederFlock from '../models/BreederFlock.js';
+import BreederBreedStandardCurve from '../models/BreederBreedStandardCurve.js';
+import { computeFlockAgeFromCalendarDates } from '../utils/breederAgeAndCurve.js';
 
 const { Types } = mongoose;
 
@@ -83,18 +85,25 @@ export function formatFullDateLabel(dateKey) {
  */
 export function computeFlockAgeWeeks(flock, targetEndDate) {
   const refRaw = flock?.hatchDate || flock?.placementDate;
-  if (!refRaw) return null;
-  const ref = new Date(refRaw);
-  if (Number.isNaN(ref.getTime())) return null;
-
-  const refDayStart = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate(), 0, 0, 0, 0);
-  const diffDays = Math.floor((targetEndDate.getTime() - refDayStart.getTime()) / 86400000);
-  if (diffDays < 0) return null;
-  return Math.floor(diffDays / 7) + 1;
+  const age = computeFlockAgeFromCalendarDates(refRaw, targetEndDate);
+  return age?.curveAgeWeek ?? null;
 }
 
-export function resolveBreedStandardForWeek(breedDoc, ageWeeks) {
-  if (!breedDoc || !Array.isArray(breedDoc.weeklyStandards) || !ageWeeks) {
+export function resolveBreedStandardForWeek(breedDoc, ageWeeks, curveMap = null) {
+  if (!breedDoc || !ageWeeks) {
+    return { configured: false, stdHenDayPct: null };
+  }
+  const breedId = breedDoc._id ? String(breedDoc._id) : String(breedDoc);
+  if (curveMap instanceof Map) {
+    const curve = curveMap.get(`${breedId}::${Number(ageWeeks)}`);
+    if (curve && curve.stdHdpPct !== undefined && curve.stdHdpPct !== null) {
+      const pct = Number(curve.stdHdpPct);
+      if (Number.isFinite(pct)) {
+        return { configured: true, stdHenDayPct: Number(pct.toFixed(2)) };
+      }
+    }
+  }
+  if (!Array.isArray(breedDoc.weeklyStandards)) {
     return { configured: false, stdHenDayPct: null };
   }
   const match = breedDoc.weeklyStandards.find((row) => Number(row.weekNumber) === Number(ageWeeks));
@@ -262,7 +271,7 @@ export async function getBreederHomeDashboard(companyId, options = {}) {
   const rangeFromBounds = getLocalDayBounds(rangeFromKey);
   const companyObjId = new Types.ObjectId(companyId);
 
-  const [unitConfig, shedDocs, activeFlockDocs, totalFlockCount, dailyCol, eggCol] = await Promise.all([
+  const [unitConfig, shedDocs, activeFlockDocs, totalFlockCount, curveDocs, dailyCol, eggCol] = await Promise.all([
     BreederUnitConfig.findOne({ singletonKey: 'GLOBAL_BREEDER_UNIT', company: companyId })
       .populate('branch', 'name code')
       .lean(),
@@ -271,9 +280,19 @@ export async function getBreederHomeDashboard(companyId, options = {}) {
       .populate('breed', 'breedCode breedName speciesCategory layStartWeek peakLayWeek depletionWeek weeklyStandards')
       .lean(),
     BreederFlock.countDocuments({ company: companyId }),
+    BreederBreedStandardCurve.find({ company: companyId })
+      .select('breed ageWeek stdHdpPct stdHatchableEggPct stdCumMortalityPct')
+      .lean(),
     getExistingCollection('breeder_daily_logs'),
     getExistingCollection('breeder_egg_collections'),
   ]);
+
+  const curveMap = new Map();
+  for (const c of curveDocs) {
+    if (c.breed && c.ageWeek) {
+      curveMap.set(`${String(c.breed)}::${Number(c.ageWeek)}`, c);
+    }
+  }
 
   // 1. Shed & Flock & Live Bird KPIs
   const activeSheds = shedDocs.filter((s) => s.status === 'active').length;
@@ -470,7 +489,7 @@ export async function getBreederHomeDashboard(companyId, options = {}) {
   const flockComparison = activeFlockDocs.map((flock) => {
     const fId = String(flock._id);
     const ageWeeks = computeFlockAgeWeeks(flock, selectedBounds.end);
-    const stdInfo = resolveBreedStandardForWeek(flock.breed, ageWeeks);
+    const stdInfo = resolveBreedStandardForWeek(flock.breed, ageWeeks, curveMap);
 
     const flockEggTotal = eggByDateAndFlock.get(`${selectedDateKey}::${fId}`);
     const flockDaily = dailyByDateAndFlock.get(`${selectedDateKey}::${fId}`);
@@ -512,7 +531,7 @@ export async function getBreederHomeDashboard(companyId, options = {}) {
 
     for (const flock of activeFlockDocs) {
       const ageWeeks = computeFlockAgeWeeks(flock, end);
-      const stdInfo = resolveBreedStandardForWeek(flock.breed, ageWeeks);
+      const stdInfo = resolveBreedStandardForWeek(flock.breed, ageWeeks, curveMap);
       if (stdInfo.configured && stdInfo.stdHenDayPct !== null) {
         configuredCount += 1;
         unweighedSum += stdInfo.stdHenDayPct;

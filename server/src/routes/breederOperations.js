@@ -267,4 +267,12 @@ router.delete(
   breederOperationsController.deleteDispatch
 );
 
+// 6. Breeder Consolidated Daily / Periodic Reports
+router.get(
+  '/reports/consolidated',
+  requirePermission('breeder_reports.read'),
+  branchScope,
+  breederOperationsController.getConsolidatedBreederReport
+);
+
 export default router;

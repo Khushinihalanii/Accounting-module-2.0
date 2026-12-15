@@ -9,6 +9,7 @@ import CostCategory from '../models/CostCategory.js';
 import CostCentre from '../models/CostCentre.js';
 import Ledger from '../models/Ledger.js';
 import OperationalBatch from '../models/OperationalBatch.js';
+import { computeFlockAgeFromCalendarDates, extractCalendarDateKey } from '../utils/breederAgeAndCurve.js';
 import AuditLog from '../models/AuditLog.js';
 import {
   MASTER_CODE_CONFIG,
@@ -1047,13 +1048,102 @@ function normalizeLifecycleInput(raw) {
   const lower = trimmed.toLowerCase();
   if (lower === 'brooding') return 'Brooding';
   if (lower === 'growing') return 'Growing';
-  if (lower === 'laying') return 'Laying';
+  if (lower === 'laying' || lower === 'layering') return 'Laying';
   if (LEGACY_LIFECYCLE_STAGES.has(trimmed)) return trimmed;
   throw createServiceError(
     'Lifecycle phase must be Brooding, Growing, or Laying.',
     'VALIDATION_ERROR',
     400
   );
+}
+
+const CANONICAL_BIRD_STAGES = new Set(['Brooding', 'Growing', 'Layering']);
+
+function normalizeBirdStageInput(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    throw createServiceError(
+      'Bird stage (bird_stage) must be Brooding, Growing, or Layering.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+  const lower = String(raw).trim().toLowerCase();
+  if (lower === 'brooding' || lower === 'chick / brooding') return 'Brooding';
+  if (lower === 'growing') return 'Growing';
+  if (
+    lower === 'layering' ||
+    lower === 'laying' ||
+    lower === 'pre-lay' ||
+    lower === 'production / laying' ||
+    lower === 'depleting'
+  ) {
+    return 'Layering';
+  }
+  throw createServiceError(
+    'Bird stage (bird_stage) must be Brooding, Growing, or Layering.',
+    'VALIDATION_ERROR',
+    400
+  );
+}
+
+function birdStageToLifecycleStage(birdStage) {
+  if (birdStage === 'Growing') return 'Growing';
+  if (birdStage === 'Layering') return 'Laying';
+  return 'Brooding';
+}
+
+function deriveBirdStageFromDoc(doc) {
+  if (doc?.birdStage && CANONICAL_BIRD_STAGES.has(doc.birdStage)) {
+    return doc.birdStage;
+  }
+  const ls = String(doc?.lifecycleStage || '').trim();
+  if (ls === 'Growing') return 'Growing';
+  if (ls === 'Laying' || ls === 'Pre-Lay' || ls === 'Production / Laying' || ls === 'Depleting') {
+    return 'Layering';
+  }
+  return 'Brooding';
+}
+
+function toDateKeyLocal(rawDate) {
+  if (!rawDate) return null;
+  if (typeof rawDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawDate.trim())) {
+    return rawDate.trim();
+  }
+  const dt = new Date(rawDate);
+  if (Number.isNaN(dt.getTime())) return null;
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function parseEffectiveDateValue(rawDate, label = 'Effective date') {
+  if (!rawDate) {
+    const nowKey = toDateKeyLocal(new Date());
+    const [y, m, d] = nowKey.split('-').map((n) => Number.parseInt(n, 10));
+    return { date: new Date(y, m - 1, d, 12, 0, 0, 0), dateKey: nowKey };
+  }
+  const str = String(rawDate).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    const [y, m, d] = str.split('-').map((n) => Number.parseInt(n, 10));
+    const dt = new Date(y, m - 1, d, 12, 0, 0, 0);
+    if (
+      Number.isNaN(dt.getTime()) ||
+      dt.getFullYear() !== y ||
+      dt.getMonth() !== m - 1 ||
+      dt.getDate() !== d
+    ) {
+      throw createServiceError(`${label} is not a valid calendar date.`, 'VALIDATION_ERROR', 400);
+    }
+    return { date: dt, dateKey: str };
+  }
+  const dt = new Date(str);
+  if (Number.isNaN(dt.getTime())) {
+    throw createServiceError(`${label} is not a valid date.`, 'VALIDATION_ERROR', 400);
+  }
+  const key = toDateKeyLocal(dt);
+  const [y, m, d] = key.split('-').map((n) => Number.parseInt(n, 10));
+  return { date: new Date(y, m - 1, d, 12, 0, 0, 0), dateKey: key };
 }
 
 function toCanonicalLifecyclePhase(stage) {
@@ -1097,6 +1187,11 @@ function parseValidDate(raw, label) {
   if (!raw) {
     throw createServiceError(`${label} is required.`, 'VALIDATION_ERROR', 400);
   }
+  const key = extractCalendarDateKey(raw);
+  if (key && typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+    const [y, m, d] = key.split('-').map((n) => Number.parseInt(n, 10));
+    return new Date(y, m - 1, d, 12, 0, 0, 0);
+  }
   const dt = new Date(raw);
   if (Number.isNaN(dt.getTime())) {
     throw createServiceError(`${label} is not a valid date.`, 'VALIDATION_ERROR', 400);
@@ -1105,35 +1200,16 @@ function parseValidDate(raw, label) {
 }
 
 export function computeFlockAgeFromHousingDate(housingDateRaw, asOfDate = new Date()) {
-  if (!housingDateRaw) return null;
-  const start = new Date(housingDateRaw);
-  const now = new Date(asOfDate);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(now.getTime())) return null;
-
-  const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate(), 0, 0, 0, 0);
-  const endDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-  const totalDays = Math.floor((endDay.getTime() - startDay.getTime()) / 86400000);
-
-  if (totalDays < 0) {
-    return {
-      totalDays,
-      weeks: null,
-      days: null,
-      label: 'Scheduled (Future Housing Date)',
-      fullLabel: 'Scheduled (Future Housing Date)',
-      reference: 'housing_date',
-    };
-  }
-
-  const weeks = Math.floor(totalDays / 7);
-  const days = totalDays % 7;
+  const age = computeFlockAgeFromCalendarDates(housingDateRaw, asOfDate);
+  if (!age) return null;
   return {
-    totalDays,
-    weeks,
-    days,
-    label: `${weeks}w ${days}d`,
-    fullLabel: `${weeks} Week${weeks === 1 ? '' : 's'} ${days} Day${days === 1 ? '' : 's'}`,
-    reference: 'housing_date',
+    totalDays: age.totalDays,
+    weeks: age.weeks,
+    days: age.days,
+    curveAgeWeek: age.curveAgeWeek,
+    label: age.label,
+    fullLabel: age.fullLabel,
+    reference: age.reference,
   };
 }
 
@@ -1151,6 +1227,19 @@ function serializeFlockDoc(doc) {
       ? doc.breed.toString()
       : null;
   const batchStatus = toCanonicalBatchStatus(doc.status);
+  const birdStage = deriveBirdStageFromDoc(doc);
+  const stageHistory =
+    Array.isArray(doc.stageHistory) && doc.stageHistory.length > 0
+      ? doc.stageHistory
+      : [
+          {
+            stage: birdStage,
+            previousStage: null,
+            effectiveDate: doc.placementDate || doc.createdAt || null,
+            effectiveDateKey: toDateKeyLocal(doc.placementDate || doc.createdAt) || '',
+            remarks: 'Initial housing stage',
+          },
+        ];
 
   return {
     ...doc,
@@ -1162,6 +1251,9 @@ function serializeFlockDoc(doc) {
     opening_female_count: doc.openingFemaleCount ?? 0,
     opening_male_count: doc.openingMaleCount ?? 0,
     lifecycle_phase: toCanonicalLifecyclePhase(doc.lifecycleStage),
+    birdStage,
+    bird_stage: birdStage,
+    stageHistory,
     batch_status: batchStatus,
     age: computeFlockAgeFromHousingDate(doc.placementDate),
     cost_centre_ref: doc.costCentre || null,
@@ -1368,6 +1460,12 @@ export async function listFlocks(companyId, filters = {}) {
     }
   }
 
+  const stageFilter = filters.bird_stage !== undefined ? filters.bird_stage : filters.birdStage;
+  if (stageFilter) {
+    const normStage = normalizeBirdStageInput(stageFilter);
+    query.birdStage = normStage;
+  }
+
   const breedFilter = filters.breed_master_id || filters.breed;
   if (breedFilter && isValidObjectId(breedFilter)) {
     query.breed = breedFilter;
@@ -1379,8 +1477,9 @@ export async function listFlocks(companyId, filters = {}) {
     query.$and.push({ $or: [{ shed: shedFilter }, { 'currentSheds.shed': shedFilter }] });
   }
 
-  if (filters.branch && isValidObjectId(filters.branch)) {
-    query.branch = filters.branch;
+  const branchParam = filters.branchId || filters.branch_id || filters.branch;
+  if (branchParam && isValidObjectId(branchParam)) {
+    query.branch = branchParam;
   }
 
   if (filters.search && String(filters.search).trim()) {
@@ -1485,12 +1584,26 @@ export async function createFlock(companyId, payload = {}, userId = null) {
   const liveFemaleCount =
     payload.liveFemaleCount !== undefined ? Math.max(0, Number(payload.liveFemaleCount)) : openingFemaleCount;
 
-  const lifecycleStage =
-    payload.lifecycle_phase !== undefined
-      ? normalizeLifecycleInput(payload.lifecycle_phase)
-      : payload.lifecycleStage !== undefined
-        ? normalizeLifecycleInput(payload.lifecycleStage)
+  const rawBirdStageInput =
+    payload.bird_stage !== undefined ? payload.bird_stage : payload.birdStage;
+  const resolvedLifecycleInput =
+    payload.lifecycle_phase !== undefined ? payload.lifecycle_phase : payload.lifecycleStage;
+
+  let birdStage;
+  let lifecycleStage;
+  if (rawBirdStageInput !== undefined) {
+    birdStage = normalizeBirdStageInput(rawBirdStageInput);
+    lifecycleStage =
+      resolvedLifecycleInput !== undefined
+        ? normalizeLifecycleInput(resolvedLifecycleInput)
+        : birdStageToLifecycleStage(birdStage);
+  } else {
+    lifecycleStage =
+      resolvedLifecycleInput !== undefined
+        ? normalizeLifecycleInput(resolvedLifecycleInput)
         : 'Brooding';
+    birdStage = deriveBirdStageFromDoc({ lifecycleStage });
+  }
 
   const rawStatus = payload.batch_status !== undefined ? payload.batch_status : payload.status;
   const status = normalizeBatchStatusInput(rawStatus);
@@ -1560,7 +1673,7 @@ export async function createFlock(companyId, payload = {}, userId = null) {
         });
       }
 
-      const derivedName = String(payload.flockName || '').trim() || `${breedDoc.name || 'Breeder'} - ${assignedCode}`;
+      const derivedName = String(payload.flockName || '').trim() || `${breedDoc.breedName || breedDoc.name || 'Breeder'} - ${assignedCode}`;
 
       if (!resolvedCostCentreId && payload.autoCreateCostCentre !== false) {
         const category = await ensureBreederCostCategory(companyId, unitConfig, userId);
@@ -1610,6 +1723,18 @@ export async function createFlock(companyId, payload = {}, userId = null) {
           liveFemaleCount,
           currentSheds: normalizedSheds,
           lifecycleStage,
+          birdStage,
+          stageHistory: [
+            {
+              stage: birdStage,
+              previousStage: null,
+              effectiveDate: housingDate,
+              effectiveDateKey: toDateKeyLocal(housingDate) || toDateKeyLocal(new Date()),
+              remarks: 'Initial housing stage',
+              recordedBy: userId || null,
+              recordedAt: new Date(),
+            },
+          ],
           remarks: String(payload.remarks || '').trim(),
           status,
           createdBy: userId || null,
@@ -1748,9 +1873,66 @@ export async function updateFlock(companyId, flockId, payload = {}, userId = nul
     doc.currentSheds[0].maleCount = doc.openingMaleCount;
   }
 
+  const currentBirdStage = deriveBirdStageFromDoc(doc);
+  if (!Array.isArray(doc.stageHistory) || doc.stageHistory.length === 0) {
+    doc.stageHistory = [
+      {
+        stage: currentBirdStage,
+        previousStage: null,
+        effectiveDate: doc.placementDate || doc.createdAt || new Date(),
+        effectiveDateKey: toDateKeyLocal(doc.placementDate || doc.createdAt || new Date()),
+        remarks: 'Initial housing stage',
+        recordedBy: doc.createdBy || null,
+        recordedAt: doc.createdAt || new Date(),
+      },
+    ];
+  }
+
+  const rawBirdStage = payload.bird_stage !== undefined ? payload.bird_stage : payload.birdStage;
   const rawLifecycle = payload.lifecycle_phase !== undefined ? payload.lifecycle_phase : payload.lifecycleStage;
-  if (rawLifecycle !== undefined) {
+
+  let nextBirdStage = currentBirdStage;
+  if (rawBirdStage !== undefined) {
+    nextBirdStage = normalizeBirdStageInput(rawBirdStage);
+    doc.birdStage = nextBirdStage;
+    doc.lifecycleStage =
+      rawLifecycle !== undefined ? normalizeLifecycleInput(rawLifecycle) : birdStageToLifecycleStage(nextBirdStage);
+  } else if (rawLifecycle !== undefined) {
     doc.lifecycleStage = normalizeLifecycleInput(rawLifecycle);
+    nextBirdStage = normalizeBirdStageInput(doc.lifecycleStage);
+    doc.birdStage = nextBirdStage;
+  }
+
+  if (nextBirdStage !== currentBirdStage) {
+    const eff = parseEffectiveDateValue(
+      payload.effectiveDate ?? payload.stageEffectiveDate,
+      'Stage transition effective date'
+    );
+    const housingKey = toDateKeyLocal(doc.placementDate);
+    if (housingKey && eff.dateKey < housingKey) {
+      throw createServiceError(
+        `Stage transition effective date (${eff.dateKey}) cannot precede housing date (${housingKey}).`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+    const lastKey = doc.stageHistory[doc.stageHistory.length - 1]?.effectiveDateKey;
+    if (lastKey && eff.dateKey < lastKey) {
+      throw createServiceError(
+        `Stage transition effective date (${eff.dateKey}) cannot be earlier than the previous stage effective date (${lastKey}).`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+    doc.stageHistory.push({
+      stage: nextBirdStage,
+      previousStage: currentBirdStage,
+      effectiveDate: eff.date,
+      effectiveDateKey: eff.dateKey,
+      remarks: String(payload.stageRemarks || 'Stage updated').trim(),
+      recordedBy: userId || null,
+      recordedAt: new Date(),
+    });
   }
 
   if (payload.remarks !== undefined) doc.remarks = String(payload.remarks || '').trim();
@@ -1794,6 +1976,101 @@ export async function updateFlock(companyId, flockId, payload = {}, userId = nul
     oldValues: oldSnapshot,
     newValues: doc.toObject(),
     description: `Updated Breeder-Flock / Batch Master ${doc.flockCode}`,
+  });
+
+  return getFlockById(companyId, doc._id);
+}
+
+export async function transitionFlockStage(companyId, flockId, payload = {}, userId = null) {
+  if (!isValidObjectId(flockId)) {
+    throw createServiceError('Invalid flock ID.', 'INVALID_ID', 400);
+  }
+  const doc = await BreederFlock.findOne({ _id: flockId, company: companyId });
+  if (!doc) {
+    throw createServiceError('Breeder-Flock / Batch Master record not found.', 'NOT_FOUND', 404);
+  }
+  if (doc.status === 'closed') {
+    throw createServiceError(
+      'Closed flocks cannot transition bird stages.',
+      'FLOCK_CLOSED',
+      409
+    );
+  }
+
+  const nextStage = normalizeBirdStageInput(
+    payload.bird_stage !== undefined ? payload.bird_stage : payload.birdStage
+  );
+  const currentStage = deriveBirdStageFromDoc(doc);
+
+  if (nextStage === currentStage) {
+    throw createServiceError(
+      `Flock ${doc.flockCode} is already in ${currentStage} stage.`,
+      'STAGE_UNCHANGED',
+      400
+    );
+  }
+
+  const eff = parseEffectiveDateValue(
+    payload.effectiveDate ?? payload.effective_date,
+    'Effective date'
+  );
+  const housingKey = toDateKeyLocal(doc.placementDate);
+  if (housingKey && eff.dateKey < housingKey) {
+    throw createServiceError(
+      `Stage transition effective date (${eff.dateKey}) cannot precede housing date (${housingKey}).`,
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  if (!Array.isArray(doc.stageHistory) || doc.stageHistory.length === 0) {
+    doc.stageHistory = [
+      {
+        stage: currentStage,
+        previousStage: null,
+        effectiveDate: doc.placementDate || doc.createdAt || new Date(),
+        effectiveDateKey: housingKey || eff.dateKey,
+        remarks: 'Initial housing stage',
+        recordedBy: doc.createdBy || null,
+        recordedAt: doc.createdAt || new Date(),
+      },
+    ];
+  }
+
+  const lastEntry = doc.stageHistory[doc.stageHistory.length - 1];
+  if (lastEntry?.effectiveDateKey && eff.dateKey < lastEntry.effectiveDateKey) {
+    throw createServiceError(
+      `Effective date (${eff.dateKey}) cannot be earlier than the last stage transition date (${lastEntry.effectiveDateKey}).`,
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  const oldSnapshot = doc.toObject();
+  doc.birdStage = nextStage;
+  doc.lifecycleStage = birdStageToLifecycleStage(nextStage);
+  doc.stageHistory.push({
+    stage: nextStage,
+    previousStage: currentStage,
+    effectiveDate: eff.date,
+    effectiveDateKey: eff.dateKey,
+    remarks: String(payload.remarks || '').trim(),
+    recordedBy: userId || null,
+    recordedAt: new Date(),
+  });
+  doc.updatedBy = userId || null;
+  await doc.save();
+
+  await writeAudit({
+    action: 'BREEDER_FLOCK_STAGE_TRANSITIONED',
+    targetType: 'BreederFlock',
+    targetId: doc._id,
+    targetName: doc.flockCode,
+    companyId,
+    userId,
+    oldValues: oldSnapshot,
+    newValues: doc.toObject(),
+    description: `Transitioned Flock ${doc.flockCode} bird stage from ${currentStage} to ${nextStage} effective ${eff.dateKey}`,
   });
 
   return getFlockById(companyId, doc._id);

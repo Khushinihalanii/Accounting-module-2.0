@@ -3,6 +3,7 @@ import * as breederFeedDetailService from '../services/breederFeedDetailService.
 import * as breederEggGradingService from '../services/breederEggGradingService.js';
 import * as breederVaccinationService from '../services/breederVaccinationService.js';
 import * as breederDispatchService from '../services/breederDispatchService.js';
+import * as breederReportService from '../services/breederReportService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 function handleControllerError(res, err, next) {
@@ -574,6 +575,20 @@ export async function deleteDispatch(req, res, next) {
       req.branchId || null
     );
     return successResponse(res, data, 'Hatching egg dispatch draft deleted successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+// --- Breeder Consolidated Daily / Periodic Reports ---
+
+export async function getConsolidatedBreederReport(req, res, next) {
+  try {
+    const data = await breederReportService.getConsolidatedBreederReport(req.params.companyId, {
+      ...req.query,
+      branchId: req.branchId || req.query.branchId,
+    });
+    return successResponse(res, data);
   } catch (err) {
     return handleControllerError(res, err, next);
   }

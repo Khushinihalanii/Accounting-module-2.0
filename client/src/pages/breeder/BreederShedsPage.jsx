@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Home, Plus, Search, Eye, Edit2, PowerOff, Save, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
+import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederApi } from '../../api/breeder.js';
@@ -31,9 +32,11 @@ const EMPTY_FORM = {
 
 export default function BreederShedsPage() {
   const { selectedCompany } = useCompany();
+  const { selectedBranch, authorizedBranches, canAccessAllBranches, loadingBranches } = useBranch();
   const { hasPermission } = useAuth();
   const { notify } = useNotification();
   const companyId = selectedCompany?._id;
+  const activeBranchId = selectedBranch?._id || '';
 
   const canCreate = hasPermission('breeder_sheds.create');
   const canUpdate = hasPermission('breeder_sheds.update');
@@ -63,9 +66,10 @@ export default function BreederShedsPage() {
   const [loadingView, setLoadingView] = useState(false);
 
   const loadData = useCallback(async () => {
-    if (!companyId) return;
+    if (!companyId || loadingBranches) return;
     setLoading(true);
     try {
+      const effectiveBranchFilter = branchFilter || (!canAccessAllBranches && activeBranchId ? activeBranchId : undefined);
       const [shedRes, lookupRes] = await Promise.all([
         breederApi.listSheds(companyId, {
           paginated: true,
@@ -74,15 +78,18 @@ export default function BreederShedsPage() {
           search: search || undefined,
           status: statusFilter || undefined,
           shed_type: shedTypeFilter || undefined,
-          branch_id: branchFilter || undefined,
+          branch_id: effectiveBranchFilter,
         }),
         breederApi.getLookups(companyId).catch(() => ({})),
       ]);
 
       const lookups = lookupRes?.data || lookupRes || {};
-      const branchList = lookups.branches || [];
+      const lookupBranches = lookups.branches || [];
+      const branchList = lookupBranches.length > 0 ? lookupBranches : authorizedBranches;
       setBranches(branchList);
-      if (lookups.unitBranchId) {
+      if (activeBranchId && branchList.some((b) => String(b._id) === String(activeBranchId))) {
+        setDefaultBranchId(String(activeBranchId));
+      } else if (lookups.unitBranchId) {
         setDefaultBranchId(String(lookups.unitBranchId));
       } else if (branchList[0]?._id) {
         setDefaultBranchId(String(branchList[0]._id));
@@ -100,7 +107,7 @@ export default function BreederShedsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, page, search, statusFilter, shedTypeFilter, branchFilter, notify]);
+  }, [companyId, loadingBranches, activeBranchId, canAccessAllBranches, authorizedBranches, page, search, statusFilter, shedTypeFilter, branchFilter, notify]);
 
   useEffect(() => {
     loadData();
@@ -110,7 +117,7 @@ export default function BreederShedsPage() {
     setEditing(null);
     setForm({
       ...EMPTY_FORM,
-      branch_id: defaultBranchId || branches[0]?._id || '',
+      branch_id: activeBranchId || defaultBranchId || branches[0]?._id || '',
     });
     setFormError('');
     setModalOpen(true);

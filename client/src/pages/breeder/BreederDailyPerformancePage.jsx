@@ -28,6 +28,14 @@ import { LoadingState, EmptyState, AlertBanner } from '../../components/common/F
 
 const WATER_UNITS = ['Liters', 'Gallons', 'mL'];
 const TEMP_UNITS = ['C', 'F'];
+const BIRD_STAGES = ['Brooding', 'Growing', 'Layering'];
+const CULLING_DISPOSITIONS = [
+  { value: '', label: 'None / Not Specified' },
+  { value: 'Sold', label: 'Sold (Traceable to Sales / Accounting)' },
+  { value: 'Dead', label: 'Dead / Disposal' },
+  { value: 'Transferred', label: 'Transferred' },
+  { value: 'Other', label: 'Other' },
+];
 
 const STATUS_BADGE_MAP = {
   draft: {
@@ -82,12 +90,23 @@ function buildEmptyForm() {
     logDate: getTodayDateKey(),
     shed: '',
     flock: '',
+    birdStage: 'Brooding',
     openingFemale: '',
     openingMale: '',
+    additionsFemale: 0,
+    additionsMale: 0,
     mortalityFemale: 0,
     mortalityMale: 0,
     cullingFemale: 0,
     cullingMale: 0,
+    cullingDisposition: '',
+    culledSaleRef: '',
+    salesFemale: 0,
+    salesMale: 0,
+    transfersOutFemale: 0,
+    transfersOutMale: 0,
+    avgFemaleWeightGrams: '',
+    avgMaleWeightGrams: '',
     waterIntake: '',
     waterUnit: 'Liters',
     minTemp: '',
@@ -102,9 +121,24 @@ function formatInt(val) {
   return Number(val).toLocaleString('en-IN');
 }
 
+function formatSignedNumber(val, suffix = '') {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return '-';
+  const num = Number(val);
+  const prefix = num > 0 ? '+' : '';
+  return `${prefix}${num.toLocaleString('en-IN', { maximumFractionDigits: 2 })}${suffix}`;
+}
+
+const PERF_INDICATOR_STYLE = {
+  'Above Standard': { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' },
+  'Within Standard': { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' },
+  'Below Standard': { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' },
+  'Standard Not Configured': { bg: '#f8fafc', color: '#475569', border: '#cbd5e1' },
+  'Not Available': { bg: '#f8fafc', color: '#64748b', border: '#e2e8f0' },
+};
+
 export default function BreederDailyPerformancePage() {
   const { selectedCompany } = useCompany();
-  const { selectedBranch } = useBranch();
+  const { selectedBranch, loadingBranches, hasNoAssignedBranches } = useBranch();
   const { hasPermission } = useAuth();
   const { notify } = useNotification();
   const companyId = selectedCompany?._id;
@@ -117,6 +151,7 @@ export default function BreederDailyPerformancePage() {
 
   const [logs, setLogs] = useState([]);
   const [stats, setStats] = useState({ total: 0, draft: 0, pendingApproval: 0, approved: 0 });
+  const [stageSummary, setStageSummary] = useState({ Brooding: 0, Growing: 0, Layering: 0 });
   const [sheds, setSheds] = useState([]);
   const [flocks, setFlocks] = useState([]);
   const [masterError, setMasterError] = useState('');
@@ -135,6 +170,7 @@ export default function BreederDailyPerformancePage() {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(buildEmptyForm);
   const [loadingOpening, setLoadingOpening] = useState(false);
+  const [standardPreview, setStandardPreview] = useState(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -144,7 +180,7 @@ export default function BreederDailyPerformancePage() {
 
   const reloadAll = useCallback(
     async ({ showSpinner = false } = {}) => {
-      if (!companyId) {
+      if (!companyId || loadingBranches || hasNoAssignedBranches) {
         setLoading(false);
         return;
       }
@@ -174,6 +210,7 @@ export default function BreederDailyPerformancePage() {
             approved: 0,
           }
         );
+        setStageSummary(logRes?.stageSummary || { Brooding: 0, Growing: 0, Layering: 0 });
         setPagination(logRes?.pagination || { page: 1, limit: 15, total: 0, pages: 1 });
         setSheds(shedMeta.items || []);
         setFlocks(flockMeta.items || []);
@@ -185,14 +222,18 @@ export default function BreederDailyPerformancePage() {
         setRefreshing(false);
       }
     },
-    [companyId, branchId, page, search, shedFilter, flockFilter, statusFilter, dateFilter, notify]
+    [companyId, branchId, loadingBranches, hasNoAssignedBranches, page, search, shedFilter, flockFilter, statusFilter, dateFilter, notify]
   );
 
   useEffect(() => {
     let cancelled = false;
     async function fetchInitial() {
-      if (!companyId) {
-        if (!cancelled) setLoading(false);
+      if (loadingBranches) return;
+      if (!companyId || hasNoAssignedBranches) {
+        if (!cancelled) {
+          setLogs([]);
+          setLoading(false);
+        }
         return;
       }
       try {
@@ -220,6 +261,7 @@ export default function BreederDailyPerformancePage() {
             approved: 0,
           }
         );
+        setStageSummary(logRes?.stageSummary || { Brooding: 0, Growing: 0, Layering: 0 });
         setPagination(logRes?.pagination || { page: 1, limit: 15, total: 0, pages: 1 });
         setSheds(shedMeta.items || []);
         setFlocks(flockMeta.items || []);
@@ -236,11 +278,14 @@ export default function BreederDailyPerformancePage() {
     return () => {
       cancelled = true;
     };
-  }, [companyId, branchId, page, search, shedFilter, flockFilter, statusFilter, dateFilter, notify]);
+  }, [companyId, branchId, loadingBranches, hasNoAssignedBranches, page, search, shedFilter, flockFilter, statusFilter, dateFilter, notify]);
 
   const fetchOpeningCountsForSelection = useCallback(
-    async (shedId, flockId, logDate) => {
-      if (!companyId || !shedId || !flockId) return;
+    async (shedId, flockId, logDate, { updateCounts = true } = {}) => {
+      if (!companyId || !shedId || !flockId) {
+        setStandardPreview(null);
+        return;
+      }
       setLoadingOpening(true);
       try {
         const res = await breederOperationsApi.dailyLogs.getOpeningCounts(companyId, {
@@ -248,21 +293,33 @@ export default function BreederDailyPerformancePage() {
           flockId,
           logDate: logDate || undefined,
         });
-        setForm((prev) => {
-          if (prev.shed !== shedId || prev.flock !== flockId) return prev;
-          return {
-            ...prev,
-            openingFemale: String(res?.openingFemale ?? 0),
-            openingMale: String(res?.openingMale ?? 0),
-          };
+        setStandardPreview({
+          housingDateKey: res?.housingDateKey || null,
+          flockAge: res?.flockAge || null,
+          breed: res?.breed || null,
+          breedStandard: res?.breedStandard || null,
         });
+        if (updateCounts) {
+          setForm((prev) => {
+            if (prev.shed !== shedId || prev.flock !== flockId) return prev;
+            return {
+              ...prev,
+              birdStage: res?.birdStage || prev.birdStage || 'Brooding',
+              openingFemale: String(res?.openingFemale ?? 0),
+              openingMale: String(res?.openingMale ?? 0),
+            };
+          });
+        }
       } catch {
-        const local = breederMastersAdapter.resolveLocalOpeningCounts(shedId, flocks, flockId);
-        setForm((prev) => ({
-          ...prev,
-          openingFemale: String(local.openingFemale),
-          openingMale: String(local.openingMale),
-        }));
+        setStandardPreview(null);
+        if (updateCounts) {
+          const local = breederMastersAdapter.resolveLocalOpeningCounts(shedId, flocks, flockId);
+          setForm((prev) => ({
+            ...prev,
+            openingFemale: String(local.openingFemale),
+            openingMale: String(local.openingMale),
+          }));
+        }
       } finally {
         setLoadingOpening(false);
       }
@@ -276,6 +333,7 @@ export default function BreederDailyPerformancePage() {
     const todayKey = getTodayDateKey();
     setEditing(null);
     setFormError('');
+    setStandardPreview(null);
     setForm({
       ...buildEmptyForm(),
       logDate: todayKey,
@@ -285,26 +343,62 @@ export default function BreederDailyPerformancePage() {
     setModalOpen(true);
 
     if (defaultShedId && defaultFlockId) {
-      fetchOpeningCountsForSelection(defaultShedId, defaultFlockId, todayKey);
+      fetchOpeningCountsForSelection(defaultShedId, defaultFlockId, todayKey, { updateCounts: true });
     }
   };
 
   const openEditModal = (log) => {
     if (log.status !== 'draft') return;
+    const initShed = log.shed?._id || log.shed || '';
+    const initFlock = log.flock?._id || log.flock || '';
+    const initDate =
+      log.logDateKey ||
+      (log.logDate ? new Date(log.logDate).toISOString().slice(0, 10) : getTodayDateKey());
     setEditing(log);
     setFormError('');
+    setStandardPreview(
+      log.standardComparison
+        ? {
+            flockAge: log.flockAge || log.standardComparison.age || null,
+            breed: log.flock?.breed || log.standardComparison.breed || null,
+            breedStandard: {
+              configured: Boolean(log.standardComparison.configured),
+              message: log.standardComparison.message || '',
+              ageWeek: log.standardComparison.curveAgeWeek,
+              stdHdpPct: log.standardComparison.eggProduction?.expectedPct ?? null,
+              stdHatchableEggPct: log.standardComparison.hatchableEggs?.expectedPct ?? null,
+              stdCumMortalityPct: log.standardComparison.mortality?.expectedCumPct ?? null,
+            },
+          }
+        : null
+    );
     setForm({
-      logDate:
-        log.logDateKey ||
-        (log.logDate ? new Date(log.logDate).toISOString().slice(0, 10) : getTodayDateKey()),
-      shed: log.shed?._id || log.shed || '',
-      flock: log.flock?._id || log.flock || '',
+      logDate: initDate,
+      shed: initShed,
+      flock: initFlock,
+      birdStage: log.birdStage || 'Brooding',
       openingFemale: String(log.openingFemale ?? 0),
       openingMale: String(log.openingMale ?? 0),
+      additionsFemale: log.additionsFemale ?? 0,
+      additionsMale: log.additionsMale ?? 0,
       mortalityFemale: log.mortalityFemale ?? 0,
       mortalityMale: log.mortalityMale ?? 0,
       cullingFemale: log.cullingFemale ?? 0,
       cullingMale: log.cullingMale ?? 0,
+      cullingDisposition: log.cullingDisposition || '',
+      culledSaleRef: log.culledSaleRef || '',
+      salesFemale: log.salesFemale ?? 0,
+      salesMale: log.salesMale ?? 0,
+      transfersOutFemale: log.transfersOutFemale ?? 0,
+      transfersOutMale: log.transfersOutMale ?? 0,
+      avgFemaleWeightGrams:
+        log.avgFemaleWeightGrams !== undefined && log.avgFemaleWeightGrams !== null
+          ? String(log.avgFemaleWeightGrams)
+          : '',
+      avgMaleWeightGrams:
+        log.avgMaleWeightGrams !== undefined && log.avgMaleWeightGrams !== null
+          ? String(log.avgMaleWeightGrams)
+          : '',
       waterIntake:
         log.waterIntake !== undefined && log.waterIntake !== null ? String(log.waterIntake) : '',
       waterUnit: log.waterUnit || 'Liters',
@@ -314,6 +408,9 @@ export default function BreederDailyPerformancePage() {
       remarks: log.remarks || '',
     });
     setModalOpen(true);
+    if (initShed && initFlock) {
+      fetchOpeningCountsForSelection(initShed, initFlock, initDate, { updateCounts: false });
+    }
   };
 
   const openViewModal = async (log) => {
@@ -334,9 +431,11 @@ export default function BreederDailyPerformancePage() {
   const handleFieldSelectionChange = (field, value) => {
     const nextForm = { ...form, [field]: value };
     setForm(nextForm);
-    if (!editing && (field === 'shed' || field === 'flock' || field === 'logDate')) {
+    if (field === 'shed' || field === 'flock' || field === 'logDate') {
       if (nextForm.shed && nextForm.flock) {
-        fetchOpeningCountsForSelection(nextForm.shed, nextForm.flock, nextForm.logDate);
+        fetchOpeningCountsForSelection(nextForm.shed, nextForm.flock, nextForm.logDate, {
+          updateCounts: !editing,
+        });
       }
     }
   };
@@ -355,13 +454,23 @@ export default function BreederDailyPerformancePage() {
   // Live Closing Bird Calculations
   const openFNum = form.openingFemale === '' ? 0 : Number(form.openingFemale);
   const openMNum = form.openingMale === '' ? 0 : Number(form.openingMale);
+  const addFNum = Number(form.additionsFemale || 0);
+  const addMNum = Number(form.additionsMale || 0);
   const mortFNum = Number(form.mortalityFemale || 0);
   const mortMNum = Number(form.mortalityMale || 0);
   const cullFNum = Number(form.cullingFemale || 0);
   const cullMNum = Number(form.cullingMale || 0);
+  const saleFNum = Number(form.salesFemale || 0);
+  const saleMNum = Number(form.salesMale || 0);
+  const transFNum = Number(form.transfersOutFemale || 0);
+  const transMNum = Number(form.transfersOutMale || 0);
 
-  const computedClosingFemale = Number.isFinite(openFNum) ? openFNum - mortFNum - cullFNum : 0;
-  const computedClosingMale = Number.isFinite(openMNum) ? openMNum - mortMNum - cullMNum : 0;
+  const computedClosingFemale = Number.isFinite(openFNum)
+    ? openFNum + addFNum - mortFNum - cullFNum - saleFNum - transFNum
+    : 0;
+  const computedClosingMale = Number.isFinite(openMNum)
+    ? openMNum + addMNum - mortMNum - cullMNum - saleMNum - transMNum
+    : 0;
 
   const validateFormClient = () => {
     if (!form.logDate) return 'Date of entry is required.';
@@ -371,10 +480,16 @@ export default function BreederDailyPerformancePage() {
     const checkWhole = [
       ['Opening female bird count', form.openingFemale === '' ? null : Number(form.openingFemale)],
       ['Opening male bird count', form.openingMale === '' ? null : Number(form.openingMale)],
-      ['Female mortality', Number(form.mortalityFemale || 0)],
-      ['Male mortality', Number(form.mortalityMale || 0)],
-      ['Female culling', Number(form.cullingFemale || 0)],
-      ['Male culling', Number(form.cullingMale || 0)],
+      ['Female additions', addFNum],
+      ['Male additions', addMNum],
+      ['Female mortality', mortFNum],
+      ['Male mortality', mortMNum],
+      ['Female culling', cullFNum],
+      ['Male culling', cullMNum],
+      ['Female sales', saleFNum],
+      ['Male sales', saleMNum],
+      ['Female transfers out', transFNum],
+      ['Male transfers out', transMNum],
     ];
 
     for (const [label, val] of checkWhole) {
@@ -383,11 +498,18 @@ export default function BreederDailyPerformancePage() {
       }
     }
 
-    if (mortFNum + cullFNum > openFNum) {
-      return `Female mortality + culling (${mortFNum + cullFNum}) cannot exceed opening female bird count (${openFNum}).`;
+    if (mortFNum + cullFNum + saleFNum + transFNum > openFNum + addFNum) {
+      return `Female outflows (${mortFNum + cullFNum + saleFNum + transFNum}) cannot exceed available female birds (${openFNum + addFNum}).`;
     }
-    if (mortMNum + cullMNum > openMNum) {
-      return `Male mortality + culling (${mortMNum + cullMNum}) cannot exceed opening male bird count (${openMNum}).`;
+    if (mortMNum + cullMNum + saleMNum + transMNum > openMNum + addMNum) {
+      return `Male outflows (${mortMNum + cullMNum + saleMNum + transMNum}) cannot exceed available male birds (${openMNum + addMNum}).`;
+    }
+
+    if (form.avgFemaleWeightGrams !== '' && (!Number.isFinite(Number(form.avgFemaleWeightGrams)) || Number(form.avgFemaleWeightGrams) < 0)) {
+      return 'Average female bird weight cannot be negative.';
+    }
+    if (form.avgMaleWeightGrams !== '' && (!Number.isFinite(Number(form.avgMaleWeightGrams)) || Number(form.avgMaleWeightGrams) < 0)) {
+      return 'Average male bird weight cannot be negative.';
     }
 
     if (
@@ -418,12 +540,23 @@ export default function BreederDailyPerformancePage() {
     logDate: form.logDate,
     shed: form.shed,
     flock: form.flock,
+    birdStage: form.birdStage,
     openingFemale: Number(form.openingFemale),
     openingMale: Number(form.openingMale),
+    additionsFemale: Number(form.additionsFemale || 0),
+    additionsMale: Number(form.additionsMale || 0),
     mortalityFemale: Number(form.mortalityFemale || 0),
     mortalityMale: Number(form.mortalityMale || 0),
     cullingFemale: Number(form.cullingFemale || 0),
     cullingMale: Number(form.cullingMale || 0),
+    cullingDisposition: form.cullingDisposition || '',
+    culledSaleRef: String(form.culledSaleRef || '').trim(),
+    salesFemale: Number(form.salesFemale || 0),
+    salesMale: Number(form.salesMale || 0),
+    transfersOutFemale: Number(form.transfersOutFemale || 0),
+    transfersOutMale: Number(form.transfersOutMale || 0),
+    avgFemaleWeightGrams: form.avgFemaleWeightGrams === '' ? null : Number(form.avgFemaleWeightGrams),
+    avgMaleWeightGrams: form.avgMaleWeightGrams === '' ? null : Number(form.avgMaleWeightGrams),
     waterIntake: form.waterIntake === '' ? 0 : Number(form.waterIntake),
     waterUnit: form.waterUnit,
     minTemp: form.minTemp === '' ? null : Number(form.minTemp),
@@ -674,6 +807,34 @@ export default function BreederDailyPerformancePage() {
         </div>
       </div>
 
+      {/* Stage-wise Active Bird Counts */}
+      <div
+        className="card"
+        style={{
+          padding: '0.75rem 1rem',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.85rem',
+        }}
+      >
+        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+          Stage-Wise Live Birds
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.25rem', fontSize: '0.86rem' }}>
+          <span>
+            Brooding: <strong style={{ color: '#0369a1' }}>{formatInt(stageSummary.Brooding)}</strong>
+          </span>
+          <span>
+            Growing: <strong style={{ color: '#b45309' }}>{formatInt(stageSummary.Growing)}</strong>
+          </span>
+          <span>
+            Layering: <strong style={{ color: '#047857' }}>{formatInt(stageSummary.Layering)}</strong>
+          </span>
+        </div>
+      </div>
+
       {/* Search & Filters */}
       <div
         className="card"
@@ -828,12 +989,15 @@ export default function BreederDailyPerformancePage() {
                     <th style={{ whiteSpace: 'nowrap', width: '110px' }}>Date</th>
                     <th style={{ minWidth: '150px' }}>Shed</th>
                     <th style={{ minWidth: '165px' }}>Flock / Batch</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>Age / Wk</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>Stage</th>
                     <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Opening (F / M)</th>
                     <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Mortality (F / M)</th>
                     <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Culling (F / M)</th>
                     <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Closing (F / M)</th>
                     <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Water</th>
                     <th style={{ whiteSpace: 'nowrap' }}>Temp</th>
+                    <th style={{ whiteSpace: 'nowrap' }}>Vs Standard</th>
                     <th style={{ whiteSpace: 'nowrap', width: '140px' }}>Status</th>
                     <th style={{ textAlign: 'right', whiteSpace: 'nowrap', width: '155px' }}>Actions</th>
                   </tr>
@@ -888,6 +1052,23 @@ export default function BreederDailyPerformancePage() {
                             </div>
                           )}
                         </td>
+                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>
+                          {log.flockAge?.weeks !== null && log.flockAge?.weeks !== undefined ? (
+                            <div>
+                              <span style={{ fontWeight: 700, color: '#0f172a' }}>{log.flockAge.label}</span>
+                              {log.flockAge.curveAgeWeek && (
+                                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                  Wk {log.flockAge.curveAgeWeek}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)' }}>-</span>
+                          )}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap', fontSize: '0.78rem', fontWeight: 600, color: '#0369a1' }}>
+                          {log.birdStage || 'Brooding'}
+                        </td>
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                           {formatInt(log.openingFemale)} / {formatInt(log.openingMale)}
                         </td>
@@ -907,6 +1088,34 @@ export default function BreederDailyPerformancePage() {
                           {hasTemp
                             ? `${log.minTemp ?? '-'}–${log.maxTemp ?? '-'} °${log.tempUnit || 'C'}`
                             : '-'}
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          {(() => {
+                            const cmp = log.standardComparison;
+                            const label = cmp?.configured ? cmp.overallIndicator : 'Standard Not Configured';
+                            const st = PERF_INDICATOR_STYLE[label] || PERF_INDICATOR_STYLE['Not Available'];
+                            return (
+                              <span
+                                title={
+                                  cmp?.configured
+                                    ? `Std HDP: ${cmp.eggProduction?.expectedPct ?? '-'}%, Std Cum Mort: ${cmp.mortality?.expectedCumPct ?? '-'}%`
+                                    : cmp?.message || 'Standard data not configured for this flock age'
+                                }
+                                style={{
+                                  display: 'inline-block',
+                                  padding: '2px 8px',
+                                  borderRadius: 999,
+                                  fontSize: '0.71rem',
+                                  fontWeight: 600,
+                                  backgroundColor: st.bg,
+                                  color: st.color,
+                                  border: `1px solid ${st.border}`,
+                                }}
+                              >
+                                {cmp?.configured ? label : 'No Std'}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td style={{ whiteSpace: 'nowrap' }}>
                           <span
@@ -1143,7 +1352,76 @@ export default function BreederDailyPerformancePage() {
                     ))}
                   </select>
                 </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label required" htmlFor="daily-log-stage">
+                    Bird Stage
+                  </label>
+                  <select
+                    id="daily-log-stage"
+                    className="form-select"
+                    value={form.birdStage}
+                    onChange={(e) => setForm((p) => ({ ...p, birdStage: e.target.value }))}
+                    required
+                  >
+                    {BIRD_STAGES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+
+              {/* Calculated Flock Age & Matched Breed Standard Curve */}
+              {standardPreview && (
+                <div
+                  style={{
+                    marginTop: '0.35rem',
+                    padding: '0.75rem 0.9rem',
+                    borderRadius: 6,
+                    backgroundColor: standardPreview.breedStandard?.configured ? '#eff6ff' : '#fffbeb',
+                    border: `1px solid ${standardPreview.breedStandard?.configured ? '#bfdbfe' : '#fde68a'}`,
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    fontSize: '0.82rem',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                      Breed: {standardPreview.breed?.breedName || 'Not linked'}
+                      {standardPreview.breed?.breedCode ? ` (${standardPreview.breed.breedCode})` : ''}
+                    </div>
+                    <div style={{ color: '#475569', marginTop: 2 }}>
+                      Auto Flock Age:{' '}
+                      <strong>{standardPreview.flockAge?.fullLabel || 'Housing date not set'}</strong>
+                      {standardPreview.flockAge?.curveAgeWeek
+                        ? ` • Standard Curve Week ${standardPreview.flockAge.curveAgeWeek}`
+                        : ''}
+                    </div>
+                  </div>
+                  {standardPreview.breedStandard?.configured ? (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.85rem', color: '#1e3a8a' }}>
+                      <span>
+                        Std HDP: <strong>{standardPreview.breedStandard.stdHdpPct ?? '-'}%</strong>
+                      </span>
+                      <span>
+                        Std Hatchable: <strong>{standardPreview.breedStandard.stdHatchableEggPct ?? '-'}%</strong>
+                      </span>
+                      <span>
+                        Std Cum. Mort.: <strong>{standardPreview.breedStandard.stdCumMortalityPct ?? '-'}%</strong>
+                      </span>
+                    </div>
+                  ) : (
+                    <div style={{ fontWeight: 600, color: '#b45309' }}>
+                      {standardPreview.breedStandard?.message || 'Standard data not configured for this flock age'}
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* B. Bird Population */}
@@ -1306,6 +1584,222 @@ export default function BreederDailyPerformancePage() {
                   />
                 </div>
               </div>
+
+              {/* Additional Bird Movements, Culling Disposition & Weights */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                  gap: '0.75rem',
+                  paddingTop: '0.4rem',
+                  borderTop: '1px dashed var(--border-light, #e2e8f0)',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label" htmlFor="daily-add-female">
+                    Additions (Female)
+                  </label>
+                  <input
+                    id="daily-add-female"
+                    type="number"
+                    min="0"
+                    step="1"
+                    className="form-input"
+                    value={form.additionsFemale}
+                    onChange={(e) => setForm((p) => ({ ...p, additionsFemale: e.target.value }))}
+                  />
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label" htmlFor="daily-add-male">
+                    Additions (Male)
+                  </label>
+                  <input
+                    id="daily-add-male"
+                    type="number"
+                    min="0"
+                    step="1"
+                    className="form-input"
+                    value={form.additionsMale}
+                    onChange={(e) => setForm((p) => ({ ...p, additionsMale: e.target.value }))}
+                  />
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label" htmlFor="daily-sales-female">
+                    Sales Out (Female)
+                  </label>
+                  <input
+                    id="daily-sales-female"
+                    type="number"
+                    min="0"
+                    step="1"
+                    className="form-input"
+                    value={form.salesFemale}
+                    onChange={(e) => setForm((p) => ({ ...p, salesFemale: e.target.value }))}
+                  />
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label" htmlFor="daily-sales-male">
+                    Sales Out (Male)
+                  </label>
+                  <input
+                    id="daily-sales-male"
+                    type="number"
+                    min="0"
+                    step="1"
+                    className="form-input"
+                    value={form.salesMale}
+                    onChange={(e) => setForm((p) => ({ ...p, salesMale: e.target.value }))}
+                  />
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label" htmlFor="daily-trans-female">
+                    Transfers Out (Female)
+                  </label>
+                  <input
+                    id="daily-trans-female"
+                    type="number"
+                    min="0"
+                    step="1"
+                    className="form-input"
+                    value={form.transfersOutFemale}
+                    onChange={(e) => setForm((p) => ({ ...p, transfersOutFemale: e.target.value }))}
+                  />
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label" htmlFor="daily-trans-male">
+                    Transfers Out (Male)
+                  </label>
+                  <input
+                    id="daily-trans-male"
+                    type="number"
+                    min="0"
+                    step="1"
+                    className="form-input"
+                    value={form.transfersOutMale}
+                    onChange={(e) => setForm((p) => ({ ...p, transfersOutMale: e.target.value }))}
+                  />
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label" htmlFor="daily-culling-disp">
+                    Culling Disposition
+                  </label>
+                  <select
+                    id="daily-culling-disp"
+                    className="form-select"
+                    value={form.cullingDisposition}
+                    onChange={(e) => setForm((p) => ({ ...p, cullingDisposition: e.target.value }))}
+                  >
+                    {CULLING_DISPOSITIONS.map((opt) => (
+                      <option key={opt.value || 'none'} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label" htmlFor="daily-cull-sale-ref">
+                    Sales / Bill Traceability Ref
+                  </label>
+                  <input
+                    id="daily-cull-sale-ref"
+                    type="text"
+                    maxLength={120}
+                    className="form-input"
+                    placeholder="Invoice / Voucher ref (if Sold)"
+                    value={form.culledSaleRef}
+                    onChange={(e) => setForm((p) => ({ ...p, culledSaleRef: e.target.value }))}
+                  />
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label" htmlFor="daily-weight-female">
+                    Avg Female Weight (g)
+                  </label>
+                  <input
+                    id="daily-weight-female"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    className="form-input"
+                    placeholder="Optional"
+                    value={form.avgFemaleWeightGrams}
+                    onChange={(e) => setForm((p) => ({ ...p, avgFemaleWeightGrams: e.target.value }))}
+                  />
+                </div>
+
+                <div style={{ minWidth: 0 }}>
+                  <label className="form-label" htmlFor="daily-weight-male">
+                    Avg Male Weight (g)
+                  </label>
+                  <input
+                    id="daily-weight-male"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    className="form-input"
+                    placeholder="Optional"
+                    value={form.avgMaleWeightGrams}
+                    onChange={(e) => setForm((p) => ({ ...p, avgMaleWeightGrams: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              {/* Calculated Flock Age & Matched Breed Standard Curve */}
+              {standardPreview && (
+                <div
+                  style={{
+                    marginTop: '0.35rem',
+                    padding: '0.75rem 0.9rem',
+                    borderRadius: 6,
+                    backgroundColor: standardPreview.breedStandard?.configured ? '#eff6ff' : '#fffbeb',
+                    border: `1px solid ${standardPreview.breedStandard?.configured ? '#bfdbfe' : '#fde68a'}`,
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    fontSize: '0.82rem',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                      Breed: {standardPreview.breed?.breedName || 'Not linked'}
+                      {standardPreview.breed?.breedCode ? ` (${standardPreview.breed.breedCode})` : ''}
+                    </div>
+                    <div style={{ color: '#475569', marginTop: 2 }}>
+                      Auto Flock Age:{' '}
+                      <strong>{standardPreview.flockAge?.fullLabel || 'Housing date not set'}</strong>
+                      {standardPreview.flockAge?.curveAgeWeek
+                        ? ` • Standard Curve Week ${standardPreview.flockAge.curveAgeWeek}`
+                        : ''}
+                    </div>
+                  </div>
+                  {standardPreview.breedStandard?.configured ? (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.85rem', color: '#1e3a8a' }}>
+                      <span>
+                        Std HDP: <strong>{standardPreview.breedStandard.stdHdpPct ?? '-'}%</strong>
+                      </span>
+                      <span>
+                        Std Hatchable: <strong>{standardPreview.breedStandard.stdHatchableEggPct ?? '-'}%</strong>
+                      </span>
+                      <span>
+                        Std Cum. Mort.: <strong>{standardPreview.breedStandard.stdCumMortalityPct ?? '-'}%</strong>
+                      </span>
+                    </div>
+                  ) : (
+                    <div style={{ fontWeight: 600, color: '#b45309' }}>
+                      {standardPreview.breedStandard?.message || 'Standard data not configured for this flock age'}
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* C. Water Consumption & D. Shed Environment */}
@@ -1494,7 +1988,7 @@ export default function BreederDailyPerformancePage() {
         isOpen={viewModalOpen}
         onClose={() => setViewModalOpen(false)}
         title={viewingLog ? `Daily Shed Performance — ${viewingLog.logNumber}` : 'Daily Shed Performance'}
-        maxWidth="640px"
+        maxWidth="760px"
       >
         {loadingView ? (
           <div className="modal-body">
@@ -1536,6 +2030,176 @@ export default function BreederDailyPerformancePage() {
                     {viewingLog.flock ? `${viewingLog.flock.flockName} (${viewingLog.flock.flockCode})` : '-'}
                   </div>
                 </div>
+                <div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>Breed</div>
+                  <div style={{ fontWeight: 600 }}>
+                    {viewingLog.flock?.breed?.breedName || viewingLog.standardComparison?.breed?.breedName || '-'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>Calculated Flock Age</div>
+                  <div style={{ fontWeight: 600 }}>
+                    {viewingLog.flockAge?.fullLabel || '-'}
+                    {viewingLog.flockAge?.curveAgeWeek ? ` (Week ${viewingLog.flockAge.curveAgeWeek})` : ''}
+                  </div>
+                </div>
+              </div>
+
+              {/* Breed Standard Curve Comparison: Actual vs Expected */}
+              <div
+                style={{
+                  border: '1px solid var(--border-light, #e2e8f0)',
+                  borderRadius: 8,
+                  padding: '0.85rem',
+                  backgroundColor: '#ffffff',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.55rem' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.86rem', color: '#0f172a' }}>
+                    Breed Standard Curve Comparison (Actual vs Expected)
+                  </div>
+                  {(() => {
+                    const cmp = viewingLog.standardComparison;
+                    const label = cmp?.configured ? cmp.overallIndicator : 'Standard Not Configured';
+                    const st = PERF_INDICATOR_STYLE[label] || PERF_INDICATOR_STYLE['Not Available'];
+                    return (
+                      <span
+                        style={{
+                          padding: '2px 9px',
+                          borderRadius: 999,
+                          fontSize: '0.74rem',
+                          fontWeight: 600,
+                          backgroundColor: st.bg,
+                          color: st.color,
+                          border: `1px solid ${st.border}`,
+                        }}
+                      >
+                        {label}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                {!viewingLog.standardComparison?.configured ? (
+                  <div
+                    style={{
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: 6,
+                      backgroundColor: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      color: '#92400e',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    {viewingLog.standardComparison?.message || 'Standard data not configured for this flock age'}
+                  </div>
+                ) : (
+                  <table className="table" style={{ width: '100%', fontSize: '0.82rem' }}>
+                    <thead>
+                      <tr>
+                        <th>Performance Metric</th>
+                        <th style={{ textAlign: 'right' }}>Expected (Std)</th>
+                        <th style={{ textAlign: 'right' }}>Actual</th>
+                        <th style={{ textAlign: 'right' }}>Variance / Diff</th>
+                        <th style={{ textAlign: 'right' }}>Indicator</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[
+                        {
+                          label: 'Egg Production (HDP %)',
+                          expected:
+                            viewingLog.standardComparison.eggProduction?.expectedPct !== null
+                              ? `${viewingLog.standardComparison.eggProduction.expectedPct}% (${formatInt(
+                                  viewingLog.standardComparison.eggProduction.expectedEggs
+                                )} eggs)`
+                              : '-',
+                          actual: viewingLog.standardComparison.eggProduction?.actualAvailable
+                            ? `${viewingLog.standardComparison.eggProduction.actualPct ?? '-'}% (${formatInt(
+                                viewingLog.standardComparison.eggProduction.actualEggs
+                              )} eggs)`
+                            : 'Pending Egg Grading',
+                          variance: viewingLog.standardComparison.eggProduction?.actualAvailable
+                            ? `${formatSignedNumber(
+                                viewingLog.standardComparison.eggProduction.variancePct,
+                                '%'
+                              )} (${formatSignedNumber(viewingLog.standardComparison.eggProduction.varianceEggs)})`
+                            : '-',
+                          indicator: viewingLog.standardComparison.eggProduction?.indicator || 'Not Available',
+                        },
+                        {
+                          label: 'Hatchable Eggs (%)',
+                          expected:
+                            viewingLog.standardComparison.hatchableEggs?.expectedPct !== null
+                              ? `${viewingLog.standardComparison.hatchableEggs.expectedPct}% (${formatInt(
+                                  viewingLog.standardComparison.hatchableEggs.expectedEggs
+                                )} eggs)`
+                              : '-',
+                          actual: viewingLog.standardComparison.hatchableEggs?.actualAvailable
+                            ? `${viewingLog.standardComparison.hatchableEggs.actualPct ?? '-'}% (${formatInt(
+                                viewingLog.standardComparison.hatchableEggs.actualEggs
+                              )} eggs)`
+                            : 'Pending Egg Grading',
+                          variance: viewingLog.standardComparison.hatchableEggs?.actualAvailable
+                            ? `${formatSignedNumber(
+                                viewingLog.standardComparison.hatchableEggs.variancePct,
+                                '%'
+                              )} (${formatSignedNumber(viewingLog.standardComparison.hatchableEggs.varianceEggs)})`
+                            : '-',
+                          indicator: viewingLog.standardComparison.hatchableEggs?.indicator || 'Not Available',
+                        },
+                        {
+                          label: 'Cumulative Mortality (%)',
+                          expected:
+                            viewingLog.standardComparison.mortality?.expectedCumPct !== null
+                              ? `${viewingLog.standardComparison.mortality.expectedCumPct}% (${formatInt(
+                                  viewingLog.standardComparison.mortality.expectedCumBirds
+                                )} birds)`
+                              : '-',
+                          actual:
+                            viewingLog.standardComparison.mortality?.actualCumPct !== null
+                              ? `${viewingLog.standardComparison.mortality.actualCumPct}% (${formatInt(
+                                  viewingLog.standardComparison.mortality.actualCumBirds
+                                )} birds; Today: ${formatInt(
+                                  viewingLog.standardComparison.mortality.dailyMortalityCount
+                                )})`
+                              : '-',
+                          variance: formatSignedNumber(
+                            viewingLog.standardComparison.mortality?.varianceCumPct,
+                            '%'
+                          ),
+                          indicator: viewingLog.standardComparison.mortality?.indicator || 'Not Available',
+                        },
+                      ].map((row) => {
+                        const ist = PERF_INDICATOR_STYLE[row.indicator] || PERF_INDICATOR_STYLE['Not Available'];
+                        return (
+                          <tr key={row.label}>
+                            <td style={{ fontWeight: 600 }}>{row.label}</td>
+                            <td style={{ textAlign: 'right' }}>{row.expected}</td>
+                            <td style={{ textAlign: 'right' }}>{row.actual}</td>
+                            <td style={{ textAlign: 'right', fontWeight: 600 }}>{row.variance}</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  padding: '1px 7px',
+                                  borderRadius: 999,
+                                  fontSize: '0.7rem',
+                                  fontWeight: 600,
+                                  backgroundColor: ist.bg,
+                                  color: ist.color,
+                                  border: `1px solid ${ist.border}`,
+                                }}
+                              >
+                                {row.indicator}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
               </div>
 
               <table className="table" style={{ width: '100%' }}>

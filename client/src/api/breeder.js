@@ -102,6 +102,11 @@ export const breederApi = {
       method: 'PUT',
       body: data,
     }),
+  transitionFlockStage: (companyId, id, data) =>
+    apiRequest(`/companies/${companyId}/breeder/flocks/${id}/transition-stage`, {
+      method: 'PATCH',
+      body: data,
+    }),
   closeFlock: (companyId, id, data = {}) =>
     apiRequest(`/companies/${companyId}/breeder/flocks/${id}/close`, {
       method: 'PATCH',

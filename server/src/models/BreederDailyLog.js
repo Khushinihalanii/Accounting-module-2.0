@@ -5,6 +5,8 @@ const { Schema } = mongoose;
 export const DAILY_LOG_STATUSES = ['draft', 'pending_approval', 'approved'];
 export const WATER_UNITS = ['Liters', 'Gallons', 'mL'];
 export const TEMP_UNITS = ['C', 'F'];
+export const DAILY_BIRD_STAGES = ['Brooding', 'Growing', 'Layering'];
+export const CULLING_DISPOSITIONS = ['', 'Sold', 'Dead', 'Transferred', 'Other'];
 
 /**
  * Breeder Daily Shed Performance Entry
@@ -58,6 +60,15 @@ const breederDailyLogSchema = new Schema(
       required: [true, 'Flock/Batch reference is required'],
       index: true,
     },
+    birdStage: {
+      type: String,
+      enum: {
+        values: DAILY_BIRD_STAGES,
+        message: 'Bird stage must be Brooding, Growing, or Layering.',
+      },
+      default: 'Brooding',
+      index: true,
+    },
     openingFemale: {
       type: Number,
       required: [true, 'Opening female bird count is required'],
@@ -67,6 +78,18 @@ const breederDailyLogSchema = new Schema(
       type: Number,
       required: [true, 'Opening male bird count is required'],
       min: [0, 'Opening male bird count cannot be negative'],
+    },
+    additionsFemale: {
+      type: Number,
+      required: true,
+      min: [0, 'Female bird additions cannot be negative'],
+      default: 0,
+    },
+    additionsMale: {
+      type: Number,
+      required: true,
+      min: [0, 'Male bird additions cannot be negative'],
+      default: 0,
     },
     mortalityFemale: {
       type: Number,
@@ -92,6 +115,49 @@ const breederDailyLogSchema = new Schema(
       min: [0, 'Male culling cannot be negative'],
       default: 0,
     },
+    cullingDisposition: {
+      type: String,
+      enum: {
+        values: CULLING_DISPOSITIONS,
+        message: 'Culling disposition must be Sold, Dead, Transferred, or Other.',
+      },
+      default: '',
+    },
+    culledSaleVoucher: {
+      type: Schema.Types.ObjectId,
+      ref: 'Voucher',
+      default: null,
+    },
+    culledSaleRef: {
+      type: String,
+      trim: true,
+      maxlength: [120, 'Sales / billing traceability reference cannot exceed 120 characters'],
+      default: '',
+    },
+    salesFemale: {
+      type: Number,
+      required: true,
+      min: [0, 'Female sales cannot be negative'],
+      default: 0,
+    },
+    salesMale: {
+      type: Number,
+      required: true,
+      min: [0, 'Male sales cannot be negative'],
+      default: 0,
+    },
+    transfersOutFemale: {
+      type: Number,
+      required: true,
+      min: [0, 'Female transfers out cannot be negative'],
+      default: 0,
+    },
+    transfersOutMale: {
+      type: Number,
+      required: true,
+      min: [0, 'Male transfers out cannot be negative'],
+      default: 0,
+    },
     closingFemale: {
       type: Number,
       required: true,
@@ -101,6 +167,72 @@ const breederDailyLogSchema = new Schema(
       type: Number,
       required: true,
       min: [0, 'Closing male bird count cannot be negative'],
+    },
+    avgFemaleWeightGrams: {
+      type: Number,
+      min: [0, 'Average female weight cannot be negative'],
+      default: null,
+    },
+    avgMaleWeightGrams: {
+      type: Number,
+      min: [0, 'Average male weight cannot be negative'],
+      default: null,
+    },
+    flockAgeDays: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+    flockAgeWeeks: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+    flockAgeRemDays: {
+      type: Number,
+      min: 0,
+      max: 6,
+      default: null,
+    },
+    curveAgeWeek: {
+      type: Number,
+      min: 1,
+      default: null,
+    },
+    standardSnapshot: {
+      type: {
+        configured: { type: Boolean, default: false },
+        message: { type: String, default: '' },
+        source: {
+          type: String,
+          enum: ['curve_master', 'breed_weekly_fallback', 'unconfigured'],
+          default: 'unconfigured',
+        },
+        curveId: {
+          type: Schema.Types.ObjectId,
+          ref: 'BreederBreedStandardCurve',
+          default: null,
+        },
+        breedId: {
+          type: Schema.Types.ObjectId,
+          ref: 'BreederBreed',
+          default: null,
+        },
+        breedCode: { type: String, default: '' },
+        breedName: { type: String, default: '' },
+        ageWeek: { type: Number, default: null },
+        stdHdpPct: { type: Number, default: null },
+        stdHatchableEggPct: { type: Number, default: null },
+        stdCumMortalityPct: { type: Number, default: null },
+        curveUpdatedAt: { type: Date, default: null },
+        capturedAt: { type: Date, default: null },
+      },
+      default: null,
+      _id: false,
+    },
+    birdMovementApplied: {
+      type: Boolean,
+      default: false,
     },
     waterIntake: {
       type: Number,

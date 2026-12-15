@@ -12,7 +12,9 @@ export function BranchProvider({ children }) {
   const [authorizedBranches, setAuthorizedBranches] = useState([]);
   const [selectedBranch, setSelectedBranchState] = useState(null);
   const [canAccessAllBranches, setCanAccessAllBranches] = useState(false);
+  const [hasBranchesInCompany, setHasBranchesInCompany] = useState(true);
   const [loadingBranches, setLoadingBranches] = useState(false);
+  const [resolvedCompanyId, setResolvedCompanyId] = useState(null);
   const [branchError, setBranchError] = useState('');
 
   const refreshBranches = useCallback(async () => {
@@ -20,22 +22,40 @@ export function BranchProvider({ children }) {
       setAuthorizedBranches([]);
       setSelectedBranchState(null);
       setCanAccessAllBranches(false);
+      setHasBranchesInCompany(false);
+      setResolvedCompanyId(null);
       return;
     }
 
+    const activeCompanyId = selectedCompany._id;
     try {
       setLoadingBranches(true);
       setBranchError('');
 
-      const res = await branchesApi.listByCompany(selectedCompany._id);
+      const res = await branchesApi.listByCompany(activeCompanyId);
       const branchList = res.branches || [];
-      const hasAllAccess = Boolean(isSuperAdmin || res.canAccessAll || user?.allBranchesAccess);
+      const hasAllAccess = Boolean(
+        isSuperAdmin ||
+          res.canAccessAll ||
+          user?.allBranchesAccess ||
+          user?.canAccessAllBranches ||
+          user?.isBreederSupervisor
+      );
+      const companyHasAny =
+        res.hasBranchesInCompany !== undefined
+          ? Boolean(res.hasBranchesInCompany)
+          : branchList.length > 0;
 
       setAuthorizedBranches(branchList);
       setCanAccessAllBranches(hasAllAccess);
+      setHasBranchesInCompany(companyHasAny);
 
       const savedBranchId = localStorage.getItem('fids_active_branch_id');
-      const defaultBranchId = user?.defaultBranch?._id || user?.defaultBranch;
+      const rawDefaultBranch = res.defaultBranch || user?.defaultBranch;
+      const defaultBranchId =
+        typeof rawDefaultBranch === 'object' && rawDefaultBranch !== null
+          ? rawDefaultBranch._id
+          : rawDefaultBranch;
 
       if (hasAllAccess) {
         // Admin user: Can choose Consolidated ('all' or null) or a specific branch
@@ -61,14 +81,14 @@ export function BranchProvider({ children }) {
         setSelectedBranchState(null);
         localStorage.setItem('fids_active_branch_id', 'all');
       } else {
-        // Branch User: Must be authorized for their specific branches
+        // Branch User: Must operate within an authorized branch (never consolidated null)
         if (branchList.length === 0) {
           setSelectedBranchState(null);
           localStorage.removeItem('fids_active_branch_id');
           return;
         }
 
-        // If saved branch belongs to authorized list, restore it
+        // 1. Restore saved branch if it belongs to authorized list
         if (savedBranchId && savedBranchId !== 'all') {
           const matched = branchList.find((b) => b._id === savedBranchId);
           if (matched) {
@@ -77,7 +97,7 @@ export function BranchProvider({ children }) {
           }
         }
 
-        // If configured default branch is in authorized list, select it
+        // 2. Select configured default branch if present in authorized list
         if (defaultBranchId) {
           const defaultMatched = branchList.find((b) => b._id === defaultBranchId);
           if (defaultMatched) {
@@ -87,9 +107,10 @@ export function BranchProvider({ children }) {
           }
         }
 
-        // Strict rule: Never silently select the first branch without a valid user choice or configured default
-        setSelectedBranchState(null);
-        localStorage.removeItem('fids_active_branch_id');
+        // 3. Auto-select primary or first authorized branch so non-consolidated users have a valid branch context
+        const autoSelected = branchList.find((b) => b.isPrimary) || branchList[0];
+        setSelectedBranchState(autoSelected);
+        localStorage.setItem('fids_active_branch_id', autoSelected._id);
       }
     } catch (err) {
       console.warn('[BranchContext] Failed to load authorized branches:', err.message);
@@ -97,6 +118,7 @@ export function BranchProvider({ children }) {
       setAuthorizedBranches([]);
       setSelectedBranchState(null);
     } finally {
+      setResolvedCompanyId(activeCompanyId);
       setLoadingBranches(false);
     }
   }, [isAuthenticated, selectedCompany?._id, isSuperAdmin, user]);
@@ -136,8 +158,12 @@ export function BranchProvider({ children }) {
     return selectBranch(null);
   };
 
+  const effectiveLoadingBranches =
+    loadingBranches ||
+    (isAuthenticated && Boolean(selectedCompany?._id) && resolvedCompanyId !== selectedCompany._id);
   const isConsolidated = selectedBranch === null && canAccessAllBranches;
-  const hasNoAssignedBranches = !canAccessAllBranches && authorizedBranches.length === 0;
+  const hasNoAssignedBranches =
+    !effectiveLoadingBranches && !canAccessAllBranches && authorizedBranches.length === 0;
 
   return (
     <BranchContext.Provider
@@ -149,7 +175,8 @@ export function BranchProvider({ children }) {
         canAccessAllBranches,
         isConsolidated,
         hasNoAssignedBranches,
-        loadingBranches,
+        hasBranchesInCompany,
+        loadingBranches: effectiveLoadingBranches,
         branchError,
         refreshBranches,
       }}

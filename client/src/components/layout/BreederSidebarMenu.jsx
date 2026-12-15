@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { Bird, ShieldCheck, Dna, Home, ClipboardList, Wheat, Egg, Syringe, Truck, ChevronDown, ChevronRight } from 'lucide-react';
+import { Bird, ShieldCheck, Dna, Home, ClipboardList, Wheat, Egg, Syringe, Truck, FileBarChart2, ChevronDown, ChevronRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 
@@ -73,6 +73,12 @@ export default function BreederSidebarMenu({ accordion }) {
       label: 'Hatching Egg Dispatch',
       icon: Truck,
       permission: 'breeder_dispatch.read',
+    },
+    {
+      path: '/breeder/reports',
+      label: 'Breeder Reports',
+      icon: FileBarChart2,
+      permission: 'breeder_reports.read',
     },
   ].filter((item) => hasPermission(item.permission));
 

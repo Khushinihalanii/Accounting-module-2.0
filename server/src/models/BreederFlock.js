@@ -2,6 +2,47 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
+export const BIRD_STAGES = ['Brooding', 'Growing', 'Layering'];
+
+const stageTransitionSchema = new Schema(
+  {
+    stage: {
+      type: String,
+      enum: BIRD_STAGES,
+      required: true,
+    },
+    previousStage: {
+      type: String,
+      enum: [...BIRD_STAGES, null],
+      default: null,
+    },
+    effectiveDate: {
+      type: Date,
+      required: true,
+    },
+    effectiveDateKey: {
+      type: String,
+      required: true,
+      match: [/^\d{4}-\d{2}-\d{2}$/, 'Effective date key must be YYYY-MM-DD'],
+    },
+    remarks: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    recordedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    recordedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: true }
+);
+
 const shedAllocationSchema = new Schema(
   {
     shed: {
@@ -124,6 +165,19 @@ const breederFlockSchema = new Schema(
       ],
       default: 'Brooding',
     },
+    birdStage: {
+      type: String,
+      enum: {
+        values: BIRD_STAGES,
+        message: 'Bird stage must be Brooding, Growing, or Layering.',
+      },
+      default: 'Brooding',
+      index: true,
+    },
+    stageHistory: {
+      type: [stageTransitionSchema],
+      default: [],
+    },
     closureDate: {
       type: Date,
       default: null,
@@ -159,6 +213,16 @@ const breederFlockSchema = new Schema(
 
 breederFlockSchema.virtual('flock_batch_id').get(function getFlockBatchId() {
   return this.flockCode;
+});
+
+breederFlockSchema.virtual('bird_stage').get(function getBirdStage() {
+  if (this.birdStage && BIRD_STAGES.includes(this.birdStage)) return this.birdStage;
+  const ls = String(this.lifecycleStage || '');
+  if (ls === 'Growing') return 'Growing';
+  if (ls === 'Laying' || ls === 'Pre-Lay' || ls === 'Production / Laying' || ls === 'Depleting') {
+    return 'Layering';
+  }
+  return 'Brooding';
 });
 
 breederFlockSchema.virtual('shed_id').get(function getShedId() {

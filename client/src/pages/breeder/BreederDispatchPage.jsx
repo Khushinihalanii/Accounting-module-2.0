@@ -119,7 +119,7 @@ function parseStrictIntCheck(rawValue, fieldLabel, { min = 0, nullable = false }
 
 export default function BreederDispatchPage() {
   const { selectedCompany } = useCompany();
-  const { selectedBranch } = useBranch();
+  const { selectedBranch, loadingBranches, hasNoAssignedBranches } = useBranch();
   const { hasPermission } = useAuth();
   const { notify } = useNotification();
   const companyId = selectedCompany?._id;
@@ -162,46 +162,44 @@ export default function BreederDispatchPage() {
   const loadMasterDropdowns = useCallback(async () => {
     if (!companyId) return { flocks: [], branches: [] };
 
-    const [flockMeta, branchMeta] = await Promise.all([
+    const [flockMeta, branchMeta, optRes] = await Promise.all([
       breederMastersAdapter.listFlocksWithMeta(companyId),
       breederMastersAdapter.listBranchesWithMeta(companyId),
+      breederOperationsApi.dispatches.listMasterOptions(companyId, { branchId }).catch(() => null),
     ]);
 
-    let resolvedFlocks = flockMeta.items || [];
-    let resolvedBranches = branchMeta.items || [];
+    const optPayload = optRes?.flocks || optRes?.branches ? optRes : optRes?.data || {};
 
-    // Fallback to dispatch master-options endpoint if user lacks direct Flock/Branch read permissions
-    if (resolvedFlocks.length === 0 || resolvedBranches.length === 0) {
-      try {
-        const optRes = await breederOperationsApi.dispatches.listMasterOptions(companyId, { branchId });
-        const optPayload = optRes?.flocks || optRes?.branches ? optRes : optRes?.data || {};
-        if (resolvedFlocks.length === 0 && Array.isArray(optPayload.flocks)) {
-          resolvedFlocks = optPayload.flocks.map((f) => ({
-            _id: String(f._id),
-            code: f.flockCode || '',
-            name: f.flockName || f.flockCode || 'Unnamed Flock',
-            status: String(f.status || 'active').toLowerCase(),
-          }));
-        }
-        if (resolvedBranches.length === 0 && Array.isArray(optPayload.branches)) {
-          resolvedBranches = optPayload.branches.map((b) => ({
-            _id: String(b._id),
-            code: b.code || '',
-            name: b.name || b.code || 'Unnamed Branch',
-            status: String(b.status || 'active').toLowerCase(),
-          }));
-        }
-      } catch {
-        // Keep whatever loaded from primary APIs
-      }
+    let resolvedFlocks = flockMeta.items || [];
+    if (resolvedFlocks.length === 0 && Array.isArray(optPayload.flocks)) {
+      resolvedFlocks = optPayload.flocks.map((f) => ({
+        _id: String(f._id),
+        code: f.flockCode || '',
+        name: f.flockName || f.flockCode || 'Unnamed Flock',
+        status: String(f.status || 'active').toLowerCase(),
+      }));
     }
+
+    // Destination Hatchery / Branch should list all active company branches from Branch Master
+    // rather than being narrowed to a single source branch on branch-restricted Supervisor accounts
+    const allCompanyBranches = Array.isArray(optPayload.branches)
+      ? optPayload.branches.map((b) => ({
+          _id: String(b._id),
+          code: b.code || '',
+          name: b.name || b.code || 'Unnamed Branch',
+          status: String(b.status || 'active').toLowerCase(),
+        }))
+      : [];
+
+    const resolvedBranches =
+      allCompanyBranches.length > 0 ? allCompanyBranches : branchMeta.items || [];
 
     return { flocks: resolvedFlocks, branches: resolvedBranches };
   }, [companyId, branchId]);
 
   const loadPageData = useCallback(
     async ({ silent = false } = {}) => {
-      if (!companyId) {
+      if (!companyId || loadingBranches || hasNoAssignedBranches) {
         setLoading(false);
         return;
       }
@@ -235,14 +233,18 @@ export default function BreederDispatchPage() {
         setRefreshing(false);
       }
     },
-    [companyId, branchId, search, dateFilter, flockFilter, destBranchFilter, statusFilter, page, loadMasterDropdowns, notify]
+    [companyId, branchId, loadingBranches, hasNoAssignedBranches, search, dateFilter, flockFilter, destBranchFilter, statusFilter, page, loadMasterDropdowns, notify]
   );
 
   useEffect(() => {
     let cancelled = false;
     async function fetchInitial() {
-      if (!companyId) {
-        if (!cancelled) setLoading(false);
+      if (loadingBranches) return;
+      if (!companyId || hasNoAssignedBranches) {
+        if (!cancelled) {
+          setDispatches([]);
+          setLoading(false);
+        }
         return;
       }
       try {
@@ -277,7 +279,7 @@ export default function BreederDispatchPage() {
     return () => {
       cancelled = true;
     };
-  }, [companyId, branchId, search, dateFilter, flockFilter, destBranchFilter, statusFilter, page, loadMasterDropdowns, notify]);
+  }, [companyId, branchId, loadingBranches, hasNoAssignedBranches, search, dateFilter, flockFilter, destBranchFilter, statusFilter, page, loadMasterDropdowns, notify]);
 
   const openCreateModal = () => {
     setEditing(null);
@@ -368,7 +370,7 @@ export default function BreederDispatchPage() {
         setFormError(recCheck.error);
         return;
       }
-      const brkCheck = parseStrictIntCheck(form.transitBreakage, 'Transit Breakage', {
+      const brkCheck = parseStrictIntCheck(form.transitBreakage, 'Breakage Count (Transit Breakage)', {
         min: 0,
         nullable: true,
       });
@@ -376,11 +378,19 @@ export default function BreederDispatchPage() {
         setFormError(brkCheck.error);
         return;
       }
-      if (recCheck.value !== null || brkCheck.value !== null) {
-        const reconciledTotal = (recCheck.value ?? 0) + (brkCheck.value ?? 0);
-        if (reconciledTotal > dispCheck.value) {
+      if (recCheck.value !== null && brkCheck.value !== null) {
+        const reconciledTotal = recCheck.value + brkCheck.value;
+        if (reconciledTotal !== dispCheck.value) {
           setFormError(
-            `Quantity Received (${recCheck.value ?? 0}) + Transit Breakage (${brkCheck.value ?? 0}) cannot exceed Quantity Dispatched (${dispCheck.value}).`
+            `When reconciliation is completed, Quantity Received (${recCheck.value}) + Breakage Count (${brkCheck.value}) = ${reconciledTotal} must equal Quantity Dispatched (${dispCheck.value}).`
+          );
+          return;
+        }
+      } else if (recCheck.value !== null || brkCheck.value !== null) {
+        const partialTotal = (recCheck.value ?? 0) + (brkCheck.value ?? 0);
+        if (partialTotal > dispCheck.value) {
+          setFormError(
+            `Partial receiving quantity (${partialTotal}) cannot exceed Quantity Dispatched (${dispCheck.value}).`
           );
           return;
         }
@@ -734,7 +744,8 @@ export default function BreederDispatchPage() {
                     <th style={{ minWidth: 145 }}>Challan / QR Ref</th>
                     <th style={{ minWidth: 105, textAlign: 'right' }}>Dispatched</th>
                     <th style={{ minWidth: 100, textAlign: 'right' }}>Received</th>
-                    <th style={{ minWidth: 95, textAlign: 'right' }}>Breakage</th>
+                    <th style={{ minWidth: 115, textAlign: 'right' }}>Breakage Count</th>
+                    <th style={{ minWidth: 120, textAlign: 'right' }}>Pending Rec.</th>
                     <th style={{ minWidth: 135 }}>Status</th>
                     <th style={{ minWidth: 165, textAlign: 'right' }}>Actions</th>
                   </tr>
@@ -780,6 +791,17 @@ export default function BreederDispatchPage() {
                           {rec.transitBreakage !== null && rec.transitBreakage !== undefined
                             ? formatInt(rec.transitBreakage)
                             : 'Pending'}
+                        </td>
+                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
+                          {rec.reconciliationCompleted
+                            ? '0 (Reconciled)'
+                            : formatInt(
+                                Math.max(
+                                  0,
+                                  Number(rec.quantityDispatched || 0) -
+                                    (Number(rec.quantityReceived || 0) + Number(rec.transitBreakage || 0))
+                                )
+                              )}
                         </td>
                         <td>
                           <span
@@ -1085,7 +1107,7 @@ export default function BreederDispatchPage() {
 
                   <div>
                     <label className="form-label" htmlFor="dispatch-breakage-input">
-                      Transit Breakage (Eggs)
+                      Breakage Count / Transit Breakage (Eggs)
                     </label>
                     <input
                       id="dispatch-breakage-input"
@@ -1098,6 +1120,18 @@ export default function BreederDispatchPage() {
                       onChange={(e) => updateField('transitBreakage', e.target.value)}
                     />
                   </div>
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                  Pending Reconciliation:{' '}
+                  <strong>
+                    {Math.max(
+                      0,
+                      (Number(form.quantityDispatched) || 0) -
+                        ((form.quantityReceived !== '' ? Number(form.quantityReceived) || 0 : 0) +
+                          (form.transitBreakage !== '' ? Number(form.transitBreakage) || 0 : 0))
+                    ).toLocaleString('en-IN')}
+                  </strong>{' '}
+                  • When completed, Quantity Received + Breakage Count must equal Quantity Dispatched.
                 </div>
               </section>
             ) : (
@@ -1243,11 +1277,25 @@ export default function BreederDispatchPage() {
                   </div>
                 </div>
                 <div>
-                  <div style={{ color: 'var(--text-muted)', fontSize: '0.74rem' }}>Transit Breakage</div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.74rem' }}>Breakage Count (Transit Breakage)</div>
                   <div style={{ fontWeight: 700, color: viewingRecord.transitBreakage ? '#b45309' : 'var(--text-muted)' }}>
                     {viewingRecord.transitBreakage !== null && viewingRecord.transitBreakage !== undefined
                       ? formatInt(viewingRecord.transitBreakage)
                       : 'Pending'}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '0.74rem' }}>Pending Reconciliation</div>
+                  <div style={{ fontWeight: 700, color: viewingRecord.reconciliationCompleted ? '#047857' : '#b45309' }}>
+                    {viewingRecord.reconciliationCompleted
+                      ? '0 (Reconciled)'
+                      : formatInt(
+                          Math.max(
+                            0,
+                            Number(viewingRecord.quantityDispatched || 0) -
+                              (Number(viewingRecord.quantityReceived || 0) + Number(viewingRecord.transitBreakage || 0))
+                          )
+                        )}
                   </div>
                 </div>
               </div>
