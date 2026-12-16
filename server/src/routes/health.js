@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { checkDbHealth } from '../config/db.js';
-import { successResponse, errorResponse } from '../utils/response.js';
+import { env } from '../config/env.js';
+import { successResponse } from '../utils/response.js';
 
 const router = Router();
 
@@ -11,11 +12,11 @@ router.get('/health', (req, res) => {
     api: 'ok',
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
-    environment: process.env.NODE_ENV || 'development',
+    environment: env.nodeEnv === 'production' ? 'production' : process.env.NODE_ENV || 'development',
   });
 });
 
-// GET /api/health/db - Database connectivity status
+// GET /api/health/db - Database connectivity status (redacts internal host/DB details publicly)
 router.get('/health/db', async (req, res) => {
   const dbHealth = await checkDbHealth();
 
@@ -24,8 +25,6 @@ router.get('/health/db', async (req, res) => {
       success: true,
       api: 'ok',
       database: 'connected',
-      databaseName: dbHealth.databaseName,
-      host: dbHealth.host,
     });
   }
 
@@ -38,7 +37,10 @@ router.get('/health/db', async (req, res) => {
     reconnectAttempts: dbHealth.reconnectAttempts || 0,
     error: {
       code: dbHealth.lastErrorCategory || 'DATABASE_UNAVAILABLE',
-      message: dbHealth.lastErrorMessage || 'Database connection is currently unavailable.',
+      message:
+        env.nodeEnv === 'production'
+          ? 'Database connection is currently unavailable.'
+          : dbHealth.lastErrorMessage || 'Database connection is currently unavailable.',
     },
   });
 });

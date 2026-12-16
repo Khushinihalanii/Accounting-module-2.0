@@ -52,6 +52,8 @@ test('GET /api/health/db returns 200 with database connected when DB is up', asy
   assert.strictEqual(res.body.success, true);
   assert.strictEqual(res.body.api, 'ok');
   assert.strictEqual(res.body.database, 'connected');
+  assert.strictEqual(res.body.databaseName, undefined);
+  assert.strictEqual(res.body.host, undefined);
 });
 
 test('Readiness gate rejects /api/auth/setup-status & /api/auth/login with 503 when disconnected, then recovers cleanly', async () => {

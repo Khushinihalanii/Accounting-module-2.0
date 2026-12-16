@@ -749,15 +749,28 @@ describe('Breeder Operations – Vaccination / Medicine Log API, Validations, Wo
     assert.equal(String(saveRes.body.data.medicineItem._id), String(testMed._id));
   });
 
-  test('6. Designated temporary TEST Medicine items persist in isolated collection, allow optional stockBatchLotId, and preserve historical records when disabled', async () => {
+  test('6. Temporary TEST Medicine items are closed by default, work only when BREEDER_ALLOW_TEST_MASTERS=true, and preserve historical records when disabled', async () => {
     const stockItemsBefore = await StockItem.countDocuments({ company: companyAId });
 
-    const optRes = await request(app)
+    const prevFlagOuter = process.env.BREEDER_ALLOW_TEST_MASTERS;
+    delete process.env.BREEDER_ALLOW_TEST_MASTERS;
+
+    const defaultClosedRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/vaccinations/medicine-options`)
       .set('Authorization', `Bearer ${creatorNoApproveToken}`)
       .set('X-Branch-Id', branchAId);
-    assert.equal(optRes.status, 200);
-    assert.equal(optRes.body.data.testingModeEnabled, true);
+    assert.equal(defaultClosedRes.status, 200);
+    assert.equal(defaultClosedRes.body.data.testingModeEnabled, false);
+    assert.equal(defaultClosedRes.body.data.medicineItems.some((m) => m.isTestMaster), false);
+
+    process.env.BREEDER_ALLOW_TEST_MASTERS = 'true';
+    try {
+      const optRes = await request(app)
+        .get(`/api/companies/${companyAId}/breeder/vaccinations/medicine-options`)
+        .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+        .set('X-Branch-Id', branchAId);
+      assert.equal(optRes.status, 200);
+      assert.equal(optRes.body.data.testingModeEnabled, true);
 
     const expectedMedicines = [
       "TEST - Marek's Vaccine",
@@ -891,6 +904,13 @@ describe('Breeder Operations – Vaccination / Medicine Log API, Validations, Wo
         delete process.env.BREEDER_ALLOW_TEST_MASTERS;
       } else {
         process.env.BREEDER_ALLOW_TEST_MASTERS = prevFlag;
+      }
+    }
+    } finally {
+      if (prevFlagOuter === undefined) {
+        delete process.env.BREEDER_ALLOW_TEST_MASTERS;
+      } else {
+        process.env.BREEDER_ALLOW_TEST_MASTERS = prevFlagOuter;
       }
     }
   });

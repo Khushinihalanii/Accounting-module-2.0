@@ -512,9 +512,12 @@ async function _checkBranchAccess(req, res, next, options = {}) {
     // 2. Resolve Branch ID: explicit params/query/body take precedence over ambient header fallback
     const explicitBranch =
       req.params.branchId ??
+      req.params.branch_id ??
       req.query.branchId ??
+      req.query.branch_id ??
       req.query.branch ??
       req.body?.branchId ??
+      req.body?.branch_id ??
       req.body?.branch;
 
     let branchId = explicitBranch !== undefined ? explicitBranch : req.headers['x-branch-id'];

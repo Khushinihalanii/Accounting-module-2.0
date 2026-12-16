@@ -11,6 +11,11 @@ import * as breederMasterController from '../controllers/breederMasterController
 import breederOperationsRoutes from './breederOperations.js';
 
 const router = Router({ mergeParams: true });
+const branchScope = requireBranchAccess({
+  required: false,
+  allowConsolidated: true,
+  allowSuperAdmin: true,
+});
 
 router.use(authenticate);
 router.use(requireBreederAccess);
@@ -28,6 +33,7 @@ router.get(
     'breeder_egg_grading.read',
     'breeder_reports.read',
   ]),
+  branchScope,
   breederMasterController.getHomeDashboard
 );
 
@@ -95,38 +101,40 @@ router.delete(
 
 // Breeder-Shed Master
 router.get('/sheds/next-code', requirePermission('breeder_sheds.create'), breederMasterController.previewShedCode);
-router.get('/sheds', requirePermission('breeder_sheds.read'), breederMasterController.listSheds);
-router.get('/sheds/:id', requirePermission('breeder_sheds.read'), breederMasterController.getShed);
-router.post('/sheds', requirePermission('breeder_sheds.create'), breederMasterController.createShed);
-router.put('/sheds/:id', requirePermission('breeder_sheds.update'), breederMasterController.updateShed);
+router.get('/sheds', requirePermission('breeder_sheds.read'), branchScope, breederMasterController.listSheds);
+router.get('/sheds/:id', requirePermission('breeder_sheds.read'), branchScope, breederMasterController.getShed);
+router.post('/sheds', requirePermission('breeder_sheds.create'), branchScope, breederMasterController.createShed);
+router.put('/sheds/:id', requirePermission('breeder_sheds.update'), branchScope, breederMasterController.updateShed);
 router.patch(
   '/sheds/:id/deactivate',
   requirePermission(['breeder_sheds.update', 'breeder_sheds.delete']),
+  branchScope,
   breederMasterController.deactivateShed
 );
 router.delete(
   '/sheds/:id',
   requirePermission('breeder_sheds.delete'),
-  requireBranchAccess({ required: false, allowConsolidated: true, allowSuperAdmin: true }),
+  branchScope,
   breederMasterController.deleteShed
 );
 
 // Breeder-Flock / Batch Master
 router.get('/flocks/next-code', requirePermission('breeder_flocks.create'), breederMasterController.previewFlockCode);
-router.get('/flocks', requirePermission('breeder_flocks.read'), breederMasterController.listFlocks);
-router.get('/flocks/:id', requirePermission('breeder_flocks.read'), breederMasterController.getFlock);
-router.post('/flocks', requirePermission('breeder_flocks.create'), breederMasterController.createFlock);
-router.put('/flocks/:id', requirePermission('breeder_flocks.update'), breederMasterController.updateFlock);
+router.get('/flocks', requirePermission('breeder_flocks.read'), branchScope, breederMasterController.listFlocks);
+router.get('/flocks/:id', requirePermission('breeder_flocks.read'), branchScope, breederMasterController.getFlock);
+router.post('/flocks', requirePermission('breeder_flocks.create'), branchScope, breederMasterController.createFlock);
+router.put('/flocks/:id', requirePermission('breeder_flocks.update'), branchScope, breederMasterController.updateFlock);
 router.patch(
   '/flocks/:id/transition-stage',
   requirePermission('breeder_flocks.update'),
+  branchScope,
   breederMasterController.transitionFlockStage
 );
-router.patch('/flocks/:id/close', requirePermission('breeder_flocks.approve'), breederMasterController.closeFlock);
+router.patch('/flocks/:id/close', requirePermission('breeder_flocks.approve'), branchScope, breederMasterController.closeFlock);
 router.delete(
   '/flocks/:id',
   requirePermission('breeder_flocks.delete'),
-  requireBranchAccess({ required: false, allowConsolidated: true, allowSuperAdmin: true }),
+  branchScope,
   breederMasterController.deleteFlock
 );
 

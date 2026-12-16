@@ -27,7 +27,7 @@ export async function listDailyLogFlockOptions(req, res, next) {
   try {
     const data = await breederDailyLogService.listFlockOptionsForDailyLog(req.params.companyId, {
       shedId: req.query.shedId || req.query.shed_id,
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {
@@ -52,7 +52,7 @@ export async function listDailyLogs(req, res, next) {
   try {
     const data = await breederDailyLogService.listDailyLogs(req.params.companyId, {
       ...req.query,
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {
@@ -149,7 +149,7 @@ export async function deleteDailyLog(req, res, next) {
 export async function listFeedMasterOptions(req, res, next) {
   try {
     const data = await breederFeedDetailService.listFeedMasterOptions(req.params.companyId, {
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {
@@ -161,7 +161,7 @@ export async function listFeedDetails(req, res, next) {
   try {
     const data = await breederFeedDetailService.listFeedDetails(req.params.companyId, {
       ...req.query,
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {
@@ -272,7 +272,7 @@ export async function deleteFeedDetail(req, res, next) {
 export async function listEggGradingDailyLogOptions(req, res, next) {
   try {
     const data = await breederEggGradingService.listDailyLogOptionsForGrading(req.params.companyId, {
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {
@@ -284,7 +284,7 @@ export async function listEggGradings(req, res, next) {
   try {
     const data = await breederEggGradingService.listEggGradings(req.params.companyId, {
       ...req.query,
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {
@@ -381,7 +381,7 @@ export async function deleteEggGrading(req, res, next) {
 export async function listVaccinationFlockOptions(req, res, next) {
   try {
     const data = await breederVaccinationService.listFlockOptionsForVaccination(req.params.companyId, {
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {
@@ -411,7 +411,7 @@ export async function listVaccinationLogs(req, res, next) {
   try {
     const data = await breederVaccinationService.listVaccinationLogs(req.params.companyId, {
       ...req.query,
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {
@@ -508,7 +508,7 @@ export async function deleteVaccinationLog(req, res, next) {
 export async function listDispatchMasterOptions(req, res, next) {
   try {
     const data = await breederDispatchService.listDispatchMasterOptions(req.params.companyId, {
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {
@@ -520,7 +520,7 @@ export async function listDispatches(req, res, next) {
   try {
     const data = await breederDispatchService.listDispatches(req.params.companyId, {
       ...req.query,
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {
@@ -618,7 +618,7 @@ export async function getConsolidatedBreederReport(req, res, next) {
   try {
     const data = await breederReportService.getConsolidatedBreederReport(req.params.companyId, {
       ...req.query,
-      branchId: req.branchId || req.query.branchId,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {

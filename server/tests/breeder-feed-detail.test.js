@@ -537,17 +537,32 @@ describe('Breeder Operations – Shed Daily Feed Detail API, Workflow & Inventor
     assert.equal(String(saveRes.body.data.godown._id), String(testWh._id));
   });
 
-  test('6. Designated temporary TEST Feed Items & Godowns persist in isolated collection, hydrate in listings/reports, and block new saves when disabled', async () => {
+  test('6. Temporary TEST Feed Items & Godowns are closed by default, work only when BREEDER_ALLOW_TEST_MASTERS=true, and hydrate historical records after closing', async () => {
     const stockItemsBefore = await StockItem.countDocuments({ company: companyAId });
     const warehousesBefore = await Warehouse.countDocuments({ company: companyAId });
 
-    // Fetch master options — designated TEST options are seeded strictly into BreederTestInventoryMaster
-    const optRes = await request(app)
+    const prevFlagOuter = process.env.BREEDER_ALLOW_TEST_MASTERS;
+    delete process.env.BREEDER_ALLOW_TEST_MASTERS;
+
+    // Closed by default when BREEDER_ALLOW_TEST_MASTERS is unset
+    const defaultClosedRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/feed-details/master-options`)
       .set('Authorization', `Bearer ${creatorNoApproveToken}`)
       .set('X-Branch-Id', branchAId);
-    assert.equal(optRes.status, 200);
-    assert.equal(optRes.body.data.testingModeEnabled, true);
+    assert.equal(defaultClosedRes.status, 200);
+    assert.equal(defaultClosedRes.body.data.testingModeEnabled, false);
+    assert.equal(defaultClosedRes.body.data.feedItems.some((i) => i.isTestMaster), false);
+    assert.equal(defaultClosedRes.body.data.godowns.some((g) => g.isTestMaster), false);
+
+    process.env.BREEDER_ALLOW_TEST_MASTERS = 'true';
+    try {
+      // Fetch master options — designated TEST options are seeded strictly into BreederTestInventoryMaster
+      const optRes = await request(app)
+        .get(`/api/companies/${companyAId}/breeder/feed-details/master-options`)
+        .set('Authorization', `Bearer ${creatorNoApproveToken}`)
+        .set('X-Branch-Id', branchAId);
+      assert.equal(optRes.status, 200);
+      assert.equal(optRes.body.data.testingModeEnabled, true);
 
     const expectedFeeds = [
       'TEST - Pre-Starter Feed',
@@ -697,6 +712,13 @@ describe('Breeder Operations – Shed Daily Feed Detail API, Workflow & Inventor
         delete process.env.BREEDER_ALLOW_TEST_MASTERS;
       } else {
         process.env.BREEDER_ALLOW_TEST_MASTERS = prevFlag;
+      }
+    }
+    } finally {
+      if (prevFlagOuter === undefined) {
+        delete process.env.BREEDER_ALLOW_TEST_MASTERS;
+      } else {
+        process.env.BREEDER_ALLOW_TEST_MASTERS = prevFlagOuter;
       }
     }
   });

@@ -41,7 +41,7 @@ export function validateEnv() {
 }
 
 export function isBreederTestMastersEnabled() {
-  return process.env.BREEDER_ALLOW_TEST_MASTERS !== 'false';
+  return process.env.BREEDER_ALLOW_TEST_MASTERS === 'true';
 }
 
 export const env = {
