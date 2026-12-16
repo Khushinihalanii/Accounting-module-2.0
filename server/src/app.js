@@ -63,33 +63,52 @@ import systemSettingsRoutes from './routes/systemSettings.js';
 
 const app = express();
 
+// Trust reverse proxy headers (Render / Vercel) so rate limiters and cookies work reliably
+if (process.env.RENDER || process.env.VERCEL || env.nodeEnv === 'production') {
+  app.set('trust proxy', 1);
+}
+
 // Security headers
 app.use(helmet());
 
-// CORS configuration
-const allowedOrigins = [
-  env.clientOrigin,
-  ...(env.nodeEnv !== 'production'
-    ? [
-        'http://localhost:5173',
-        'http://127.0.0.1:5173',
-        'http://localhost:5174',
-        'http://127.0.0.1:5174',
-      ]
-    : []),
-].filter(Boolean);
+// CORS configuration (configured frontend origin(s) in production + localhost only outside production)
+const allowedOrigins = Array.from(
+  new Set(
+    [
+      ...(Array.isArray(env.clientOrigins) ? env.clientOrigins : [env.clientOrigin]),
+      ...(env.nodeEnv !== 'production'
+        ? [
+            'http://localhost:5173',
+            'http://127.0.0.1:5173',
+            'http://localhost:5174',
+            'http://127.0.0.1:5174',
+          ]
+        : []),
+    ]
+      .map((o) => String(o || '').trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+  )
+);
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (!origin) {
         return callback(null, true);
       }
-      return callback(new Error(`CORS origin ${origin} not allowed by policy.`));
+      const normalizedOrigin = origin.replace(/\/+$/, '');
+      if (allowedOrigins.includes(normalizedOrigin)) {
+        return callback(null, true);
+      }
+      const corsErr = new Error(`CORS origin ${origin} not allowed by policy.`);
+      corsErr.statusCode = 403;
+      corsErr.code = 'CORS_NOT_ALLOWED';
+      return callback(corsErr);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Branch-Id', 'X-Company-Id', 'X-Active-Role-Context'],
+    exposedHeaders: ['Content-Disposition'],
   })
 );
 

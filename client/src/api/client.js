@@ -1,6 +1,15 @@
 import { notify } from '../utils/notificationStore.js';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+export function resolveApiBaseUrl() {
+  const raw = String(import.meta.env.VITE_API_BASE_URL || '/api').trim().replace(/\/+$/, '');
+  if (!raw) return '/api';
+  if (/^https?:\/\/[^/]+$/i.test(raw)) {
+    return `${raw}/api`;
+  }
+  return raw;
+}
+
+const API_BASE_URL = resolveApiBaseUrl();
 
 export class ApiError extends Error {
   constructor(message, code = 'API_ERROR', status = 500, details = null) {

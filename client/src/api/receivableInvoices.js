@@ -1,6 +1,6 @@
-import { apiRequest, ApiError } from './client.js';
+import { apiRequest, ApiError, resolveApiBaseUrl } from './client.js';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+const API_BASE_URL = resolveApiBaseUrl();
 
 async function fetchPdfBlob(companyId, id, disposition = 'attachment') {
   const token = localStorage.getItem('fids_token');

@@ -5,10 +5,14 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Load .env from server root; override shell-level stale values outside automated test runs
+// Load .env from server root; never override production, Render, or automated test env vars
 dotenv.config({
   path: path.resolve(__dirname, '../../.env'),
-  override: process.env.NODE_ENV !== 'test' && !process.env.MONGODB_URI_TEST,
+  override:
+    process.env.NODE_ENV !== 'production' &&
+    process.env.NODE_ENV !== 'test' &&
+    !process.env.MONGODB_URI_TEST &&
+    !process.env.RENDER,
 });
 
 const requiredEnvVars = ['MONGODB_URI', 'JWT_SECRET'];
@@ -27,6 +31,17 @@ export function getMongoTargetSummary(uri = process.env.MONGODB_URI || '') {
   return { host: primaryHost, databaseName, isAtlas, isTls };
 }
 
+export function parseOriginList(...values) {
+  return Array.from(
+    new Set(
+      values
+        .flatMap((v) => String(v || '').split(','))
+        .map((origin) => origin.trim().replace(/\/+$/, ''))
+        .filter(Boolean)
+    )
+  );
+}
+
 export function validateEnv() {
   const missing = requiredEnvVars.filter((key) => !process.env[key]);
   if (missing.length > 0) {
@@ -38,17 +53,35 @@ export function validateEnv() {
   if (!target.databaseName || target.databaseName === 'default') {
     throw new Error('FATAL CONFIGURATION ERROR: MONGODB_URI must explicitly specify the target database name.');
   }
+  if (process.env.NODE_ENV === 'production') {
+    if (!process.env.CLIENT_ORIGIN && !process.env.CORS_ALLOWED_ORIGINS) {
+      console.warn(
+        '[Config Warning] CLIENT_ORIGIN is not set in production. Cross-origin browser requests will be rejected by CORS.'
+      );
+    }
+    if (!process.env.SESSION_SECRET) {
+      console.warn('[Config Warning] SESSION_SECRET is not set in production; using fallback cookie signing secret.');
+    }
+  }
 }
 
 export function isBreederTestMastersEnabled() {
   return process.env.BREEDER_ALLOW_TEST_MASTERS === 'true';
 }
 
+const configuredOrigins = parseOriginList(process.env.CLIENT_ORIGIN, process.env.CORS_ALLOWED_ORIGINS);
+
 export const env = {
   port: parseInt(process.env.PORT, 10) || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
   mongodbUri: process.env.MONGODB_URI,
-  clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
+  clientOrigin: configuredOrigins[0] || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:5173'),
+  clientOrigins:
+    configuredOrigins.length > 0
+      ? configuredOrigins
+      : process.env.NODE_ENV === 'production'
+        ? []
+        : ['http://localhost:5173'],
   jwtSecret: process.env.JWT_SECRET,
   sessionSecret: process.env.SESSION_SECRET || 'fids_session_secret_default_fallback_2026',
   superAdminSetupKey: process.env.SUPER_ADMIN_SETUP_KEY || '',

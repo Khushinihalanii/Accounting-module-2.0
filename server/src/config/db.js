@@ -3,10 +3,12 @@ import mongoose from 'mongoose';
 import { execSync } from 'child_process';
 import { env, getMongoTargetSummary } from './env.js';
 
-try {
-  dns.setDefaultResultOrder('ipv4first');
-  dns.setServers(['8.8.8.8', '1.1.1.1']);
-} catch {}
+if (!process.env.RENDER && !process.env.VERCEL && process.env.NODE_ENV !== 'production') {
+  try {
+    dns.setDefaultResultOrder('ipv4first');
+    dns.setServers(['8.8.8.8', '1.1.1.1']);
+  } catch {}
+}
 
 const READY_STATE_LABELS = {
   0: 'disconnected',
@@ -382,7 +384,7 @@ export async function connectDB(uri = getEffectiveUri()) {
     connectTimeoutMS: 8000,
     socketTimeoutMS: 45000,
     heartbeatFrequencyMS: 10000,
-    maxPoolSize: 20,
+    maxPoolSize: process.env.VERCEL ? 5 : 20,
     autoIndex: true,
   };
 

@@ -31,6 +31,15 @@ import {
 } from '../utils/tenantScope.js';
 import { serializePublicSettings } from '../services/systemSettingsService.js';
 
+function getAuthCookieOptions() {
+  const isProd = env.nodeEnv === 'production';
+  return {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+  };
+}
+
 function maskEmail(str) {
   if (!str || typeof str !== 'string') return 'unknown';
   const parts = str.split('@');
@@ -99,9 +108,7 @@ export async function setupSuperAdmin(req, res, next) {
     const token = generateToken(user);
 
     res.cookie('fids_token', token, {
-      httpOnly: true,
-      secure: env.nodeEnv === 'production',
-      sameSite: 'lax',
+      ...getAuthCookieOptions(),
       maxAge: 24 * 60 * 60 * 1000,
     });
 
@@ -217,9 +224,7 @@ export async function login(req, res, next) {
     console.log(`[Auth] Login successful: '${maskedEmail}' [ID: ${user._id}, SuperAdmin: ${isSuperAdmin}, DB: ${dbName} @ ${dbHost}]`);
 
     res.cookie('fids_token', token, {
-      httpOnly: true,
-      secure: env.nodeEnv === 'production',
-      sameSite: 'lax',
+      ...getAuthCookieOptions(),
       maxAge: 24 * 60 * 60 * 1000,
     });
 
@@ -307,7 +312,7 @@ export async function login(req, res, next) {
 }
 
 export async function logout(req, res) {
-  res.clearCookie('fids_token');
+  res.clearCookie('fids_token', getAuthCookieOptions());
   return successResponse(res, { message: 'Logged out successfully.' });
 }
 

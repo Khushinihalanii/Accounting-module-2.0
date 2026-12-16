@@ -10,6 +10,9 @@
     "setup:admin": "node scripts/initAdmin.js",
     "test": "node --test --test-concurrency=1 tests/**/*.test.js"
   },
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",

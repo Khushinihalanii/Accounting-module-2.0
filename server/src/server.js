@@ -109,12 +109,14 @@ async function startServer() {
 
     const dbTarget = getMongoTargetSummary(env.mongodbUri);
     console.log(`====================================================`);
-    console.log(` FIDS Accounting ERP Server running on port ${env.port}`);
+    console.log(` FIDS Accounting ERP Server running on 0.0.0.0:${env.port}`);
     console.log(` Environment: ${env.nodeEnv}`);
     console.log(` Database Ready: ${dbReadyAtStartup ? 'YES' : 'NO (background reconnection active; auth routes gated with 503)'}`);
     console.log(` Database Host: ${dbTarget.host} | Database Name: ${dbTarget.databaseName}`);
-    console.log(` Health Check: http://localhost:${env.port}/api/health`);
-    console.log(` Database Check: http://localhost:${env.port}/api/health/db`);
+    if (env.nodeEnv !== 'production') {
+      console.log(` Health Check: http://localhost:${env.port}/api/health`);
+      console.log(` Database Check: http://localhost:${env.port}/api/health/db`);
+    }
     console.log(`====================================================`);
 
     // Handle graceful shutdown
