@@ -17,9 +17,9 @@ const READY_STATE_LABELS = {
   3: 'disconnecting',
 };
 
-const PING_CACHE_TTL_MS = 3000;
-const PING_TIMEOUT_MS = 2500;
-const RECONNECT_DELAYS_MS = [5000, 10000, 15000, 30000];
+const PING_CACHE_TTL_MS = 5000;
+const PING_TIMEOUT_MS = 4000;
+const RECONNECT_DELAYS_MS = [5000, 10000, 15000, 30000, 60000];
 
 let connectionPromise = null;
 let explicitDisconnect = false;
@@ -34,6 +34,7 @@ const dbState = {
   lastConnectedAt: null,
   lastDisconnectedAt: null,
   lastPingAt: 0,
+  consecutivePingFailures: 0,
   reconnectAttempts: 0,
 };
 
@@ -147,25 +148,36 @@ function recordDbError(err) {
 }
 
 function getEffectiveUri(uriOverride) {
-  return uriOverride || activeUri || process.env.MONGODB_URI || env.mongodbUri;
+  const raw = uriOverride || activeUri || process.env.MONGODB_URI || env.mongodbUri || '';
+  return typeof raw === 'string' ? raw.trim() : '';
 }
 
-function resolveSrvFallback(uri) {
+async function resolveSrvFallback(uri) {
   if (!uri || !uri.startsWith('mongodb+srv://')) return null;
   const match = uri.match(/^mongodb\+srv:\/\/([^@]+)@([^/?]+)(\/[^?]*)?(\?.*)?$/);
   if (!match) return null;
   const [, auth, host, db = '', query = ''] = match;
   try {
-    const out = execSync(`nslookup -type=SRV _mongodb._tcp.${host}`, { timeout: 5000 }).toString();
-    const hosts = [];
-    const lines = out.split(/\r?\n/);
-    for (const line of lines) {
-      const m = line.match(/svr hostname\s*=\s*([^\s]+)/i);
-      if (m) hosts.push(m[1].replace(/\.$/, '') + ':27017');
+    let hosts = [];
+    try {
+      const records = await Promise.race([
+        dns.promises.resolveSrv(`_mongodb._tcp.${host}`),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('SRV timeout')), 4000)),
+      ]);
+      hosts = (records || []).map((r) => `${String(r.name).replace(/\.$/, '')}:${r.port || 27017}`);
+    } catch {
+      if (process.platform === 'win32') {
+        const out = execSync(`nslookup -type=SRV _mongodb._tcp.${host}`, { timeout: 4000 }).toString();
+        const lines = out.split(/\r?\n/);
+        for (const line of lines) {
+          const m = line.match(/svr hostname\s*=\s*([^\s]+)/i);
+          if (m) hosts.push(m[1].replace(/\.$/, '') + ':27017');
+        }
+      }
     }
     if (hosts.length === 0) return null;
     const searchParams = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query);
-    if (!searchParams.has('ssl')) searchParams.set('ssl', 'true');
+    if (!searchParams.has('ssl') && !searchParams.has('tls')) searchParams.set('tls', 'true');
     if (!searchParams.has('authSource')) searchParams.set('authSource', 'admin');
     return `mongodb://${auth}@${hosts.join(',')}${db || '/'}?${searchParams.toString()}`;
   } catch {
@@ -239,6 +251,10 @@ export function scheduleReconnect() {
   if (mongoose.connection.readyState === 1 || mongoose.connection.readyState === 2) {
     return;
   }
+  // Authentication errors require valid credentials before retrying automatically
+  if (dbState.lastErrorCategory === 'AUTH_FAILED') {
+    return;
+  }
 
   const delayIdx = Math.min(dbState.reconnectAttempts, RECONNECT_DELAYS_MS.length - 1);
   const delayMs = RECONNECT_DELAYS_MS[delayIdx];
@@ -250,7 +266,7 @@ export function scheduleReconnect() {
 
   reconnectTimer = setTimeout(async () => {
     reconnectTimer = null;
-    if (explicitDisconnect || mongoose.connection.readyState === 1) {
+    if (explicitDisconnect || mongoose.connection.readyState === 1 || connectionPromise) {
       return;
     }
     console.warn(`[Database] Attempting reconnect to MongoDB (#${dbState.reconnectAttempts})...`);
@@ -298,18 +314,20 @@ export async function verifyDbReady({ activePing = false, timeoutMs = PING_TIMEO
       }),
     ]);
     dbState.lastPingAt = Date.now();
+    dbState.consecutivePingFailures = 0;
     dbState.lastErrorCategory = null;
     dbState.lastErrorMessage = null;
     return true;
   } catch (pingErr) {
     const classified = classifyDbError(pingErr);
     dbState.lastPingAt = 0;
+    dbState.consecutivePingFailures += 1;
     dbState.lastErrorCategory = classified.category;
     dbState.lastErrorMessage = classified.message;
     console.error('[Database] Stale or broken connection detected during ping:', pingErr.message);
 
-    // Tear down broken socket cleanly so Mongoose/reconnect recovers
-    if (!explicitDisconnect) {
+    // Tear down broken socket cleanly after repeated failed pings or explicit disconnects
+    if (!explicitDisconnect && dbState.consecutivePingFailures >= 2) {
       mongoose.disconnect().catch(() => {});
       scheduleReconnect();
     }
@@ -359,13 +377,22 @@ export async function waitForInFlightConnection(maxWaitMs = 1500) {
 }
 
 export async function connectDB(uri = getEffectiveUri()) {
-  if (!uri) {
+  const normalizedUri = typeof uri === 'string' ? uri.trim() : '';
+  if (!normalizedUri) {
     throw new Error('MongoDB connection URI is not configured.');
+  }
+  if (!/^mongodb(?:\+srv)?:\/\//i.test(normalizedUri)) {
+    throw new Error('MongoDB connection URI must start with mongodb:// or mongodb+srv://.');
   }
 
   explicitDisconnect = false;
-  activeUri = uri;
+  activeUri = normalizedUri;
   clearReconnectTimer();
+
+  // Single-flight guard must run before async readyState checks
+  if (connectionPromise) {
+    return connectionPromise;
+  }
 
   if (mongoose.connection.readyState === 1) {
     const alive = await verifyDbReady({ activePing: true });
@@ -375,30 +402,28 @@ export async function connectDB(uri = getEffectiveUri()) {
     await mongoose.disconnect().catch(() => {});
   }
 
-  if (connectionPromise) {
-    return connectionPromise;
-  }
-
+  const target = getMongoTargetSummary(normalizedUri);
   const connectOptions = {
     serverSelectionTimeoutMS: 8000,
     connectTimeoutMS: 8000,
     socketTimeoutMS: 45000,
     heartbeatFrequencyMS: 10000,
     maxPoolSize: process.env.VERCEL ? 5 : 20,
-    autoIndex: true,
+    autoIndex: env.nodeEnv !== 'production',
+    ...(target.isAtlas ? { tls: true } : {}),
   };
 
   connectionPromise = (async () => {
-    const target = getMongoTargetSummary(uri);
     try {
       console.log(
         `[Database] Connecting to MongoDB [Host: ${target.host}, Database: ${target.databaseName}, TLS: ${target.isTls ? 'enabled' : 'disabled'}, Atlas: ${target.isAtlas ? 'yes' : 'no'}]...`
       );
 
-      await mongoose.connect(uri, connectOptions);
+      await mongoose.connect(normalizedUri, connectOptions);
 
       dbState.lastConnectedAt = new Date().toISOString();
       dbState.lastPingAt = Date.now();
+      dbState.consecutivePingFailures = 0;
       dbState.reconnectAttempts = 0;
       dbState.lastErrorCategory = null;
       dbState.lastErrorMessage = null;
@@ -407,17 +432,20 @@ export async function connectDB(uri = getEffectiveUri()) {
         `[Database] Connection status: CONNECTED | Host: ${mongoose.connection.host} | Database: ${mongoose.connection.name}`
       );
 
-      await runStartupIndexMigrations(uri);
+      await runStartupIndexMigrations(normalizedUri);
       return mongoose.connection;
     } catch (error) {
-      if (uri.startsWith('mongodb+srv://')) {
-        console.warn('[Database] Primary SRV connection failed. Attempting system DNS fallback resolution...');
-        const fallbackUri = resolveSrvFallback(uri);
+      const classified = recordDbError(error);
+
+      if (normalizedUri.startsWith('mongodb+srv://') && classified.category === 'DNS_RESOLUTION_FAILED') {
+        console.warn('[Database] Primary SRV DNS resolution failed. Attempting direct SRV fallback resolution...');
+        const fallbackUri = await resolveSrvFallback(normalizedUri);
         if (fallbackUri) {
           try {
             await mongoose.connect(fallbackUri, connectOptions);
             dbState.lastConnectedAt = new Date().toISOString();
             dbState.lastPingAt = Date.now();
+            dbState.consecutivePingFailures = 0;
             dbState.reconnectAttempts = 0;
             dbState.lastErrorCategory = null;
             dbState.lastErrorMessage = null;
@@ -425,7 +453,7 @@ export async function connectDB(uri = getEffectiveUri()) {
             console.log(
               `[Database] Connection status: CONNECTED (SRV resolved) | Host: ${mongoose.connection.host} | Database: ${mongoose.connection.name}`
             );
-            await runStartupIndexMigrations(uri);
+            await runStartupIndexMigrations(normalizedUri);
             return mongoose.connection;
           } catch (fallbackError) {
             const classifiedFallback = recordDbError(fallbackError);
@@ -436,7 +464,6 @@ export async function connectDB(uri = getEffectiveUri()) {
         }
       }
 
-      const classified = recordDbError(error);
       dbState.lastPingAt = 0;
       console.error(
         `[Database] Connection status: ERROR (${classified.category}) | Host: ${target.host} | Database: ${target.databaseName} | Error: ${error.message}`

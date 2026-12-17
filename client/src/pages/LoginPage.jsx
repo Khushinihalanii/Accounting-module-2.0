@@ -34,8 +34,9 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
+      const normalizedEmail = email.trim();
       const loggedInUser = await login({
-        email,
+        email: normalizedEmail,
         password,
         ...(requestedFromBreeder ? { roleContext: 'supervisor' } : {}),
       });
@@ -268,7 +269,11 @@ export default function LoginPage() {
             <label className="form-label required">Email Address</label>
             <div style={{ position: 'relative' }}>
               <input
-                type="text"
+                type="email"
+                name="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
                 className="form-input"
                 style={{ paddingLeft: '2.5rem' }}
@@ -289,6 +294,8 @@ export default function LoginPage() {
             <div style={{ position: 'relative' }}>
               <input
                 type="password"
+                name="password"
+                autoComplete="current-password"
                 required
                 className="form-input"
                 style={{ paddingLeft: '2.5rem' }}

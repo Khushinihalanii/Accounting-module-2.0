@@ -56,6 +56,8 @@ router.put('/unit', requirePermission('breeder_masters.update'), breederMasterCo
 
 // Breed Master
 router.get('/breeds/next-code', requirePermission('breeder_masters.create'), breederMasterController.previewBreedCode);
+router.post('/breeds/bulk-import/preview', requirePermission('breeder_masters.create'), breederMasterController.previewBulkImportBreeds);
+router.post('/breeds/bulk-import', requirePermission('breeder_masters.create'), breederMasterController.bulkImportBreeds);
 router.get('/breeds', requirePermission('breeder_masters.read'), breederMasterController.listBreeds);
 router.get('/breeds/:id', requirePermission('breeder_masters.read'), breederMasterController.getBreed);
 router.post('/breeds', requirePermission('breeder_masters.create'), breederMasterController.createBreed);

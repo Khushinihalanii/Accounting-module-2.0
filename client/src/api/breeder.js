@@ -37,6 +37,16 @@ export const breederApi = {
       method: 'POST',
       body: data,
     }),
+  previewBulkImportBreeds: (companyId, data) =>
+    apiRequest(`/companies/${companyId}/breeder/breeds/bulk-import/preview`, {
+      method: 'POST',
+      body: data,
+    }),
+  bulkImportBreeds: (companyId, data) =>
+    apiRequest(`/companies/${companyId}/breeder/breeds/bulk-import`, {
+      method: 'POST',
+      body: data,
+    }),
   updateBreed: (companyId, id, data) =>
     apiRequest(`/companies/${companyId}/breeder/breeds/${id}`, {
       method: 'PUT',

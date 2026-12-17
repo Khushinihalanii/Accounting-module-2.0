@@ -139,8 +139,7 @@ app.use('/api', async (req, res, next) => {
     return next();
   }
 
-  const isAuthPath = req.path.startsWith('/auth');
-  let isReady = await verifyDbReady({ activePing: isAuthPath });
+  let isReady = await verifyDbReady({ activePing: false });
 
   if (!isReady) {
     const info = getDbReadinessInfo();

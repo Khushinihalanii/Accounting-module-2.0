@@ -102,4 +102,25 @@ describe('Global Notification Store', () => {
 
     unsubscribe();
   });
+
+  test('deduplicates active database connectivity errors by dedupeKey without stacking duplicates', () => {
+    const id1 = notify.error('Database connection is temporarily unavailable.', {
+      title: 'Database Connection Error',
+      dedupeKey: 'db-connectivity-error',
+      duration: 5000,
+    });
+    const id2 = notify.error(
+      'Database connection refused by MongoDB Atlas TLS check. Ensure your current network IP is whitelisted in Atlas Network Access.',
+      {
+        title: 'Database Connection Error',
+        dedupeKey: 'db-connectivity-error',
+        duration: 5000,
+      }
+    );
+
+    assert.equal(id1, id2);
+    const snap = getNotificationsSnapshot();
+    assert.equal(snap.length, 1);
+    assert.ok(snap[0].message.includes('Atlas Network Access'));
+  });
 });

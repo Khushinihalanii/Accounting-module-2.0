@@ -706,12 +706,6 @@ export default function BreederShedsPage() {
             <div className="modal-body">
               <div className="breeder-detail-grid">
                 <div>
-                  <div className="breeder-detail-label">Shed ID (shed_id)</div>
-                  <div className="breeder-detail-value" style={{ fontFamily: 'monospace', fontSize: '0.84rem' }}>
-                    {viewingShed.shed_id || viewingShed._id}
-                  </div>
-                </div>
-                <div>
                   <div className="breeder-detail-label">Shed Code (shed_code)</div>
                   <div className="breeder-detail-value" style={{ fontFamily: 'monospace', color: '#065f46' }}>
                     {viewingShed.shed_code || viewingShed.shedCode}

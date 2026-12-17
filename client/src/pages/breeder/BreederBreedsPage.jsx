@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Dna, Plus, Search, Edit2, Trash2, Save, ListPlus } from 'lucide-react';
+import { Dna, Plus, Upload, Search, Edit2, Trash2, Save, ListPlus } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
@@ -7,6 +7,7 @@ import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
+import BreedBulkImportModal from '../../components/breeder/BreedBulkImportModal.jsx';
 
 const SPECIES_CATEGORIES = [
   'Parent Stock - Broiler',
@@ -53,6 +54,7 @@ export default function BreederBreedsPage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
 
   const loadBreeds = useCallback(async () => {
     if (!companyId) return;
@@ -258,10 +260,20 @@ export default function BreederBreedsPage() {
           </p>
         </div>
         {canCreate && (
-          <button type="button" className="btn btn-primary breeder-modal-btn" onClick={openCreateModal}>
-            <Plus size={16} aria-hidden="true" />
-            <span>New Breed</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondary breeder-modal-btn"
+              onClick={() => setBulkImportOpen(true)}
+            >
+              <Upload size={16} aria-hidden="true" />
+              <span>Bulk Import</span>
+            </button>
+            <button type="button" className="btn btn-primary breeder-modal-btn" onClick={openCreateModal}>
+              <Plus size={16} aria-hidden="true" />
+              <span>New Breed</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -581,6 +593,13 @@ export default function BreederBreedsPage() {
         error={deleteError}
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDelete}
+      />
+
+      <BreedBulkImportModal
+        isOpen={bulkImportOpen}
+        onClose={() => setBulkImportOpen(false)}
+        companyId={companyId}
+        onImportSuccess={loadBreeds}
       />
     </div>
   );

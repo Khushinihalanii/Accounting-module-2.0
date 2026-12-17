@@ -1,4 +1,5 @@
 import * as breederMasterService from '../services/breederMasterService.js';
+import * as breederBreedImportService from '../services/breederBreedImportService.js';
 import * as breederDashboardService from '../services/breederDashboardService.js';
 import * as breederBreedCurveService from '../services/breederBreedCurveService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
@@ -94,6 +95,43 @@ export async function createBreed(req, res, next) {
   try {
     const data = await breederMasterService.createBreed(req.params.companyId, req.body, req.user?._id);
     return successResponse(res, data, 'Breed created successfully', 201);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function previewBulkImportBreeds(req, res, next) {
+  try {
+    const { rows, hasBreedCodeColumn } = req.body || {};
+    const data = await breederBreedImportService.previewBulkImportBreeds(
+      req.params.companyId,
+      rows,
+      { hasBreedCodeColumn: Boolean(hasBreedCodeColumn) }
+    );
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function bulkImportBreeds(req, res, next) {
+  try {
+    const { rows, hasBreedCodeColumn, rejectIfAnyInvalid } = req.body || {};
+    const data = await breederBreedImportService.executeBulkImportBreeds(
+      req.params.companyId,
+      rows,
+      req.user?._id,
+      {
+        hasBreedCodeColumn: Boolean(hasBreedCodeColumn),
+        rejectIfAnyInvalid: Boolean(rejectIfAnyInvalid),
+      }
+    );
+    return successResponse(
+      res,
+      data,
+      `Successfully imported ${data.importedCount} breed(s).`,
+      201
+    );
   } catch (err) {
     return handleControllerError(res, err, next);
   }

@@ -104,6 +104,22 @@ test('maskMongoUri hides credentials and classifyDbError gives clear safe Atlas 
   assert.ok(atlasErr.message.toLowerCase().includes('whitelist'));
 });
 
+test('concurrent connectDB calls share single connection without duplicate initialization', async () => {
+  await disconnectDB();
+  const [connA, connB, connC] = await Promise.all([
+    connectDB(getTestDbUri()),
+    connectDB(getTestDbUri()),
+    connectDB(getTestDbUri()),
+  ]);
+  assert.strictEqual(connA, connB);
+  assert.strictEqual(connB, connC);
+  assert.strictEqual(connA.readyState, 1);
+
+  const res = await request(app).get('/api/health/db');
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual(res.body.database, 'connected');
+});
+
 test('GET /api/nonexistent-route returns 404 with standard error structure', async () => {
   const res = await request(app).get('/api/nonexistent-route');
   assert.strictEqual(res.status, 404);

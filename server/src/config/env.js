@@ -43,15 +43,22 @@ export function parseOriginList(...values) {
 }
 
 export function validateEnv() {
-  const missing = requiredEnvVars.filter((key) => !process.env[key]);
+  const missing = requiredEnvVars.filter((key) => !process.env[key]?.trim());
   if (missing.length > 0) {
     const errorMsg = `FATAL CONFIGURATION ERROR: Missing required environment variable(s): ${missing.join(', ')}`;
     console.error(errorMsg);
     throw new Error(errorMsg);
   }
-  const target = getMongoTargetSummary(process.env.MONGODB_URI);
+  const uri = process.env.MONGODB_URI.trim();
+  if (!/^mongodb(?:\+srv)?:\/\//i.test(uri)) {
+    throw new Error('FATAL CONFIGURATION ERROR: MONGODB_URI must start with mongodb:// or mongodb+srv://.');
+  }
+  const target = getMongoTargetSummary(uri);
   if (!target.databaseName || target.databaseName === 'default') {
     throw new Error('FATAL CONFIGURATION ERROR: MONGODB_URI must explicitly specify the target database name.');
+  }
+  if (target.isAtlas && /[?&](?:tls=false|ssl=false|tlsAllowInvalidCertificates=true)/i.test(uri)) {
+    throw new Error('FATAL CONFIGURATION ERROR: TLS/SSL certificate validation cannot be disabled for MongoDB Atlas connections.');
   }
   if (process.env.NODE_ENV === 'production') {
     if (!process.env.CLIENT_ORIGIN && !process.env.CORS_ALLOWED_ORIGINS) {
@@ -74,7 +81,7 @@ const configuredOrigins = parseOriginList(process.env.CLIENT_ORIGIN, process.env
 export const env = {
   port: parseInt(process.env.PORT, 10) || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
-  mongodbUri: process.env.MONGODB_URI,
+  mongodbUri: process.env.MONGODB_URI ? process.env.MONGODB_URI.trim() : '',
   clientOrigin: configuredOrigins[0] || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:5173'),
   clientOrigins:
     configuredOrigins.length > 0

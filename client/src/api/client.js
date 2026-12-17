@@ -22,6 +22,16 @@ export class ApiError extends Error {
 }
 
 const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
+const DB_CONNECTIVITY_ERROR_CODES = new Set([
+  'ATLAS_IP_NOT_WHITELISTED',
+  'AUTH_FAILED',
+  'DNS_RESOLUTION_FAILED',
+  'DATABASE_TIMEOUT',
+  'CONNECTION_REFUSED',
+  'CONNECTION_ERROR',
+  'DATABASE_UNAVAILABLE',
+  'DB_CONNECTING',
+]);
 const RETRY_DELAYS = [400, 800, 1500, 2500];
 const MAX_RETRIES = 4;
 
@@ -62,14 +72,17 @@ export async function apiRequest(endpoint, options = {}) {
   try {
     response = await fetch(url, config);
   } catch (netErr) {
-    if (retryCount < MAX_RETRIES) {
+    if (!isMutation && retryCount < MAX_RETRIES) {
       const delay = RETRY_DELAYS[retryCount] || 1500;
       await new Promise((resolve) => setTimeout(resolve, delay));
       return apiRequest(endpoint, { ...options, _retryCount: retryCount + 1 });
     }
     const netMessage = 'Network error: Failed to connect to FIDS ERP server. Please ensure the backend is running.';
     if (isMutation && !options.silent) {
-      notify.error(netMessage, { title: 'Connection Error' });
+      notify.error(netMessage, {
+        title: 'Connection Error',
+        dedupeKey: 'network-connection-error',
+      });
     }
     throw new ApiError(netMessage, 'NETWORK_ERROR', 0);
   }
@@ -86,11 +99,12 @@ export async function apiRequest(endpoint, options = {}) {
     data && data.error ? (typeof data.error === 'object' ? data.error : { message: data.error }) : {};
   const errorCode = parsedError.code || '';
   const isTransientGatewayOrConnecting =
-    errorCode === 'BACKEND_RESTARTING' ||
-    (errorCode === 'DB_CONNECTING' && (!config.method || config.method.toUpperCase() === 'GET')) ||
-    (!errorCode && RETRYABLE_STATUS_CODES.has(response.status));
+    !isMutation &&
+    (errorCode === 'BACKEND_RESTARTING' ||
+      errorCode === 'DB_CONNECTING' ||
+      (!errorCode && RETRYABLE_STATUS_CODES.has(response.status)));
 
-  // Retry only transient proxy/startup blips (up to 2x on DB_CONNECTING GET or MAX_RETRIES on proxy restart)
+  // Retry only transient GET/HEAD/OPTIONS proxy/startup blips (never auto-retry mutations)
   const maxAllowedRetries = errorCode === 'DB_CONNECTING' ? 2 : MAX_RETRIES;
   if (RETRYABLE_STATUS_CODES.has(response.status) && isTransientGatewayOrConnecting && retryCount < maxAllowedRetries) {
     const delay = RETRY_DELAYS[retryCount] || 1500;
@@ -116,10 +130,13 @@ export async function apiRequest(endpoint, options = {}) {
     if (response.status === 401 || code === 'ACCOUNT_DISABLED' || code === 'COMPANY_INACTIVE') {
       window.dispatchEvent(new CustomEvent('auth:unauthorized', { detail: { code, message } }));
     } else if (isMutation && !options.silent) {
+      const isDbFailure = DB_CONNECTIVITY_ERROR_CODES.has(code) || response.status === 503;
       notify.error(message, {
         statusCode: response.status,
-        title:
-          response.status === 409
+        ...(isDbFailure ? { dedupeKey: 'db-connectivity-error' } : {}),
+        title: isDbFailure
+          ? 'Database Connection Error'
+          : response.status === 409
             ? 'Duplicate / Conflict'
             : response.status >= 500
               ? 'Server Error'

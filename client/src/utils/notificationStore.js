@@ -12,7 +12,6 @@ const DEFAULT_DURATIONS = {
 };
 
 const MAX_VISIBLE_NOTIFICATIONS = 5;
-const DEDUPE_WINDOW_MS = 1200;
 
 let nextId = 1;
 let notifications = [];
@@ -60,6 +59,7 @@ export function addNotification({
   message = '',
   duration,
   statusCode = null,
+  dedupeKey = '',
 } = {}) {
   const text = typeof message === 'string' ? message.trim() : String(message?.message || message || '').trim();
   if (!text) return null;
@@ -69,15 +69,25 @@ export function addNotification({
     : classifyNotificationType(text, null, statusCode);
 
   const now = Date.now();
+  const normalizedKey = typeof dedupeKey === 'string' ? dedupeKey.trim() : '';
 
-  // Deduplicate identical active notification fired within DEDUPE_WINDOW_MS
-  const duplicate = notifications.find(
-    (n) =>
-      n.type === resolvedType &&
-      n.message.toLowerCase() === text.toLowerCase() &&
-      now - n.createdAt < DEDUPE_WINDOW_MS
-  );
+  // Deduplicate any currently active visible notification with the same dedupeKey or identical type+message
+  const duplicate = notifications.find((n) => {
+    if (normalizedKey && n.dedupeKey && n.dedupeKey === normalizedKey) {
+      return n.type === resolvedType;
+    }
+    return n.type === resolvedType && n.message.toLowerCase() === text.toLowerCase();
+  });
   if (duplicate) {
+    duplicate.message = text;
+    if (title) duplicate.title = title;
+    duplicate.createdAt = now;
+    duplicate.remainingMs =
+      duration !== undefined ? duration : (DEFAULT_DURATIONS[resolvedType] ?? 5000);
+    if (!duplicate.paused) {
+      scheduleDismiss(duplicate);
+    }
+    emitChange();
     return duplicate.id;
   }
 
@@ -89,6 +99,7 @@ export function addNotification({
     type: resolvedType,
     title: title || '',
     message: text,
+    dedupeKey: normalizedKey,
     duration: resolvedDuration,
     remainingMs: resolvedDuration,
     createdAt: now,
