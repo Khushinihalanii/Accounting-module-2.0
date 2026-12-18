@@ -7,6 +7,7 @@ import { branchesApi } from '../../api/branches.js';
 import AccountMasterModal from './AccountMasterModal.jsx';
 import AccountDisplayModal from './AccountDisplayModal.jsx';
 import LedgerFormModal from './LedgerFormModal.jsx';
+import { formatCompanyCurrency } from '../../utils/currency.js';
 import {
   BookOpen,
   Plus,
@@ -208,13 +209,7 @@ export default function AccountsMasterPage() {
     }
   };
 
-  const formatCurrency = (amount) => {
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      minimumFractionDigits: 2,
-    }).format(amount || 0);
-  };
+  const formatCurrency = (amount) => formatCompanyCurrency(amount, selectedCompany);
 
   const getAccountTypeBadgeStyle = (type) => {
     switch (type) {

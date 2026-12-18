@@ -7,6 +7,7 @@ import LedgerFormModal from './LedgerFormModal.jsx';
 import LedgerDisplayModal from './LedgerDisplayModal.jsx';
 import MultipleLedgerModal from './MultipleLedgerModal.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
+import { formatCompanyCurrency } from '../../utils/currency.js';
 import {
   BookOpen,
   Plus,
@@ -112,13 +113,7 @@ export default function LedgersPage() {
     setAlterModalOpen(true);
   };
 
-  const formatCurrency = (amount) => {
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      minimumFractionDigits: 2,
-    }).format(amount || 0);
-  };
+  const formatCurrency = (amount) => formatCompanyCurrency(amount, selectedCompany);
 
   // Client-side filtering
   const filteredLedgers = useMemo(() => {

@@ -20,6 +20,78 @@ import {
   validateLogoInput,
   resolveFpoCode,
 } from '../utils/branchProfileUtils.js';
+import {
+  escapeRegex,
+  validateCompanyName,
+  validateCompanyAddress,
+  validateStrictEmailFormat,
+  validatePhoneAndMobile,
+  validateOptionalWebsite,
+} from '../services/companyValidationService.js';
+import { listCurrencies, validateAndResolveCompanyCurrency } from '../services/currencyService.js';
+import { lookupIndianPinCode, validateIndianPinLocation } from '../services/pinCodeService.js';
+import {
+  sendCompanyEmailOtp,
+  verifyCompanyEmailOtp,
+  validateEmailVerificationToken,
+  consumeEmailVerificationToken,
+} from '../services/emailOtpService.js';
+
+export async function listCompanyCurrencies(req, res, next) {
+  try {
+    const includeInactive = String(req.query.includeInactive || '').toLowerCase() === 'true';
+    const data = await listCurrencies({ includeInactive });
+    return successResponse(res, data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function lookupPinCode(req, res, next) {
+  try {
+    const { pinCode } = req.params;
+    const data = await lookupIndianPinCode(pinCode);
+    return successResponse(res, data);
+  } catch (err) {
+    if (err.code) {
+      return errorResponse(res, err.message, err.code, err.statusCode || 400);
+    }
+    next(err);
+  }
+}
+
+export async function sendEmailOtp(req, res, next) {
+  try {
+    const { email } = req.body || {};
+    const result = await sendCompanyEmailOtp({
+      email,
+      requestedBy: req.user._id,
+    });
+    return successResponse(res, result);
+  } catch (err) {
+    if (err.code) {
+      return errorResponse(res, err.message, err.code, err.statusCode || 400, err.extra || undefined);
+    }
+    next(err);
+  }
+}
+
+export async function verifyEmailOtp(req, res, next) {
+  try {
+    const { email, otp } = req.body || {};
+    const result = await verifyCompanyEmailOtp({
+      email,
+      otp,
+      requestedBy: req.user._id,
+    });
+    return successResponse(res, result);
+  } catch (err) {
+    if (err.code) {
+      return errorResponse(res, err.message, err.code, err.statusCode || 400, err.extra || undefined);
+    }
+    next(err);
+  }
+}
 
 async function generateNextFpoCode() {
   const companies = await Company.find({ fpoCode: /^FPO-\d+$/i }).select('fpoCode').lean();
@@ -83,10 +155,10 @@ export async function listCompanies(req, res, next) {
             .lean();
           const adminCount = compAdminRole
             ? await User.countDocuments({
-                assignedCompanies: company._id,
-                roles: compAdminRole._id,
-                status: 'active',
-              })
+              assignedCompanies: company._id,
+              roles: compAdminRole._id,
+              status: 'active',
+            })
             : 0;
           compObj.companyAdminCount = adminCount;
           compObj.branchCount = null;
@@ -144,16 +216,26 @@ export async function createCompany(req, res, next) {
       state,
       city,
       pinCode,
+      postOffice,
+      mobileCountryCode,
       phone,
       mobile,
       fax,
       email,
+      emailVerificationToken,
       website,
       whatsapp,
       financialYearFrom,
       booksBeginningFrom,
       currencyCode = 'INR',
-      currencySymbol = '₹',
+      currencySymbol,
+      currencyFormalName,
+      decimalPlaces,
+      wordRepresentingAmountAfterDecimal,
+      decimalPlacesForAmountInWords,
+      suffixSymbolToAmount,
+      addSpaceBetweenAmountAndSymbol,
+      showAmountInMillions,
       group,
       legalName,
       pan,
@@ -169,12 +251,119 @@ export async function createCompany(req, res, next) {
       ptOrganizationNo,
       ptEmployerNo,
       logo,
-    } = req.body;
+    } = req.body || {};
 
-    if (!name) {
-      return errorResponse(res, 'Company name is required.', 'VALIDATION_ERROR', 400);
+    // 1. Strict Company Name & Duplicate Check
+    const nameCheck = validateCompanyName(name);
+    if (!nameCheck.valid) {
+      return errorResponse(res, nameCheck.message, 'VALIDATION_ERROR', 400);
+    }
+    const cleanName = nameCheck.value;
+    const duplicateName = await Company.findOne({
+      name: { $regex: `^${escapeRegex(cleanName)}$`, $options: 'i' },
+    })
+      .select('_id name')
+      .lean();
+    if (duplicateName) {
+      return errorResponse(
+        res,
+        `A company named "${duplicateName.name}" already exists.`,
+        'DUPLICATE_RECORD',
+        409
+      );
+    }
+    const cleanMailingName = mailingName && String(mailingName).trim() ? String(mailingName).trim() : cleanName;
+
+    // 2. Mandatory Registered Address
+    const addressCheck = validateCompanyAddress(address);
+    if (!addressCheck.valid) {
+      return errorResponse(res, addressCheck.message, 'VALIDATION_ERROR', 400);
     }
 
+    // 3. Country, State, City & Postal PIN Verification
+    const cleanCountry = country && String(country).trim() ? String(country).trim() : 'India';
+    const isIndia = cleanCountry.toLowerCase() === 'india';
+    let cleanState = state ? String(state).trim() : '';
+    let cleanCity = city ? String(city).trim() : '';
+    let cleanPinCode = pinCode ? String(pinCode).trim() : '';
+    let cleanPostOffice = postOffice ? String(postOffice).trim() : '';
+
+    if (isIndia) {
+      let pinValidation;
+      try {
+        pinValidation = await validateIndianPinLocation({
+          pinCode: cleanPinCode,
+          state: cleanState,
+          city: cleanCity,
+          postOffice: cleanPostOffice,
+        });
+      } catch (pinErr) {
+        return errorResponse(res, pinErr.message, pinErr.code || 'VALIDATION_ERROR', pinErr.statusCode || 400);
+      }
+      cleanPinCode = pinValidation.pinCode;
+      cleanState = pinValidation.state;
+      cleanCity = pinValidation.city;
+      cleanPostOffice = pinValidation.postOffice;
+    } else {
+      if (!cleanState) {
+        return errorResponse(res, 'State / Region is required.', 'VALIDATION_ERROR', 400);
+      }
+      if (!cleanCity) {
+        return errorResponse(res, 'City is required.', 'VALIDATION_ERROR', 400);
+      }
+      if (!cleanPinCode || !/^[A-Za-z0-9\-\s]{3,12}$/.test(cleanPinCode)) {
+        return errorResponse(res, 'A valid Postal Code (3-12 alphanumeric characters) is required.', 'VALIDATION_ERROR', 400);
+      }
+    }
+
+    // 4. Phone & Mobile Number Validation
+    const phoneCheck = validatePhoneAndMobile({
+      country: cleanCountry,
+      mobileCountryCode,
+      mobile,
+      phone,
+      fax,
+      whatsapp,
+      requireMobile: true,
+    });
+    if (!phoneCheck.valid) {
+      return errorResponse(res, phoneCheck.message, 'VALIDATION_ERROR', 400);
+    }
+
+    // 5. Website format validation
+    const websiteCheck = validateOptionalWebsite(website);
+    if (!websiteCheck.valid) {
+      return errorResponse(res, websiteCheck.message, 'VALIDATION_ERROR', 400);
+    }
+
+    // 6. Strict Email Format, Duplicate Email & OTP Verification Check
+    const emailCheck = validateStrictEmailFormat(email);
+    if (!emailCheck.valid) {
+      return errorResponse(res, emailCheck.message, 'VALIDATION_ERROR', 400);
+    }
+    const normalizedEmail = emailCheck.normalized;
+    const duplicateEmail = await Company.findOne({ email: normalizedEmail }).select('_id name').lean();
+    if (duplicateEmail) {
+      return errorResponse(
+        res,
+        `A company with email "${normalizedEmail}" already exists.`,
+        'DUPLICATE_RECORD',
+        409
+      );
+    }
+
+    let verifiedEmailRecord;
+    try {
+      verifiedEmailRecord = await validateEmailVerificationToken({
+        email: normalizedEmail,
+        verificationToken: emailVerificationToken,
+        requestedBy: req.user._id,
+      });
+    } catch (otpErr) {
+      return errorResponse(res, otpErr.message, otpErr.code || 'EMAIL_NOT_VERIFIED', otpErr.statusCode || 400);
+    }
+
+    // 7. Financial Year & Books Beginning Dates
     if (!financialYearFrom || !booksBeginningFrom) {
       return errorResponse(
         res,
@@ -199,6 +388,19 @@ export async function createCompany(req, res, next) {
         400
       );
     }
+
+    // 8. Currency Master Validation & Sync
+    const currencyCheck = await validateAndResolveCompanyCurrency({
+      currencyCode,
+      currencySymbol,
+      currencyFormalName,
+      decimalPlaces,
+      wordRepresentingAmountAfterDecimal,
+    });
+    if (!currencyCheck.valid) {
+      return errorResponse(res, currencyCheck.message, currencyCheck.code, currencyCheck.status || 400);
+    }
+    const resolvedCurrency = currencyCheck.currency;
 
     // Statutory and Tax validations
     let cleanPan = pan ? pan.trim().toUpperCase() : '';
@@ -318,10 +520,20 @@ export async function createCompany(req, res, next) {
       }
     }
 
+    // Consume OTP verification token atomically right before creating the Company record
+    try {
+      await consumeEmailVerificationToken({
+        recordId: verifiedEmailRecord.recordId,
+        verificationTokenHash: verifiedEmailRecord.verificationTokenHash,
+      });
+    } catch (consumeErr) {
+      return errorResponse(res, consumeErr.message, consumeErr.code || 'OTP_ALREADY_USED', consumeErr.statusCode || 400);
+    }
+
     const company = new Company({
-      name: name.trim(),
-      mailingName: (mailingName || name).trim(),
-      legalName: cleanLegalName,
+      name: cleanName,
+      mailingName: cleanMailingName,
+      legalName: cleanLegalName || cleanMailingName,
       pan: cleanPan,
       gstRegistrationType: cleanGstType,
       gstin: cleanGstin,
@@ -335,21 +547,35 @@ export async function createCompany(req, res, next) {
       ptOrganizationNo: ptOrganizationNo ? String(ptOrganizationNo).trim() : '',
       ptEmployerNo: ptEmployerNo ? String(ptEmployerNo).trim() : '',
       logo: logoCheck.value,
-      address: address || '',
-      country: country || 'India',
-      state: state || '',
-      city: city || '',
-      pinCode: pinCode || '',
-      phone: phone || '',
-      mobile: mobile || '',
-      fax: fax || '',
-      email: email ? email.trim().toLowerCase() : '',
-      website: website || '',
-      whatsapp: whatsapp || '',
+      address: addressCheck.value,
+      country: cleanCountry,
+      state: cleanState,
+      city: cleanCity,
+      pinCode: cleanPinCode,
+      postOffice: cleanPostOffice,
+      mobileCountryCode: phoneCheck.values.mobileCountryCode,
+      phone: phoneCheck.values.phone,
+      mobile: phoneCheck.values.mobile,
+      fax: phoneCheck.values.fax,
+      email: normalizedEmail,
+      emailVerified: true,
+      emailVerifiedAt: new Date(),
+      website: websiteCheck.value,
+      whatsapp: phoneCheck.values.whatsapp,
       financialYearFrom: fyDate,
       booksBeginningFrom: booksDate,
-      currencyCode: currencyCode.toUpperCase(),
-      currencySymbol: currencySymbol || '₹',
+      currencyCode: resolvedCurrency.currencyCode,
+      currencySymbol: resolvedCurrency.currencySymbol,
+      currencyFormalName: resolvedCurrency.currencyFormalName,
+      decimalPlaces: resolvedCurrency.decimalPlaces,
+      wordRepresentingAmountAfterDecimal: resolvedCurrency.wordRepresentingAmountAfterDecimal,
+      decimalPlacesForAmountInWords:
+        decimalPlacesForAmountInWords !== undefined && decimalPlacesForAmountInWords !== ''
+          ? Math.min(4, Math.max(0, Number.parseInt(decimalPlacesForAmountInWords, 10) || 2))
+          : resolvedCurrency.decimalPlaces,
+      suffixSymbolToAmount: Boolean(suffixSymbolToAmount),
+      addSpaceBetweenAmountAndSymbol: addSpaceBetweenAmountAndSymbol !== undefined ? Boolean(addSpaceBetweenAmountAndSymbol) : true,
+      showAmountInMillions: Boolean(showAmountInMillions),
       group: group || null,
       status: 'active',
       createdBy: req.user._id,
@@ -577,6 +803,8 @@ export async function updateCompany(req, res, next) {
       'state',
       'city',
       'pinCode',
+      'postOffice',
+      'mobileCountryCode',
       'phone',
       'mobile',
       'fax',
@@ -587,6 +815,8 @@ export async function updateCompany(req, res, next) {
       'booksBeginningFrom',
       'currencyCode',
       'currencySymbol',
+      'currencyFormalName',
+      'decimalPlaces',
       'group',
     ];
     const previousSnapshot = {};
@@ -603,6 +833,8 @@ export async function updateCompany(req, res, next) {
       state,
       city,
       pinCode,
+      postOffice,
+      mobileCountryCode,
       phone,
       mobile,
       fax,
@@ -613,6 +845,13 @@ export async function updateCompany(req, res, next) {
       booksBeginningFrom,
       currencyCode,
       currencySymbol,
+      currencyFormalName,
+      decimalPlaces,
+      wordRepresentingAmountAfterDecimal,
+      decimalPlacesForAmountInWords,
+      suffixSymbolToAmount,
+      addSpaceBetweenAmountAndSymbol,
+      showAmountInMillions,
       group,
       legalName,
       pan,
@@ -630,8 +869,29 @@ export async function updateCompany(req, res, next) {
       logo,
     } = req.body;
 
-    if (name !== undefined && !String(name).trim()) {
-      return errorResponse(res, 'Company name cannot be empty.', 'VALIDATION_ERROR', 400);
+    if (name !== undefined) {
+      const nameCheck = validateCompanyName(name);
+      if (!nameCheck.valid) {
+        return errorResponse(res, nameCheck.message, 'VALIDATION_ERROR', 400);
+      }
+      const duplicateName = await Company.findOne({
+        _id: { $ne: company._id },
+        name: { $regex: `^${escapeRegex(nameCheck.value)}$`, $options: 'i' },
+      })
+        .select('_id name')
+        .lean();
+      if (duplicateName) {
+        return errorResponse(res, `A company named "${duplicateName.name}" already exists.`, 'DUPLICATE_RECORD', 409);
+      }
+      company.name = nameCheck.value;
+    }
+
+    if (address !== undefined) {
+      const addressCheck = validateCompanyAddress(address);
+      if (!addressCheck.valid) {
+        return errorResponse(res, addressCheck.message, 'VALIDATION_ERROR', 400);
+      }
+      company.address = addressCheck.value;
     }
 
     // Statutory and Tax validations
@@ -702,19 +962,100 @@ export async function updateCompany(req, res, next) {
     if (ptOrganizationNo !== undefined) company.ptOrganizationNo = String(ptOrganizationNo || '').trim();
     if (ptEmployerNo !== undefined) company.ptEmployerNo = String(ptEmployerNo || '').trim();
 
-    if (name) company.name = name.trim();
-    if (mailingName !== undefined) company.mailingName = mailingName.trim();
-    if (address !== undefined) company.address = address;
-    if (country !== undefined) company.country = country;
-    if (state !== undefined) company.state = state;
-    if (city !== undefined) company.city = city;
-    if (pinCode !== undefined) company.pinCode = pinCode;
-    if (phone !== undefined) company.phone = phone;
-    if (mobile !== undefined) company.mobile = mobile;
-    if (fax !== undefined) company.fax = fax;
-    if (email !== undefined) company.email = email.trim().toLowerCase();
-    if (website !== undefined) company.website = website;
-    if (whatsapp !== undefined) company.whatsapp = whatsapp;
+    if (mailingName !== undefined) company.mailingName = mailingName.trim() || company.name;
+
+    // Validate Location / PIN Code if any location field is updated
+    const targetCountry = country !== undefined ? String(country || 'India').trim() : (company.country || 'India');
+    const locationChanged =
+      country !== undefined ||
+      state !== undefined ||
+      city !== undefined ||
+      pinCode !== undefined ||
+      postOffice !== undefined;
+    if (locationChanged) {
+      const targetState = state !== undefined ? String(state).trim() : (company.state || '');
+      const targetCity = city !== undefined ? String(city).trim() : (company.city || '');
+      const targetPin = pinCode !== undefined ? String(pinCode).trim() : (company.pinCode || '');
+      const targetPo = postOffice !== undefined ? String(postOffice).trim() : (company.postOffice || '');
+      if (targetCountry.toLowerCase() === 'india' && targetPin) {
+        try {
+          const pinValidation = await validateIndianPinLocation({
+            pinCode: targetPin,
+            state: targetState,
+            city: targetCity,
+            postOffice: targetPo,
+          });
+          company.country = 'India';
+          company.state = pinValidation.state;
+          company.city = pinValidation.city;
+          company.pinCode = pinValidation.pinCode;
+          company.postOffice = pinValidation.postOffice;
+        } catch (pinErr) {
+          return errorResponse(res, pinErr.message, pinErr.code || 'VALIDATION_ERROR', pinErr.statusCode || 400);
+        }
+      } else {
+        company.country = targetCountry || 'India';
+        company.state = targetState;
+        company.city = targetCity;
+        company.pinCode = targetPin;
+        company.postOffice = targetPo;
+      }
+    }
+
+    // Validate Phones if updated
+    if (
+      mobile !== undefined ||
+      phone !== undefined ||
+      fax !== undefined ||
+      whatsapp !== undefined ||
+      mobileCountryCode !== undefined
+    ) {
+      const targetMobile = mobile !== undefined ? mobile : (company.mobile || '');
+      const phoneCheck = validatePhoneAndMobile({
+        country: company.country || 'India',
+        mobileCountryCode: mobileCountryCode !== undefined ? mobileCountryCode : (company.mobileCountryCode || '+91'),
+        mobile: targetMobile,
+        phone: phone !== undefined ? phone : (company.phone || ''),
+        fax: fax !== undefined ? fax : (company.fax || ''),
+        whatsapp: whatsapp !== undefined ? whatsapp : (company.whatsapp || ''),
+        requireMobile: false,
+      });
+      if (!phoneCheck.valid) {
+        return errorResponse(res, phoneCheck.message, 'VALIDATION_ERROR', 400);
+      }
+      company.mobileCountryCode = phoneCheck.values.mobileCountryCode;
+      company.mobile = phoneCheck.values.mobile;
+      company.phone = phoneCheck.values.phone;
+      company.fax = phoneCheck.values.fax;
+      company.whatsapp = phoneCheck.values.whatsapp;
+    }
+
+    if (email !== undefined && String(email).trim() !== (company.email || '')) {
+      const cleanEmail = String(email).trim();
+      if (cleanEmail) {
+        const emailCheck = validateStrictEmailFormat(cleanEmail);
+        if (!emailCheck.valid) {
+          return errorResponse(res, emailCheck.message, 'VALIDATION_ERROR', 400);
+        }
+        const dupEmail = await Company.findOne({ _id: { $ne: company._id }, email: emailCheck.normalized }).select('_id').lean();
+        if (dupEmail) {
+          return errorResponse(res, `A company with email "${emailCheck.normalized}" already exists.`, 'DUPLICATE_RECORD', 409);
+        }
+        company.email = emailCheck.normalized;
+      } else if (!company.email) {
+        company.email = '';
+      } else {
+        return errorResponse(res, 'Company email cannot be cleared.', 'VALIDATION_ERROR', 400);
+      }
+    }
+
+    if (website !== undefined) {
+      const websiteCheck = validateOptionalWebsite(website);
+      if (!websiteCheck.valid) {
+        return errorResponse(res, websiteCheck.message, 'VALIDATION_ERROR', 400);
+      }
+      company.website = websiteCheck.value;
+    }
 
     if (financialYearFrom) {
       company.financialYearFrom = new Date(financialYearFrom);
@@ -733,8 +1074,38 @@ export async function updateCompany(req, res, next) {
       );
     }
 
-    if (currencyCode) company.currencyCode = currencyCode.toUpperCase();
-    if (currencySymbol) company.currencySymbol = currencySymbol;
+    if (
+      currencyCode !== undefined ||
+      currencySymbol !== undefined ||
+      currencyFormalName !== undefined ||
+      decimalPlaces !== undefined ||
+      wordRepresentingAmountAfterDecimal !== undefined
+    ) {
+      const currencyCheck = await validateAndResolveCompanyCurrency({
+        currencyCode: currencyCode !== undefined ? currencyCode : company.currencyCode,
+        currencySymbol: currencySymbol !== undefined ? currencySymbol : company.currencySymbol,
+        currencyFormalName: currencyFormalName !== undefined ? currencyFormalName : company.currencyFormalName,
+        decimalPlaces: decimalPlaces !== undefined ? decimalPlaces : company.decimalPlaces,
+        wordRepresentingAmountAfterDecimal:
+          wordRepresentingAmountAfterDecimal !== undefined
+            ? wordRepresentingAmountAfterDecimal
+            : company.wordRepresentingAmountAfterDecimal,
+      });
+      if (!currencyCheck.valid) {
+        return errorResponse(res, currencyCheck.message, currencyCheck.code, currencyCheck.status || 400);
+      }
+      company.currencyCode = currencyCheck.currency.currencyCode;
+      company.currencySymbol = currencyCheck.currency.currencySymbol;
+      company.currencyFormalName = currencyCheck.currency.currencyFormalName;
+      company.decimalPlaces = currencyCheck.currency.decimalPlaces;
+      company.wordRepresentingAmountAfterDecimal = currencyCheck.currency.wordRepresentingAmountAfterDecimal;
+    }
+    if (decimalPlacesForAmountInWords !== undefined) {
+      company.decimalPlacesForAmountInWords = Math.min(4, Math.max(0, Number.parseInt(decimalPlacesForAmountInWords, 10) || 2));
+    }
+    if (suffixSymbolToAmount !== undefined) company.suffixSymbolToAmount = Boolean(suffixSymbolToAmount);
+    if (addSpaceBetweenAmountAndSymbol !== undefined) company.addSpaceBetweenAmountAndSymbol = Boolean(addSpaceBetweenAmountAndSymbol);
+    if (showAmountInMillions !== undefined) company.showAmountInMillions = Boolean(showAmountInMillions);
 
     // Handle group membership change
     if (group !== undefined) {
@@ -964,10 +1335,10 @@ export async function getLastEntryDate(req, res, next) {
       transaction: lastTransaction || null,
       displayText: lastTransaction
         ? new Date(lastTransaction.date).toLocaleDateString('en-IN', {
-            day: '2-digit',
-            month: 'short',
-            year: 'numeric',
-          })
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
         : 'No entries yet',
     });
   } catch (err) {

@@ -1,6 +1,11 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import {
   listCompanies,
+  listCompanyCurrencies,
+  lookupPinCode,
+  sendEmailOtp,
+  verifyEmailOtp,
   createCompany,
   getCompany,
   updateCompany,
@@ -19,6 +24,7 @@ import {
   createBranchGroup,
 } from '../controllers/branchGroupController.js';
 import { authenticate, requirePermission, requireSuperAdmin, requireOperationalUser, requireBranchAccess } from '../middleware/auth.js';
+import { env } from '../config/env.js';
 import { BREEDER_MODULE_IDS } from '../config/modulesRegistry.js';
 import { successResponse } from '../utils/response.js';
 
@@ -26,9 +32,56 @@ const BREEDER_READ_PERMISSIONS = BREEDER_MODULE_IDS.map((m) => `${m}.read`);
 
 const router = Router();
 
+const otpSendLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: env.nodeEnv === 'test' ? 50 : 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'OTP_RATE_LIMIT_EXCEEDED',
+      message: 'Too many OTP requests. Please try again after 15 minutes.',
+    },
+  },
+});
+
+const otpVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: env.nodeEnv === 'test' ? 60 : 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'OTP_RATE_LIMIT_EXCEEDED',
+      message: 'Too many OTP verification attempts. Please try again after 15 minutes.',
+    },
+  },
+});
+
+const pinLookupLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'PIN_LOOKUP_RATE_LIMIT',
+      message: 'Too many PIN Code lookup requests. Please wait a moment and try again.',
+    },
+  },
+});
+
 router.use(authenticate);
 
-// Company routes
+// Company routes (static endpoints mounted before /:id)
+router.get('/currencies', listCompanyCurrencies);
+router.get('/pincode/:pinCode', pinLookupLimiter, lookupPinCode);
+router.post('/email-otp/send', requirePermission('companies.create'), otpSendLimiter, sendEmailOtp);
+router.post('/email-otp/verify', requirePermission('companies.create'), otpVerifyLimiter, verifyEmailOtp);
+
 router.get('/', requirePermission('companies.read', 'companies.create', 'branches.manage', ...BREEDER_READ_PERMISSIONS), listCompanies);
 router.post('/', requirePermission('companies.create'), createCompany);
 router.get('/:id', requirePermission('companies.read', 'branches.manage'), getCompany);

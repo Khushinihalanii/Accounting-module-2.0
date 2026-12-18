@@ -42,6 +42,16 @@ const companySchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    postOffice: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    mobileCountryCode: {
+      type: String,
+      trim: true,
+      default: '+91',
+    },
     phone: {
       type: String,
       trim: true,
@@ -62,6 +72,14 @@ const companySchema = new mongoose.Schema(
       trim: true,
       lowercase: true,
       default: '',
+    },
+    emailVerified: {
+      type: Boolean,
+      default: false,
+    },
+    emailVerifiedAt: {
+      type: Date,
+      default: null,
     },
     website: {
       type: String,
@@ -99,6 +117,40 @@ const companySchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '₹',
+    },
+    currencyFormalName: {
+      type: String,
+      trim: true,
+      default: 'Indian Rupee',
+    },
+    decimalPlaces: {
+      type: Number,
+      min: 0,
+      max: 4,
+      default: 2,
+    },
+    wordRepresentingAmountAfterDecimal: {
+      type: String,
+      trim: true,
+      default: 'Paise',
+    },
+    decimalPlacesForAmountInWords: {
+      type: Number,
+      min: 0,
+      max: 4,
+      default: 2,
+    },
+    suffixSymbolToAmount: {
+      type: Boolean,
+      default: false,
+    },
+    addSpaceBetweenAmountAndSymbol: {
+      type: Boolean,
+      default: true,
+    },
+    showAmountInMillions: {
+      type: Boolean,
+      default: false,
     },
     legalName: {
       type: String,
@@ -223,6 +275,10 @@ const companySchema = new mongoose.Schema(
 
 // Indexes
 companySchema.index({ name: 1 });
+companySchema.index(
+  { email: 1 },
+  { unique: true, partialFilterExpression: { email: { $type: 'string', $gt: '' } } }
+);
 companySchema.index({ status: 1 });
 companySchema.index({ group: 1 });
 companySchema.index({ createdBy: 1 });

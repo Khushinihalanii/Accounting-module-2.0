@@ -258,6 +258,7 @@ export default function CompanyDetailsModal({ isOpen, onClose, companyId, onSupe
                     <span style={{ color: '#64748b' }}>Base Currency: </span>
                     <strong>
                       {company.currencySymbol || '₹'} {company.currencyCode || 'INR'}
+                      {company.currencyFormalName ? ` — ${company.currencyFormalName}` : ''}
                     </strong>
                   </div>
                   <div>
@@ -290,18 +291,39 @@ export default function CompanyDetailsModal({ isOpen, onClose, companyId, onSupe
                   <div>
                     <span style={{ color: '#64748b' }}>Location: </span>
                     <strong>
-                      {[company.city, company.state, company.country, company.pinCode].filter(Boolean).join(', ') || '—'}
+                      {[company.postOffice, company.city, company.state, company.country, company.pinCode].filter(Boolean).join(', ') || '—'}
                     </strong>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                     <Phone size={13} color="#64748b" />
                     <span>
-                      {[company.phone, company.mobile].filter(Boolean).join(' / ') || 'No phone recorded'}
+                      {[
+                        company.phone,
+                        company.mobile ? `${company.mobileCountryCode || '+91'} ${company.mobile}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' / ') || 'No phone recorded'}
                     </span>
                   </div>
                   <div>
                     <span style={{ color: '#64748b' }}>Email: </span>
                     <strong>{company.email || '—'}</strong>
+                    {company.email && company.emailVerified && (
+                      <span
+                        style={{
+                          marginLeft: '0.45rem',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          color: '#15803d',
+                          backgroundColor: '#dcfce7',
+                          border: '1px solid #86efac',
+                          borderRadius: 999,
+                          padding: '1px 6px',
+                        }}
+                      >
+                        Verified
+                      </span>
+                    )}
                   </div>
                   <div>
                     <span style={{ color: '#64748b' }}>Website / WhatsApp: </span>

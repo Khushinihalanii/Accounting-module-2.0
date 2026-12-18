@@ -39,6 +39,33 @@ export function formatCurrency(amount, options = {}) {
 }
 
 /**
+ * Formats an amount using a Company's configured base currency symbol & decimal precision.
+ */
+export function formatCompanyCurrency(amount, company = null, options = {}) {
+  const symbol = company?.currencySymbol || DEFAULT_CURRENCY_SYMBOL;
+  const decimals =
+    options.decimals !== undefined
+      ? options.decimals
+      : Number.isInteger(Number(company?.decimalPlaces))
+        ? Number(company.decimalPlaces)
+        : 2;
+  const showSymbol = options.showSymbol !== undefined ? options.showSymbol : true;
+  const num = Number(amount);
+  const safeNum = Number.isFinite(num) ? num : 0;
+  const formatted = new Intl.NumberFormat(DEFAULT_LOCALE, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(Math.abs(safeNum));
+  const sign = safeNum < 0 ? '-' : '';
+  if (!showSymbol) return `${sign}${formatted}`;
+  const spacer = company?.addSpaceBetweenAmountAndSymbol === true && options.compact ? ' ' : '';
+  if (company?.suffixSymbolToAmount) {
+    return `${sign}${formatted} ${symbol}`;
+  }
+  return `${sign}${symbol}${spacer}${formatted}`;
+}
+
+/**
  * Convenience helper to format in INR with symbol (₹)
  */
 export function formatINR(amount, decimals = 2) {
