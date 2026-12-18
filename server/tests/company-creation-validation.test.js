@@ -11,7 +11,6 @@ import Currency from '../src/models/Currency.js';
 import { ensureDefaultRoles } from '../src/services/bootstrapService.js';
 import { ensureDefaultCurrencies } from '../src/services/currencyService.js';
 import { setEmailSenderForTests } from '../src/services/emailService.js';
-import { setPinLookupFetcherForTests } from '../src/services/pinCodeService.js';
 import { generateToken } from '../src/utils/token.js';
 
 function getTestDbUri() {
@@ -20,80 +19,6 @@ function getTestDbUri() {
   }
   return 'mongodb://127.0.0.1:27017/fids_company_validation_test';
 }
-
-const POSTAL_FIXTURES = {
-  '560068': [
-    {
-      Status: 'Success',
-      PostOffice: [
-        {
-          Name: 'Bommanahalli',
-          BranchType: 'Sub Post Office',
-          DeliveryStatus: 'Delivery',
-          District: 'Bengaluru',
-          Division: 'Bengaluru South',
-          Region: 'Bengaluru HQ',
-          Block: 'Bengaluru South',
-          State: 'Karnataka',
-        },
-        {
-          Name: 'Madiwala',
-          BranchType: 'Sub Post Office',
-          DeliveryStatus: 'Delivery',
-          District: 'Bengaluru',
-          Division: 'Bengaluru South',
-          Region: 'Bengaluru HQ',
-          Block: 'Bengaluru South',
-          State: 'Karnataka',
-        },
-      ],
-    },
-  ],
-  '462001': [
-    {
-      Status: 'Success',
-      PostOffice: [
-        {
-          Name: 'Bhopal GPO',
-          BranchType: 'Head Post Office',
-          DeliveryStatus: 'Delivery',
-          District: 'Bhopal',
-          Division: 'Bhopal',
-          Region: 'Bhopal',
-          Block: 'Huzur',
-          State: 'Madhya Pradesh',
-        },
-      ],
-    },
-  ],
-  '466554': [
-    {
-      Status: 'Success',
-      PostOffice: [
-        {
-          Name: 'Akola',
-          BranchType: 'Branch Post Office',
-          DeliveryStatus: 'Delivery',
-          District: 'Sehore',
-          Division: 'Sehore',
-          Region: 'Indore',
-          Block: 'Shahganj',
-          State: 'Madhya Pradesh',
-        },
-        {
-          Name: 'Shahganj (Sehore)',
-          BranchType: 'Sub Post Office',
-          DeliveryStatus: 'Delivery',
-          District: 'Sehore',
-          Division: 'Sehore',
-          Region: 'Indore',
-          Block: 'Budni',
-          State: 'Madhya Pradesh',
-        },
-      ],
-    },
-  ],
-};
 
 describe('Company Creation — Complete Validation, OTP, PIN, Currency & Security Suite', () => {
   let superAdminUser;
@@ -140,15 +65,10 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
       sentEmails.push({ to, subject, otp: otpMatch ? otpMatch[1] : null });
       return { accepted: true, to };
     });
-    setPinLookupFetcherForTests(async (pinCode) => {
-      if (POSTAL_FIXTURES[pinCode]) return POSTAL_FIXTURES[pinCode];
-      return [{ Status: 'Error', Message: 'No records found', PostOffice: null }];
-    });
   });
 
   after(async () => {
     setEmailSenderForTests(null);
-    setPinLookupFetcherForTests(null);
     await Company.deleteMany({});
     await EmailOtp.deleteMany({});
     await disconnectDB();
@@ -362,99 +282,36 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
     assert.equal(validMob.status, 201);
   });
 
-  test('D. PIN Code lookup, multi-post-office selection, mismatch guard & postal API failure handling', async () => {
-    const lookupOk = await request(app)
-      .get('/api/companies/pincode/560068')
-      .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(lookupOk.status, 200);
-    assert.equal(lookupOk.body.data.state, 'Karnataka');
-    assert.equal(lookupOk.body.data.district, 'Bengaluru');
-    assert.equal(lookupOk.body.data.postOffices.length, 2);
-
-    const badLookup = await request(app)
-      .get('/api/companies/pincode/999999')
-      .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(badLookup.status, 400);
-
+  test('D. Independent PIN Code format validation + manual Country, State & City selection without postal auto-fetch', async () => {
     const email = 'pin.test@gmail.com';
     const token = await obtainVerifiedToken(email);
 
-    // Mismatched state/city rejected
-    const mismatchRes = await request(app)
+    // Invalid Indian PIN formats must be rejected
+    for (const badPin of ['', '56006', '5600689', '56A068', '560-68', '012345']) {
+      const badRes = await request(app)
+        .post('/api/companies')
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .send(
+          validPayload({
+            name: `Bad Pin ${badPin || 'Empty'} Co`,
+            pinCode: badPin,
+            state: 'Madhya Pradesh',
+            city: 'Sehore',
+            postOffice: '',
+            email,
+            emailVerificationToken: token,
+          })
+        );
+      assert.equal(badRes.status, 400, `Should reject invalid Indian PIN "${badPin}"`);
+    }
+
+    // Invalid Indian State or blank City rejected
+    const badStateRes = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
       .send(
         validPayload({
-          name: 'Pin Mismatch Co',
-          pinCode: '560068',
-          state: 'Maharashtra',
-          city: 'Mumbai',
-          postOffice: 'Bommanahalli',
-          email,
-          emailVerificationToken: token,
-        })
-      );
-    assert.equal(mismatchRes.status, 400);
-    assert.equal(mismatchRes.body.error.code, 'PIN_LOCATION_MISMATCH');
-
-    // Multiple post offices require postOffice selection
-    const missingPo = await request(app)
-      .post('/api/companies')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(
-        validPayload({
-          name: 'Missing Post Office Co',
-          pinCode: '560068',
-          state: 'Karnataka',
-          city: 'Bengaluru',
-          postOffice: '',
-          email,
-          emailVerificationToken: token,
-        })
-      );
-    assert.equal(missingPo.status, 400);
-    assert.equal(missingPo.body.error.code, 'POST_OFFICE_REQUIRED');
-
-    // Lookup 466554 returns Madhya Pradesh / Sehore cleanly
-    const lookup466554 = await request(app)
-      .get('/api/companies/pincode/466554')
-      .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(lookup466554.status, 200);
-    assert.equal(lookup466554.body.data.state, 'Madhya Pradesh');
-    assert.equal(lookup466554.body.data.district, 'Sehore');
-    assert.equal(lookup466554.body.data.postOffices.length, 2);
-
-    // Postal API failure returns 503 on /pincode lookup, while createCompany allows valid manual State + City fallback
-    setPinLookupFetcherForTests(async () => {
-      throw new Error('Network unreachable');
-    });
-    const outageRes = await request(app)
-      .get('/api/companies/pincode/560068')
-      .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(outageRes.status, 503);
-
-    // During outage: invalid PIN format or invalid Indian State still rejected
-    const outageBadPin = await request(app)
-      .post('/api/companies')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(
-        validPayload({
-          name: 'Outage Bad Pin Co',
-          pinCode: '012345',
-          state: 'Madhya Pradesh',
-          city: 'Sehore',
-          email,
-          emailVerificationToken: token,
-        })
-      );
-    assert.equal(outageBadPin.status, 400);
-
-    const outageBadState = await request(app)
-      .post('/api/companies')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(
-        validPayload({
-          name: 'Outage Bad State Co',
+          name: 'Invalid State Manual Co',
           pinCode: '466554',
           state: 'Atlantis',
           city: 'Sehore',
@@ -463,47 +320,43 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
           emailVerificationToken: token,
         })
       );
-    assert.equal(outageBadState.status, 400);
+    assert.equal(badStateRes.status, 400);
 
-    // During outage: valid 6-digit PIN + official Indian State + City/District succeeds via fallback
-    const outageFallbackOk = await request(app)
+    const noCityRes = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
       .send(
         validPayload({
-          name: 'Sehore Outage Fallback Co',
+          name: 'Missing City Manual Co',
           pinCode: '466554',
           state: 'Madhya Pradesh',
-          city: 'Sehore',
+          city: '',
           postOffice: '',
           email,
           emailVerificationToken: token,
         })
       );
-    assert.equal(outageFallbackOk.status, 201);
-    assert.equal(outageFallbackOk.body.data.company.state, 'Madhya Pradesh');
-    assert.equal(outageFallbackOk.body.data.company.city, 'Sehore');
+    assert.equal(noCityRes.status, 400);
 
-    // Restore fixture and succeed with valid multi-PO selection
-    setPinLookupFetcherForTests(async (pinCode) => POSTAL_FIXTURES[pinCode] || [{ Status: 'Error' }]);
-    const emailPo = 'pin.multi.po@gmail.com';
-    const tokenPo = await obtainVerifiedToken(emailPo);
-    const okPinCo = await request(app)
+    // Manual State & City work independently of any 6-digit Indian PIN without requiring Post Office lookup
+    const manualOk = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
       .send(
         validPayload({
-          name: 'Bengaluru Verified Pin Co',
-          pinCode: '560068',
+          name: 'Manual Location Independent Pin Co',
+          pinCode: '466554',
           state: 'Karnataka',
           city: 'Bengaluru',
-          postOffice: 'Madiwala',
-          email: emailPo,
-          emailVerificationToken: tokenPo,
+          postOffice: '',
+          email,
+          emailVerificationToken: token,
         })
       );
-    assert.equal(okPinCo.status, 201);
-    assert.equal(okPinCo.body.data.company.postOffice, 'Madiwala');
+    assert.equal(manualOk.status, 201);
+    assert.equal(manualOk.body.data.company.state, 'Karnataka');
+    assert.equal(manualOk.body.data.company.city, 'Bengaluru');
+    assert.equal(manualOk.body.data.company.pinCode, '466554');
   });
 
   test('E. Currency Master sync validates active currencies, rejects mismatches & inactive currencies', async () => {

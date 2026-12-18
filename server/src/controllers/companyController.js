@@ -21,15 +21,17 @@ import {
   resolveFpoCode,
 } from '../utils/branchProfileUtils.js';
 import {
-  escapeRegex,
+  normalizeCompanyName,
+  buildCompanyNameMatchRegex,
+  normalizeTaxIdentifier,
   validateCompanyName,
   validateCompanyAddress,
+  validateCompanyLocation,
   validateStrictEmailFormat,
   validatePhoneAndMobile,
   validateOptionalWebsite,
 } from '../services/companyValidationService.js';
 import { listCurrencies, validateAndResolveCompanyCurrency } from '../services/currencyService.js';
-import { lookupIndianPinCode, validateIndianPinLocation } from '../services/pinCodeService.js';
 import {
   sendCompanyEmailOtp,
   verifyCompanyEmailOtp,
@@ -47,19 +49,6 @@ export async function listCompanyCurrencies(req, res, next) {
   }
 }
 
-export async function lookupPinCode(req, res, next) {
-  try {
-    const { pinCode } = req.params;
-    const data = await lookupIndianPinCode(pinCode);
-    return successResponse(res, data);
-  } catch (err) {
-    if (err.code) {
-      return errorResponse(res, err.message, err.code, err.statusCode || 400);
-    }
-    next(err);
-  }
-}
-
 export async function sendEmailOtp(req, res, next) {
   try {
     const { email } = req.body || {};
@@ -72,6 +61,112 @@ export async function sendEmailOtp(req, res, next) {
     if (err.code) {
       return errorResponse(res, err.message, err.code, err.statusCode || 400, err.extra || undefined);
     }
+    next(err);
+  }
+}
+
+/**
+ * Shared duplicate detector across Company Name, Email, GSTIN, and PAN.
+ */
+async function findDuplicateCompanyFields({ name, email, gstin, pan, excludeCompanyId = null } = {}) {
+  const baseFilter =
+    excludeCompanyId && mongoose.Types.ObjectId.isValid(excludeCompanyId)
+      ? { _id: { $ne: excludeCompanyId } }
+      : {};
+
+  const duplicates = {};
+  const checks = [];
+
+  const normName = normalizeCompanyName(name);
+  if (normName) {
+    const nameRegex = buildCompanyNameMatchRegex(name);
+    checks.push(
+      Company.findOne({
+        ...baseFilter,
+        $or: [{ normalizedName: normName }, ...(nameRegex ? [{ name: nameRegex }] : [])],
+      })
+        .select('_id name')
+        .lean()
+        .then((hit) => {
+          if (hit) duplicates.name = 'A company with this name already exists.';
+        })
+    );
+  }
+
+  const normEmail = String(email || '').trim().toLowerCase();
+  if (normEmail) {
+    checks.push(
+      Company.findOne({ ...baseFilter, email: normEmail })
+        .select('_id email')
+        .lean()
+        .then((hit) => {
+          if (hit) duplicates.email = 'This email address is already registered with another company.';
+        })
+    );
+  }
+
+  const normGstin = normalizeTaxIdentifier(gstin);
+  if (normGstin) {
+    checks.push(
+      Company.findOne({ ...baseFilter, gstin: normGstin })
+        .select('_id gstin')
+        .lean()
+        .then((hit) => {
+          if (hit) duplicates.gstin = 'This GSTIN is already associated with an existing company.';
+        })
+    );
+  }
+
+  const normPan = normalizeTaxIdentifier(pan);
+  if (normPan) {
+    checks.push(
+      Company.findOne({ ...baseFilter, pan: normPan })
+        .select('_id pan')
+        .lean()
+        .then((hit) => {
+          if (hit) duplicates.pan = 'This PAN is already registered.';
+        })
+    );
+  }
+
+  await Promise.all(checks);
+  return {
+    hasDuplicates: Object.keys(duplicates).length > 0,
+    duplicates,
+  };
+}
+
+function mapCompanyDuplicateKeyError(err) {
+  if (!err || err.code !== 11000) return null;
+  const field = Object.keys(err.keyPattern || {})[0] || '';
+  const msgStr = String(err.message || '').toLowerCase();
+  if (field === 'normalizedName' || field === 'name' || msgStr.includes('normalizedname')) {
+    return { code: 'DUPLICATE_COMPANY_NAME', message: 'A company with this name already exists.' };
+  }
+  if (field === 'email' || msgStr.includes('email')) {
+    return { code: 'DUPLICATE_COMPANY_EMAIL', message: 'This email address is already registered with another company.' };
+  }
+  if (field === 'gstin' || msgStr.includes('gstin')) {
+    return { code: 'DUPLICATE_COMPANY_GSTIN', message: 'This GSTIN is already associated with an existing company.' };
+  }
+  if (field === 'pan' || msgStr.includes('pan')) {
+    return { code: 'DUPLICATE_COMPANY_PAN', message: 'This PAN is already registered.' };
+  }
+  return { code: 'DUPLICATE_RECORD', message: 'A duplicate company record already exists.' };
+}
+
+export async function checkCompanyDuplicates(req, res, next) {
+  try {
+    const { name, email, gstin, pan, excludeCompanyId } = req.body || {};
+    const result = await findDuplicateCompanyFields({
+      name,
+      email,
+      gstin,
+      pan,
+      excludeCompanyId,
+    });
+    return successResponse(res, result);
+  } catch (err) {
     next(err);
   }
 }
@@ -259,20 +354,12 @@ export async function createCompany(req, res, next) {
       return errorResponse(res, nameCheck.message, 'VALIDATION_ERROR', 400);
     }
     const cleanName = nameCheck.value;
-    const duplicateName = await Company.findOne({
-      name: { $regex: `^${escapeRegex(cleanName)}$`, $options: 'i' },
-    })
-      .select('_id name')
-      .lean();
-    if (duplicateName) {
-      return errorResponse(
-        res,
-        `A company named "${duplicateName.name}" already exists.`,
-        'DUPLICATE_RECORD',
-        409
-      );
+    const cleanNormalizedName = nameCheck.normalized;
+    const nameDup = await findDuplicateCompanyFields({ name: cleanName });
+    if (nameDup.hasDuplicates) {
+      return errorResponse(res, nameDup.duplicates.name, 'DUPLICATE_COMPANY_NAME', 409, { field: 'name' });
     }
-    const cleanMailingName = mailingName && String(mailingName).trim() ? String(mailingName).trim() : cleanName;
+    const cleanMailingName = mailingName && String(mailingName).trim() ? String(mailingName).trim().replace(/\s+/g, ' ') : cleanName;
 
     // 2. Mandatory Registered Address
     const addressCheck = validateCompanyAddress(address);
@@ -280,41 +367,24 @@ export async function createCompany(req, res, next) {
       return errorResponse(res, addressCheck.message, 'VALIDATION_ERROR', 400);
     }
 
-    // 3. Country, State, City & Postal PIN Verification
-    const cleanCountry = country && String(country).trim() ? String(country).trim() : 'India';
-    const isIndia = cleanCountry.toLowerCase() === 'india';
-    let cleanState = state ? String(state).trim() : '';
-    let cleanCity = city ? String(city).trim() : '';
-    let cleanPinCode = pinCode ? String(pinCode).trim() : '';
-    let cleanPostOffice = postOffice ? String(postOffice).trim() : '';
-
-    if (isIndia) {
-      let pinValidation;
-      try {
-        pinValidation = await validateIndianPinLocation({
-          pinCode: cleanPinCode,
-          state: cleanState,
-          city: cleanCity,
-          postOffice: cleanPostOffice,
-        });
-      } catch (pinErr) {
-        return errorResponse(res, pinErr.message, pinErr.code || 'VALIDATION_ERROR', pinErr.statusCode || 400);
-      }
-      cleanPinCode = pinValidation.pinCode;
-      cleanState = pinValidation.state;
-      cleanCity = pinValidation.city;
-      cleanPostOffice = pinValidation.postOffice;
-    } else {
-      if (!cleanState) {
-        return errorResponse(res, 'State / Region is required.', 'VALIDATION_ERROR', 400);
-      }
-      if (!cleanCity) {
-        return errorResponse(res, 'City is required.', 'VALIDATION_ERROR', 400);
-      }
-      if (!cleanPinCode || !/^[A-Za-z0-9\-\s]{3,12}$/.test(cleanPinCode)) {
-        return errorResponse(res, 'A valid Postal Code (3-12 alphanumeric characters) is required.', 'VALIDATION_ERROR', 400);
-      }
+    // 3. Country, State, City & Independent PIN / Postal Code Validation
+    const locationCheck = validateCompanyLocation({
+      country,
+      state,
+      city,
+      pinCode,
+      postOffice,
+    });
+    if (!locationCheck.valid) {
+      return errorResponse(res, locationCheck.message, locationCheck.code || 'VALIDATION_ERROR', 400);
     }
+    const {
+      country: cleanCountry,
+      state: cleanState,
+      city: cleanCity,
+      pinCode: cleanPinCode,
+      postOffice: cleanPostOffice,
+    } = locationCheck.values;
 
     // 4. Phone & Mobile Number Validation
     const phoneCheck = validatePhoneAndMobile({
@@ -342,13 +412,14 @@ export async function createCompany(req, res, next) {
       return errorResponse(res, emailCheck.message, 'VALIDATION_ERROR', 400);
     }
     const normalizedEmail = emailCheck.normalized;
-    const duplicateEmail = await Company.findOne({ email: normalizedEmail }).select('_id name').lean();
-    if (duplicateEmail) {
+    const emailDup = await findDuplicateCompanyFields({ email: normalizedEmail });
+    if (emailDup.hasDuplicates) {
       return errorResponse(
         res,
-        `A company with email "${normalizedEmail}" already exists.`,
-        'DUPLICATE_RECORD',
-        409
+        emailDup.duplicates.email,
+        'DUPLICATE_COMPANY_EMAIL',
+        409,
+        { field: 'email' }
       );
     }
 
@@ -403,9 +474,9 @@ export async function createCompany(req, res, next) {
     const resolvedCurrency = currencyCheck.currency;
 
     // Statutory and Tax validations
-    let cleanPan = pan ? pan.trim().toUpperCase() : '';
+    let cleanPan = normalizeTaxIdentifier(pan);
     const cleanGstType = (gstRegistrationType || 'Unregistered').trim();
-    let cleanGstin = gstin ? gstin.trim().toUpperCase() : '';
+    let cleanGstin = normalizeTaxIdentifier(gstin);
     const cleanLegalName = legalName !== undefined ? legalName.trim() : (mailingName || name).trim();
 
     if (cleanPan && !PAN_REGEX.test(cleanPan)) {
@@ -429,6 +500,16 @@ export async function createCompany(req, res, next) {
         cleanPan = panFromGstin;
       } else if (cleanPan !== panFromGstin) {
         return errorResponse(res, `PAN (${cleanPan}) does not match the PAN in GSTIN (${panFromGstin}).`, 'VALIDATION_ERROR', 400);
+      }
+    }
+
+    if (cleanGstin || cleanPan) {
+      const taxDup = await findDuplicateCompanyFields({ gstin: cleanGstin, pan: cleanPan });
+      if (taxDup.duplicates.gstin) {
+        return errorResponse(res, taxDup.duplicates.gstin, 'DUPLICATE_COMPANY_GSTIN', 409, { field: 'gstin' });
+      }
+      if (taxDup.duplicates.pan) {
+        return errorResponse(res, taxDup.duplicates.pan, 'DUPLICATE_COMPANY_PAN', 409, { field: 'pan' });
       }
     }
 
@@ -532,6 +613,7 @@ export async function createCompany(req, res, next) {
 
     const company = new Company({
       name: cleanName,
+      normalizedName: cleanNormalizedName,
       mailingName: cleanMailingName,
       legalName: cleanLegalName || cleanMailingName,
       pan: cleanPan,
@@ -582,7 +664,15 @@ export async function createCompany(req, res, next) {
       updatedBy: req.user._id,
     });
 
-    await company.save();
+    try {
+      await company.save();
+    } catch (saveErr) {
+      const dupErr = mapCompanyDuplicateKeyError(saveErr);
+      if (dupErr) {
+        return errorResponse(res, dupErr.message, dupErr.code, 409);
+      }
+      throw saveErr;
+    }
 
     // Automatically initialize standard 28 Tally predefined accounting groups and default ledgers for this company
     try {
@@ -874,16 +964,15 @@ export async function updateCompany(req, res, next) {
       if (!nameCheck.valid) {
         return errorResponse(res, nameCheck.message, 'VALIDATION_ERROR', 400);
       }
-      const duplicateName = await Company.findOne({
-        _id: { $ne: company._id },
-        name: { $regex: `^${escapeRegex(nameCheck.value)}$`, $options: 'i' },
-      })
-        .select('_id name')
-        .lean();
-      if (duplicateName) {
-        return errorResponse(res, `A company named "${duplicateName.name}" already exists.`, 'DUPLICATE_RECORD', 409);
+      const nameDup = await findDuplicateCompanyFields({
+        name: nameCheck.value,
+        excludeCompanyId: company._id,
+      });
+      if (nameDup.hasDuplicates) {
+        return errorResponse(res, nameDup.duplicates.name, 'DUPLICATE_COMPANY_NAME', 409, { field: 'name' });
       }
       company.name = nameCheck.value;
+      company.normalizedName = nameCheck.normalized;
     }
 
     if (address !== undefined) {
@@ -895,9 +984,9 @@ export async function updateCompany(req, res, next) {
     }
 
     // Statutory and Tax validations
-    let targetPan = pan !== undefined ? pan.trim().toUpperCase() : (company.pan || '');
+    let targetPan = pan !== undefined ? normalizeTaxIdentifier(pan) : (company.pan || '');
     const targetGstType = gstRegistrationType !== undefined ? gstRegistrationType.trim() : (company.gstRegistrationType || 'Unregistered');
-    let targetGstin = gstin !== undefined ? gstin.trim().toUpperCase() : (company.gstin || '');
+    let targetGstin = gstin !== undefined ? normalizeTaxIdentifier(gstin) : (company.gstin || '');
 
     if (targetPan && !PAN_REGEX.test(targetPan)) {
       return errorResponse(res, 'Invalid PAN format. Must be 10 alphanumeric characters (e.g. ABCDE1234F).', 'VALIDATION_ERROR', 400);
@@ -920,6 +1009,20 @@ export async function updateCompany(req, res, next) {
         targetPan = panFromGstin;
       } else if (targetPan !== panFromGstin) {
         return errorResponse(res, `PAN (${targetPan}) does not match the PAN in GSTIN (${panFromGstin}).`, 'VALIDATION_ERROR', 400);
+      }
+    }
+
+    if (targetGstin || targetPan) {
+      const taxDup = await findDuplicateCompanyFields({
+        gstin: targetGstin,
+        pan: targetPan,
+        excludeCompanyId: company._id,
+      });
+      if (taxDup.duplicates.gstin) {
+        return errorResponse(res, taxDup.duplicates.gstin, 'DUPLICATE_COMPANY_GSTIN', 409, { field: 'gstin' });
+      }
+      if (taxDup.duplicates.pan) {
+        return errorResponse(res, taxDup.duplicates.pan, 'DUPLICATE_COMPANY_PAN', 409, { field: 'pan' });
       }
     }
 
@@ -964,7 +1067,7 @@ export async function updateCompany(req, res, next) {
 
     if (mailingName !== undefined) company.mailingName = mailingName.trim() || company.name;
 
-    // Validate Location / PIN Code if any location field is updated
+    // Validate Location / PIN Code independently if any location field is updated
     const targetCountry = country !== undefined ? String(country || 'India').trim() : (company.country || 'India');
     const locationChanged =
       country !== undefined ||
@@ -977,29 +1080,21 @@ export async function updateCompany(req, res, next) {
       const targetCity = city !== undefined ? String(city).trim() : (company.city || '');
       const targetPin = pinCode !== undefined ? String(pinCode).trim() : (company.pinCode || '');
       const targetPo = postOffice !== undefined ? String(postOffice).trim() : (company.postOffice || '');
-      if (targetCountry.toLowerCase() === 'india' && targetPin) {
-        try {
-          const pinValidation = await validateIndianPinLocation({
-            pinCode: targetPin,
-            state: targetState,
-            city: targetCity,
-            postOffice: targetPo,
-          });
-          company.country = 'India';
-          company.state = pinValidation.state;
-          company.city = pinValidation.city;
-          company.pinCode = pinValidation.pinCode;
-          company.postOffice = pinValidation.postOffice;
-        } catch (pinErr) {
-          return errorResponse(res, pinErr.message, pinErr.code || 'VALIDATION_ERROR', pinErr.statusCode || 400);
-        }
-      } else {
-        company.country = targetCountry || 'India';
-        company.state = targetState;
-        company.city = targetCity;
-        company.pinCode = targetPin;
-        company.postOffice = targetPo;
+      const locCheck = validateCompanyLocation({
+        country: targetCountry,
+        state: targetState,
+        city: targetCity,
+        pinCode: targetPin,
+        postOffice: targetPo,
+      });
+      if (!locCheck.valid) {
+        return errorResponse(res, locCheck.message, locCheck.code || 'VALIDATION_ERROR', 400);
       }
+      company.country = locCheck.values.country;
+      company.state = locCheck.values.state;
+      company.city = locCheck.values.city;
+      company.pinCode = locCheck.values.pinCode;
+      company.postOffice = locCheck.values.postOffice;
     }
 
     // Validate Phones if updated
@@ -1037,9 +1132,9 @@ export async function updateCompany(req, res, next) {
         if (!emailCheck.valid) {
           return errorResponse(res, emailCheck.message, 'VALIDATION_ERROR', 400);
         }
-        const dupEmail = await Company.findOne({ _id: { $ne: company._id }, email: emailCheck.normalized }).select('_id').lean();
-        if (dupEmail) {
-          return errorResponse(res, `A company with email "${emailCheck.normalized}" already exists.`, 'DUPLICATE_RECORD', 409);
+        const emailDup = await findDuplicateCompanyFields({ email: emailCheck.normalized, excludeCompanyId: company._id });
+        if (emailDup.hasDuplicates) {
+          return errorResponse(res, emailDup.duplicates.email, 'DUPLICATE_COMPANY_EMAIL', 409, { field: 'email' });
         }
         company.email = emailCheck.normalized;
       } else if (!company.email) {
@@ -1132,7 +1227,15 @@ export async function updateCompany(req, res, next) {
     }
 
     company.updatedBy = req.user._id;
-    await company.save();
+    try {
+      await company.save();
+    } catch (saveErr) {
+      const dupErr = mapCompanyDuplicateKeyError(saveErr);
+      if (dupErr) {
+        return errorResponse(res, dupErr.message, dupErr.code, 409);
+      }
+      throw saveErr;
+    }
 
     // Compute changed fields & persist AuditLog
     const changes = [];

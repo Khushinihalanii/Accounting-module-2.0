@@ -136,27 +136,6 @@ export default function GroupFormModal({ isOpen, onClose, group, onSuccess }) {
             </div>
           )}
 
-          {/* Directory & Cluster Reference */}
-          <div
-            style={{
-              backgroundColor: '#f0fdf4',
-              border: '1px solid #bbf7d0',
-              padding: '0.5rem 0.85rem',
-              borderRadius: '6px',
-              fontSize: '0.8rem',
-              color: '#166534',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              marginBottom: '1.25rem',
-            }}
-          >
-            <strong>Directory :</strong>
-            <span style={{ fontFamily: 'monospace' }}>
-              FIDS Database Storage / fids_accounting_erp
-            </span>
-          </div>
-
           {/* Identification Details */}
           <div style={{ marginBottom: '1.25rem' }}>
             <h4

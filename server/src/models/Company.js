@@ -8,6 +8,12 @@ const companySchema = new mongoose.Schema(
       trim: true,
       maxlength: [150, 'Company name cannot exceed 150 characters'],
     },
+    normalizedName: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: '',
+    },
     mailingName: {
       type: String,
       trim: true,
@@ -273,11 +279,42 @@ const companySchema = new mongoose.Schema(
   }
 );
 
-// Indexes
+// Normalize identifiers prior to validation & save so unique partial indexes stay consistent
+companySchema.pre('validate', function (next) {
+  if (typeof this.name === 'string') {
+    const collapsed = this.name.trim().replace(/\s+/g, ' ');
+    this.name = collapsed;
+    this.normalizedName = collapsed.toLowerCase();
+  }
+  if (typeof this.email === 'string') {
+    this.email = this.email.trim().toLowerCase();
+  }
+  if (typeof this.gstin === 'string') {
+    this.gstin = this.gstin.replace(/\s+/g, '').toUpperCase();
+  }
+  if (typeof this.pan === 'string') {
+    this.pan = this.pan.replace(/\s+/g, '').toUpperCase();
+  }
+  next();
+});
+
+// Indexes (partial unique indexes safely ignore empty optional strings on legacy documents)
 companySchema.index({ name: 1 });
+companySchema.index(
+  { normalizedName: 1 },
+  { unique: true, partialFilterExpression: { normalizedName: { $type: 'string', $gt: '' } } }
+);
 companySchema.index(
   { email: 1 },
   { unique: true, partialFilterExpression: { email: { $type: 'string', $gt: '' } } }
+);
+companySchema.index(
+  { gstin: 1 },
+  { unique: true, partialFilterExpression: { gstin: { $type: 'string', $gt: '' } } }
+);
+companySchema.index(
+  { pan: 1 },
+  { unique: true, partialFilterExpression: { pan: { $type: 'string', $gt: '' } } }
 );
 companySchema.index({ status: 1 });
 companySchema.index({ group: 1 });

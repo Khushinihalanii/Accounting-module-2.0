@@ -3,8 +3,15 @@ const DIGITS_ONLY_REGEX = /^\d+$/;
 const INDIAN_MOBILE_REGEX = /^\d{10}$/;
 const INDIAN_PIN_REGEX = /^[1-9]\d{5}$/;
 
+export function normalizeCompanyNameClient(rawName) {
+  return String(rawName ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
 export function validateCompanyNameClient(rawName) {
-  const trimmed = String(rawName ?? '').trim();
+  const trimmed = String(rawName ?? '').trim().replace(/\s+/g, ' ');
   if (!trimmed) {
     return { valid: false, message: 'Company Name is required.' };
   }
@@ -17,7 +24,7 @@ export function validateCompanyNameClient(rawName) {
   if (!/[\p{L}]/u.test(trimmed)) {
     return { valid: false, message: 'Company Name must include alphabetic characters (cannot be only special characters).' };
   }
-  return { valid: true, value: trimmed };
+  return { valid: true, value: trimmed, normalized: trimmed.toLowerCase() };
 }
 
 export function validateCompanyAddressClient(rawAddress) {

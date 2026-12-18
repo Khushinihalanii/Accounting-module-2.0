@@ -9,7 +9,12 @@ export const companiesApi = {
     const qs = new URLSearchParams(params).toString();
     return apiRequest(`/companies/currencies${qs ? `?${qs}` : ''}`);
   },
-  lookupPinCode: (pinCode) => apiRequest(`/companies/pincode/${encodeURIComponent(String(pinCode || '').trim())}`),
+  checkDuplicates: (data) =>
+    apiRequest('/companies/check-duplicates', {
+      method: 'POST',
+      body: data,
+      silent: true,
+    }),
   sendEmailOtp: (email) =>
     apiRequest('/companies/email-otp/send', {
       method: 'POST',

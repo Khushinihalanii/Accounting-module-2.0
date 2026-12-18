@@ -11,7 +11,6 @@ import { generateToken } from '../src/utils/token.js';
 import { ensureDefaultRoles } from '../src/services/bootstrapService.js';
 import { ensureDefaultCurrencies } from '../src/services/currencyService.js';
 import { setEmailSenderForTests } from '../src/services/emailService.js';
-import { setPinLookupFetcherForTests } from '../src/services/pinCodeService.js';
 import EmailOtp from '../src/models/EmailOtp.js';
 
 function getTestDbUri() {
@@ -89,19 +88,6 @@ describe('Accountant Company Creation RBAC & No-Assigned-Company Isolation', () 
       const m = /\b(\d{6})\b/.exec(text);
       sentOtps.push({ to, otp: m ? m[1] : null });
       return { accepted: true, to };
-    });
-    setPinLookupFetcherForTests(async (pinCode) => {
-      if (pinCode === '462001') {
-        return [
-          {
-            Status: 'Success',
-            PostOffice: [
-              { Name: 'Bhopal GPO', District: 'Bhopal', Division: 'Bhopal', Region: 'Bhopal', Block: 'Huzur', State: 'Madhya Pradesh' },
-            ],
-          },
-        ];
-      }
-      return [{ Status: 'Error', PostOffice: null }];
     });
 
     superAdminUser = await User.findOne({ email: 'admin@fids.local' }).populate('roles');
@@ -220,7 +206,6 @@ describe('Accountant Company Creation RBAC & No-Assigned-Company Isolation', () 
       await Role.deleteMany({ company: createdByAccountantCompanyId });
     }
     setEmailSenderForTests(null);
-    setPinLookupFetcherForTests(null);
     await Promise.all([
       userIds.length ? User.deleteMany({ _id: { $in: userIds } }) : Promise.resolve(),
       roleIds.length ? Role.deleteMany({ _id: { $in: roleIds } }) : Promise.resolve(),

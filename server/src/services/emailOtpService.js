@@ -51,7 +51,7 @@ export async function sendCompanyEmailOtp({ email, requestedBy, sendMailFn } = {
   const existingCompany = await Company.findOne({ email: normalizedEmail }).select('_id name').lean();
   if (existingCompany) {
     throw createOtpError(
-      `A company with email "${normalizedEmail}" already exists.`,
+      'This email address is already registered with another company.',
       'DUPLICATE_COMPANY_EMAIL',
       409
     );

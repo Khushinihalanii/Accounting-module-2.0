@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import {
   listCompanies,
   listCompanyCurrencies,
-  lookupPinCode,
+  checkCompanyDuplicates,
   sendEmailOtp,
   verifyEmailOtp,
   createCompany,
@@ -60,25 +60,11 @@ const otpVerifyLimiter = rateLimit({
   },
 });
 
-const pinLookupLimiter = rateLimit({
-  windowMs: 5 * 60 * 1000,
-  max: 60,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    error: {
-      code: 'PIN_LOOKUP_RATE_LIMIT',
-      message: 'Too many PIN Code lookup requests. Please wait a moment and try again.',
-    },
-  },
-});
-
 router.use(authenticate);
 
 // Company routes (static endpoints mounted before /:id)
 router.get('/currencies', listCompanyCurrencies);
-router.get('/pincode/:pinCode', pinLookupLimiter, lookupPinCode);
+router.post('/check-duplicates', requirePermission('companies.create', 'companies.update'), checkCompanyDuplicates);
 router.post('/email-otp/send', requirePermission('companies.create'), otpSendLimiter, sendEmailOtp);
 router.post('/email-otp/verify', requirePermission('companies.create'), otpVerifyLimiter, verifyEmailOtp);
 

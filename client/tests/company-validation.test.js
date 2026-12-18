@@ -25,7 +25,8 @@ describe('Client Company Validation & Currency Sync Utilities', () => {
     assert.equal(validateCompanyNameClient('   ').valid, false);
     assert.equal(validateCompanyNameClient('123456').valid, false);
     assert.equal(validateCompanyNameClient('@@@###').valid, false);
-    assert.equal(validateCompanyNameClient('  MPWPCL Dairy Farm 2  ').value, 'MPWPCL Dairy Farm 2');
+    assert.equal(validateCompanyNameClient('  MPWPCL   Dairy   Farm 2  ').value, 'MPWPCL Dairy Farm 2');
+    assert.equal(validateCompanyNameClient('  ABC   Enterprises  ').normalized, 'abc enterprises');
 
     assert.equal(validateCompanyAddressClient('   ').valid, false);
     assert.equal(validateCompanyAddressClient('Plot 14, Industrial Area, Bhopal').valid, true);
@@ -53,9 +54,11 @@ describe('Client Company Validation & Currency Sync Utilities', () => {
 
   test('PIN code validates 6-digit Indian format', () => {
     assert.equal(validatePinCodeFormatClient({ country: 'India', pinCode: '560068' }).valid, true);
+    assert.equal(validatePinCodeFormatClient({ country: 'India', pinCode: '' }).valid, false);
     assert.equal(validatePinCodeFormatClient({ country: 'India', pinCode: '012345' }).valid, false);
     assert.equal(validatePinCodeFormatClient({ country: 'India', pinCode: '56006' }).valid, false);
     assert.equal(validatePinCodeFormatClient({ country: 'India', pinCode: '56A068' }).valid, false);
+    assert.equal(validatePinCodeFormatClient({ country: 'India', pinCode: '560-68' }).valid, false);
   });
 
   test('Currency master resolves unique vs shared symbols without guessing and validates matches', () => {

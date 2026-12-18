@@ -19,7 +19,7 @@ import { useAuth } from "../context/AuthContext.jsx";
 
 const STEP_TITLES = ["Company Details", "Financial & Currency", "Contact Information", "Review & Create"];
 const STEP_DESCRIPTIONS = [
-  "Enter verified company identification, address, and PIN-validated location.",
+  "Enter verified company identification, address, and location details.",
   "Set financial year dates and synchronized base currency from Currency Master.",
   "Verify company email via OTP and provide validated contact numbers.",
   "Review all verified company details before final submission.",
@@ -88,14 +88,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   const [symbolCandidates, setSymbolCandidates] = useState([]);
   const [selectedSymbolOption, setSelectedSymbolOption] = useState("₹");
 
-  // PIN Code Lookup & Confirmation state
-  const [pinLookupLoading, setPinLookupLoading] = useState(false);
-  const [pinLookupData, setPinLookupData] = useState(null);
-  const [pinLookupError, setPinLookupError] = useState("");
-  const [pinFallbackAllowed, setPinFallbackAllowed] = useState(false);
-  const [pinFallbackNotice, setPinFallbackNotice] = useState("");
-  const [locationConfirmed, setLocationConfirmed] = useState(false);
-
   // Email OTP state
   const [otpInput, setOtpInput] = useState("");
   const [otpSent, setOtpSent] = useState(false);
@@ -109,13 +101,14 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   const [emailVerificationToken, setEmailVerificationToken] = useState("");
 
   const [fieldErrors, setFieldErrors] = useState({});
+  const [duplicateErrors, setDuplicateErrors] = useState({ name: "", email: "", gstin: "", pan: "" });
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState(0);
 
   const stepContainerRef = useRef(null);
   const submitBtnRef = useRef(null);
-  const lastLookedUpPinRef = useRef("");
 
   const countryOptions = useMemo(() => getCountryOptions(), []);
   const isIndia = String(form.country || "India").trim().toLowerCase() === "india";
@@ -131,18 +124,11 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   const availableCities = useMemo(() => {
     const base = form.state ? getDistrictOptions(form.country || "India", form.state) : [];
     const merged = [...base];
-    if (pinLookupData?.district && !merged.includes(pinLookupData.district)) {
-      merged.unshift(pinLookupData.district);
-    }
     if (form.city && !merged.includes(form.city)) {
       merged.unshift(form.city);
     }
     return Array.from(new Set(merged));
-  }, [form.country, form.state, form.city, pinLookupData]);
-
-  const postOfficeOptions = useMemo(() => {
-    return (pinLookupData?.postOffices || []).map((po) => po.name);
-  }, [pinLookupData]);
+  }, [form.country, form.state, form.city]);
 
   const distinctCurrencySymbols = useMemo(() => {
     const seen = new Set();
@@ -248,35 +234,14 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         disallowEducationalMode: company.disallowEducationalMode ?? false,
       });
       setSelectedSymbolOption(company.currencySymbol || "₹");
-      setLocationConfirmed(Boolean(company.pinCode && savedState && savedCity));
       setEmailVerified(Boolean(company.emailVerified || company.email));
-      setPinLookupData(
-        company.postOffice
-          ? {
-              pinCode: company.pinCode || "",
-              verified: true,
-              state: savedState,
-              district: savedCity,
-              city: savedCity,
-              postOffices: [{ name: company.postOffice, district: savedCity, state: savedState }],
-            }
-          : null
-      );
-      lastLookedUpPinRef.current = company.pinCode || "";
     } else {
       setForm(initialForm);
       setSelectedSymbolOption("₹");
-      setLocationConfirmed(false);
-      setPinLookupData(null);
       setEmailVerified(false);
-      lastLookedUpPinRef.current = "";
     }
 
     setSymbolCandidates([]);
-    setPinLookupError("");
-    setPinFallbackAllowed(false);
-    setPinFallbackNotice("");
-    setPinLookupLoading(false);
     setOtpInput("");
     setOtpSent(false);
     setOtpError("");
@@ -285,6 +250,8 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     setOtpExpiryCountdown(0);
     setEmailVerificationToken("");
     setFieldErrors({});
+    setDuplicateErrors({ name: "", email: "", gstin: "", pan: "" });
+    setCheckingDuplicates(false);
     setError("");
     setStep(0);
   }, [isOpen, company]);
@@ -325,61 +292,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     return () => clearTimeout(timer);
   }, [step, isOpen]);
 
-  const performPinLookup = useCallback(async (pinValue) => {
-    const cleanPin = String(pinValue || "").trim();
-    if (!/^[1-9]\d{5}$/.test(cleanPin)) return;
-    setPinLookupLoading(true);
-    setPinLookupError("");
-    setPinFallbackAllowed(false);
-    setPinFallbackNotice("");
-    lastLookedUpPinRef.current = cleanPin;
-    try {
-      const res = await companiesApi.lookupPinCode(cleanPin);
-      if (lastLookedUpPinRef.current !== cleanPin) return;
-      const officialState = findOfficialStateName(res.state) || res.state || "";
-      const postOffices = res.postOffices || [];
-      const autoPo = postOffices.length === 1 ? postOffices[0].name : "";
-      setPinLookupData(res);
-      setPinFallbackAllowed(false);
-      setPinFallbackNotice("");
-      setForm((prev) => ({
-        ...prev,
-        state: officialState,
-        city: res.district || res.city || "",
-        postOffice: autoPo,
-      }));
-      setLocationConfirmed(postOffices.length === 1);
-      setFieldErrors((prev) => ({ ...prev, pinCode: "", state: "", city: "", postOffice: "" }));
-    } catch (err) {
-      if (lastLookedUpPinRef.current !== cleanPin) return;
-      setPinLookupData(null);
-      setLocationConfirmed(false);
-      const isServiceUnavailable =
-        err?.status === 503 ||
-        err?.status === 502 ||
-        err?.status === 504 ||
-        err?.status === 404 ||
-        err?.status === 0 ||
-        ["POSTAL_SERVICE_UNAVAILABLE", "NETWORK_ERROR", "NOT_FOUND"].includes(err?.code);
-
-      if (isServiceUnavailable) {
-        setPinFallbackAllowed(true);
-        setPinLookupError("");
-        setPinFallbackNotice(
-          "PIN auto-fetch service is temporarily unavailable. You may select State and City/District manually below."
-        );
-      } else {
-        setPinFallbackAllowed(false);
-        setPinFallbackNotice("");
-        setPinLookupError(err.message || "Invalid or unrecognized Indian PIN Code.");
-      }
-    } finally {
-      if (lastLookedUpPinRef.current === cleanPin) {
-        setPinLookupLoading(false);
-      }
-    }
-  }, []);
-
   const handlePinChange = (e) => {
     const raw = e.target.value;
     if (isIndia) {
@@ -391,18 +303,9 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         return;
       }
       const digitsOnly = raw.slice(0, 6);
-      lastLookedUpPinRef.current = "";
-      setPinLookupData(null);
-      setPinLookupError("");
-      setPinFallbackAllowed(false);
-      setPinFallbackNotice("");
-      setLocationConfirmed(false);
       setForm((prev) => ({
         ...prev,
         pinCode: digitsOnly,
-        state: digitsOnly.length === 6 ? prev.state : "",
-        city: digitsOnly.length === 6 ? prev.city : "",
-        postOffice: "",
       }));
 
       if (digitsOnly.length === 6) {
@@ -413,7 +316,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
           }));
         } else {
           setFieldErrors((prev) => ({ ...prev, pinCode: "" }));
-          performPinLookup(digitsOnly);
         }
       } else {
         setFieldErrors((prev) => ({
@@ -425,18 +327,15 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     }
 
     setForm((prev) => ({ ...prev, pinCode: raw }));
-    setLocationConfirmed(true);
-    setFieldErrors((prev) => ({ ...prev, pinCode: "" }));
+    const check = validatePinCodeFormatClient({ country: form.country, pinCode: raw });
+    setFieldErrors((prev) => ({
+      ...prev,
+      pinCode: raw.trim() ? (check.valid ? "" : check.message) : "",
+    }));
   };
 
   const handleCountryChange = (newCountry) => {
     const nextIsIndia = String(newCountry || "India").trim().toLowerCase() === "india";
-    lastLookedUpPinRef.current = "";
-    setPinLookupData(null);
-    setPinLookupError("");
-    setPinFallbackAllowed(false);
-    setPinFallbackNotice("");
-    setLocationConfirmed(false);
     setForm((prev) => ({
       ...prev,
       country: newCountry,
@@ -516,6 +415,65 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     }
   };
 
+  const runDuplicateCheck = useCallback(
+    async ({ name, email, gstin, pan } = {}) => {
+      const payload = {
+        excludeCompanyId: company?._id || null,
+      };
+      const checkedKeys = [];
+      if (name !== undefined) {
+        const cleanName = String(name || "").trim().replace(/\s+/g, " ");
+        if (cleanName.length >= 2) {
+          payload.name = cleanName;
+          checkedKeys.push("name");
+        }
+      }
+      if (email !== undefined) {
+        const cleanEmail = String(email || "").trim().toLowerCase();
+        if (validateStrictEmailClient(cleanEmail).valid) {
+          payload.email = cleanEmail;
+          checkedKeys.push("email");
+        }
+      }
+      if (gstin !== undefined) {
+        const cleanGstin = String(gstin || "").replace(/\s+/g, "").toUpperCase();
+        if (/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(cleanGstin)) {
+          payload.gstin = cleanGstin;
+          checkedKeys.push("gstin");
+        }
+      }
+      if (pan !== undefined) {
+        const cleanPan = String(pan || "").replace(/\s+/g, "").toUpperCase();
+        if (/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(cleanPan)) {
+          payload.pan = cleanPan;
+          checkedKeys.push("pan");
+        }
+      }
+
+      if (checkedKeys.length === 0) return {};
+
+      setCheckingDuplicates(true);
+      try {
+        const res = await companiesApi.checkDuplicates(payload);
+        const serverDups = res?.duplicates || {};
+        setDuplicateErrors((prev) => {
+          const next = { ...prev };
+          for (const k of checkedKeys) {
+            next[k] = serverDups[k] || "";
+          }
+          return next;
+        });
+        return serverDups;
+      } catch {
+        // Keep form operational during transient network/route issues; authoritative check runs on POST/PATCH
+        return {};
+      } finally {
+        setCheckingDuplicates(false);
+      }
+    },
+    [company?._id]
+  );
+
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     const nextVal = type === "checkbox" ? checked : value;
@@ -530,6 +488,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       setOtpError("");
       setOtpSuccess("");
       setOtpExpiryCountdown(0);
+      setDuplicateErrors((prev) => ({ ...prev, email: "" }));
       setFieldErrors((prev) => ({
         ...prev,
         email: value.trim() ? (emailCheck.valid ? "" : emailCheck.message) : "Email Address is required.",
@@ -538,6 +497,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
     if (name === "name") {
       const check = validateCompanyNameClient(value);
+      setDuplicateErrors((prev) => ({ ...prev, name: "" }));
       setFieldErrors((prev) => ({ ...prev, name: check.valid ? "" : check.message }));
       if (error && check.valid) setError("");
     }
@@ -645,14 +605,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       if (!validateCompanyAddressClient(form.address).valid) return false;
       if (!form.country?.trim() || !form.state?.trim() || !form.city?.trim()) return false;
       if (!validatePinCodeFormatClient({ country: form.country, pinCode: form.pinCode }).valid) return false;
-      if (isIndia) {
-        if (pinLookupLoading || pinLookupError) return false;
-        if (!pinFallbackAllowed) {
-          if (!pinLookupData?.verified) return false;
-          if (postOfficeOptions.length > 1 && !form.postOffice) return false;
-          if (!locationConfirmed) return false;
-        }
-      }
+      if (duplicateErrors.name || duplicateErrors.pan || duplicateErrors.gstin) return false;
       if (form.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(form.pan.trim().toUpperCase())) return false;
       if (form.tanNumber && !/^[A-Z]{4}[0-9]{5}[A-Z]{1}$/.test(form.tanNumber.trim().toUpperCase())) return false;
       const gstType = form.gstRegistrationType || "Unregistered";
@@ -686,9 +639,10 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       if (!validateOptionalDigitsClient(form.whatsapp, "WhatsApp Number", { minLen: 7, maxLen: 15, exactLen: isIndia ? 10 : null }).valid) return false;
       if (!isEditing) {
         if (!validateStrictEmailClient(form.email).valid) return false;
+        if (duplicateErrors.email) return false;
         if (!emailVerified || !emailVerificationToken) return false;
-      } else if (form.email?.trim() && !validateStrictEmailClient(form.email).valid) {
-        return false;
+      } else if (form.email?.trim()) {
+        if (!validateStrictEmailClient(form.email).valid || duplicateErrors.email) return false;
       }
       if (!isEditing && isSuperAdmin) {
         const hasAnyAdminField = Boolean(form.adminName?.trim() || form.adminEmail?.trim() || form.adminPassword);
@@ -731,43 +685,19 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         setStep(0);
         return false;
       }
-      if (isIndia) {
-        if (pinLookupError) {
-          nextFieldErrors.pinCode = pinLookupError;
-          setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
-          setError(pinLookupError);
-          setStep(0);
-          return false;
-        }
-        if (!pinFallbackAllowed) {
-          if (!pinLookupData?.verified) {
-            const msg = "Please wait for PIN Code postal lookup to succeed before continuing.";
-            nextFieldErrors.pinCode = msg;
-            setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
-            setError(msg);
-            setStep(0);
-            return false;
-          }
-          if (postOfficeOptions.length > 1 && !form.postOffice) {
-            const msg = "Please select your Post Office / Area from the PIN lookup dropdown.";
-            nextFieldErrors.postOffice = msg;
-            setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
-            setError(msg);
-            setStep(0);
-            return false;
-          }
-          if (!locationConfirmed) {
-            const msg = "Please confirm the detected State, City, and Post Office location.";
-            nextFieldErrors.locationConfirmed = msg;
-            setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
-            setError(msg);
-            setStep(0);
-            return false;
-          }
-        }
+      if (!form.state?.trim()) {
+        const msg = "State / Region is required.";
+        nextFieldErrors.state = msg;
+        setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
+        setError(msg);
+        setStep(0);
+        return false;
       }
-      if (!form.state?.trim() || !form.city?.trim()) {
-        setError("State and City are required.");
+      if (!form.city?.trim()) {
+        const msg = isIndia ? "City / District is required." : "City is required.";
+        nextFieldErrors.city = msg;
+        setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
+        setError(msg);
         setStep(0);
         return false;
       }
@@ -797,6 +727,21 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       }
       if (cleanGst && form.pan && cleanGst.substring(2, 12) !== form.pan.trim().toUpperCase()) {
         setError(`PAN (${form.pan}) does not match the PAN embedded in GSTIN (${cleanGst.substring(2, 12)}).`);
+        setStep(0);
+        return false;
+      }
+      if (duplicateErrors.name) {
+        setError(duplicateErrors.name);
+        setStep(0);
+        return false;
+      }
+      if (duplicateErrors.pan) {
+        setError(duplicateErrors.pan);
+        setStep(0);
+        return false;
+      }
+      if (duplicateErrors.gstin) {
+        setError(duplicateErrors.gstin);
         setStep(0);
         return false;
       }
@@ -870,6 +815,10 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         setError(msg);
         return false;
       }
+      if (duplicateErrors.email) {
+        setError(duplicateErrors.email);
+        return false;
+      }
       if (!isEditing && isSuperAdmin) {
         const hasAnyAdminField = Boolean(form.adminName?.trim() || form.adminEmail?.trim() || form.adminPassword);
         if (hasAnyAdminField) {
@@ -894,10 +843,27 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
   const handlePrev = () => setStep((p) => Math.max(p - 1, 0));
 
-  const handleNext = () => {
-    if (validateStep(step)) {
-      setStep((p) => Math.min(p + 1, 3));
+  const handleNext = async () => {
+    if (!validateStep(step)) return;
+    if (step === 0) {
+      const dups = await runDuplicateCheck({
+        name: form.name,
+        pan: form.pan,
+        gstin: form.gstin,
+      });
+      const firstDup = dups.name || dups.gstin || dups.pan;
+      if (firstDup) {
+        setError(firstDup);
+        return;
+      }
+    } else if (step === 2 && form.email?.trim()) {
+      const dups = await runDuplicateCheck({ email: form.email });
+      if (dups.email) {
+        setError(dups.email);
+        return;
+      }
     }
+    setStep((p) => Math.min(p + 1, 3));
   };
 
   const handleSubmit = async (e) => {
@@ -955,13 +921,26 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       onClose();
     } catch (err) {
       const msg = err.response?.data?.error?.message || err.message || "Failed to save company.";
+      const errCode = err.code || err.response?.data?.error?.code || "";
       setError(msg);
       const lower = msg.toLowerCase();
-      if (lower.includes("email") || lower.includes("otp") || lower.includes("mobile") || lower.includes("phone")) {
+      if (errCode === "DUPLICATE_COMPANY_NAME") {
+        setDuplicateErrors((prev) => ({ ...prev, name: msg }));
+        setStep(0);
+      } else if (errCode === "DUPLICATE_COMPANY_GSTIN") {
+        setDuplicateErrors((prev) => ({ ...prev, gstin: msg }));
+        setStep(0);
+      } else if (errCode === "DUPLICATE_COMPANY_PAN") {
+        setDuplicateErrors((prev) => ({ ...prev, pan: msg }));
+        setStep(0);
+      } else if (errCode === "DUPLICATE_COMPANY_EMAIL") {
+        setDuplicateErrors((prev) => ({ ...prev, email: msg }));
+        setStep(2);
+      } else if (lower.includes("email") || lower.includes("otp") || lower.includes("mobile") || lower.includes("phone")) {
         setStep(2);
       } else if (lower.includes("currency") || lower.includes("financial") || lower.includes("books")) {
         setStep(1);
-      } else if (lower.includes("name") || lower.includes("company") || lower.includes("pin") || lower.includes("address")) {
+      } else if (lower.includes("name") || lower.includes("company") || lower.includes("pin") || lower.includes("address") || lower.includes("gstin") || lower.includes("pan")) {
         setStep(0);
       }
     } finally {
@@ -1045,10 +1024,11 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               placeholder="e.g. National Enterprises"
               value={form.name}
               onChange={handleChange}
-              style={fieldErrors.name ? { borderColor: "#ef4444", backgroundColor: "#fef2f2" } : {}}
+              onBlur={() => runDuplicateCheck({ name: form.name })}
+              style={duplicateErrors.name || fieldErrors.name ? { borderColor: "#ef4444", backgroundColor: "#fef2f2" } : {}}
               autoFocus
             />
-            <FieldError message={fieldErrors.name} />
+            <FieldError message={duplicateErrors.name || fieldErrors.name} />
           </div>
           <div className="form-group">
             <label className="form-label">Mailing Name</label>
@@ -1084,43 +1064,19 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
           </div>
           <div className="form-group">
             <label className="form-label required">PIN / Postal Code</label>
-            <div style={{ display: "flex", gap: "0.35rem" }}>
-              <input
-                type="text"
-                name="pinCode"
-                inputMode={isIndia ? "numeric" : "text"}
-                maxLength={isIndia ? 6 : 12}
-                required
-                className="form-input"
-                placeholder={isIndia ? "6-digit PIN" : "Postal Code"}
-                value={form.pinCode}
-                onChange={handlePinChange}
-                style={fieldErrors.pinCode || pinLookupError ? { borderColor: "#ef4444", backgroundColor: "#fef2f2" } : {}}
-              />
-              {isIndia && /^[1-9]\d{5}$/.test(form.pinCode) && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => performPinLookup(form.pinCode)}
-                  disabled={pinLookupLoading}
-                  title="Lookup Indian Postal PIN Code"
-                  style={{ whiteSpace: "nowrap" }}
-                >
-                  {pinLookupLoading ? "..." : "Fetch"}
-                </button>
-              )}
-            </div>
-            {pinLookupLoading && (
-              <div style={{ color: "#2563eb", fontSize: "0.73rem", marginTop: 4 }}>
-                Fetching postal location...
-              </div>
-            )}
-            {pinFallbackNotice && !pinLookupError && (
-              <div style={{ color: "#b45309", fontSize: "0.73rem", marginTop: 4, fontWeight: 600 }}>
-                ⚠ {pinFallbackNotice}
-              </div>
-            )}
-            <FieldError message={fieldErrors.pinCode || pinLookupError} />
+            <input
+              type="text"
+              name="pinCode"
+              inputMode={isIndia ? "numeric" : "text"}
+              maxLength={isIndia ? 6 : 12}
+              required
+              className="form-input"
+              placeholder={isIndia ? "6-digit PIN" : "Postal Code"}
+              value={form.pinCode}
+              onChange={handlePinChange}
+              style={fieldErrors.pinCode ? { borderColor: "#ef4444", backgroundColor: "#fef2f2" } : {}}
+            />
+            <FieldError message={fieldErrors.pinCode} />
           </div>
           <div className="form-group">
             <label className="form-label required">State / Region</label>
@@ -1130,8 +1086,9 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               value={form.state}
               onChange={handleStateChange}
               options={availableStates}
-              placeholder="Select State / UT"
-              searchPlaceholder="Search state or UT..."
+              allowCustom={!isIndia}
+              placeholder={isIndia ? "Select State / UT" : "Select or enter State / Region"}
+              searchPlaceholder={isIndia ? "Search state or UT..." : "Search or type state/region..."}
             />
             <FieldError message={fieldErrors.state} />
           </div>
@@ -1143,73 +1100,15 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               value={form.city}
               onChange={handleCityChange}
               options={availableCities}
+              allowCustom
               disabled={!form.state}
-              placeholder="Select City"
-              disabledPlaceholder="Select state or PIN first"
-              searchPlaceholder="Search city or town..."
+              placeholder="Select or enter City"
+              disabledPlaceholder="Select state first"
+              searchPlaceholder="Search or type city..."
             />
             <FieldError message={fieldErrors.city} />
           </div>
         </div>
-
-        {isIndia && (pinLookupData?.verified || postOfficeOptions.length > 0) && (
-          <div
-            style={{
-              marginTop: "0.65rem",
-              padding: "0.65rem 0.85rem",
-              backgroundColor: locationConfirmed ? "#f0fdf4" : "#eff6ff",
-              border: `1px solid ${locationConfirmed ? "#86efac" : "#bfdbfe"}`,
-              borderRadius: 6,
-              display: "grid",
-              gridTemplateColumns: postOfficeOptions.length > 1 ? "1fr 1fr" : "1fr",
-              gap: "0.75rem",
-              alignItems: "center",
-            }}
-          >
-            {postOfficeOptions.length > 0 && (
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label required">Post Office / Area (PIN {pinLookupData.pinCode})</label>
-                {postOfficeOptions.length > 1 ? (
-                  <select
-                    name="postOffice"
-                    className="form-select"
-                    value={form.postOffice}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setForm((prev) => ({ ...prev, postOffice: val }));
-                      setLocationConfirmed(Boolean(val));
-                      setFieldErrors((prev) => ({ ...prev, postOffice: "", locationConfirmed: "" }));
-                    }}
-                  >
-                    <option value="">-- Select Post Office / Area ({postOfficeOptions.length} found) --</option>
-                    {postOfficeOptions.map((po) => (
-                      <option key={po} value={po}>{po}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input type="text" className="form-input" readOnly value={form.postOffice || postOfficeOptions[0]} style={{ backgroundColor: "#f8fafc" }} />
-                )}
-                <FieldError message={fieldErrors.postOffice} />
-              </div>
-            )}
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.82rem", fontWeight: 600, color: "#1e293b", cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={locationConfirmed}
-                  onChange={(e) => {
-                    setLocationConfirmed(e.target.checked);
-                    setFieldErrors((prev) => ({ ...prev, locationConfirmed: "" }));
-                  }}
-                />
-                <span>
-                  Confirm detected location: {[form.postOffice, form.city, form.state, form.pinCode].filter(Boolean).join(", ")}
-                </span>
-              </label>
-              <FieldError message={fieldErrors.locationConfirmed} />
-            </div>
-          </div>
-        )}
 
         <SH>FPO / Organization Master &amp; Statutory Registration</SH>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem" }}>
@@ -1352,8 +1251,14 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               className="form-input"
               placeholder="e.g. ABCDE1234F"
               value={form.pan}
-              onChange={(e) => setForm((p) => ({ ...p, pan: e.target.value.toUpperCase().trim() }))}
+              onChange={(e) => {
+                setDuplicateErrors((prev) => ({ ...prev, pan: "" }));
+                setForm((p) => ({ ...p, pan: e.target.value.replace(/\s+/g, "").toUpperCase() }));
+              }}
+              onBlur={() => runDuplicateCheck({ pan: form.pan })}
+              style={duplicateErrors.pan ? { borderColor: "#ef4444", backgroundColor: "#fef2f2" } : {}}
             />
+            <FieldError message={duplicateErrors.pan} />
             <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: 2 }}>
               10-character Permanent Account Number.
             </div>
@@ -1368,6 +1273,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               value={form.gstRegistrationType}
               onChange={(e) => {
                 const val = e.target.value;
+                if (val === "Unregistered") setDuplicateErrors((prev) => ({ ...prev, gstin: "" }));
                 setForm((p) => ({ ...p, gstRegistrationType: val, gstin: val === "Unregistered" ? "" : p.gstin }));
               }}
             >
@@ -1391,20 +1297,30 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               placeholder={form.gstRegistrationType === "Unregistered" ? "Not applicable (Unregistered)" : "e.g. 27ABCDE1234F1Z5"}
               value={form.gstin}
               onChange={(e) => {
-                const formatted = e.target.value.toUpperCase().trim();
+                const formatted = e.target.value.replace(/\s+/g, "").toUpperCase();
+                setDuplicateErrors((prev) => ({ ...prev, gstin: "" }));
                 setForm((prev) => {
                   const updated = { ...prev, gstin: formatted };
                   if (formatted.length >= 12 && /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}/.test(formatted)) {
                     const extracted = formatted.substring(2, 12);
                     if (!prev.pan || prev.pan === prev.gstin?.substring(2, 12)) {
                       updated.pan = extracted;
+                      setDuplicateErrors((d) => ({ ...d, pan: "" }));
                     }
                   }
                   return updated;
                 });
               }}
-              style={form.gstRegistrationType === "Unregistered" ? { backgroundColor: "#f1f5f9", cursor: "not-allowed" } : {}}
+              onBlur={() => runDuplicateCheck({ gstin: form.gstin, pan: form.pan })}
+              style={
+                form.gstRegistrationType === "Unregistered"
+                  ? { backgroundColor: "#f1f5f9", cursor: "not-allowed" }
+                  : duplicateErrors.gstin
+                    ? { borderColor: "#ef4444", backgroundColor: "#fef2f2" }
+                    : {}
+              }
             />
+            <FieldError message={duplicateErrors.gstin} />
             <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: 2 }}>
               15-character Goods and Services Tax Identification Number.
             </div>
@@ -1644,7 +1560,8 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
                   placeholder="company@gmail.com or info@company.in"
                   value={form.email}
                   onChange={handleChange}
-                  style={fieldErrors.email ? { borderColor: "#ef4444", backgroundColor: "#fef2f2" } : {}}
+                  onBlur={() => runDuplicateCheck({ email: form.email })}
+                  style={duplicateErrors.email || fieldErrors.email ? { borderColor: "#ef4444", backgroundColor: "#fef2f2" } : {}}
                 />
                 {!isEditing && (
                   <button
@@ -1666,7 +1583,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
                   </button>
                 )}
               </div>
-              <FieldError message={fieldErrors.email} />
+              <FieldError message={duplicateErrors.email || fieldErrors.email} />
             </div>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label">Website</label>
@@ -2027,6 +1944,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
                 setOtpError("");
                 setOtpSuccess("");
                 setFieldErrors({});
+                setDuplicateErrors({ name: "", email: "", gstin: "", pan: "" });
                 setStep(0);
                 setError("");
               }}
@@ -2047,11 +1965,11 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
                 type="button"
                 className="btn btn-primary"
                 onClick={handleNext}
-                disabled={loading || pinLookupLoading || !currentStepReady}
+                disabled={loading || pinLookupLoading || checkingDuplicates || !currentStepReady}
                 style={{ minWidth: "90px" }}
                 title={!currentStepReady ? "Complete all mandatory validations on this step to proceed" : "Proceed to next step"}
               >
-                {"Next →"}
+                {checkingDuplicates ? "Checking..." : "Next →"}
               </button>
             )}
             {step === 3 && (

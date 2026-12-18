@@ -17,6 +17,7 @@ export default function SearchableSelect({
   className = '',
   maxRenderedOptions = 150,
   minMenuWidth = null,
+  allowCustom = false,
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -34,7 +35,8 @@ export default function SearchableSelect({
   );
 
   // Filter options based on search query across label and optional searchText metadata
-  const q = searchQuery.trim().toLowerCase();
+  const trimmedQuery = searchQuery.trim();
+  const q = trimmedQuery.toLowerCase();
   const filteredOptions = q
     ? normalizedOptions.filter((opt) => {
         const label = (opt.label || '').toLowerCase();
@@ -42,6 +44,14 @@ export default function SearchableSelect({
         return label.includes(q) || extra.includes(q);
       })
     : normalizedOptions;
+
+  const hasExactCustomMatch = Boolean(
+    allowCustom &&
+      trimmedQuery &&
+      normalizedOptions.some(
+        (opt) => opt.label.toLowerCase() === q || String(opt.value || '').toLowerCase() === q
+      )
+  );
 
   const renderedOptions =
     maxRenderedOptions && filteredOptions.length > maxRenderedOptions
@@ -180,6 +190,8 @@ export default function SearchableSelect({
         handleSelect(renderedOptions[highlightedIndex].value);
       } else if (filteredOptions.length === 1) {
         handleSelect(filteredOptions[0].value);
+      } else if (allowCustom && trimmedQuery && !hasExactCustomMatch) {
+        handleSelect(trimmedQuery);
       }
     } else if (e.key === 'Escape') {
       e.preventDefault();
@@ -331,17 +343,41 @@ export default function SearchableSelect({
               padding: '0.25rem 0',
             }}
           >
-            {renderedOptions.length === 0 ? (
+            {allowCustom && trimmedQuery && !hasExactCustomMatch && (
               <div
+                className="searchable-select-item"
+                role="option"
+                aria-selected={false}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleSelect(trimmedQuery);
+                }}
                 style={{
-                  padding: '0.75rem',
-                  textAlign: 'center',
-                  color: '#94a3b8',
-                  fontSize: '0.8rem',
+                  padding: '0.45rem 0.65rem',
+                  fontSize: '0.825rem',
+                  cursor: 'pointer',
+                  color: '#1d4ed8',
+                  backgroundColor: '#eff6ff',
+                  borderBottom: renderedOptions.length > 0 ? '1px solid #dbeafe' : 'none',
+                  fontWeight: 600,
                 }}
               >
-                {noResultsText}
+                Use &ldquo;{trimmedQuery}&rdquo;
               </div>
+            )}
+            {renderedOptions.length === 0 ? (
+              !(allowCustom && trimmedQuery && !hasExactCustomMatch) && (
+                <div
+                  style={{
+                    padding: '0.75rem',
+                    textAlign: 'center',
+                    color: '#94a3b8',
+                    fontSize: '0.8rem',
+                  }}
+                >
+                  {noResultsText}
+                </div>
+              )
             ) : (
               <>
                 {renderedOptions.map((opt, idx) => {

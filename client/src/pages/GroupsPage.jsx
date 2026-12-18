@@ -228,13 +228,6 @@ export default function GroupsPage() {
                   }}
                 >
                   <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '0.5rem' }}>
-                    <span style={{ color: '#64748b', fontWeight: 600 }}>Directory</span>
-                    <span style={{ fontFamily: 'monospace', color: '#0f172a', fontSize: '0.8rem' }}>
-                      : FIDS Storage / fids_accounting_erp
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '0.5rem' }}>
                     <span style={{ color: '#64748b', fontWeight: 600 }}>Name</span>
                     <span style={{ fontWeight: 700, color: '#0f172a' }}>: {group.name}</span>
                   </div>
