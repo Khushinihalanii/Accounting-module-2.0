@@ -1,5 +1,10 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+import React from 'react';
+import { renderToString } from 'react-dom/server';
 import {
   validateCompanyNameClient,
   validateCompanyAddressClient,
@@ -108,5 +113,53 @@ describe('Client Company Validation & Currency Sync Utilities', () => {
       formatCompanyCurrency(12500, { currencySymbol: '¥', decimalPlaces: 0 }),
       '¥12,500'
     );
+  });
+
+  test('CompaniesPage and CompanyFormModal render cleanly via Vite SSR without runtime ReferenceErrors', async () => {
+    const __filename = fileURLToPath(import.meta.url);
+    const clientRoot = path.resolve(path.dirname(__filename), '..');
+    const prevStorage = globalThis.localStorage;
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+
+    const vite = await createServer({
+      root: clientRoot,
+      logLevel: 'silent',
+      server: { middlewareMode: true },
+      appType: 'custom',
+    });
+
+    try {
+      const [{ AuthProvider }, { CompanyProvider }, { default: CompanyFormModal }, { default: CompaniesPage }] =
+        await Promise.all([
+          vite.ssrLoadModule('/src/context/AuthContext.jsx'),
+          vite.ssrLoadModule('/src/context/CompanyContext.jsx'),
+          vite.ssrLoadModule('/src/pages/CompanyFormModal.jsx'),
+          vite.ssrLoadModule('/src/pages/CompaniesPage.jsx'),
+        ]);
+
+      const modalHtml = renderToString(
+        React.createElement(
+          AuthProvider,
+          null,
+          React.createElement(CompanyFormModal, { isOpen: true, onClose: () => {}, onSuccess: () => {} })
+        )
+      );
+      const pageHtml = renderToString(
+        React.createElement(
+          AuthProvider,
+          null,
+          React.createElement(CompanyProvider, null, React.createElement(CompaniesPage))
+        )
+      );
+
+      assert.ok(modalHtml.includes('PIN / Postal Code'));
+      assert.ok(!modalHtml.includes('Fetching postal location'));
+      assert.ok(!modalHtml.includes('Confirm detected location'));
+      assert.ok(pageHtml.length > 0);
+    } finally {
+      await vite.close();
+      if (prevStorage === undefined) delete globalThis.localStorage;
+      else globalThis.localStorage = prevStorage;
+    }
   });
 });

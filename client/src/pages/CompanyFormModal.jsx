@@ -1932,11 +1932,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
                 setForm(initialForm);
                 setSelectedSymbolOption("₹");
                 setSymbolCandidates([]);
-                setPinLookupData(null);
-                setPinLookupError("");
-                setPinFallbackAllowed(false);
-                setPinFallbackNotice("");
-                setLocationConfirmed(false);
                 setEmailVerified(false);
                 setEmailVerificationToken("");
                 setOtpSent(false);
@@ -1965,7 +1960,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
                 type="button"
                 className="btn btn-primary"
                 onClick={handleNext}
-                disabled={loading || pinLookupLoading || checkingDuplicates || !currentStepReady}
+                disabled={loading || checkingDuplicates || !currentStepReady}
                 style={{ minWidth: "90px" }}
                 title={!currentStepReady ? "Complete all mandatory validations on this step to proceed" : "Proceed to next step"}
               >
