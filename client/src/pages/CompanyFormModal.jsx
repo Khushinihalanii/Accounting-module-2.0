@@ -92,6 +92,8 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   const [pinLookupLoading, setPinLookupLoading] = useState(false);
   const [pinLookupData, setPinLookupData] = useState(null);
   const [pinLookupError, setPinLookupError] = useState("");
+  const [pinFallbackAllowed, setPinFallbackAllowed] = useState(false);
+  const [pinFallbackNotice, setPinFallbackNotice] = useState("");
   const [locationConfirmed, setLocationConfirmed] = useState(false);
 
   // Email OTP state
@@ -272,6 +274,8 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
     setSymbolCandidates([]);
     setPinLookupError("");
+    setPinFallbackAllowed(false);
+    setPinFallbackNotice("");
     setPinLookupLoading(false);
     setOtpInput("");
     setOtpSent(false);
@@ -326,6 +330,8 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     if (!/^[1-9]\d{5}$/.test(cleanPin)) return;
     setPinLookupLoading(true);
     setPinLookupError("");
+    setPinFallbackAllowed(false);
+    setPinFallbackNotice("");
     lastLookedUpPinRef.current = cleanPin;
     try {
       const res = await companiesApi.lookupPinCode(cleanPin);
@@ -334,6 +340,8 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       const postOffices = res.postOffices || [];
       const autoPo = postOffices.length === 1 ? postOffices[0].name : "";
       setPinLookupData(res);
+      setPinFallbackAllowed(false);
+      setPinFallbackNotice("");
       setForm((prev) => ({
         ...prev,
         state: officialState,
@@ -346,7 +354,25 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       if (lastLookedUpPinRef.current !== cleanPin) return;
       setPinLookupData(null);
       setLocationConfirmed(false);
-      setPinLookupError(err.message || "Invalid or unrecognized Indian PIN Code.");
+      const isServiceUnavailable =
+        err?.status === 503 ||
+        err?.status === 502 ||
+        err?.status === 504 ||
+        err?.status === 404 ||
+        err?.status === 0 ||
+        ["POSTAL_SERVICE_UNAVAILABLE", "NETWORK_ERROR", "NOT_FOUND"].includes(err?.code);
+
+      if (isServiceUnavailable) {
+        setPinFallbackAllowed(true);
+        setPinLookupError("");
+        setPinFallbackNotice(
+          "PIN auto-fetch service is temporarily unavailable. You may select State and City/District manually below."
+        );
+      } else {
+        setPinFallbackAllowed(false);
+        setPinFallbackNotice("");
+        setPinLookupError(err.message || "Invalid or unrecognized Indian PIN Code.");
+      }
     } finally {
       if (lastLookedUpPinRef.current === cleanPin) {
         setPinLookupLoading(false);
@@ -368,6 +394,8 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       lastLookedUpPinRef.current = "";
       setPinLookupData(null);
       setPinLookupError("");
+      setPinFallbackAllowed(false);
+      setPinFallbackNotice("");
       setLocationConfirmed(false);
       setForm((prev) => ({
         ...prev,
@@ -406,6 +434,8 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     lastLookedUpPinRef.current = "";
     setPinLookupData(null);
     setPinLookupError("");
+    setPinFallbackAllowed(false);
+    setPinFallbackNotice("");
     setLocationConfirmed(false);
     setForm((prev) => ({
       ...prev,
@@ -616,9 +646,12 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       if (!form.country?.trim() || !form.state?.trim() || !form.city?.trim()) return false;
       if (!validatePinCodeFormatClient({ country: form.country, pinCode: form.pinCode }).valid) return false;
       if (isIndia) {
-        if (!pinLookupData?.verified || pinLookupError || pinLookupLoading) return false;
-        if (postOfficeOptions.length > 1 && !form.postOffice) return false;
-        if (!locationConfirmed) return false;
+        if (pinLookupLoading || pinLookupError) return false;
+        if (!pinFallbackAllowed) {
+          if (!pinLookupData?.verified) return false;
+          if (postOfficeOptions.length > 1 && !form.postOffice) return false;
+          if (!locationConfirmed) return false;
+        }
       }
       if (form.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(form.pan.trim().toUpperCase())) return false;
       if (form.tanNumber && !/^[A-Z]{4}[0-9]{5}[A-Z]{1}$/.test(form.tanNumber.trim().toUpperCase())) return false;
@@ -699,29 +732,38 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         return false;
       }
       if (isIndia) {
-        if (pinLookupError || !pinLookupData?.verified) {
-          const msg = pinLookupError || "Please wait for PIN Code postal lookup to succeed before continuing.";
-          nextFieldErrors.pinCode = msg;
+        if (pinLookupError) {
+          nextFieldErrors.pinCode = pinLookupError;
           setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
-          setError(msg);
+          setError(pinLookupError);
           setStep(0);
           return false;
         }
-        if (postOfficeOptions.length > 1 && !form.postOffice) {
-          const msg = "Please select your Post Office / Area from the PIN lookup dropdown.";
-          nextFieldErrors.postOffice = msg;
-          setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
-          setError(msg);
-          setStep(0);
-          return false;
-        }
-        if (!locationConfirmed) {
-          const msg = "Please confirm the detected State, City, and Post Office location.";
-          nextFieldErrors.locationConfirmed = msg;
-          setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
-          setError(msg);
-          setStep(0);
-          return false;
+        if (!pinFallbackAllowed) {
+          if (!pinLookupData?.verified) {
+            const msg = "Please wait for PIN Code postal lookup to succeed before continuing.";
+            nextFieldErrors.pinCode = msg;
+            setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
+            setError(msg);
+            setStep(0);
+            return false;
+          }
+          if (postOfficeOptions.length > 1 && !form.postOffice) {
+            const msg = "Please select your Post Office / Area from the PIN lookup dropdown.";
+            nextFieldErrors.postOffice = msg;
+            setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
+            setError(msg);
+            setStep(0);
+            return false;
+          }
+          if (!locationConfirmed) {
+            const msg = "Please confirm the detected State, City, and Post Office location.";
+            nextFieldErrors.locationConfirmed = msg;
+            setFieldErrors((prev) => ({ ...prev, ...nextFieldErrors }));
+            setError(msg);
+            setStep(0);
+            return false;
+          }
         }
       }
       if (!form.state?.trim() || !form.city?.trim()) {
@@ -1071,6 +1113,11 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
             {pinLookupLoading && (
               <div style={{ color: "#2563eb", fontSize: "0.73rem", marginTop: 4 }}>
                 Fetching postal location...
+              </div>
+            )}
+            {pinFallbackNotice && !pinLookupError && (
+              <div style={{ color: "#b45309", fontSize: "0.73rem", marginTop: 4, fontWeight: 600 }}>
+                ⚠ {pinFallbackNotice}
               </div>
             )}
             <FieldError message={fieldErrors.pinCode || pinLookupError} />
@@ -1970,6 +2017,8 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
                 setSymbolCandidates([]);
                 setPinLookupData(null);
                 setPinLookupError("");
+                setPinFallbackAllowed(false);
+                setPinFallbackNotice("");
                 setLocationConfirmed(false);
                 setEmailVerified(false);
                 setEmailVerificationToken("");
