@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import ReceivableInvoice from '../models/ReceivableInvoice.js';
+import Company from '../models/Company.js';
 import Customer from '../models/Customer.js';
 import Ledger from '../models/Ledger.js';
 import Voucher from '../models/Voucher.js';
@@ -17,10 +18,35 @@ import {
   resolveGstLedgers,
   computeLineItemsAndTaxes,
   getNextInvoiceOrBillNumber,
+  getFinancialYearBounds,
+  getFinancialYearLabel,
   sanitizeAttachment,
   runAtomicTransaction,
   enrichDocumentsWithSettlementStatus,
 } from './invoiceBillingHelper.js';
+
+function formatPartyAddress(customerMaster, customerLedger) {
+  if (customerMaster) {
+    const parts = [
+      customerMaster.address,
+      customerMaster.addressLine2,
+      [customerMaster.city, customerMaster.state, customerMaster.pinCode].filter(Boolean).join(', '),
+      customerMaster.country && customerMaster.country !== 'India' ? customerMaster.country : '',
+    ].filter((p) => p && String(p).trim());
+    if (parts.length > 0) return parts.join(', ');
+  }
+  const md = customerLedger?.mailingDetails;
+  if (md) {
+    const parts = [
+      md.address,
+      md.addressLine2,
+      [md.city, md.state, md.pincode].filter(Boolean).join(', '),
+      md.country && md.country !== 'India' ? md.country : '',
+    ].filter((p) => p && String(p).trim());
+    if (parts.length > 0) return parts.join(', ');
+  }
+  return '';
+}
 
 /**
  * Resolve Customer ledger + optional Customer master record.
@@ -141,7 +167,12 @@ async function buildInvoiceVoucherEntries({
     );
 
     if (cgstTotal > 0) {
-      if (!cgstLedger) throw new Error('Output CGST ledger not found for this company.');
+      if (!cgstLedger) {
+        const err = new Error('Output CGST ledger not found for this company. Configure Output CGST under Duties & Taxes.');
+        err.code = 'MISSING_GST_LEDGER';
+        err.statusCode = 400;
+        throw err;
+      }
       entries.push({
         ledger: cgstLedger._id,
         type: 'Cr',
@@ -150,7 +181,12 @@ async function buildInvoiceVoucherEntries({
       });
     }
     if (sgstTotal > 0) {
-      if (!sgstLedger) throw new Error('Output SGST ledger not found for this company.');
+      if (!sgstLedger) {
+        const err = new Error('Output SGST ledger not found for this company. Configure Output SGST under Duties & Taxes.');
+        err.code = 'MISSING_GST_LEDGER';
+        err.statusCode = 400;
+        throw err;
+      }
       entries.push({
         ledger: sgstLedger._id,
         type: 'Cr',
@@ -159,7 +195,12 @@ async function buildInvoiceVoucherEntries({
       });
     }
     if (igstTotal > 0) {
-      if (!igstLedger) throw new Error('Output IGST ledger not found for this company.');
+      if (!igstLedger) {
+        const err = new Error('Output IGST ledger not found for this company. Configure Output IGST under Duties & Taxes.');
+        err.code = 'MISSING_GST_LEDGER';
+        err.statusCode = 400;
+        throw err;
+      }
       entries.push({
         ledger: igstLedger._id,
         type: 'Cr',
@@ -303,24 +344,13 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
 
   const salesVoucherType = await resolveVoucherTypeByCategory(companyId, 'Sales');
 
-  // Resolve or auto-generate Invoice Number
-  let invoiceNumber = String(data.invoiceNumber || '').trim().toUpperCase();
+  // Resolve or auto-generate Invoice Number (with retry on concurrent auto-allocation)
+  const explicitInvoiceNumber = String(data.invoiceNumber || '').trim().toUpperCase();
+  const isAutoNumber = !explicitInvoiceNumber;
+  let invoiceNumber = explicitInvoiceNumber;
   let numericalNumber = 0;
 
-  if (!invoiceNumber) {
-    const seq = await getNextInvoiceOrBillNumber({
-      companyId,
-      prefix: 'INV',
-      targetDate: invoiceDate,
-      financialYearFrom: company.financialYearFrom,
-      model: ReceivableInvoice,
-      numberField: 'invoiceNumber',
-      voucherTypeId: salesVoucherType._id,
-      branchId,
-    });
-    invoiceNumber = seq.nextNumber;
-    numericalNumber = seq.numericalNumber;
-  } else {
+  if (!isAutoNumber) {
     const match = invoiceNumber.match(/(\d+)$/);
     numericalNumber = match ? parseInt(match[1], 10) : 0;
 
@@ -356,6 +386,12 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
   }
 
   const sanitizedAttachment = sanitizeAttachment(data.attachment);
+  const resolvedBillingAddress =
+    data.billingAddress !== undefined
+      ? String(data.billingAddress || '').trim()
+      : formatPartyAddress(customerMaster, customerLedger);
+  const resolvedShippingAddress =
+    data.shippingAddress !== undefined ? String(data.shippingAddress || '').trim() : resolvedBillingAddress;
 
   // Credit Limit enforcement when posting
   let creditLimitWarnings = [];
@@ -379,145 +415,180 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
     }
   }
 
-  // Build and validate accounting entries
-  let processedEntries = [];
-  let totalDebit = 0;
-  let totalCredit = 0;
+  // Atomic save of Invoice + Sales Voucher + Transaction (retries auto-number on rare concurrent duplicate)
+  let savedInvoice = null;
+  let finalProcessedEntries = [];
+  const maxAttempts = isAutoNumber ? 5 : 1;
 
-  if (targetStatus === 'posted') {
-    const rawEntries = await buildInvoiceVoucherEntries({
-      companyId,
-      customerLedger,
-      salesLedger,
-      otherChargesLedger,
-      processedItems: calc.processedItems,
-      headerGstConfig: calc.headerGstConfig,
-      taxableTotal: calc.taxableTotal,
-      cgstTotal: calc.cgstTotal,
-      sgstTotal: calc.sgstTotal,
-      igstTotal: calc.igstTotal,
-      otherCharges: calc.otherCharges,
-      roundOff: calc.roundOff,
-      totalAmount: calc.totalAmount,
-      invoiceNumber,
-    });
-
-    const validated = await processAndValidateEntries(
-      companyId,
-      rawEntries,
-      false,
-      salesVoucherType.allowZeroValuedTransactions,
-      salesVoucherType
-    );
-    processedEntries = validated.processedEntries;
-    totalDebit = validated.totalDebit;
-    totalCredit = validated.totalCredit;
-  }
-
-  // Atomic save of Invoice + Sales Voucher + Transaction
-  const savedInvoice = await runAtomicTransaction(async (session) => {
-    let savedVoucherId = null;
-    let savedVoucherNumber = '';
-
-    if (targetStatus === 'posted') {
-      const refNum = String(data.referenceNumber || '').trim() || invoiceNumber;
-      const voucherDoc = new Voucher({
-        company: companyId,
-        branch: branchId || null,
-        voucherType: salesVoucherType._id,
-        voucherNumber: invoiceNumber,
-        numericalNumber,
-        date: invoiceDate,
-        referenceNumber: refNum,
-        referenceDate: invoiceDate,
-        dueDate,
-        referenceType: data.billingType || 'Bill-to-Bill',
-        docValue: calc.totalAmount,
-        taxAmount: calc.gstTotal,
-        status: 'posted',
-        party: customerLedger._id,
-        allocationMethod: 'None',
-        entries: processedEntries,
-        narration: narrationCheck.value || `Sales Invoice #${invoiceNumber} - ${customerLedger.name}`,
-        totalDebit,
-        totalCredit,
-        difference: 0,
-        postedAt: new Date(),
-        createdBy: userId,
-        updatedBy: userId,
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (isAutoNumber) {
+      const seq = await getNextInvoiceOrBillNumber({
+        companyId,
+        prefix: 'INV',
+        targetDate: invoiceDate,
+        financialYearFrom: company.financialYearFrom,
+        model: ReceivableInvoice,
+        numberField: 'invoiceNumber',
+        voucherTypeId: salesVoucherType._id,
+        branchId,
       });
-
-      const savedVoucher = await voucherDoc.save(session ? { session } : {});
-      savedVoucherId = savedVoucher._id;
-      savedVoucherNumber = savedVoucher.voucherNumber;
-
-      await Transaction.create(
-        [
-          {
-            company: companyId,
-            branch: branchId || null,
-            date: invoiceDate,
-            type: 'sales',
-            voucherType: salesVoucherType._id,
-            status: 'posted',
-            referenceNumber: invoiceNumber,
-            description: narrationCheck.value || `Receivable Invoice #${invoiceNumber} (${customerLedger.name})`,
-            createdBy: userId,
-          },
-        ],
-        session ? { session } : {}
-      );
+      invoiceNumber = seq.nextNumber;
+      numericalNumber = seq.numericalNumber;
     }
 
-    const invoiceDoc = new ReceivableInvoice({
-      company: companyId,
-      branch: branchId || null,
-      invoiceNumber,
-      numericalNumber,
-      invoiceDate,
-      dueDate,
-      billingType: data.billingType === 'On Account' ? 'On Account' : 'Bill-to-Bill',
-      referenceNumber: String(data.referenceNumber || '').trim(),
-      customerLedger: customerLedger._id,
-      customerMaster: customerMaster?._id || null,
-      customerName: customerLedger.name,
-      customerGstin: partyGstin,
-      customerState: supplyMeta.placeOfSupplyState,
-      customerStateCode: supplyMeta.placeOfSupplyCode,
-      salesLedger: salesLedger._id,
-      placeOfSupplyState: supplyMeta.placeOfSupplyState,
-      placeOfSupplyCode: supplyMeta.placeOfSupplyCode,
-      supplyType: supplyMeta.supplyType,
-      gstConfiguration: calc.headerGstConfig?._id || null,
-      isGstExempt: Boolean(data.isGstExempt),
-      items: calc.processedItems,
-      subtotal: calc.subtotal,
-      discountTotal: calc.discountTotal,
-      taxableTotal: calc.taxableTotal,
-      cgstTotal: calc.cgstTotal,
-      sgstTotal: calc.sgstTotal,
-      igstTotal: calc.igstTotal,
-      gstTotal: calc.gstTotal,
-      otherCharges: calc.otherCharges,
-      otherChargesLedger: otherChargesLedger?._id || null,
-      otherChargesDescription: String(data.otherChargesDescription || '').trim(),
-      roundOff: calc.roundOff,
-      totalAmount: calc.totalAmount,
-      narration: narrationCheck.value,
-      attachment: sanitizedAttachment,
-      status: targetStatus,
-      voucher: savedVoucherId,
-      voucherNumber: savedVoucherNumber,
-      idempotencyKey,
-      overrideCreditLimit: Boolean(overrideCheck),
-      overrideReason: overrideCheck?.reason || '',
-      postedAt: targetStatus === 'posted' ? new Date() : null,
-      createdBy: userId,
-      updatedBy: userId,
-    });
+    let processedEntries = [];
+    let totalDebit = 0;
+    let totalCredit = 0;
 
-    return await invoiceDoc.save(session ? { session } : {});
-  });
+    if (targetStatus === 'posted') {
+      const rawEntries = await buildInvoiceVoucherEntries({
+        companyId,
+        customerLedger,
+        salesLedger,
+        otherChargesLedger,
+        processedItems: calc.processedItems,
+        headerGstConfig: calc.headerGstConfig,
+        taxableTotal: calc.taxableTotal,
+        cgstTotal: calc.cgstTotal,
+        sgstTotal: calc.sgstTotal,
+        igstTotal: calc.igstTotal,
+        otherCharges: calc.otherCharges,
+        roundOff: calc.roundOff,
+        totalAmount: calc.totalAmount,
+        invoiceNumber,
+      });
+
+      const validated = await processAndValidateEntries(
+        companyId,
+        rawEntries,
+        false,
+        salesVoucherType.allowZeroValuedTransactions,
+        salesVoucherType
+      );
+      processedEntries = validated.processedEntries;
+      totalDebit = validated.totalDebit;
+      totalCredit = validated.totalCredit;
+      finalProcessedEntries = processedEntries;
+    }
+
+    try {
+      savedInvoice = await runAtomicTransaction(async (session) => {
+        let savedVoucherId = null;
+        let savedVoucherNumber = '';
+
+        if (targetStatus === 'posted') {
+          const refNum = String(data.referenceNumber || '').trim() || invoiceNumber;
+          const voucherDoc = new Voucher({
+            company: companyId,
+            branch: branchId || null,
+            voucherType: salesVoucherType._id,
+            voucherNumber: invoiceNumber,
+            numericalNumber,
+            date: invoiceDate,
+            referenceNumber: refNum,
+            referenceDate: invoiceDate,
+            dueDate,
+            referenceType: data.billingType || 'Bill-to-Bill',
+            docValue: calc.totalAmount,
+            taxAmount: calc.gstTotal,
+            status: 'posted',
+            party: customerLedger._id,
+            allocationMethod: 'None',
+            entries: processedEntries,
+            narration: narrationCheck.value || `Sales Invoice #${invoiceNumber} - ${customerLedger.name}`,
+            totalDebit,
+            totalCredit,
+            difference: 0,
+            postedAt: new Date(),
+            createdBy: userId,
+            updatedBy: userId,
+          });
+
+          const savedVoucher = await voucherDoc.save(session ? { session } : {});
+          savedVoucherId = savedVoucher._id;
+          savedVoucherNumber = savedVoucher.voucherNumber;
+
+          await Transaction.create(
+            [
+              {
+                company: companyId,
+                branch: branchId || null,
+                date: invoiceDate,
+                type: 'sales',
+                voucherType: salesVoucherType._id,
+                status: 'posted',
+                referenceNumber: invoiceNumber,
+                description: narrationCheck.value || `Receivable Invoice #${invoiceNumber} (${customerLedger.name})`,
+                createdBy: userId,
+              },
+            ],
+            session ? { session } : {}
+          );
+        }
+
+        const invoiceDoc = new ReceivableInvoice({
+          company: companyId,
+          branch: branchId || null,
+          invoiceNumber,
+          numericalNumber,
+          invoiceDate,
+          financialYear: getFinancialYearLabel(invoiceDate, company.financialYearFrom),
+          dueDate,
+          billingType: data.billingType === 'On Account' ? 'On Account' : 'Bill-to-Bill',
+          referenceNumber: String(data.referenceNumber || '').trim(),
+          customerLedger: customerLedger._id,
+          customerMaster: customerMaster?._id || null,
+          customerName: customerLedger.name,
+          customerGstin: partyGstin,
+          customerState: supplyMeta.placeOfSupplyState,
+          customerStateCode: supplyMeta.placeOfSupplyCode,
+          billingAddress: resolvedBillingAddress,
+          shippingAddress: resolvedShippingAddress,
+          salesLedger: salesLedger._id,
+          placeOfSupplyState: supplyMeta.placeOfSupplyState,
+          placeOfSupplyCode: supplyMeta.placeOfSupplyCode,
+          supplyType: supplyMeta.supplyType,
+          gstConfiguration: calc.headerGstConfig?._id || null,
+          isGstExempt: Boolean(data.isGstExempt),
+          items: calc.processedItems,
+          subtotal: calc.subtotal,
+          discountTotal: calc.discountTotal,
+          taxableTotal: calc.taxableTotal,
+          cgstTotal: calc.cgstTotal,
+          sgstTotal: calc.sgstTotal,
+          igstTotal: calc.igstTotal,
+          gstTotal: calc.gstTotal,
+          otherCharges: calc.otherCharges,
+          otherChargesLedger: otherChargesLedger?._id || null,
+          otherChargesDescription: String(data.otherChargesDescription || '').trim(),
+          roundOff: calc.roundOff,
+          totalAmount: calc.totalAmount,
+          narration: narrationCheck.value,
+          attachment: sanitizedAttachment,
+          status: targetStatus,
+          voucher: savedVoucherId,
+          voucherNumber: savedVoucherNumber,
+          idempotencyKey,
+          overrideCreditLimit: Boolean(overrideCheck),
+          overrideReason: overrideCheck?.reason || '',
+          postedAt: targetStatus === 'posted' ? new Date() : null,
+          postedBy: targetStatus === 'posted' ? userId : null,
+          createdBy: userId,
+          updatedBy: userId,
+        });
+
+        return await invoiceDoc.save(session ? { session } : {});
+      });
+      break;
+    } catch (saveErr) {
+      if (isAutoNumber && saveErr?.code === 11000 && attempt < maxAttempts) {
+        continue;
+      }
+      throw saveErr;
+    }
+  }
+
+  const processedEntries = finalProcessedEntries;
 
   if (targetStatus === 'posted' && overrideCheck) {
     try {
@@ -740,6 +811,7 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
       existing.voucher = savedVoucher._id;
       existing.voucherNumber = savedVoucher.voucherNumber;
       existing.postedAt = new Date();
+      existing.postedBy = userId;
 
       await Transaction.create(
         [
@@ -762,6 +834,7 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
     existing.branch = branchId || null;
     existing.invoiceNumber = invoiceNumber;
     existing.invoiceDate = invoiceDate;
+    existing.financialYear = getFinancialYearLabel(invoiceDate, company.financialYearFrom);
     existing.dueDate = dueDate;
     existing.billingType = (data.billingType || existing.billingType) === 'On Account' ? 'On Account' : 'Bill-to-Bill';
     existing.referenceNumber = String(data.referenceNumber !== undefined ? data.referenceNumber : existing.referenceNumber).trim();
@@ -771,6 +844,14 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
     existing.customerGstin = partyGstin;
     existing.customerState = supplyMeta.placeOfSupplyState;
     existing.customerStateCode = supplyMeta.placeOfSupplyCode;
+    existing.billingAddress =
+      data.billingAddress !== undefined
+        ? String(data.billingAddress || '').trim()
+        : existing.billingAddress || formatPartyAddress(customerMaster, customerLedger);
+    existing.shippingAddress =
+      data.shippingAddress !== undefined
+        ? String(data.shippingAddress || '').trim()
+        : existing.shippingAddress || existing.billingAddress;
     existing.salesLedger = salesLedger._id;
     existing.placeOfSupplyState = supplyMeta.placeOfSupplyState;
     existing.placeOfSupplyCode = supplyMeta.placeOfSupplyCode;
@@ -797,6 +878,7 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
       existing.attachment = sanitizeAttachment(data.attachment);
     }
     existing.status = targetStatus;
+    existing.postingLock = false;
     existing.updatedBy = userId;
 
     await existing.save(session ? { session } : {});
@@ -806,38 +888,85 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
 }
 
 /**
- * Post an existing Draft Receivable Invoice (idempotent if already posted).
+ * Post an existing Draft Receivable Invoice (idempotent & concurrency-safe if clicked repeatedly).
  */
 export async function postReceivableInvoice(companyId, invoiceId, userId = null, overrideData = {}) {
-  const existing = await ReceivableInvoice.findOne({ _id: invoiceId, company: companyId });
-  if (!existing) {
+  if (!mongoose.Types.ObjectId.isValid(invoiceId)) {
+    const err = new Error('Invalid invoice ID.');
+    err.code = 'INVALID_ID';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Fast idempotency check
+  const current = await ReceivableInvoice.findOne({ _id: invoiceId, company: companyId }).select('status voucher').lean();
+  if (!current) {
     const err = new Error('Receivable invoice not found.');
     err.code = 'NOT_FOUND';
     err.statusCode = 404;
     throw err;
   }
-
-  if (existing.status === 'posted' && existing.voucher) {
-    return await getReceivableInvoiceById(companyId, existing._id);
+  if (current.status === 'posted' && current.voucher) {
+    return await getReceivableInvoiceById(companyId, invoiceId);
   }
-
-  if (existing.status === 'cancelled') {
+  if (current.status === 'cancelled') {
     const err = new Error('Cannot post a cancelled invoice.');
     err.code = 'CANNOT_POST_CANCELLED';
     err.statusCode = 400;
     throw err;
   }
 
-  return await updateReceivableInvoice(
-    companyId,
-    invoiceId,
-    {
-      status: 'posted',
-      overrideCreditLimit: overrideData.overrideCreditLimit,
-      overrideReason: overrideData.overrideReason,
-    },
-    userId
+  // Atomic conditional lock to prevent duplicate voucher creation from concurrent post clicks
+  const locked = await ReceivableInvoice.findOneAndUpdate(
+    { _id: invoiceId, company: companyId, status: 'draft', postingLock: { $ne: true } },
+    { $set: { postingLock: true } },
+    { new: true }
   );
+
+  if (!locked) {
+    // Another request is either posting right now or just finished
+    for (let i = 0; i < 10; i++) {
+      await new Promise((r) => setTimeout(r, 60));
+      const polled = await ReceivableInvoice.findOne({ _id: invoiceId, company: companyId }).select('status voucher postingLock').lean();
+      if (!polled) break;
+      if (polled.status === 'posted' && polled.voucher) {
+        return await getReceivableInvoiceById(companyId, invoiceId);
+      }
+      if (polled.status === 'cancelled') {
+        const err = new Error('Cannot post a cancelled invoice.');
+        err.code = 'CANNOT_POST_CANCELLED';
+        err.statusCode = 400;
+        throw err;
+      }
+      if (!polled.postingLock) break;
+    }
+    const afterWait = await ReceivableInvoice.findOne({ _id: invoiceId, company: companyId }).select('status voucher').lean();
+    if (afterWait?.status === 'posted' && afterWait.voucher) {
+      return await getReceivableInvoiceById(companyId, invoiceId);
+    }
+    const err = new Error('Invoice posting is currently in progress. Please retry in a moment.');
+    err.code = 'POST_IN_PROGRESS';
+    err.statusCode = 409;
+    throw err;
+  }
+
+  try {
+    return await updateReceivableInvoice(
+      companyId,
+      invoiceId,
+      {
+        status: 'posted',
+        overrideCreditLimit: overrideData.overrideCreditLimit,
+        overrideReason: overrideData.overrideReason,
+      },
+      userId
+    );
+  } finally {
+    await ReceivableInvoice.updateOne(
+      { _id: invoiceId, company: companyId, postingLock: true },
+      { $set: { postingLock: false } }
+    ).catch(() => {});
+  }
 }
 
 /**
@@ -934,14 +1063,22 @@ export async function deleteReceivableInvoice(companyId, invoiceId, isSuperAdmin
   return { deleted: true, invoiceId: invoice._id, invoiceNumber: invoice.invoiceNumber };
 }
 
+function isConsolidatedBranchSentinel(val) {
+  if (val === null || val === undefined) return true;
+  const s = String(val).trim().toLowerCase();
+  return !s || s === 'all' || s === 'all branches' || s === 'consolidated' || s === 'null' || s === 'undefined';
+}
+
 /**
  * List Receivable Invoices + Live Settlement Status + AR Summary KPIs.
  */
-export async function listReceivableInvoices(companyId, query = {}) {
+export async function listReceivableInvoices(companyId, query = {}, branchContext = null) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const {
     search = '',
     branch = '',
+    branchId: queryBranchId = '',
+    financialYear = '',
     status = 'ALL',
     tab = 'ALL',
     fromDate = '',
@@ -952,13 +1089,55 @@ export async function listReceivableInvoices(companyId, query = {}) {
   } = query;
 
   const filter = { company: compId };
+  const andConditions = [];
 
-  if (branch && branch !== 'ALL' && mongoose.Types.ObjectId.isValid(branch)) {
-    filter.branch = new mongoose.Types.ObjectId(branch);
+  // Enforce branch scope: server-resolved branchScope wins when available
+  const rawBranchInput = queryBranchId || branch;
+  if (branchContext && branchContext.branchScope) {
+    if (branchContext.branchScope.isFiltered) {
+      filter.branch = branchContext.branchScope.mongoFilter;
+    }
+  } else if (branchContext && branchContext.isConsolidated === false && branchContext.branchId) {
+    filter.branch = new mongoose.Types.ObjectId(branchContext.branchId);
+  } else if (!isConsolidatedBranchSentinel(rawBranchInput)) {
+    const trimmedBranch = String(rawBranchInput).trim();
+    if (!mongoose.Types.ObjectId.isValid(trimmedBranch)) {
+      const err = new Error('Invalid branch ID format.');
+      err.code = 'INVALID_BRANCH_ID';
+      err.statusCode = 400;
+      throw err;
+    }
+    filter.branch = new mongoose.Types.ObjectId(trimmedBranch);
   }
+
   if (customerLedger && mongoose.Types.ObjectId.isValid(customerLedger)) {
     filter.customerLedger = new mongoose.Types.ObjectId(customerLedger);
   }
+
+  let fyApplied = '';
+  const companyDoc = await Company.findById(compId).select('financialYearFrom').lean();
+  const fyFromDate = companyDoc?.financialYearFrom || null;
+
+  if (financialYear && !isConsolidatedBranchSentinel(financialYear)) {
+    const fyMatch = String(financialYear).trim().match(/^(\d{4})(?:-(\d{2,4}))?$/);
+    if (!fyMatch) {
+      const err = new Error('Invalid financial year format. Expected e.g. 2026-27.');
+      err.code = 'INVALID_FINANCIAL_YEAR';
+      err.statusCode = 400;
+      throw err;
+    }
+    const startYear = parseInt(fyMatch[1], 10);
+    fyApplied = `${startYear}-${String(startYear + 1).slice(-2)}`;
+    const sampleDate = new Date(startYear, 6, 1); // July falls inside the FY starting in startYear
+    const { start: fyStart, end: fyEnd } = getFinancialYearBounds(sampleDate, fyFromDate);
+    andConditions.push({
+      $or: [
+        { financialYear: fyApplied },
+        { financialYear: { $in: ['', null] }, invoiceDate: { $gte: fyStart, $lte: fyEnd } },
+      ],
+    });
+  }
+
   if (fromDate || toDate) {
     filter.invoiceDate = {};
     if (fromDate) filter.invoiceDate.$gte = new Date(fromDate);
@@ -970,13 +1149,18 @@ export async function listReceivableInvoices(companyId, query = {}) {
   }
   if (search && String(search).trim()) {
     const rx = new RegExp(String(search).trim(), 'i');
-    filter.$or = [
-      { invoiceNumber: rx },
-      { referenceNumber: rx },
-      { customerName: rx },
-      { customerGstin: rx },
-      { narration: rx },
-    ];
+    andConditions.push({
+      $or: [
+        { invoiceNumber: rx },
+        { referenceNumber: rx },
+        { customerName: rx },
+        { customerGstin: rx },
+        { narration: rx },
+      ],
+    });
+  }
+  if (andConditions.length > 0) {
+    filter.$and = andConditions;
   }
 
   const rawDocs = await ReceivableInvoice.find(filter)
@@ -987,6 +1171,15 @@ export async function listReceivableInvoices(companyId, query = {}) {
     .populate('voucher', 'voucherNumber status')
     .sort({ invoiceDate: -1, createdAt: -1 })
     .lean();
+
+  // Discover distinct financial years present for this company for UI filter options
+  const currentFy = getFinancialYearLabel(new Date(), fyFromDate);
+  const fySet = new Set([currentFy]);
+  for (const d of rawDocs) {
+    if (d.financialYear) fySet.add(d.financialYear);
+    else if (d.invoiceDate) fySet.add(getFinancialYearLabel(d.invoiceDate, fyFromDate));
+  }
+  const availableFinancialYears = Array.from(fySet).sort().reverse();
 
   const enriched = await enrichDocumentsWithSettlementStatus(
     companyId,
@@ -1022,9 +1215,9 @@ export async function listReceivableInvoices(companyId, query = {}) {
   }
 
   if (upperStatus !== 'ALL') {
-    if (upperStatus === 'PENDING') {
+    if (upperStatus === 'PENDING' || upperStatus === 'POSTED') {
       filtered = filtered.filter((d) => d.status === 'posted' && d.paymentStatus === 'Pending');
-    } else if (upperStatus === 'PARTIAL') {
+    } else if (upperStatus === 'PARTIAL' || upperStatus === 'PARTIALLY PAID') {
       filtered = filtered.filter((d) => d.status === 'posted' && d.paymentStatus === 'Partial');
     } else if (upperStatus === 'OVERDUE') {
       filtered = filtered.filter((d) => d.status === 'posted' && d.paymentStatus === 'Overdue');
@@ -1051,10 +1244,29 @@ export async function listReceivableInvoices(companyId, query = {}) {
   };
 
   try {
-    const outReport = await getOutstandingReport(companyId, { type: 'receivable' });
-    arSummary.totalReceivables = round2(outReport?.summary?.totalOutstanding || 0);
-    arSummary.notDueAmount = round2(outReport?.summary?.notDueAmount || 0);
-    arSummary.overdueAmount = round2(outReport?.summary?.overdueAmount || 0);
+    const isScopedByBranchOrFy = Boolean(filter.branch || fyApplied);
+    if (!isScopedByBranchOrFy) {
+      const outReport = await getOutstandingReport(companyId, { type: 'receivable' });
+      arSummary.totalReceivables = round2(outReport?.summary?.totalOutstanding || 0);
+      arSummary.notDueAmount = round2(outReport?.summary?.notDueAmount || 0);
+      arSummary.overdueAmount = round2(outReport?.summary?.overdueAmount || 0);
+    } else {
+      const postedDocs = enriched.filter((d) => d.status === 'posted');
+      let tot = 0;
+      let notDue = 0;
+      let over = 0;
+      for (const d of postedDocs) {
+        const bal = round2(d.balanceDue ?? d.totalAmount ?? 0);
+        if (bal > 0) {
+          tot += bal;
+          if ((d.overdueDays || 0) > 0) over += bal;
+          else notDue += bal;
+        }
+      }
+      arSummary.totalReceivables = round2(tot);
+      arSummary.notDueAmount = round2(notDue);
+      arSummary.overdueAmount = round2(over);
+    }
 
     // Collections MTD (Receipt / Credit Note Cr on Customer / Sundry Debtors ledgers in current month)
     const now = new Date();
@@ -1076,12 +1288,17 @@ export async function listReceivableInvoices(companyId, query = {}) {
     ]);
 
     if (customerLedgerIdSet.size > 0) {
-      const mtdVouchers = await Voucher.find({
+      const mtdVoucherQuery = {
         company: compId,
         status: 'posted',
         date: { $gte: monthStart, $lte: now },
         'entries.ledger': { $in: Array.from(customerLedgerIdSet).map((id) => new mongoose.Types.ObjectId(id)) },
-      })
+      };
+      if (filter.branch) {
+        mtdVoucherQuery.branch = filter.branch;
+      }
+
+      const mtdVouchers = await Voucher.find(mtdVoucherQuery)
         .populate('voucherType', 'category')
         .lean();
 
@@ -1106,6 +1323,8 @@ export async function listReceivableInvoices(companyId, query = {}) {
     invoices: paginated,
     tabCounts,
     summary: arSummary,
+    financialYear: fyApplied || 'ALL',
+    availableFinancialYears,
     pagination: {
       total,
       page: numPage,
@@ -1127,15 +1346,24 @@ export async function getReceivableInvoiceById(companyId, invoiceId) {
   }
 
   const doc = await ReceivableInvoice.findOne({ _id: invoiceId, company: companyId })
-    .populate('branch', 'name code state gstin')
+    .populate('branch', 'name code address city state stateCode pinCode gstin phone email')
     .populate('customerLedger', 'name code accountType mailingDetails taxDetails creditPeriod creditLimit')
-    .populate('customerMaster', 'customerCode customerName gstin pan state')
+    .populate('customerMaster', 'customerCode customerName gstin pan address addressLine2 city state stateCode pinCode country phone mobile email')
     .populate('salesLedger', 'name code')
     .populate('otherChargesLedger', 'name code')
     .populate('gstConfiguration', 'taxCode taxName gstRate cgstRate sgstRate igstRate')
-    .populate('voucher', 'voucherNumber status date entries totalDebit totalCredit')
+    .populate({
+      path: 'voucher',
+      select: 'voucherNumber voucherType status date entries totalDebit totalCredit narration postedAt referenceNumber dueDate',
+      populate: [
+        { path: 'voucherType', select: 'name category' },
+        { path: 'entries.ledger', select: 'name code accountType' },
+      ],
+    })
     .populate('createdBy', 'name email')
     .populate('updatedBy', 'name email')
+    .populate('postedBy', 'name email')
+    .populate('cancelledBy', 'name email')
     .lean();
 
   if (!doc) {
@@ -1151,5 +1379,34 @@ export async function getReceivableInvoiceById(companyId, invoiceId) {
     'customerLedger',
     'totalAmount'
   );
-  return enriched;
+
+  const accountingImpact = doc.voucher
+    ? {
+        voucherId: doc.voucher._id,
+        voucherNumber: doc.voucher.voucherNumber,
+        voucherType: doc.voucher.voucherType?.name || 'Sales',
+        voucherTypeCategory: doc.voucher.voucherType?.category || 'Sales',
+        postingDate: doc.voucher.postedAt || doc.voucher.date || doc.postedAt,
+        status: doc.voucher.status,
+        totalDebit: doc.voucher.totalDebit || 0,
+        totalCredit: doc.voucher.totalCredit || 0,
+        narration: doc.voucher.narration || '',
+        entries: (doc.voucher.entries || []).map((e) => ({
+          ledgerId: e.ledger?._id || e.ledger || null,
+          ledgerName: e.ledger?.name || 'Ledger',
+          ledgerCode: e.ledger?.code || '',
+          type: e.type,
+          amount: e.amount || 0,
+          debit: e.type === 'Dr' ? e.amount || 0 : 0,
+          credit: e.type === 'Cr' ? e.amount || 0 : 0,
+          narration: e.narration || '',
+        })),
+      }
+    : null;
+
+  return {
+    ...enriched,
+    accountingImpact,
+    paymentHistory: Array.isArray(enriched.settlementRecords) ? enriched.settlementRecords : [],
+  };
 }

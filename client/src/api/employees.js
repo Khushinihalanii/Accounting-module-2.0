@@ -28,10 +28,11 @@ export const employeesApi = {
   },
 
   /**
-   * Get next available sequential employee code (e.g. EMP-0001)
+   * Get next available sequential unit-wise employee code (e.g. JAM-EMP-001 or EMP-001)
    */
-  getNextCode: (companyId) => {
-    return apiRequest(`/companies/${companyId}/employees/next-code`);
+  getNextCode: (companyId, branchId = null) => {
+    const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
+    return apiRequest(`/companies/${companyId}/employees/next-code${qs}`);
   },
 
   /**
@@ -81,3 +82,5 @@ export const employeesApi = {
     });
   },
 };
+
+export default employeesApi;

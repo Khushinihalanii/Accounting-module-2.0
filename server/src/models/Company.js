@@ -122,6 +122,58 @@ const companySchema = new mongoose.Schema(
       uppercase: true,
       default: '',
     },
+    // Extended FPO / Organization Profile Master fields (for Branch auto-fill & inheritance)
+    fpoCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    registeredUnder: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    dateOfIncorporation: {
+      type: Date,
+      default: null,
+    },
+    cinNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    tanNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    pfRegistrationCode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    esicRegistrationCode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    ptOrganizationNo: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    ptEmployerNo: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    logo: {
+      type: String,
+      default: '',
+    },
     group: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Group',
@@ -131,6 +183,27 @@ const companySchema = new mongoose.Schema(
       type: String,
       enum: ['active', 'archived'],
       default: 'active',
+    },
+    adminSetupStatus: {
+      type: String,
+      enum: ['provisioned', 'pending_email'],
+      default: 'pending_email',
+    },
+    adminSetupEmail: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: '',
+    },
+    // Multi-tenant module & permission ceiling configuration (configured exclusively by Super Admin).
+    // null preserves backward compatibility (all standard non-restricted modules enabled).
+    enabledModules: {
+      type: [String],
+      default: null,
+    },
+    permissionCeilings: {
+      type: [String],
+      default: null,
     },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

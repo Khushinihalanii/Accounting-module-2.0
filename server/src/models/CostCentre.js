@@ -8,6 +8,12 @@ const costCentreSchema = new mongoose.Schema(
       required: [true, 'Company reference is required'],
       index: true,
     },
+    branch: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Branch',
+      default: null,
+      index: true,
+    },
     name: {
       type: String,
       required: [true, 'Cost centre name is required'],
@@ -70,9 +76,9 @@ costCentreSchema.index(
   }
 );
 
-// Compound unique index for name per category in same company (case-insensitive collation)
+// Compound unique index for name per category and unit/branch in same company (case-insensitive collation)
 costCentreSchema.index(
-  { company: 1, category: 1, name: 1 },
+  { company: 1, category: 1, branch: 1, name: 1 },
   {
     unique: true,
     collation: { locale: 'en', strength: 2 },
@@ -81,6 +87,7 @@ costCentreSchema.index(
 
 // Filtering index
 costCentreSchema.index({ company: 1, category: 1, status: 1 });
+costCentreSchema.index({ company: 1, branch: 1, status: 1 });
 costCentreSchema.index({ company: 1, parent: 1 });
 
 const CostCentre = mongoose.model('CostCentre', costCentreSchema);

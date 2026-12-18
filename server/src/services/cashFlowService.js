@@ -5,6 +5,7 @@ import AccountingGroup from '../models/AccountingGroup.js';
 import Voucher from '../models/Voucher.js';
 import VoucherType from '../models/VoucherType.js';
 import { parseDateBounds } from './dayBookService.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
 
@@ -103,6 +104,7 @@ export async function getCashFlowStatement(companyId, query = {}) {
   }
 
   const { from, to } = parseDateBounds(effectiveFrom, effectiveTo);
+  const branchFilter = await resolveReportBranchFilter(companyId, query);
 
   // 2. Fetch all Ledgers for this company with populated Accounting Groups
   const allLedgers = await Ledger.find({ company: compId })
@@ -141,12 +143,16 @@ export async function getCashFlowStatement(companyId, query = {}) {
 
   // Prior posted vouchers (date < from) affecting cash & bank ledgers
   if (from) {
-    const priorVouchers = await Voucher.find({
+    const priorQuery = {
       company: compId,
       status: 'posted',
       date: { $lt: from },
       'entries.ledger': { $in: cashBankObjectIds },
-    })
+    };
+    if (branchFilter.isFiltered) {
+      priorQuery.branch = { $in: branchFilter.branchIds };
+    }
+    const priorVouchers = await Voucher.find(priorQuery)
       .select('entries')
       .lean();
 
@@ -173,6 +179,9 @@ export async function getCashFlowStatement(companyId, query = {}) {
     status: 'posted',
     'entries.ledger': { $in: cashBankObjectIds },
   };
+  if (branchFilter.isFiltered) {
+    voucherFilter.branch = { $in: branchFilter.branchIds };
+  }
 
   if (from || to) {
     voucherFilter.date = {};

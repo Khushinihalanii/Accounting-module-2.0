@@ -9,6 +9,8 @@ import MultipleGroupModal from './MultipleGroupModal.jsx';
 import CopySingleGroupModal from './CopySingleGroupModal.jsx';
 import CopyMultipleGroupsModal from './CopyMultipleGroupsModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 import {
   FolderTree,
   List,
@@ -58,7 +60,8 @@ export default function AccountingGroupsPage() {
   const [treeRoots, setTreeRoots] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [feedback, setFeedback] = useState(null);
+
+  useSyncNotification(error, 'error', 'Accounting Groups Error');
 
   // Modal states
   const [formModalOpen, setFormModalOpen] = useState(false);
@@ -105,8 +108,19 @@ export default function AccountingGroupsPage() {
   }, [fetchGroups]);
 
   const showNotification = (msg, type = 'success') => {
-    setFeedback({ message: msg, type });
-    setTimeout(() => setFeedback(null), 4000);
+    if (!msg) return;
+    if (type === 'error') {
+      notify.error(msg);
+    } else if (type === 'warning') {
+      notify.warning(msg);
+    } else {
+      notify.success(msg);
+    }
+  };
+
+  const resolveFullGroup = (group) => {
+    if (!group?._id) return group;
+    return groups.find((g) => g._id === group._id) || group;
   };
 
   const handleCreateOpen = (parentId = '') => {
@@ -116,12 +130,13 @@ export default function AccountingGroupsPage() {
   };
 
   const handleAlterOpen = (group) => {
-    setEditingGroup(group);
+    setInitialParentId('');
+    setEditingGroup(resolveFullGroup(group));
     setFormModalOpen(true);
   };
 
   const handleDisplayOpen = (group) => {
-    setDisplayGroup(group);
+    setDisplayGroup(resolveFullGroup(group));
     setDisplayModalOpen(true);
   };
 
@@ -307,32 +322,6 @@ export default function AccountingGroupsPage() {
 
   return (
     <div className="page-container">
-      {/* Toast Notification */}
-      {feedback && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 24,
-            right: 24,
-            zIndex: 9999,
-            backgroundColor: feedback.type === 'error' ? '#fef2f2' : '#ecfdf5',
-            border: feedback.type === 'error' ? '1px solid #fecaca' : '1px solid #a7f3d0',
-            color: feedback.type === 'error' ? '#b91c1c' : '#047857',
-            padding: '0.65rem 1rem',
-            borderRadius: 8,
-            boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            fontSize: '0.85rem',
-            fontWeight: 600,
-          }}
-        >
-          {feedback.type === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
-          <span>{feedback.message}</span>
-        </div>
-      )}
-
       {/* Delete Confirmation Modal */}
       {deleteConfirmGroup && (
         <div
@@ -657,8 +646,9 @@ export default function AccountingGroupsPage() {
           </div>
           <GroupHierarchyTree
             roots={selectedNature === 'ALL' ? treeRoots : treeRoots.filter((r) => r.nature === selectedNature)}
-            onSelectGroup={handleDisplayOpen}
-            onAddChild={(parentGroup) => handleCreateOpen(parentGroup._id)}
+            onDisplay={handleDisplayOpen}
+            onAlter={canUpdate ? handleAlterOpen : undefined}
+            onAddSubgroup={canCreate ? (parentGroup) => handleCreateOpen(parentGroup._id) : undefined}
           />
         </div>
       ) : (

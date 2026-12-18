@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import { useCompany } from '../../context/CompanyContext.jsx';
 import { employeeFinancialProfilesApi } from '../../api/employeeFinancialProfiles.js';
 import { employeesApi } from '../../api/employees.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { listBranches } from '../../api/branches.js';
 import { costCentresApi } from '../../api/costCentres.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   CreditCard,
   UserCheck,
@@ -50,13 +52,21 @@ export default function EmployeeFinancialProfileFormModal({
   preselectedEmployeeId = null,
   onSuccess,
 }) {
+  const { selectedCompany: contextCompany } = useCompany() || {};
   const activeProfile = initialProfile || profile;
   const isEditing = Boolean(activeProfile?._id);
-  const effectiveCompanyId = companyId || selectedCompany?._id;
+  const effectiveCompanyId =
+    companyId ||
+    selectedCompany?._id ||
+    contextCompany?._id ||
+    (typeof window !== 'undefined' ? localStorage.getItem('fids_active_company_id') : '') ||
+    '';
 
   // Stepper State
   const [currentStep, setCurrentStep] = useState(1);
   const [stepError, setStepError] = useState(null);
+
+  useSyncNotification(stepError, 'error', 'Financial Profile Validation');
 
   // Form State
   const [formData, setFormData] = useState({
@@ -97,12 +107,20 @@ export default function EmployeeFinancialProfileFormModal({
   const [ledgers, setLedgers] = useState([]);
   const [costCentres, setCostCentres] = useState([]);
   const [loadingCode, setLoadingCode] = useState(false);
+  const [codeError, setCodeError] = useState('');
+  const [selectedEmpDetail, setSelectedEmpDetail] = useState(null);
+  const [duplicateProfileWarning, setDuplicateProfileWarning] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const codeRequestSeqRef = useRef(0);
 
-  // Derived selected employee object for metadata display
+  // Derived selected employee object for metadata display (prefers freshly fetched Employee Master detail)
   const selectedEmpObj = useMemo(() => {
-    return employees.find((e) => String(e._id) === String(formData.employeeId)) || null;
-  }, [employees, formData.employeeId]);
+    const fromList = employees.find((e) => String(e._id) === String(formData.employeeId)) || null;
+    if (selectedEmpDetail && String(selectedEmpDetail._id) === String(formData.employeeId)) {
+      return selectedEmpDetail;
+    }
+    return fromList;
+  }, [employees, selectedEmpDetail, formData.employeeId]);
 
   // Dynamic Salary Calculations
   const calcGross = useMemo(() => {
@@ -125,21 +143,35 @@ export default function EmployeeFinancialProfileFormModal({
     return Math.max(0, calcGross - calcTotalDeductions);
   }, [calcGross, calcTotalDeductions]);
 
-  // Fetch next profile code
-  const fetchNextCode = async () => {
-    if (!effectiveCompanyId || isEditing) return;
+  // Fetch next profile code from backend
+  const fetchNextCode = useCallback(async () => {
+    if (isEditing) return;
+    if (!effectiveCompanyId) {
+      setCodeError('Company selection is required to generate a Profile Code.');
+      return;
+    }
+    const reqSeq = ++codeRequestSeqRef.current;
     setLoadingCode(true);
+    setCodeError('');
     try {
       const res = await employeeFinancialProfilesApi.getNextCode(effectiveCompanyId);
-      if (res?.success && res?.data?.nextCode) {
-        setFormData((prev) => ({ ...prev, profileCode: res.data.nextCode }));
+      if (reqSeq !== codeRequestSeqRef.current) return;
+      const nextCode = res?.nextCode || res?.data?.nextCode || '';
+      if (nextCode) {
+        setFormData((prev) => ({ ...prev, profileCode: nextCode }));
+      } else {
+        setCodeError('Unable to generate Profile Code. Please retry.');
       }
     } catch (err) {
-      console.warn('Could not auto-fetch profile code:', err);
+      if (reqSeq === codeRequestSeqRef.current) {
+        setCodeError(err?.message || 'Failed to generate Profile Code.');
+      }
     } finally {
-      setLoadingCode(false);
+      if (reqSeq === codeRequestSeqRef.current) {
+        setLoadingCode(false);
+      }
     }
-  };
+  }, [effectiveCompanyId, isEditing]);
 
   // Load dropdown options
   useEffect(() => {
@@ -158,17 +190,25 @@ export default function EmployeeFinancialProfileFormModal({
 
         if (!mounted) return;
 
-        if (empRes.status === 'fulfilled' && empRes.value?.success) {
-          setEmployees(empRes.value.data || []);
+        if (empRes.status === 'fulfilled') {
+          const val = empRes.value;
+          const empList = Array.isArray(val) ? val : val?.employees || val?.data?.employees || val?.data || [];
+          setEmployees(Array.isArray(empList) ? empList : []);
         }
-        if (branchRes.status === 'fulfilled' && branchRes.value?.success) {
-          setBranches(branchRes.value.data || []);
+        if (branchRes.status === 'fulfilled') {
+          const val = branchRes.value;
+          const bList = Array.isArray(val) ? val : val?.branches || val?.data?.branches || val?.data || [];
+          setBranches(Array.isArray(bList) ? bList : []);
         }
-        if (ledgerRes.status === 'fulfilled' && ledgerRes.value?.success) {
-          setLedgers(ledgerRes.value.data || []);
+        if (ledgerRes.status === 'fulfilled') {
+          const val = ledgerRes.value;
+          const lList = Array.isArray(val) ? val : val?.ledgers || val?.data?.ledgers || val?.data || [];
+          setLedgers(Array.isArray(lList) ? lList : []);
         }
-        if (ccRes.status === 'fulfilled' && ccRes.value?.success) {
-          setCostCentres(ccRes.value.data || []);
+        if (ccRes.status === 'fulfilled') {
+          const val = ccRes.value;
+          const ccList = Array.isArray(val) ? val : val?.centres || val?.data?.centres || val?.data || [];
+          setCostCentres(Array.isArray(ccList) ? ccList : []);
         }
       } catch (err) {
         console.error('Error loading options:', err);
@@ -274,23 +314,87 @@ export default function EmployeeFinancialProfileFormModal({
 
     setCurrentStep(1);
     setStepError(null);
+    setSelectedEmpDetail(null);
+    setDuplicateProfileWarning('');
 
     return () => {
       mounted = false;
     };
-  }, [isOpen, effectiveCompanyId, activeProfile, preselectedEmployeeId]);
+  }, [isOpen, effectiveCompanyId, activeProfile, preselectedEmployeeId, fetchNextCode]);
 
-  // When employee is picked, default accountHolderName to employee's name
-  const handleEmployeeChange = (empId) => {
-    const emp = employees.find((e) => String(e._id) === String(empId));
+  // Automatically fetch Employee Master details & check duplicate active profiles when employee is selected
+  const handleEmployeeChange = async (empId) => {
+    const empFromList = employees.find((e) => String(e._id) === String(empId));
     setFormData((prev) => ({
       ...prev,
       employeeId: empId,
-      accountHolderName: emp ? emp.fullName : prev.accountHolderName,
-      branchId: emp && emp.branchId ? (typeof emp.branchId === 'object' ? emp.branchId._id : emp.branchId) : prev.branchId,
-      salaryPayableLedgerId: emp && emp.salaryPayableLedgerId ? (typeof emp.salaryPayableLedgerId === 'object' ? emp.salaryPayableLedgerId._id : emp.salaryPayableLedgerId) : prev.salaryPayableLedgerId,
+      accountHolderName: empFromList ? empFromList.fullName : prev.accountHolderName,
+      branchId: empFromList?.branchId
+        ? typeof empFromList.branchId === 'object'
+          ? empFromList.branchId._id
+          : empFromList.branchId
+        : prev.branchId,
+      salaryPayableLedgerId: empFromList?.salaryPayableLedgerId
+        ? typeof empFromList.salaryPayableLedgerId === 'object'
+          ? empFromList.salaryPayableLedgerId._id
+          : empFromList.salaryPayableLedgerId
+        : prev.salaryPayableLedgerId,
+      costCentreId: empFromList?.costCentreId
+        ? typeof empFromList.costCentreId === 'object'
+          ? empFromList.costCentreId._id
+          : empFromList.costCentreId
+        : prev.costCentreId,
     }));
+    setSelectedEmpDetail(null);
+    setDuplicateProfileWarning('');
     setStepError(null);
+
+    if (!empId || !effectiveCompanyId) return;
+
+    try {
+      const [detailRes, existingProfRes] = await Promise.allSettled([
+        employeesApi.get(effectiveCompanyId, empId),
+        !isEditing
+          ? employeeFinancialProfilesApi.list(effectiveCompanyId, { employeeId: empId, status: 'Active', limit: 5 })
+          : Promise.resolve(null),
+      ]);
+
+      if (detailRes.status === 'fulfilled' && detailRes.value) {
+        const emp = detailRes.value?.employee || detailRes.value?.data || detailRes.value;
+        if (emp?._id) {
+          setSelectedEmpDetail(emp);
+          setFormData((prev) => {
+            if (String(prev.employeeId) !== String(empId)) return prev;
+            return {
+              ...prev,
+              accountHolderName: prev.accountHolderName || emp.fullName || '',
+              branchId: prev.branchId || (typeof emp.branchId === 'object' ? emp.branchId?._id : emp.branchId) || '',
+              salaryPayableLedgerId:
+                prev.salaryPayableLedgerId ||
+                (typeof emp.salaryPayableLedgerId === 'object' ? emp.salaryPayableLedgerId?._id : emp.salaryPayableLedgerId) ||
+                '',
+              costCentreId:
+                prev.costCentreId ||
+                (typeof emp.costCentreId === 'object' ? emp.costCentreId?._id : emp.costCentreId) ||
+                '',
+            };
+          });
+        }
+      }
+
+      if (!isEditing && existingProfRes.status === 'fulfilled' && existingProfRes.value) {
+        const val = existingProfRes.value;
+        const activeList = Array.isArray(val) ? val : val?.profiles || val?.data?.profiles || val?.data || [];
+        const existingActive = activeList.find((p) => p.status === 'Active');
+        if (existingActive) {
+          setDuplicateProfileWarning(
+            `This employee already has an active financial profile (${existingActive.profileCode}). Deactivate or edit the existing profile before creating a new Active profile.`
+          );
+        }
+      }
+    } catch {
+      // Fall back cleanly to employee list metadata
+    }
   };
 
   const handleChange = (e) => {
@@ -348,6 +452,10 @@ export default function EmployeeFinancialProfileFormModal({
   // Submit Handler
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
+    if (!effectiveCompanyId) {
+      setStepError('Please select an active company before saving a financial profile.');
+      return;
+    }
     if (!validateStep(1) || !validateStep(2) || !validateStep(3)) return;
 
     setSubmitting(true);
@@ -392,12 +500,9 @@ export default function EmployeeFinancialProfileFormModal({
         res = await employeeFinancialProfilesApi.create(effectiveCompanyId, payload);
       }
 
-      if (res?.success) {
-        onSuccess?.(res.data);
-        onClose();
-      } else {
-        setStepError(res?.error?.message || 'Failed to save financial profile.');
-      }
+      const savedProfile = res?.data || res?.profile || res;
+      onSuccess?.(savedProfile);
+      onClose();
     } catch (err) {
       setStepError(err?.message || 'Network error saving financial profile.');
     } finally {
@@ -526,16 +631,18 @@ export default function EmployeeFinancialProfileFormModal({
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <input
                     type="text"
-                    value={formData.profileCode}
+                    value={loadingCode ? 'Generating code...' : formData.profileCode}
+                    placeholder={loadingCode ? 'Generating code...' : 'Auto-generated'}
                     readOnly
                     disabled
+                    aria-busy={loadingCode}
                     style={{
                       flex: 1,
                       padding: '0.45rem 0.75rem',
                       borderRadius: 6,
-                      border: '1px solid #cbd5e1',
+                      border: codeError ? '1px solid #fca5a5' : '1px solid #cbd5e1',
                       backgroundColor: '#f1f5f9',
-                      color: '#475569',
+                      color: loadingCode ? '#64748b' : '#0f172a',
                       fontFamily: 'monospace',
                       fontWeight: 600,
                       cursor: 'not-allowed',
@@ -545,23 +652,32 @@ export default function EmployeeFinancialProfileFormModal({
                     <button
                       type="button"
                       onClick={fetchNextCode}
-                      disabled={loadingCode}
-                      title="Refresh code"
+                      disabled={loadingCode || !effectiveCompanyId}
+                      title="Refresh next sequential code"
+                      aria-label="Refresh next sequential profile code"
                       style={{
                         padding: '0.45rem 0.65rem',
                         borderRadius: 6,
                         border: '1px solid #cbd5e1',
                         backgroundColor: '#fff',
-                        cursor: 'pointer',
+                        cursor: loadingCode ? 'wait' : 'pointer',
                       }}
                     >
-                      <RefreshCw size={14} className={loadingCode ? 'spinner' : ''} />
+                      <RefreshCw size={14} className={loadingCode ? 'spin' : ''} />
                     </button>
                   )}
                 </div>
-                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                  Auto-sequenced financial profile identifier.
-                </span>
+                {codeError ? (
+                  <span style={{ fontSize: '0.72rem', color: '#dc2626', display: 'block', marginTop: '0.2rem' }}>
+                    {codeError}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                    {loadingCode
+                      ? 'Fetching next sequential company profile code...'
+                      : 'Auto-sequenced permanent financial profile identifier.'}
+                  </span>
+                )}
               </div>
 
               {/* Employee Selection */}
@@ -619,6 +735,27 @@ export default function EmployeeFinancialProfileFormModal({
                 </select>
               </div>
             </div>
+
+            {/* Duplicate active profile warning */}
+            {duplicateProfileWarning && (
+              <div
+                role="alert"
+                style={{
+                  padding: '0.7rem 0.95rem',
+                  borderRadius: 6,
+                  backgroundColor: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  color: '#92400e',
+                  fontSize: '0.8rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                }}
+              >
+                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <span>{duplicateProfileWarning}</span>
+              </div>
+            )}
 
             {/* Auto-populated Employee Details Card */}
             {selectedEmpObj && (

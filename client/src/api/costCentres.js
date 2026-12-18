@@ -27,9 +27,14 @@ export const costCentresApi = {
     const query = new URLSearchParams();
     if (params.search) query.append('search', params.search);
     if (params.category) query.append('category', params.category);
+    if (params.branchId) query.append('branchId', params.branchId);
     if (params.status) query.append('status', params.status);
     const qs = query.toString();
     return apiRequest(`/companies/${companyId}/cost-centres${qs ? `?${qs}` : ''}`);
+  },
+  getNextCode: (companyId, branchId = null) => {
+    const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
+    return apiRequest(`/companies/${companyId}/cost-centres/next-code${qs}`);
   },
   get: (companyId, id) => {
     return apiRequest(`/companies/${companyId}/cost-centres/${id}`);

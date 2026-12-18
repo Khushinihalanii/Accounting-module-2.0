@@ -1,62 +1,47 @@
 import mongoose from 'mongoose';
 import EmployeeFinancialProfile from '../models/EmployeeFinancialProfile.js';
 import Employee from '../models/Employee.js';
-import MasterSequence from '../models/MasterSequence.js';
 import Ledger from '../models/Ledger.js';
 import Branch from '../models/Branch.js';
 import CostCentre from '../models/CostCentre.js';
 import User from '../models/User.js';
+import {
+  MASTER_CODE_CONFIG,
+  previewNextCode,
+  allocateNextCode,
+  assertCodeImmutable,
+  saveWithCodeRetry,
+} from './codeGeneratorService.js';
 
 const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
 /**
- * Atomically allocates next profile code (e.g. EFP-0001, EFP-0002)
+ * Non-mutating preview of the next sequential profile code for a company (e.g. EMP-FIN-0001).
+ * Never advances sequence counters on page refresh or modal open.
+ */
+export async function previewNextProfileCode(companyId) {
+  if (!companyId) throw new Error('Company ID is required to preview profile code.');
+  const result = await previewNextCode({
+    companyId: new mongoose.Types.ObjectId(companyId),
+    branchId: null,
+    ...MASTER_CODE_CONFIG.EmployeeFinancialProfile,
+    model: EmployeeFinancialProfile,
+  });
+  return result.code;
+}
+
+/**
+ * Atomically allocates the next sequential profile code (e.g. EMP-FIN-0001, EMP-FIN-0002).
  */
 export async function allocateNextProfileCode(companyId) {
   if (!companyId) throw new Error('Company ID is required to allocate profile code.');
-
-  const prefix = 'EFP';
-  const cId = new mongoose.Types.ObjectId(companyId);
-
-  let seqDoc = await MasterSequence.findOneAndUpdate(
-    { companyId: cId, entityType: 'EmployeeFinancialProfile' },
-    { $inc: { currentSequence: 1 }, $setOnInsert: { prefix } },
-    { new: true, upsert: true }
-  );
-
-  let candidateNum = seqDoc.currentSequence;
-  let candidateCode = `${prefix}-${String(candidateNum).padStart(4, '0')}`;
-
-  const exists = await EmployeeFinancialProfile.findOne({
-    companyId: cId,
-    profileCode: candidateCode,
+  const result = await allocateNextCode({
+    companyId: new mongoose.Types.ObjectId(companyId),
+    branchId: null,
+    ...MASTER_CODE_CONFIG.EmployeeFinancialProfile,
+    model: EmployeeFinancialProfile,
   });
-
-  if (exists) {
-    const allDocs = await EmployeeFinancialProfile.find(
-      { companyId: cId },
-      { profileCode: 1 }
-    ).lean();
-    let maxNum = candidateNum;
-    for (const doc of allDocs) {
-      if (doc.profileCode && doc.profileCode.startsWith(`${prefix}-`)) {
-        const numPart = parseInt(doc.profileCode.split('-')[1], 10);
-        if (!isNaN(numPart) && numPart > maxNum) {
-          maxNum = numPart;
-        }
-      }
-    }
-
-    const nextSeq = maxNum + 1;
-    seqDoc = await MasterSequence.findOneAndUpdate(
-      { companyId: cId, entityType: 'EmployeeFinancialProfile' },
-      { $set: { currentSequence: nextSeq } },
-      { new: true, upsert: true }
-    );
-    candidateCode = `${prefix}-${String(nextSeq).padStart(4, '0')}`;
-  }
-
-  return candidateCode;
+  return result.code;
 }
 
 /**
@@ -125,56 +110,65 @@ export async function createFinancialProfile(companyId, data, userId = null) {
   const netSalary = Math.max(0, grossSalary - totalDeductions);
   const ctc = Math.max(0, Number(data.ctc) || (data.salaryType === 'Annual' ? grossSalary : grossSalary * 12));
 
-  // 5. Allocate Sequential Code
-  const profileCode = await allocateNextProfileCode(companyId);
+  // 5. Allocate Sequential Code safely with concurrency retry
+  const savedProfile = await saveWithCodeRetry(
+    async (assignedCode) => {
+      const profile = new EmployeeFinancialProfile({
+        companyId: cId,
+        employeeId: employee._id,
+        profileCode: assignedCode,
+        salaryType: data.salaryType || 'Monthly',
+        ctc,
+        basicSalary,
+        hra,
+        da,
+        otherAllowances,
+        grossSalary,
+        pfDeduction,
+        professionalTax,
+        tdsDeduction,
+        otherDeductions,
+        totalDeductions,
+        netSalary,
+        effectiveFrom: data.effectiveFrom ? new Date(data.effectiveFrom) : new Date(),
+        effectiveTo: data.effectiveTo ? new Date(data.effectiveTo) : null,
+        bankName: data.bankName ? data.bankName.trim() : '',
+        accountHolderName: data.accountHolderName ? data.accountHolderName.trim() : employee.fullName,
+        accountNumber: data.accountNumber ? data.accountNumber.trim() : '',
+        ifscCode: data.ifscCode ? data.ifscCode.trim().toUpperCase() : '',
+        bankBranch: data.bankBranch ? data.bankBranch.trim() : '',
+        paymentMode: data.paymentMode || 'Bank Transfer',
+        salaryPayableLedgerId: data.salaryPayableLedgerId || employee.salaryPayableLedgerId || null,
+        staffAdvanceLedgerId: data.staffAdvanceLedgerId || null,
+        staffLoanLedgerId: data.staffLoanLedgerId || null,
+        reimbursementPayableLedgerId: data.reimbursementPayableLedgerId || null,
+        branchId: data.branchId || employee.branchId || null,
+        costCentreId: data.costCentreId || employee.costCentreId || null,
+        paymentTerms: data.paymentTerms || 'Monthly 1st',
+        status: data.status || 'Active',
+        remarks: data.remarks ? data.remarks.trim() : '',
+        createdBy: userId || null,
+        updatedBy: userId || null,
+      });
 
-  const profile = new EmployeeFinancialProfile({
-    companyId: cId,
-    employeeId: employee._id,
-    profileCode,
-    salaryType: data.salaryType || 'Monthly',
-    ctc,
-    basicSalary,
-    hra,
-    da,
-    otherAllowances,
-    grossSalary,
-    pfDeduction,
-    professionalTax,
-    tdsDeduction,
-    otherDeductions,
-    totalDeductions,
-    netSalary,
-    effectiveFrom: data.effectiveFrom ? new Date(data.effectiveFrom) : new Date(),
-    effectiveTo: data.effectiveTo ? new Date(data.effectiveTo) : null,
-    bankName: data.bankName ? data.bankName.trim() : '',
-    accountHolderName: data.accountHolderName ? data.accountHolderName.trim() : employee.fullName,
-    accountNumber: data.accountNumber ? data.accountNumber.trim() : '',
-    ifscCode: data.ifscCode ? data.ifscCode.trim().toUpperCase() : '',
-    bankBranch: data.bankBranch ? data.bankBranch.trim() : '',
-    paymentMode: data.paymentMode || 'Bank Transfer',
-    salaryPayableLedgerId: data.salaryPayableLedgerId || employee.salaryPayableLedgerId || null,
-    staffAdvanceLedgerId: data.staffAdvanceLedgerId || null,
-    staffLoanLedgerId: data.staffLoanLedgerId || null,
-    reimbursementPayableLedgerId: data.reimbursementPayableLedgerId || null,
-    branchId: data.branchId || employee.branchId || null,
-    costCentreId: data.costCentreId || employee.costCentreId || null,
-    paymentTerms: data.paymentTerms || 'Monthly 1st',
-    status: data.status || 'Active',
-    remarks: data.remarks ? data.remarks.trim() : '',
-    createdBy: userId || null,
-    updatedBy: userId || null,
-  });
-
-  await profile.save();
+      return profile.save();
+    },
+    () =>
+      allocateNextCode({
+        companyId: cId,
+        branchId: null,
+        ...MASTER_CODE_CONFIG.EmployeeFinancialProfile,
+        model: EmployeeFinancialProfile,
+      })
+  );
 
   // Update employee's financialProfileStatus to Configured
   await Employee.findByIdAndUpdate(employee._id, {
     financialProfileStatus: 'Configured',
-    salaryPayableLedgerId: profile.salaryPayableLedgerId || employee.salaryPayableLedgerId,
+    salaryPayableLedgerId: savedProfile.salaryPayableLedgerId || employee.salaryPayableLedgerId,
   });
 
-  return getFinancialProfileById(companyId, profile._id);
+  return getFinancialProfileById(companyId, savedProfile._id);
 }
 
 /**
@@ -320,15 +314,8 @@ export async function updateFinancialProfile(companyId, id, updateData, userId =
   }
 
   // IMMUTABILITY CHECK: profileCode cannot be altered
-  if (
-    updateData.profileCode &&
-    updateData.profileCode.trim().toUpperCase() !== profile.profileCode
-  ) {
-    const err = new Error(
-      `Profile Code is permanently locked and cannot be modified. (Existing: "${profile.profileCode}", Attempted: "${updateData.profileCode}")`
-    );
-    err.statusCode = 400;
-    throw err;
+  if (updateData.profileCode !== undefined) {
+    assertCodeImmutable(profile.profileCode, updateData.profileCode, 'Profile');
   }
 
   // If changing employee, ensure no other active profile exists

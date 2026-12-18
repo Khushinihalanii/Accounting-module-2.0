@@ -15,6 +15,7 @@ import {
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   FileText,
   FileMinus,
@@ -51,43 +52,7 @@ import {
   calculateVoucherTotals,
   parseAmount,
 } from '../../utils/voucherBalancing.js';
-
-// Indian number-to-words helper for official Debit Note printing
-function numberToWords(amount) {
-  if (amount === 0 || !amount) return 'Zero Rupees Only';
-  const a = [
-    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
-    'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen',
-  ];
-  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-
-  const num = Math.floor(Math.abs(amount));
-  const paise = Math.round((Math.abs(amount) - num) * 100);
-
-  function convertLessThanOneThousand(n) {
-    if (n === 0) return '';
-    if (n < 20) return a[n] + ' ';
-    if (n < 100) return b[Math.floor(n / 10)] + ' ' + (n % 10 !== 0 ? a[n % 10] + ' ' : '');
-    return a[Math.floor(n / 100)] + ' Hundred ' + (n % 100 !== 0 ? convertLessThanOneThousand(n % 100) : '');
-  }
-
-  let words = '';
-  const crore = Math.floor(num / 10000000);
-  const lakh = Math.floor((num % 10000000) / 100000);
-  const thousand = Math.floor((num % 100000) / 1000);
-  const remainder = num % 1000;
-
-  if (crore > 0) words += convertLessThanOneThousand(crore) + 'Crore ';
-  if (lakh > 0) words += convertLessThanOneThousand(lakh) + 'Lakh ';
-  if (thousand > 0) words += convertLessThanOneThousand(thousand) + 'Thousand ';
-  if (remainder > 0) words += convertLessThanOneThousand(remainder);
-
-  words = words.trim() + ' Rupees';
-  if (paise > 0) {
-    words += ' and ' + convertLessThanOneThousand(paise).trim() + ' Paise';
-  }
-  return words + ' Only';
-}
+import { numberToWords } from '../../utils/numberToWords.js';
 
 const DEBIT_NOTE_REFERENCES = [
   'CREDITORS DEBIT NOTE',
@@ -114,6 +79,7 @@ export default function DebitNotePage() {
   const [loadingInit, setLoadingInit] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState(null); // { type: 'success' | 'error', text: '' }
+  useSyncNotification(message?.text || '', message?.type || 'info');
 
   // Header / General Info Form State
   const [voucherTypeId, setVoucherTypeId] = useState('');
@@ -1378,25 +1344,6 @@ export default function DebitNotePage() {
                             onChange={(e) => handleRowAmountChange(index, 'debit', e.target.value)}
                             placeholder="0.00"
                           />
-                          {row.type === 'Dr' && row.isAutoBalanced && parseAmount(row.debit) > 0 && (
-                            <span
-                              title="Auto-balanced amount"
-                              style={{
-                                position: 'absolute',
-                                left: '6px',
-                                fontSize: '0.65rem',
-                                padding: '1px 4px',
-                                borderRadius: '3px',
-                                background: '#ecfdf5',
-                                color: '#047857',
-                                border: '1px solid #a7f3d0',
-                                fontWeight: 600,
-                                pointerEvents: 'none',
-                              }}
-                            >
-                              ✨ Auto
-                            </span>
-                          )}
                         </div>
                       </td>
 
@@ -1422,25 +1369,6 @@ export default function DebitNotePage() {
                             onChange={(e) => handleRowAmountChange(index, 'credit', e.target.value)}
                             placeholder="0.00"
                           />
-                          {row.type === 'Cr' && row.isAutoBalanced && parseAmount(row.credit) > 0 && (
-                            <span
-                              title="Auto-balanced amount"
-                              style={{
-                                position: 'absolute',
-                                left: '6px',
-                                fontSize: '0.65rem',
-                                padding: '1px 4px',
-                                borderRadius: '3px',
-                                background: '#ecfdf5',
-                                color: '#047857',
-                                border: '1px solid #a7f3d0',
-                                fontWeight: 600,
-                                pointerEvents: 'none',
-                              }}
-                            >
-                              ✨ Auto
-                            </span>
-                          )}
                         </div>
                       </td>
 
@@ -1623,9 +1551,9 @@ export default function DebitNotePage() {
               )}
             </div>
 
-            {totalDebit > 0 && (
+            {(totalDebit > 0 || totalCredit > 0) && (
               <div style={{ fontSize: '0.78rem', color: '#475569', fontStyle: 'italic' }}>
-                Amount in Words: {numberToWords(totalDebit)}
+                Amount in Words: {numberToWords(isBalanced ? totalDebit : totalDebit > 0 ? totalDebit : totalCredit)}
               </div>
             )}
           </div>

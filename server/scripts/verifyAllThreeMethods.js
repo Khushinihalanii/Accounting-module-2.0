@@ -4,11 +4,17 @@ async function verifyAllThreeMethodsAcrossScreens() {
   console.log(' Verifying 3 Allocation Methods across Cash & Bank Vouchers');
   console.log('========================================================');
 
+  const email = process.env.ERP_LOGIN_EMAIL || 'Admin@fids.local';
+  const password = process.env.ERP_LOGIN_PASSWORD;
+  if (!password) {
+    throw new Error('Set ERP_LOGIN_PASSWORD environment variable before running this script.');
+  }
+
   // Login
   const loginRes = await fetch(`${BASE_URL}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'admin@fits.local', password: 'Admin@1234' }),
+    body: JSON.stringify({ email, password }),
   });
   const loginJson = await loginRes.json();
   const token = loginJson.data.token;

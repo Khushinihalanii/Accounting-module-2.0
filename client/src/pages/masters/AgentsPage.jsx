@@ -25,6 +25,8 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { agentsApi } from '../../api/agents.js';
 import AgentFormModal from './AgentFormModal.jsx';
 import AgentDisplayModal from './AgentDisplayModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function AgentsPage() {
   const { selectedCompany } = useCompany();
@@ -40,7 +42,11 @@ export default function AgentsPage() {
   const [stats, setStats] = useState({ total: 0, active: 0, inactive: 0, percentageCount: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Agents Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');
@@ -245,7 +251,7 @@ export default function AgentsPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
           <div>
             <h1 style={{ margin: 0, fontSize: '1.6rem', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Users size={28} color="#7c3aed" /> Agent / Broker Master
+              <Users size={28} color="var(--color-primary)" /> Agent / Broker Master
             </h1>
             <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.9rem' }}>
               Manage commercial agents, sales commission structures, Section 194H TDS rules, and ledger mappings.
@@ -257,20 +263,8 @@ export default function AgentsPage() {
               type="button"
               onClick={handleExportCSV}
               disabled={!agents.length}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                padding: '0.55rem 0.95rem',
-                border: '1px solid #cbd5e1',
-                borderRadius: 6,
-                backgroundColor: '#fff',
-                color: '#334155',
-                fontSize: '0.85rem',
-                fontWeight: 500,
-                cursor: agents.length ? 'pointer' : 'not-allowed',
-                opacity: agents.length ? 1 : 0.6,
-              }}
+              className="btn btn-secondary"
+              style={{ fontSize: '0.85rem' }}
             >
               <Download size={16} /> Export CSV
             </button>
@@ -282,20 +276,8 @@ export default function AgentsPage() {
                   setSelectedAgent(null);
                   setIsFormModalOpen(true);
                 }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  padding: '0.55rem 1.15rem',
-                  backgroundColor: '#7c3aed',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 6,
-                  fontSize: '0.85rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  boxShadow: '0 1px 3px rgba(124, 58, 237, 0.3)',
-                }}
+                className="btn btn-primary"
+                style={{ fontSize: '0.85rem' }}
               >
                 <Plus size={18} /> Add Agent / Broker
               </button>
@@ -307,7 +289,7 @@ export default function AgentsPage() {
       {/* KPI Stats Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
         <div style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: 'var(--color-primary-light)', color: 'var(--color-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Users size={22} />
           </div>
           <div>
@@ -365,19 +347,16 @@ export default function AgentsPage() {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center', flex: 1 }}>
           {/* Search Input */}
           <div style={{ position: 'relative', minWidth: 260, flex: 1, maxWidth: 360 }}>
-            <Search size={16} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
+            <Search size={16} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
             <input
               type="text"
               placeholder="Search by Name, Code, PAN, GSTIN, Mobile..."
               value={search}
               onChange={(e) => setSearchTerm(e.target.value)}
+              className="form-input"
               style={{
-                width: '100%',
-                padding: '0.45rem 0.75rem 0.45rem 2.1rem',
-                border: '1px solid #cbd5e1',
-                borderRadius: 6,
+                paddingLeft: '2.1rem',
                 fontSize: '0.85rem',
-                outline: 'none',
               }}
             />
           </div>
@@ -386,13 +365,11 @@ export default function AgentsPage() {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
+            className="form-select"
             style={{
-              padding: '0.45rem 0.75rem',
-              border: '1px solid #cbd5e1',
-              borderRadius: 6,
+              width: 'auto',
+              minWidth: 140,
               fontSize: '0.85rem',
-              color: '#334155',
-              backgroundColor: '#fff',
             }}
           >
             <option value="All">All Statuses</option>
@@ -404,13 +381,11 @@ export default function AgentsPage() {
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
+            className="form-select"
             style={{
-              padding: '0.45rem 0.75rem',
-              border: '1px solid #cbd5e1',
-              borderRadius: 6,
+              width: 'auto',
+              minWidth: 130,
               fontSize: '0.85rem',
-              color: '#334155',
-              backgroundColor: '#fff',
             }}
           >
             <option value="All">All Types</option>
@@ -423,13 +398,11 @@ export default function AgentsPage() {
           <select
             value={commissionTypeFilter}
             onChange={(e) => setCommissionTypeFilter(e.target.value)}
+            className="form-select"
             style={{
-              padding: '0.45rem 0.75rem',
-              border: '1px solid #cbd5e1',
-              borderRadius: 6,
+              width: 'auto',
+              minWidth: 185,
               fontSize: '0.85rem',
-              color: '#334155',
-              backgroundColor: '#fff',
             }}
           >
             <option value="All">All Commission Types</option>
@@ -447,18 +420,8 @@ export default function AgentsPage() {
             setTypeFilter('All');
             setCommissionTypeFilter('All');
           }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            padding: '0.45rem 0.75rem',
-            backgroundColor: '#f8fafc',
-            border: '1px solid #cbd5e1',
-            borderRadius: 6,
-            fontSize: '0.82rem',
-            color: '#475569',
-            cursor: 'pointer',
-          }}
+          className="btn btn-secondary"
+          style={{ fontSize: '0.82rem', padding: '0.45rem 0.75rem' }}
         >
           <RotateCcw size={14} /> Reset Filters
         </button>
@@ -468,7 +431,7 @@ export default function AgentsPage() {
       <div style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden' }}>
         {loading ? (
           <div style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>
-            <div className="spinner" style={{ margin: '0 auto 1rem', width: 32, height: 32, border: '3px solid #f3f3f3', borderTop: '3px solid #7c3aed', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+            <div className="spinner" style={{ margin: '0 auto 1rem', width: 32, height: 32, border: '3px solid #f3f3f3', borderTop: '3px solid var(--color-primary)', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
             Loading agents...
           </div>
         ) : error ? (
@@ -479,15 +442,8 @@ export default function AgentsPage() {
             <button
               type="button"
               onClick={fetchAgents}
-              style={{
-                padding: '0.45rem 1rem',
-                backgroundColor: '#7c3aed',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 6,
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-              }}
+              className="btn btn-primary"
+              style={{ fontSize: '0.85rem', padding: '0.45rem 1rem' }}
             >
               Retry
             </button>
@@ -508,18 +464,10 @@ export default function AgentsPage() {
                   setSelectedAgent(null);
                   setIsFormModalOpen(true);
                 }}
-                style={{
-                  padding: '0.5rem 1rem',
-                  backgroundColor: '#7c3aed',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 6,
-                  fontSize: '0.85rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+                className="btn btn-primary"
+                style={{ fontSize: '0.85rem' }}
               >
-                <Plus size={16} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 4 }} />
+                <Plus size={16} />
                 Add Agent / Broker
               </button>
             )}
@@ -547,7 +495,7 @@ export default function AgentsPage() {
                       borderBottom: '1px solid #f1f5f9',
                       transition: 'background-color 0.15s ease',
                     }}
-                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#faf5ff')}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f8fafc')}
                     onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#fff')}
                   >
                     {/* Agent Code */}
@@ -851,16 +799,8 @@ export default function AgentsPage() {
                 type="button"
                 onClick={() => setAgentToDelete(null)}
                 disabled={deleting}
-                style={{
-                  padding: '0.5rem 1rem',
-                  borderRadius: 6,
-                  border: '1px solid #cbd5e1',
-                  backgroundColor: '#f8fafc',
-                  color: '#334155',
-                  fontSize: '0.85rem',
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                }}
+                className="btn btn-secondary"
+                style={{ fontSize: '0.85rem' }}
               >
                 Cancel
               </button>
@@ -868,16 +808,8 @@ export default function AgentsPage() {
                 type="button"
                 onClick={confirmDelete}
                 disabled={deleting}
-                style={{
-                  padding: '0.5rem 1rem',
-                  borderRadius: 6,
-                  border: 'none',
-                  backgroundColor: '#dc2626',
-                  color: '#fff',
-                  fontSize: '0.85rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+                className="btn btn-danger"
+                style={{ fontSize: '0.85rem' }}
               >
                 {deleting ? 'Deleting...' : 'Confirm Delete'}
               </button>

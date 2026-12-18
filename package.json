@@ -9,9 +9,13 @@
     "dev:all": "node scripts/dev.js",
     "dev:server": "npm run dev --prefix server",
     "dev:client": "npm run dev --prefix client",
+    "install:all": "npm install --prefix client && npm install --prefix server",
     "start": "npm start --prefix server",
     "test": "npm test --prefix server",
     "build": "npm run build --prefix client"
+  },
+  "engines": {
+    "node": ">=22.0.0"
   },
   "keywords": ["erp", "accounting", "fids", "tally", "multi-company", "mongodb"],
   "author": "FIDS ERP Team",

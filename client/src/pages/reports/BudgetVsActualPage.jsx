@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { budgetsApi } from '../../api/budgets.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
+import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
 import {
   TrendingUp,
@@ -79,6 +81,9 @@ function getCompanyFinancialYearInfo(company) {
 
 export default function BudgetVsActualPage({ embedded = false }) {
   const { selectedCompany } = useCompany();
+  const { hasPermission } = useAuth();
+  const canExport = hasPermission('reports.export') || hasPermission('budgets.export');
+  const canPrint = hasPermission('reports.print') || hasPermission('budgets.print');
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -112,6 +117,7 @@ export default function BudgetVsActualPage({ embedded = false }) {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [activePreset, setActivePreset] = useState('full');
+  const [selectedFYFilter, setSelectedFYFilter] = useState('');
   const [expandedRows, setExpandedRows] = useState(new Set());
 
   // Keep selectedFY synchronized when company changes
@@ -241,16 +247,44 @@ export default function BudgetVsActualPage({ embedded = false }) {
     }
   };
 
+  const handleApplyPreset = useCallback((preset) => {
+    setActivePreset(preset);
+    setSelectedFYFilter('');
+    const { from, to } = computePeriodDates(preset, selectedCompany);
+    setFromDate(from);
+    setToDate(to);
+  }, [selectedCompany]);
+
+  const handleFYChange = useCallback((fyValue) => {
+    if (!fyValue) {
+      setSelectedFYFilter('');
+      return;
+    }
+    const match = FINANCIAL_YEARS.find((f) => f.value === fyValue);
+    if (match) {
+      setSelectedFYFilter(fyValue);
+      setActivePreset('fy_dropdown');
+      setFromDate(match.from);
+      setToDate(match.to);
+      setSelectedFY(`${match.from.slice(0, 4)}-${match.to.slice(0, 4)}`);
+    }
+  }, []);
+
   const handleResetFilters = () => {
     setSelectedBudgetId('all');
     setSelectedFY(currentFYInfo.code);
+    setSelectedFYFilter('');
     setAllocationTypeFilter('all');
     setStatusFilter('all');
     setSearch('');
     setFromDate('');
     setToDate('');
     setActivePreset('full');
-    setSearchParams({});
+    setSearchParams((prev) => {
+      const p = new URLSearchParams(prev);
+      p.delete('budgetId');
+      return p;
+    });
   };
 
   // Print handler
@@ -499,39 +533,43 @@ export default function BudgetVsActualPage({ embedded = false }) {
         }
         actions={
           <>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleExportCSV}
-              disabled={reportItems.length === 0}
-              style={{
-                fontSize: '0.825rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                cursor: reportItems.length === 0 ? 'not-allowed' : 'pointer',
-                opacity: reportItems.length === 0 ? 0.6 : 1,
-              }}
-              title="Export CSV"
-            >
-              <Download size={14} style={{ color: '#059669' }} /> Export CSV
-            </button>
+            {canExport && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleExportCSV}
+                disabled={reportItems.length === 0}
+                style={{
+                  fontSize: '0.825rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  cursor: reportItems.length === 0 ? 'not-allowed' : 'pointer',
+                  opacity: reportItems.length === 0 ? 0.6 : 1,
+                }}
+                title="Export CSV"
+              >
+                <Download size={14} style={{ color: '#059669' }} /> Export CSV
+              </button>
+            )}
 
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handlePrint}
-              style={{
-                fontSize: '0.825rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                cursor: 'pointer',
-              }}
-              title="Print formal statement"
-            >
-              <Printer size={14} /> Print Statement
-            </button>
+            {canPrint && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handlePrint}
+                style={{
+                  fontSize: '0.825rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  cursor: 'pointer',
+                }}
+                title="Print formal statement"
+              >
+                <Printer size={14} /> Print Statement
+              </button>
+            )}
 
             <button
               type="button"
@@ -572,7 +610,6 @@ export default function BudgetVsActualPage({ embedded = false }) {
       {/* 4 Executive KPI Summary Cards */}
       <div
         className="report-summary-grid no-print"
-        className="no-print"
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
@@ -874,6 +911,10 @@ export default function BudgetVsActualPage({ embedded = false }) {
               </option>
               <option value="2025-2026">FY 2025–26 (2025-2026)</option>
               <option value="2027-2028">FY 2027–28 (2027-2028)</option>
+              {selectedFY &&
+                !['all', currentFYInfo.code, '2025-2026', '2027-2028'].includes(selectedFY) && (
+                  <option value={selectedFY}>FY {selectedFY}</option>
+                )}
               <option value="all">All Fiscal Years</option>
             </select>
           </div>

@@ -28,7 +28,8 @@ export async function getNextCode(req, res, next) {
     if (!companyId) {
       return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     }
-    const nextCode = await serviceGetNextVendorCode(companyId);
+    const branchId = req.query.branchId || req.query.branch || null;
+    const nextCode = await serviceGetNextVendorCode(companyId, branchId);
     return successResponse(res, { nextCode });
   } catch (error) {
     next(error);

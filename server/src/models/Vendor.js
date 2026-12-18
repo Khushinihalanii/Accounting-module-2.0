@@ -49,6 +49,12 @@ const vendorSchema = new mongoose.Schema(
       default: 'Regular',
       index: true,
     },
+    partyRole: {
+      type: String,
+      enum: ['Supplier', 'Customer', 'Both'],
+      default: 'Supplier',
+      index: true,
+    },
     contactPerson: {
       type: String,
       trim: true,
@@ -287,6 +293,8 @@ vendorSchema.index(
 // Fast search indexes
 vendorSchema.index({ companyId: 1, status: 1 });
 vendorSchema.index({ companyId: 1, vendorType: 1 });
+vendorSchema.index({ companyId: 1, partyRole: 1 });
+vendorSchema.index({ companyId: 1, branchId: 1 });
 vendorSchema.index({ companyId: 1, gstin: 1 });
 vendorSchema.index({ companyId: 1, pan: 1 });
 

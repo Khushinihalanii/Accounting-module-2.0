@@ -2,10 +2,15 @@ import mongoose from 'mongoose';
 import ServiceChargeOther from '../models/ServiceChargeOther.js';
 import {
   getNextServiceCode,
+  allocateNextServiceCode,
   calculateServiceChargeStats,
   listServiceCharges,
 } from '../services/serviceChargeOtherService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import {
+  syncSequenceFloor,
+  assertCodeImmutable,
+} from '../services/codeGeneratorService.js';
 
 /**
  * GET /api/companies/:companyId/service-charges-others/dashboard-stats
@@ -26,9 +31,9 @@ export async function getDashboardStats(req, res, next) {
 export async function getNextCode(req, res, next) {
   try {
     const { companyId } = req.params;
-    const { prefix = 'SCO' } = req.query;
-    const serviceCode = await getNextServiceCode(companyId, prefix);
-    return successResponse(res, { serviceCode }, 200);
+    const { prefix = 'SCO', branchId = null, branch = null } = req.query;
+    const serviceCode = await getNextServiceCode(companyId, prefix, branchId || branch || null);
+    return successResponse(res, { serviceCode, nextCode: serviceCode }, 200);
   } catch (err) {
     next(err);
   }
@@ -40,13 +45,13 @@ export async function getNextCode(req, res, next) {
 export async function listCharges(req, res, next) {
   try {
     const { companyId } = req.params;
-    const { search, serviceType, status, branchId, tdsApplicable, page, limit, sortBy, sortOrder } = req.query;
+    const { search, serviceType, status, branchId, branch, tdsApplicable, page, limit, sortBy, sortOrder } = req.query;
 
     const result = await listServiceCharges(companyId, {
       search,
       serviceType,
       status,
-      branchId,
+      branchId: branchId || branch || '',
       tdsApplicable,
       page,
       limit,
@@ -59,6 +64,7 @@ export async function listCharges(req, res, next) {
     return successResponse(
       res,
       {
+        items: result.items,
         services: result.items,
         pagination: result.pagination,
         stats,
@@ -138,13 +144,21 @@ export async function createCharge(req, res, next) {
       return errorResponse(res, 'Expense Account ledger is required', 'MISSING_REQUIRED_FIELD', 400);
     }
 
-    // Auto-generate serviceCode if not supplied
-    let finalCode = serviceCode && serviceCode.trim();
-    if (!finalCode) {
-      finalCode = await getNextServiceCode(companyId, serviceTypeCode || 'SCO');
+    // Auto-generate serviceCode atomically when requested or omitted
+    const shouldAutoGenerate = Boolean(req.body.autoGenerateCode) || !serviceCode || !serviceCode.trim();
+    let finalCode;
+    if (shouldAutoGenerate) {
+      finalCode = await allocateNextServiceCode(companyId, 'SCO', branch || null);
+    } else {
+      finalCode = serviceCode.trim().toUpperCase();
+      await syncSequenceFloor({
+        companyId,
+        branchId: branch || null,
+        entityType: 'ServiceChargeOther:SCO',
+        entityPrefix: 'SCO',
+        codeValue: finalCode,
+      });
     }
-
-    finalCode = finalCode.toUpperCase();
 
     // Check duplicate service code
     const existing = await ServiceChargeOther.findOne({
@@ -160,6 +174,16 @@ export async function createCharge(req, res, next) {
       );
     }
 
+    const isTdsApplicable = Boolean(tdsApplicable);
+    const parsedTdsPct = tdsPercentage !== undefined && tdsPercentage !== null && tdsPercentage !== ''
+      ? parseFloat(tdsPercentage)
+      : 0;
+    const resolvedTdsPct = isTdsApplicable && Number.isFinite(parsedTdsPct) ? parsedTdsPct : 0;
+    const parsedTaxRate = defaultTaxRate !== undefined && defaultTaxRate !== null && defaultTaxRate !== ''
+      ? parseFloat(defaultTaxRate)
+      : 18;
+    const resolvedTaxRate = Number.isFinite(parsedTaxRate) ? parsedTaxRate : 18;
+
     const created = await ServiceChargeOther.create({
       company: companyId,
       serviceCode: finalCode,
@@ -171,16 +195,16 @@ export async function createCharge(req, res, next) {
       expenseAccount,
       status,
       remarks: remarks ? remarks.trim() : '',
-      tdsApplicable: Boolean(tdsApplicable),
-      tdsConfiguration: tdsConfiguration || null,
-      serviceNature: serviceNature ? serviceNature.trim() : '194C',
-      tdsAccount: tdsAccount || null,
-      tdsPercentage: parseFloat(tdsPercentage) || 0,
-      effectiveFrom: effectiveFrom ? new Date(effectiveFrom) : new Date(),
-      effectiveTo: effectiveTo ? new Date(effectiveTo) : null,
+      tdsApplicable: isTdsApplicable,
+      tdsConfiguration: isTdsApplicable ? (tdsConfiguration || null) : null,
+      serviceNature: isTdsApplicable ? (serviceNature ? serviceNature.trim() : '194C') : '',
+      tdsAccount: isTdsApplicable ? (tdsAccount || null) : null,
+      tdsPercentage: resolvedTdsPct,
+      effectiveFrom: isTdsApplicable && effectiveFrom ? new Date(effectiveFrom) : (isTdsApplicable ? new Date() : null),
+      effectiveTo: isTdsApplicable && effectiveTo ? new Date(effectiveTo) : null,
       poojaType,
       subscriptionType,
-      defaultTaxRate: parseFloat(defaultTaxRate) || 0,
+      defaultTaxRate: resolvedTaxRate,
       createdBy: userId,
     });
 
@@ -245,22 +269,7 @@ export async function updateCharge(req, res, next) {
       return errorResponse(res, 'Expense Account cannot be empty', 'INVALID_FIELD', 400);
     }
 
-    if (serviceCode && serviceCode.toUpperCase() !== existing.serviceCode) {
-      const duplicate = await ServiceChargeOther.findOne({
-        company: companyId,
-        _id: { $ne: id },
-        serviceCode: serviceCode.toUpperCase(),
-      });
-      if (duplicate) {
-        return errorResponse(
-          res,
-          `Service Code "${serviceCode}" already exists for this company`,
-          'DUPLICATE_SERVICE_CODE',
-          409
-        );
-      }
-      existing.serviceCode = serviceCode.toUpperCase();
-    }
+    assertCodeImmutable(existing.serviceCode, serviceCode, 'Service Charge');
 
     if (serviceName !== undefined) existing.serviceName = serviceName.trim();
     if (serviceType !== undefined) existing.serviceType = serviceType.trim();
@@ -272,16 +281,31 @@ export async function updateCharge(req, res, next) {
     if (remarks !== undefined) existing.remarks = remarks.trim();
 
     if (tdsApplicable !== undefined) existing.tdsApplicable = Boolean(tdsApplicable);
-    if (tdsConfiguration !== undefined) existing.tdsConfiguration = tdsConfiguration || null;
-    if (serviceNature !== undefined) existing.serviceNature = serviceNature.trim();
-    if (tdsAccount !== undefined) existing.tdsAccount = tdsAccount || null;
-    if (tdsPercentage !== undefined) existing.tdsPercentage = parseFloat(tdsPercentage) || 0;
-    if (effectiveFrom !== undefined) existing.effectiveFrom = effectiveFrom ? new Date(effectiveFrom) : null;
-    if (effectiveTo !== undefined) existing.effectiveTo = effectiveTo ? new Date(effectiveTo) : null;
+    if (existing.tdsApplicable === false) {
+      existing.tdsConfiguration = null;
+      existing.serviceNature = '';
+      existing.tdsAccount = null;
+      existing.tdsPercentage = 0;
+      existing.effectiveFrom = null;
+      existing.effectiveTo = null;
+    } else {
+      if (tdsConfiguration !== undefined) existing.tdsConfiguration = tdsConfiguration || null;
+      if (serviceNature !== undefined) existing.serviceNature = serviceNature.trim();
+      if (tdsAccount !== undefined) existing.tdsAccount = tdsAccount || null;
+      if (tdsPercentage !== undefined) {
+        const parsedTds = parseFloat(tdsPercentage);
+        existing.tdsPercentage = Number.isFinite(parsedTds) ? parsedTds : 0;
+      }
+      if (effectiveFrom !== undefined) existing.effectiveFrom = effectiveFrom ? new Date(effectiveFrom) : null;
+      if (effectiveTo !== undefined) existing.effectiveTo = effectiveTo ? new Date(effectiveTo) : null;
+    }
 
     if (poojaType !== undefined) existing.poojaType = poojaType;
     if (subscriptionType !== undefined) existing.subscriptionType = subscriptionType;
-    if (defaultTaxRate !== undefined) existing.defaultTaxRate = parseFloat(defaultTaxRate) || 0;
+    if (defaultTaxRate !== undefined) {
+      const parsedTax = parseFloat(defaultTaxRate);
+      existing.defaultTaxRate = Number.isFinite(parsedTax) ? parsedTax : 0;
+    }
 
     existing.updatedBy = userId;
     await existing.save();

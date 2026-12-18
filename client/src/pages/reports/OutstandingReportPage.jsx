@@ -166,7 +166,7 @@ export default function OutstandingReportPage() {
         });
         setCandidateParties(parties);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [selectedCompany?._id]);
 
   // Primary Fetch based on activeTab

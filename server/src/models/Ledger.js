@@ -242,6 +242,16 @@ ledgerSchema.index(
   { unique: true, collation: { locale: 'en', strength: 2 } }
 );
 
+// Sparse partial unique index for ledger code per company
+ledgerSchema.index(
+  { company: 1, code: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { code: { $gt: '' } },
+    collation: { locale: 'en', strength: 2 },
+  }
+);
+
 // Fast search indexes
 ledgerSchema.index({ company: 1, group: 1 });
 ledgerSchema.index({ company: 1, isActive: 1 });

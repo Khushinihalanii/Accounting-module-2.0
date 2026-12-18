@@ -18,6 +18,10 @@ export const budgetsApi = {
     return apiRequest(`/companies/${companyId}/budgets/${id}`);
   },
 
+  getNextCode: (companyId) => {
+    return apiRequest(`/companies/${companyId}/budgets/next-code`);
+  },
+
   create: (companyId, data) => {
     return apiRequest(`/companies/${companyId}/budgets`, {
       method: 'POST',

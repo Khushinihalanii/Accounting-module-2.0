@@ -1,10 +1,16 @@
 import mongoose from 'mongoose';
 import Employee from '../models/Employee.js';
-import MasterSequence from '../models/MasterSequence.js';
 import Ledger from '../models/Ledger.js';
 import Branch from '../models/Branch.js';
 import CostCentre from '../models/CostCentre.js';
 import User from '../models/User.js';
+import {
+  MASTER_CODE_CONFIG,
+  previewNextCode,
+  allocateNextCode,
+  assertCodeImmutable,
+  saveWithCodeRetry,
+} from './codeGeneratorService.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_REGEX = /^[6-9]\d{9}$/;
@@ -12,50 +18,36 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const UAN_REGEX = /^\d{12}$/;
 
 /**
- * Atomically allocates the next sequential employee code for a company.
- * Format: EMP-0001, EMP-0002, etc.
+ * Previews the next unit-wise or organization-level sequential employee code.
+ * Format: {UNITPREFIX}-EMP-001 (or EMP-001 when central/unassigned).
  */
-export async function allocateNextEmployeeCode(companyId) {
+export async function getNextEmployeeCode(companyId, branchId = null) {
+  if (!companyId) {
+    throw new Error('Company ID is required to preview employee code.');
+  }
+  const result = await previewNextCode({
+    companyId,
+    branchId: branchId || null,
+    ...MASTER_CODE_CONFIG.Employee,
+    model: Employee,
+  });
+  return result.code;
+}
+
+/**
+ * Atomically allocates the next unit-wise sequential employee code for a company.
+ */
+export async function allocateNextEmployeeCode(companyId, branchId = null) {
   if (!companyId) {
     throw new Error('Company ID is required to allocate employee code.');
   }
-
-  const prefix = 'EMP';
-  const cId = new mongoose.Types.ObjectId(companyId);
-
-  let seqDoc = await MasterSequence.findOneAndUpdate(
-    { companyId: cId, entityType: 'Employee' },
-    { $inc: { currentSequence: 1 }, $setOnInsert: { prefix } },
-    { new: true, upsert: true }
-  );
-
-  // Cross-check against existing records to avoid collisions
-  let candidateNum = seqDoc.currentSequence;
-  let candidateCode = `${prefix}-${String(candidateNum).padStart(4, '0')}`;
-
-  const exists = await Employee.findOne({ companyId: cId, employeeCode: candidateCode });
-  if (exists) {
-    const allEmps = await Employee.find({ companyId: cId }, { employeeCode: 1 }).lean();
-    let maxNum = candidateNum;
-    for (const emp of allEmps) {
-      if (emp.employeeCode && emp.employeeCode.startsWith(`${prefix}-`)) {
-        const numPart = parseInt(emp.employeeCode.split('-')[1], 10);
-        if (!isNaN(numPart) && numPart > maxNum) {
-          maxNum = numPart;
-        }
-      }
-    }
-
-    const nextSeq = maxNum + 1;
-    seqDoc = await MasterSequence.findOneAndUpdate(
-      { companyId: cId, entityType: 'Employee' },
-      { $set: { currentSequence: nextSeq } },
-      { new: true, upsert: true }
-    );
-    candidateCode = `${prefix}-${String(nextSeq).padStart(4, '0')}`;
-  }
-
-  return candidateCode;
+  const result = await allocateNextCode({
+    companyId,
+    branchId: branchId || null,
+    ...MASTER_CODE_CONFIG.Employee,
+    model: Employee,
+  });
+  return result.code;
 }
 
 /**
@@ -111,52 +103,53 @@ export async function createEmployee(companyId, data, userId = null) {
     }
   }
 
-  // Allocate sequential code
-  const employeeCode = await allocateNextEmployeeCode(companyId);
+  const resolvedBranchId = data.branchId || data.branch || null;
 
-  // Check duplicate
-  const existingCode = await Employee.findOne({ companyId: cId, employeeCode });
-  if (existingCode) {
-    const err = new Error(`Employee with code "${employeeCode}" already exists.`);
-    err.statusCode = 400;
-    throw err;
-  }
-
-  const employee = new Employee({
-    companyId: cId,
-    branchId: data.branchId || null,
-    employeeCode,
-    fullName: cleanName,
-    officialEmail: data.officialEmail ? data.officialEmail.trim().toLowerCase() : '',
-    mobile: data.mobile ? data.mobile.trim() : '',
-    photoUrl: data.photoUrl ? data.photoUrl.trim() : '',
-    gender: data.gender || '',
-    dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
-    department: data.department ? data.department.trim() : 'General',
-    designation: data.designation ? data.designation.trim() : 'Staff',
-    reportingManagerId: data.reportingManagerId || null,
-    joiningDate: data.joiningDate ? new Date(data.joiningDate) : new Date(),
-    employmentType: data.employmentType || 'Full-time',
-    employmentStatus: data.employmentStatus || 'Active',
-    workLocation: data.workLocation || 'Office',
-    address: data.address ? data.address.trim() : '',
-    city: data.city ? data.city.trim() : '',
-    state: data.state ? data.state.trim() : '',
-    pincode: data.pincode ? data.pincode.trim() : '',
-    emergencyContactName: data.emergencyContactName ? data.emergencyContactName.trim() : '',
-    emergencyContactNumber: data.emergencyContactNumber ? data.emergencyContactNumber.trim() : '',
-    pan: data.pan ? data.pan.trim().toUpperCase() : '',
-    uan: data.uan ? data.uan.trim() : '',
-    pfNumber: data.pfNumber ? data.pfNumber.trim().toUpperCase() : '',
-    salaryPayableLedgerId: data.salaryPayableLedgerId || null,
-    costCentreId: data.costCentreId || null,
-    financialProfileStatus: data.financialProfileStatus || 'Pending',
-    createdBy: userId || null,
-    updatedBy: userId || null,
-  });
-
-  await employee.save();
-  return getEmployeeById(companyId, employee._id);
+  const saved = await saveWithCodeRetry(
+    async (assignedCode) => {
+      const employee = new Employee({
+        companyId: cId,
+        branchId: resolvedBranchId,
+        employeeCode: assignedCode,
+        fullName: cleanName,
+        officialEmail: data.officialEmail ? data.officialEmail.trim().toLowerCase() : '',
+        mobile: data.mobile ? data.mobile.trim() : '',
+        photoUrl: data.photoUrl ? data.photoUrl.trim() : '',
+        gender: data.gender || '',
+        dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
+        department: data.department ? data.department.trim() : 'General',
+        designation: data.designation ? data.designation.trim() : 'Staff',
+        reportingManagerId: data.reportingManagerId || null,
+        joiningDate: data.joiningDate ? new Date(data.joiningDate) : new Date(),
+        employmentType: data.employmentType || 'Full-time',
+        employmentStatus: data.employmentStatus || 'Active',
+        workLocation: data.workLocation || 'Office',
+        address: data.address ? data.address.trim() : '',
+        city: data.city ? data.city.trim() : '',
+        state: data.state ? data.state.trim() : '',
+        pincode: data.pincode ? data.pincode.trim() : '',
+        emergencyContactName: data.emergencyContactName ? data.emergencyContactName.trim() : '',
+        emergencyContactNumber: data.emergencyContactNumber ? data.emergencyContactNumber.trim() : '',
+        pan: data.pan ? data.pan.trim().toUpperCase() : '',
+        uan: data.uan ? data.uan.trim() : '',
+        pfNumber: data.pfNumber ? data.pfNumber.trim().toUpperCase() : '',
+        salaryPayableLedgerId: data.salaryPayableLedgerId || null,
+        costCentreId: data.costCentreId || null,
+        financialProfileStatus: data.financialProfileStatus || 'Pending',
+        createdBy: userId || null,
+        updatedBy: userId || null,
+      });
+      return employee.save();
+    },
+    () =>
+      allocateNextCode({
+        companyId: cId,
+        branchId: resolvedBranchId,
+        ...MASTER_CODE_CONFIG.Employee,
+        model: Employee,
+      })
+  );
+  return getEmployeeById(companyId, saved._id);
 }
 
 /**
@@ -205,8 +198,9 @@ export async function listEmployees(companyId, query = {}) {
   }
 
   // Branch Filter
-  if (query.branchId && query.branchId !== 'All') {
-    filter.branchId = new mongoose.Types.ObjectId(query.branchId);
+  const branchQuery = query.branchId || query.branch;
+  if (branchQuery && branchQuery !== 'All' && branchQuery !== 'all') {
+    filter.branchId = new mongoose.Types.ObjectId(branchQuery);
   }
 
   // Employment Type Filter
@@ -314,15 +308,9 @@ export async function updateEmployee(companyId, id, updateData, userId = null) {
   }
 
   // IMMUTABILITY CHECK: Employee Code can never be changed after creation
-  if (
-    updateData.employeeCode &&
-    updateData.employeeCode.trim().toUpperCase() !== employee.employeeCode
-  ) {
-    const err = new Error(
-      `Employee Code is permanently locked and cannot be modified. (Existing: "${employee.employeeCode}", Attempted: "${updateData.employeeCode}")`
-    );
-    err.statusCode = 400;
-    throw err;
+  const incomingCode = updateData.employeeCode !== undefined ? updateData.employeeCode : updateData.code;
+  if (incomingCode !== undefined) {
+    assertCodeImmutable(employee.employeeCode, incomingCode, 'Employee Code');
   }
 
   // Validate Name if changing
@@ -394,8 +382,9 @@ export async function updateEmployee(companyId, id, updateData, userId = null) {
     }
   }
 
-  // Updatable fields
+  // Updatable fields (changing branch never mutates existing employeeCode)
   if (updateData.branchId !== undefined) employee.branchId = updateData.branchId || null;
+  else if (updateData.branch !== undefined) employee.branchId = updateData.branch || null;
   if (updateData.photoUrl !== undefined) employee.photoUrl = updateData.photoUrl ? updateData.photoUrl.trim() : '';
   if (updateData.gender !== undefined) employee.gender = updateData.gender || '';
   if (updateData.dateOfBirth !== undefined) employee.dateOfBirth = updateData.dateOfBirth ? new Date(updateData.dateOfBirth) : null;

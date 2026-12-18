@@ -309,9 +309,17 @@ export default function DayBookPage() {
     setDisplayModalOpen(true);
   };
 
-  // Edit Voucher Modal
-  const handleOpenEdit = (v) => {
-    setEditingVoucher(v);
+  // Edit Draft Voucher Modal
+  const handleOpenEdit = async (v) => {
+    if (v?.status !== 'draft') return;
+    try {
+      const res = await getVoucher(selectedCompany._id, v._id);
+      const fresh = res.data?.voucher || res.voucher || v;
+      if (fresh.status !== 'draft') return;
+      setEditingVoucher(fresh);
+    } catch {
+      setEditingVoucher(v);
+    }
     setFormModalOpen(true);
   };
 
@@ -1031,7 +1039,7 @@ export default function DayBookPage() {
                             <Eye size={16} />
                           </button>
 
-                          {isSuperAdmin && v.status !== 'cancelled' && (
+                          {v.status === 'draft' && canUpdateVoucher && (
                             <button
                               type="button"
                               onClick={() => handleOpenEdit(v)}

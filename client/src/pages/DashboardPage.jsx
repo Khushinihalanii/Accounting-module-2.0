@@ -98,13 +98,23 @@ export default function DashboardPage() {
   const [selectedVoucher, setSelectedVoucher] = useState(null);
   const [displayModalOpen, setDisplayModalOpen] = useState(false);
 
+  const canCreateCompany = hasPermission('companies.create');
+  const canViewFinancialSummary =
+    !isSuperAdmin && (hasPermission('reports.read') || hasPermission('ledgers.read'));
+  const canViewLastEntry =
+    !isSuperAdmin &&
+    (hasPermission('reports.read') || hasPermission('vouchers.read') || hasPermission('ledgers.read'));
+
   // Load basic company counts & last entry (preserved functionality)
   useEffect(() => {
     let active = true;
 
     async function loadBasicData() {
       try {
-        const promises = [groupsApi.list().catch(() => ({ groups: [] }))];
+        const canReadGroups = isSuperAdmin || hasPermission('groups.manage');
+        const promises = [
+          canReadGroups ? groupsApi.list().catch(() => ({ groups: [] })) : Promise.resolve({ groups: [] }),
+        ];
         if (isSuperAdmin || hasPermission('users.read')) {
           promises.push(usersApi.list({ limit: 1 }).catch(() => ({ pagination: { total: 0 } })));
         }
@@ -112,7 +122,11 @@ export default function DashboardPage() {
         const [groupsRes, usersRes] = await Promise.all(promises);
 
         let branchesTotal = 0;
-        if (selectedCompany) {
+        if (
+          selectedCompany &&
+          !isSuperAdmin &&
+          (hasPermission('branches.manage') || hasPermission('branches.read'))
+        ) {
           const branchesRes = await branchesApi
             .listByCompany(selectedCompany._id)
             .catch(() => ({ branches: [] }));
@@ -138,11 +152,18 @@ export default function DashboardPage() {
     };
   }, [companies, selectedCompany, isSuperAdmin, hasPermission]);
 
-  // Load live last-entry-date for the currently selected company (preserved functionality)
+  // Load live last-entry-date for company operational users with access
   useEffect(() => {
     let active = true;
-    if (!selectedCompany) {
-      setLastEntryInfo({ date: null, displayText: 'No company selected' });
+    if (isSuperAdmin || !selectedCompany || !canViewLastEntry) {
+      setLastEntryInfo({
+        date: null,
+        displayText: isSuperAdmin
+          ? 'Platform Scope'
+          : !selectedCompany
+            ? 'No company selected'
+            : 'Scope Restricted',
+      });
       return;
     }
 
@@ -167,14 +188,15 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [selectedCompany]);
+  }, [selectedCompany, isSuperAdmin, canViewLastEntry]);
 
   // Fetch live Dashboard Summary (KPIs, Charts, Receivables, Payables, Recent Transactions)
   const fetchSummary = useCallback(
     async (isManualRefresh = false) => {
-      if (!selectedCompany) {
+      if (isSuperAdmin || !selectedCompany || !canViewFinancialSummary) {
         setDashboardData(null);
         setSummaryLoading(false);
+        setSummaryError(null);
         return;
       }
 
@@ -210,7 +232,7 @@ export default function DashboardPage() {
         setRefreshing(false);
       }
     },
-    [selectedCompany, period, customFrom, customTo]
+    [selectedCompany, period, customFrom, customTo, isSuperAdmin, canViewFinancialSummary]
   );
 
   useEffect(() => {
@@ -232,6 +254,132 @@ export default function DashboardPage() {
 
   if (companyLoading) {
     return <LoadingState message="Loading ERP Dashboard..." />;
+  }
+
+  // Dedicated Platform Administration Overview for Super Admin (strictly separated from financial accounting)
+  if (isSuperAdmin) {
+    return (
+      <div className="content-scrollable">
+        <div className="page-header" style={{ marginBottom: '1.25rem' }}>
+          <div>
+            <h1 className="page-title">Platform Administration Overview</h1>
+            <p className="page-subtitle">
+              Welcome back, {user?.name}. Manage tenant companies, initial Company Admins, CRM configuration, and global ERP settings.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <Link
+              to="/companies"
+              className="btn btn-primary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+            >
+              <PlusCircle size={16} />
+              <span>Manage Companies</span>
+            </Link>
+            <Link
+              to="/system-settings"
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem' }}
+            >
+              <span>System Settings</span>
+            </Link>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: '1rem',
+            marginBottom: '1.5rem',
+          }}
+        >
+          <div className="card" style={{ padding: '1.25rem', borderLeft: '4px solid #2563eb' }}>
+            <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+              Active Companies
+            </div>
+            <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0f172a', marginTop: '0.35rem' }}>
+              {stats.companiesCount}
+            </div>
+            <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '0.25rem' }}>
+              Isolated multi-company tenants
+            </div>
+          </div>
+
+          <div className="card" style={{ padding: '1.25rem', borderLeft: '4px solid #7c3aed' }}>
+            <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+              Company Groups
+            </div>
+            <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0f172a', marginTop: '0.35rem' }}>
+              {stats.groupsCount}
+            </div>
+            <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '0.25rem' }}>
+              Corporate holdings & group mappings
+            </div>
+          </div>
+
+          <div className="card" style={{ padding: '1.25rem', borderLeft: '4px solid #059669' }}>
+            <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+              Platform & Admin Users
+            </div>
+            <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0f172a', marginTop: '0.35rem' }}>
+              {stats.usersCount ?? 0}
+            </div>
+            <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '0.25rem' }}>
+              Super Admins & Company Admins
+            </div>
+          </div>
+        </div>
+
+        <div className="card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+            <h2 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+              Registered Companies & Company Admin Coverage
+            </h2>
+            <Link to="/users" className="btn btn-secondary" style={{ fontSize: '0.78rem' }}>
+              Provision Company Admin
+            </Link>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Company Name</th>
+                  <th>Location</th>
+                  <th>Company Admins</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {companies.map((c) => (
+                  <tr key={c._id}>
+                    <td style={{ fontWeight: 600 }}>{c.name}</td>
+                    <td>{[c.city, c.state].filter(Boolean).join(', ') || '-'}</td>
+                    <td>
+                      <span
+                        style={{
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          backgroundColor: (c.companyAdminCount || 0) > 0 ? '#dcfce7' : '#fef3c7',
+                          color: (c.companyAdminCount || 0) > 0 ? '#15803d' : '#b45309',
+                        }}
+                      >
+                        {c.companyAdminCount || 0} Active Admin(s)
+                      </span>
+                    </td>
+                    <td>
+                      <Badge status={c.status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const fyDisplay = selectedCompany?.financialYearFrom
@@ -297,7 +445,7 @@ export default function DashboardPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-          {(isSuperAdmin || hasPermission('reports.read') || hasPermission('vouchers.read')) && selectedCompany && (
+          {(hasPermission('reports.read') || hasPermission('vouchers.read')) && selectedCompany && (
             <Link
               to="/reports/daybook"
               className="btn btn-secondary"
@@ -308,7 +456,7 @@ export default function DashboardPage() {
             </Link>
           )}
 
-          {(isSuperAdmin || hasPermission('vouchers.create')) && selectedCompany && (
+          {hasPermission('vouchers.create') && selectedCompany && (
             <Link
               to="/vouchers"
               className="btn btn-secondary"
@@ -319,7 +467,7 @@ export default function DashboardPage() {
             </Link>
           )}
 
-          {(isSuperAdmin || hasPermission('companies.create')) && (
+          {canCreateCompany && (
             <Link
               to="/companies"
               className="btn btn-primary"
@@ -366,20 +514,16 @@ export default function DashboardPage() {
             </div>
 
             <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <Link
-                to="/reports/daybook"
-                className="btn btn-secondary"
-                style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
-              >
-                <CalendarDays size={14} /> Open Day Book
-              </Link>
-              <Link
-                to="/companies"
-                className="btn btn-secondary"
-                style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
-              >
-                Alter Company Details <ArrowUpRight size={14} />
-              </Link>
+              {(hasPermission('companies.read') || hasPermission('companies.update')) && (
+                <Link
+                  to="/companies"
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
+                >
+                  {hasPermission('companies.update') ? 'Alter Company Details' : 'View Company Details'}{' '}
+                  <ArrowUpRight size={14} />
+                </Link>
+              )}
             </div>
           </div>
 
@@ -421,15 +565,8 @@ export default function DashboardPage() {
             </div>
 
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#64748b', fontSize: '0.78rem', fontWeight: 600 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <Clock size={14} /> LAST ENTRY DATE
-                </div>
-                {lastEntryInfo.date && (
-                  <Link to="/reports/daybook" style={{ fontSize: '0.72rem', color: '#2563eb', textDecoration: 'none' }}>
-                    View Day Book →
-                  </Link>
-                )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#64748b', fontSize: '0.78rem', fontWeight: 600 }}>
+                <Clock size={14} /> LAST ENTRY DATE
               </div>
               <div
                 style={{
@@ -444,7 +581,7 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
-      ) : (
+      ) : canCreateCompany ? (
         <div className="card" style={{ textAlign: 'center', padding: '2.5rem', marginBottom: '1.75rem' }}>
           <Building2 size={40} color="#94a3b8" style={{ margin: '0 auto 0.75rem' }} />
           <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: '#0f172a' }}>No Active Company Selected</h3>
@@ -455,10 +592,30 @@ export default function DashboardPage() {
             Create First Company
           </Link>
         </div>
+      ) : companies.length > 0 ? (
+        <div className="card" style={{ textAlign: 'center', padding: '2.5rem', marginBottom: '1.75rem' }}>
+          <Building2 size={40} color="#94a3b8" style={{ margin: '0 auto 0.75rem' }} />
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: '#0f172a' }}>Select a Company</h3>
+          <p style={{ fontSize: '0.85rem', color: '#64748b', margin: '0.5rem auto 0', maxWidth: '420px' }}>
+            Choose an assigned company from the company switcher in the top bar to view its dashboard.
+          </p>
+        </div>
+      ) : (
+        <div className="card" style={{ padding: '2rem', marginBottom: '1.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
+            <Building2 size={24} color="#64748b" />
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 600, color: '#0f172a', margin: 0 }}>
+              No Company Assigned
+            </h3>
+          </div>
+          <p style={{ fontSize: '0.875rem', color: '#64748b', margin: 0 }}>
+            No company is currently assigned to your account. Please contact your administrator for company access.
+          </p>
+        </div>
       )}
 
       {/* 3. Interactive Period Filter Toolbar */}
-      {selectedCompany && (
+      {selectedCompany && canViewFinancialSummary && (
         <div
           className="card"
           style={{
@@ -618,7 +775,7 @@ export default function DashboardPage() {
       )}
 
       {/* 4. Four Main KPI Cards */}
-      {selectedCompany && (
+      {selectedCompany && canViewFinancialSummary && (
         <div
           style={{
             display: 'grid',
@@ -1015,7 +1172,7 @@ export default function DashboardPage() {
       )}
 
       {/* 6. Interactive Financial Charts */}
-      {selectedCompany && (
+      {selectedCompany && canViewFinancialSummary && (
         <div
           className="card"
           style={{
@@ -1211,7 +1368,7 @@ export default function DashboardPage() {
       )}
 
       {/* 7. Receivables & Payables Summary (Side by side) */}
-      {selectedCompany && (
+      {selectedCompany && canViewFinancialSummary && (
         <div
           style={{
             display: 'grid',
@@ -1387,7 +1544,7 @@ export default function DashboardPage() {
       )}
 
       {/* 8. Recent Transactions Table */}
-      {selectedCompany && (
+      {selectedCompany && canViewFinancialSummary && (
         <div className="card" style={{ padding: '1.25rem', marginBottom: '1.5rem' }}>
           <div
             style={{

@@ -9,4 +9,6 @@ export const usersApi = {
   create: (data) => apiRequest('/users', { method: 'POST', body: data }),
   update: (id, data) => apiRequest(`/users/${id}`, { method: 'PATCH', body: data }),
   updateStatus: (id, status) => apiRequest(`/users/${id}/status`, { method: 'PATCH', body: { status } }),
+  resetPassword: (id, newPassword) =>
+    apiRequest(`/users/${id}/reset-password`, { method: 'PATCH', body: { newPassword } }),
 };

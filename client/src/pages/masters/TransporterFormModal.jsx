@@ -6,6 +6,7 @@ import { listLedgers } from '../../api/ledgers.js';
 import { listBranches } from '../../api/branches.js';
 import { costCentresApi } from '../../api/costCentres.js';
 import { GST_STATE_MAP, normalizeIndianState } from '../../utils/gstUtils.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Truck,
   Building,
@@ -98,6 +99,9 @@ export default function TransporterFormModal({
   const [loadingMasters, setLoadingMasters] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState(null);
+
+  useSyncNotification(stepError, 'error', 'Transporter Validation');
+  useSyncNotification(apiError, 'error', 'Transporter Error');
 
   // Load masters for dropdowns
   useEffect(() => {

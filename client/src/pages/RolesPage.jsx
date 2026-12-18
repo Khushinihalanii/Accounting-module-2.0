@@ -23,34 +23,44 @@ import {
   X,
   Info,
   ArrowRight,
+  History,
+  Layers,
 } from 'lucide-react';
 import { rolesApi } from '../api/roles.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useCompany } from '../context/CompanyContext.jsx';
+import { useSystemSettings } from '../context/SystemSettingsContext.jsx';
 import Badge from '../components/common/Badge.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../components/common/Feedback.jsx';
 import RoleFormModal from './RoleFormModal.jsx';
 import RoleDetailsModal from './RoleDetailsModal.jsx';
 
 export default function RolesPage() {
-  const { user: currentUser, isSuperAdmin, hasPermission } = useAuth();
+  const { user: currentUser, isSuperAdmin, hasPermission, refreshUser } = useAuth();
+  const { selectedCompany } = useCompany();
+  const { settings } = useSystemSettings();
 
   const [roles, setRoles] = useState([]);
+  const [highLevelModules, setHighLevelModules] = useState([]);
   const [availablePermissions, setAvailablePermissions] = useState([]);
   const [stats, setStats] = useState({
     totalRoles: 0,
     activeRoles: 0,
     inactiveRoles: 0,
+    customRoles: 0,
     totalAssignedUsers: 0,
   });
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
+  const [activeViewTab, setActiveViewTab] = useState('roles'); // 'roles' | 'audit'
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [loadingAudit, setLoadingAudit] = useState(false);
 
   // Filters
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [roleTypeFilter, setRoleTypeFilter] = useState('');
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -63,6 +73,7 @@ export default function RolesPage() {
 
   const [detailsModalOpen, setDetailsModalOpen] = useState(false);
   const [selectedRoleId, setSelectedRoleId] = useState(null);
+  const [detailsInitialTab, setDetailsInitialTab] = useState('permissions');
 
   const fetchRoles = useCallback(async () => {
     try {
@@ -71,10 +82,11 @@ export default function RolesPage() {
       const params = {};
       if (search) params.search = search;
       if (statusFilter) params.status = statusFilter;
-      if (roleTypeFilter) params.roleType = roleTypeFilter;
+      if (selectedCompany?._id) params.companyId = selectedCompany._id;
 
       const res = await rolesApi.list(params);
       setRoles(res.roles || []);
+      setHighLevelModules(res.highLevelModules || []);
       setAvailablePermissions(res.availablePermissions || []);
       if (res.stats) {
         setStats(res.stats);
@@ -85,11 +97,35 @@ export default function RolesPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter, roleTypeFilter]);
+  }, [search, statusFilter, selectedCompany?._id]);
+
+  const fetchAuditLogs = useCallback(async () => {
+    try {
+      setLoadingAudit(true);
+      const params = { limit: 100 };
+      if (!isSuperAdmin && selectedCompany?._id) {
+        params.companyId = selectedCompany._id;
+      } else if (isSuperAdmin && selectedCompany?._id) {
+        params.companyId = selectedCompany._id;
+      }
+      const res = await rolesApi.listAuditLogs(params);
+      setAuditLogs(res.logs || []);
+    } catch {
+      setAuditLogs([]);
+    } finally {
+      setLoadingAudit(false);
+    }
+  }, [isSuperAdmin, selectedCompany?._id]);
 
   useEffect(() => {
     fetchRoles();
   }, [fetchRoles]);
+
+  useEffect(() => {
+    if (activeViewTab === 'audit') {
+      fetchAuditLogs();
+    }
+  }, [activeViewTab, fetchAuditLogs]);
 
   // Open Create Modal
   const handleOpenCreate = () => {
@@ -113,8 +149,9 @@ export default function RolesPage() {
   };
 
   // Open Details Modal
-  const handleOpenDetails = (targetRole) => {
+  const handleOpenDetails = (targetRole, tab = 'permissions') => {
     setSelectedRoleId(targetRole._id);
+    setDetailsInitialTab(tab);
     setDetailsModalOpen(true);
   };
 
@@ -135,7 +172,7 @@ export default function RolesPage() {
     try {
       await rolesApi.updateStatus(targetRole._id, nextStatus);
       setSuccessMessage(`Role "${targetRole.name}" has been ${actionText}d successfully.`);
-      await fetchRoles();
+      await Promise.all([fetchRoles(), refreshUser?.()]);
     } catch (err) {
       alert(`Failed to update status: ${err.message}`);
     }
@@ -147,12 +184,14 @@ export default function RolesPage() {
   const [deleteError, setDeleteError] = useState(null);
   const [assignedUsersDetails, setAssignedUsersDetails] = useState([]);
   const [loadingAssignedUsers, setLoadingAssignedUsers] = useState(false);
+  const [reassignToRoleId, setReassignToRoleId] = useState('');
 
   // Open Delete Confirmation Dialog
   const handleOpenDelete = async (targetRole) => {
     setRoleToDelete(targetRole);
     setDeleteError(null);
     setAssignedUsersDetails([]);
+    setReassignToRoleId('');
 
     if (targetRole.assignedUserCount > 0) {
       setLoadingAssignedUsers(true);
@@ -167,22 +206,29 @@ export default function RolesPage() {
     }
   };
 
-  // Confirm and Execute Permanent Role Deletion
-  const handleConfirmDelete = async (force = false) => {
+  // Confirm and Execute Safe Role Deletion (with mandatory reassignment if users exist)
+  const handleConfirmDelete = async () => {
     if (!roleToDelete) return;
+    const hasAssigned = (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0);
+    if (hasAssigned && !reassignToRoleId) {
+      setDeleteError('Please select a replacement role to safely reassign active users before deletion.');
+      return;
+    }
+
     setDeleteLoading(true);
     setDeleteError(null);
 
-    const hasAssigned = (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0);
-    const shouldForce = force || hasAssigned;
-
     try {
-      const res = await rolesApi.delete(roleToDelete._id, { force: shouldForce });
+      const res = await rolesApi.delete(
+        roleToDelete._id,
+        hasAssigned ? { reassignToRoleId } : {}
+      );
       const deletedName = roleToDelete.name;
       setRoleToDelete(null);
       setAssignedUsersDetails([]);
+      setReassignToRoleId('');
       setSuccessMessage(res.message || `Role "${deletedName}" was permanently deleted.`);
-      await fetchRoles();
+      await Promise.all([fetchRoles(), refreshUser?.()]);
     } catch (err) {
       setDeleteError(err.message || 'Failed to delete role.');
       if (err.details && err.details.assignedUsers) {
@@ -193,9 +239,14 @@ export default function RolesPage() {
     }
   };
 
-  const canCreateRole = isSuperAdmin || hasPermission('roles.create');
-  const canUpdateRole = isSuperAdmin || hasPermission('roles.update');
-  const canDeleteRole = isSuperAdmin || hasPermission('roles.delete') || hasPermission('roles.update');
+  const canCreateRole =
+    hasPermission('roles.create') &&
+    (isSuperAdmin || settings?.security?.allowCompanyAdminCreateRoles !== false);
+  const canCloneRole =
+    hasPermission('roles.create') &&
+    (isSuperAdmin || settings?.security?.allowCompanyAdminCloneRoles !== false);
+  const canUpdateRole = hasPermission('roles.update');
+  const canDeleteRole = hasPermission('roles.delete') || hasPermission('roles.update');
 
   // Pagination slice
   const totalPages = Math.max(1, Math.ceil(roles.length / pageSize));
@@ -223,6 +274,29 @@ export default function RolesPage() {
       </div>
 
       <ErrorBanner error={error} onDismiss={() => setError(null)} />
+
+      {!loading && !canCreateRole && (
+        <div
+          style={{
+            backgroundColor: '#fffbeb',
+            border: '1px solid #fde68a',
+            color: '#92400e',
+            padding: '0.75rem 1rem',
+            borderRadius: '6px',
+            fontSize: '0.85rem',
+            marginBottom: '1.25rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.55rem',
+          }}
+        >
+          <Lock size={15} />
+          <span>
+            You have read-only access to Role Policies. Creating or cloning roles requires explicit{' '}
+            <code>roles.create</code> permission.
+          </span>
+        </div>
+      )}
 
       {successMessage && (
         <div
@@ -254,71 +328,168 @@ export default function RolesPage() {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-          gap: '1rem',
-          marginBottom: '1.5rem',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+          gap: '0.85rem',
+          marginBottom: '1.25rem',
         }}
       >
-        <div className="card" style={{ padding: '1rem 1.25rem' }}>
+        <div className="card" style={{ padding: '0.9rem 1.1rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+            <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>
               Total Roles
             </span>
-            <ShieldCheck size={18} color="#2563eb" />
+            <ShieldCheck size={17} color="#2563eb" />
           </div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#0f172a', marginTop: '0.35rem' }}>
+          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0f172a', marginTop: '0.3rem' }}>
             {stats.totalRoles}
           </div>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.2rem' }}>
-            System & custom profiles
-          </div>
+          <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Configured access profiles</div>
         </div>
 
-        <div className="card" style={{ padding: '1rem 1.25rem' }}>
+        <div className="card" style={{ padding: '0.9rem 1.1rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+            <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>
               Active Roles
             </span>
-            <CheckCircle2 size={18} color="#16a34a" />
+            <CheckCircle2 size={17} color="#16a34a" />
           </div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#16a34a', marginTop: '0.35rem' }}>
+          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#16a34a', marginTop: '0.3rem' }}>
             {stats.activeRoles}
           </div>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.2rem' }}>
-            Currently granting access
-          </div>
+          <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Currently granting access</div>
         </div>
 
-        <div className="card" style={{ padding: '1rem 1.25rem' }}>
+        <div className="card" style={{ padding: '0.9rem 1.1rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+            <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>
               Inactive Roles
             </span>
-            <AlertCircle size={18} color="#94a3b8" />
+            <AlertCircle size={17} color="#94a3b8" />
           </div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#64748b', marginTop: '0.35rem' }}>
+          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#64748b', marginTop: '0.3rem' }}>
             {stats.inactiveRoles}
           </div>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.2rem' }}>
-            Permissions suspended
-          </div>
+          <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Permissions suspended</div>
         </div>
 
-        <div className="card" style={{ padding: '1rem 1.25rem' }}>
+        <div className="card" style={{ padding: '0.9rem 1.1rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-              Assigned Staff
+            <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>
+              Assigned Users
             </span>
-            <Users size={18} color="#7c3aed" />
+            <Users size={17} color="#7c3aed" />
           </div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#7c3aed', marginTop: '0.35rem' }}>
+          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#7c3aed', marginTop: '0.3rem' }}>
             {stats.totalAssignedUsers}
           </div>
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.2rem' }}>
-            Active user assignments
+          <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Active user assignments</div>
+        </div>
+
+        <div className="card" style={{ padding: '0.9rem 1.1rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>
+              Custom Roles
+            </span>
+            <Layers size={17} color="#0284c7" />
           </div>
+          <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0284c7', marginTop: '0.3rem' }}>
+            {stats.customRoles ?? roles.filter((r) => !r.isSystem).length}
+          </div>
+          <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Company-scoped policies</div>
         </div>
       </div>
+
+      {/* View Switcher: Role Directory vs Audit Trail */}
+      <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '1px solid #e2e8f0', marginBottom: '1.15rem' }}>
+        <button
+          type="button"
+          onClick={() => setActiveViewTab('roles')}
+          style={{
+            padding: '0.55rem 1rem',
+            fontSize: '0.86rem',
+            fontWeight: 700,
+            border: 'none',
+            borderBottom: activeViewTab === 'roles' ? '2px solid #2563eb' : '2px solid transparent',
+            color: activeViewTab === 'roles' ? '#2563eb' : '#64748b',
+            backgroundColor: 'transparent',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.4rem',
+          }}
+        >
+          <ShieldCheck size={15} /> Role Directory ({roles.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveViewTab('audit')}
+          style={{
+            padding: '0.55rem 1rem',
+            fontSize: '0.86rem',
+            fontWeight: 700,
+            border: 'none',
+            borderBottom: activeViewTab === 'audit' ? '2px solid #2563eb' : '2px solid transparent',
+            color: activeViewTab === 'audit' ? '#2563eb' : '#64748b',
+            backgroundColor: 'transparent',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.4rem',
+          }}
+        >
+          <History size={15} /> RBAC Audit Trail
+        </button>
+      </div>
+
+      {activeViewTab === 'audit' ? (
+        <div className="table-container" style={{ marginBottom: '2rem' }}>
+          {loadingAudit ? (
+            <LoadingState message="Loading immutable RBAC audit trail..." />
+          ) : auditLogs.length === 0 ? (
+            <EmptyState
+              icon={History}
+              title="No Audit Events Yet"
+              description="Role creation, permission updates, user role assignments, and ceiling changes appear here."
+            />
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Action</th>
+                    <th>Target</th>
+                    <th>Performed By</th>
+                    <th>Company</th>
+                    <th>Reason / Summary</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditLogs.map((log) => (
+                    <tr key={log._id}>
+                      <td style={{ fontSize: '0.78rem', color: '#64748b', whiteSpace: 'nowrap' }}>
+                        {new Date(log.createdAt).toLocaleString('en-IN')}
+                      </td>
+                      <td>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '2px 7px', borderRadius: '4px', backgroundColor: '#eff6ff', color: '#1d4ed8' }}>
+                          {log.action}
+                        </span>
+                      </td>
+                      <td style={{ fontWeight: 600, fontSize: '0.82rem' }}>{log.targetName || '—'}</td>
+                      <td style={{ fontSize: '0.8rem' }}>{log.performedBy?.name || 'System'}</td>
+                      <td style={{ fontSize: '0.78rem', color: '#64748b' }}>{log.company?.name || 'Global'}</td>
+                      <td style={{ fontSize: '0.78rem', color: '#475569' }}>
+                        {log.reason || (log.details ? JSON.stringify(log.details) : '—')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* Filter and Search Bar */}
       <div
@@ -338,7 +509,7 @@ export default function RolesPage() {
             type="text"
             className="form-input"
             style={{ paddingLeft: '2.5rem' }}
-            placeholder="Search roles by name, role code, or description..."
+            placeholder="Search roles by name, role code, department, or description..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -349,7 +520,7 @@ export default function RolesPage() {
           />
         </div>
 
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
           <select
             className="form-select"
             style={{ width: '150px' }}
@@ -359,17 +530,6 @@ export default function RolesPage() {
             <option value="">All Statuses</option>
             <option value="active">Active Only</option>
             <option value="inactive">Inactive Only</option>
-          </select>
-
-          <select
-            className="form-select"
-            style={{ width: '160px' }}
-            value={roleTypeFilter}
-            onChange={(e) => setRoleTypeFilter(e.target.value)}
-          >
-            <option value="">All Role Types</option>
-            <option value="system">System Roles</option>
-            <option value="custom">Custom Roles</option>
           </select>
         </div>
       </div>
@@ -396,15 +556,14 @@ export default function RolesPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th style={{ minWidth: '180px' }}>Role Name</th>
-                  <th style={{ minWidth: '130px' }}>Role Code</th>
-                  <th style={{ minWidth: '240px' }}>Description</th>
-                  <th style={{ minWidth: '120px' }}>Role Type</th>
+                  <th style={{ minWidth: '185px' }}>Role Name</th>
+                  <th style={{ minWidth: '125px' }}>Code</th>
+                  <th style={{ minWidth: '220px' }}>Description</th>
                   <th style={{ minWidth: '110px' }}>Permissions</th>
-                  <th style={{ minWidth: '120px' }}>Assigned Users</th>
+                  <th style={{ minWidth: '125px' }}>Assigned Users</th>
                   <th style={{ minWidth: '90px' }}>Status</th>
-                  <th style={{ minWidth: '130px' }}>Last Updated</th>
-                  <th style={{ minWidth: '150px', textAlign: 'right' }}>Actions</th>
+                  <th style={{ minWidth: '125px' }}>Last Updated</th>
+                  <th style={{ minWidth: '175px', textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -433,7 +592,7 @@ export default function RolesPage() {
                         >
                           <ShieldCheck
                             size={18}
-                            color={isSystem ? '#2563eb' : '#7c3aed'}
+                            color="#2563eb"
                             style={{ flexShrink: 0 }}
                           />
                           <div>
@@ -449,11 +608,16 @@ export default function RolesPage() {
                             >
                               {role.name}
                             </span>
+                            {role.company?.name && (
+                              <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                                {role.company.name}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
 
-                      {/* Role Code */}
+                      {/* Role Code / Key */}
                       <td>
                         <code
                           style={{
@@ -465,44 +629,31 @@ export default function RolesPage() {
                             fontFamily: 'monospace',
                           }}
                         >
-                          {role.key}
+                          {role.code || role.key}
                         </code>
                       </td>
 
-                      {/* Description */}
+                      {/* Description & Dept */}
                       <td>
                         <div
                           style={{
                             fontSize: '0.825rem',
                             color: '#64748b',
                             lineHeight: 1.4,
-                            maxWidth: '300px',
+                            maxWidth: '260px',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                             whiteSpace: 'nowrap',
                           }}
                           title={role.description}
                         >
-                          {role.description || 'Standard role configuration for accounting operations.'}
+                          {role.description || 'Role access configuration for accounting operations.'}
                         </div>
-                      </td>
-
-                      {/* Role Type */}
-                      <td>
-                        <span
-                          style={{
-                            backgroundColor: isSystem ? '#eff6ff' : '#f5f3ff',
-                            color: isSystem ? '#1d4ed8' : '#6d28d9',
-                            fontSize: '0.7rem',
-                            fontWeight: 700,
-                            padding: '0.2rem 0.5rem',
-                            borderRadius: '4px',
-                            border: `1px solid ${isSystem ? '#bfdbfe' : '#ddd6fe'}`,
-                            display: 'inline-block',
-                          }}
-                        >
-                          {isSystem ? 'SYSTEM' : 'CUSTOM'}
-                        </span>
+                        {role.department && (
+                          <span style={{ fontSize: '0.68rem', color: '#475569', fontWeight: 600 }}>
+                            Dept: {role.department}
+                          </span>
+                        )}
                       </td>
 
                       {/* Permissions */}
@@ -517,25 +668,32 @@ export default function RolesPage() {
                           }}
                           title="View granted permissions"
                         >
-                          {permissionsCount} perms
+                          {permissionsCount} permissions
                         </span>
                       </td>
 
                       {/* Assigned Users */}
                       <td>
-                        <div
+                        <button
+                          type="button"
+                          onClick={() => handleOpenDetails(role, 'users')}
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '0.35rem',
                             fontSize: '0.825rem',
                             fontWeight: 600,
-                            color: assignedCount > 0 ? '#0f172a' : '#94a3b8',
+                            color: assignedCount > 0 ? '#2563eb' : '#94a3b8',
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            cursor: 'pointer',
                           }}
+                          title="View assigned users"
                         >
-                          <Users size={14} color={assignedCount > 0 ? '#7c3aed' : '#cbd5e1'} />
+                          <Users size={14} color={assignedCount > 0 ? '#2563eb' : '#cbd5e1'} />
                           <span>{assignedCount} {assignedCount === 1 ? 'user' : 'users'}</span>
-                        </div>
+                        </button>
                       </td>
 
                       {/* Status */}
@@ -566,13 +724,23 @@ export default function RolesPage() {
                             type="button"
                             className="btn btn-secondary"
                             style={{ padding: '0.3rem 0.5rem', fontSize: '0.78rem' }}
-                            onClick={() => handleOpenDetails(role)}
+                            onClick={() => handleOpenDetails(role, 'permissions')}
                             title="View Details"
                           >
                             <Eye size={14} />
                           </button>
 
-                          {canCreateRole && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '0.3rem 0.5rem', fontSize: '0.78rem' }}
+                            onClick={() => handleOpenDetails(role, 'history')}
+                            title="Permission History"
+                          >
+                            <History size={14} />
+                          </button>
+
+                          {canCloneRole && (isSuperAdmin || role.key !== 'super_admin') && (
                             <button
                               type="button"
                               className="btn btn-secondary"
@@ -584,7 +752,7 @@ export default function RolesPage() {
                             </button>
                           )}
 
-                          {!isSystem && canUpdateRole && (
+                          {!isSystem && role.key !== 'super_admin' && canUpdateRole && (
                             <>
                               <button
                                 type="button"
@@ -612,7 +780,7 @@ export default function RolesPage() {
                             </>
                           )}
 
-                          {canDeleteRole && (
+                          {canDeleteRole && !isSystem && role.key !== 'super_admin' && (
                             <button
                               type="button"
                               className="btn btn-secondary"
@@ -704,8 +872,10 @@ export default function RolesPage() {
           </div>
         </div>
       )}
+        </>
+      )}
 
-      {/* Permission Catalog Reference (Preserved exactly from original page) */}
+      {/* High-Level ERP Modules Reference */}
       <div className="card" style={{ marginTop: '2.5rem' }}>
         <h3
           style={{
@@ -717,30 +887,33 @@ export default function RolesPage() {
             gap: '0.4rem',
           }}
         >
-          <Key size={18} color="#2563eb" /> Extensible Security Permission Registry
+          <Key size={18} color="#2563eb" /> Authorized ERP Modules for This Company ({highLevelModules.length})
         </h3>
         <p style={{ fontSize: '0.825rem', color: '#64748b', marginBottom: '1rem' }}>
-          All active endpoint protections evaluate these granular permissions on the backend:
+          Module-level permissions granted to roles are strictly enforced across API endpoints within company boundaries:
         </p>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '0.5rem' }}>
-          {availablePermissions.map((perm) => (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.65rem' }}>
+          {highLevelModules.map((mod) => (
             <div
-              key={perm}
+              key={mod.id}
               style={{
                 display: 'flex',
-                alignItems: 'center',
-                gap: '0.45rem',
-                padding: '0.45rem 0.65rem',
-                backgroundColor: '#f8fafc',
-                border: '1px solid #e2e8f0',
+                flexDirection: 'column',
+                gap: '0.25rem',
+                padding: '0.65rem 0.85rem',
+                backgroundColor: 'var(--bg-subtle, #f8fafc)',
+                border: '1px solid var(--border-light, #e2e8f0)',
                 borderRadius: '6px',
-                fontSize: '0.78rem',
-                fontFamily: 'monospace',
               }}
             >
-              <Lock size={12} color="#64748b" />
-              <span>{perm}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 600, fontSize: '0.84rem' }}>
+                <Lock size={13} color="#2563eb" />
+                <span>{mod.name}</span>
+              </div>
+              <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                {mod.description}
+              </div>
             </div>
           ))}
         </div>
@@ -752,13 +925,13 @@ export default function RolesPage() {
         onClose={() => setFormModalOpen(false)}
         role={editingRole}
         duplicateFrom={duplicateRole}
-        onSuccess={() => {
+        onSuccess={async () => {
           setSuccessMessage(
             editingRole
               ? `Role "${editingRole.name}" was updated successfully.`
               : 'New role created and saved successfully.'
           );
-          fetchRoles();
+          await Promise.all([fetchRoles(), refreshUser?.()]);
         }}
       />
 
@@ -767,6 +940,7 @@ export default function RolesPage() {
         isOpen={detailsModalOpen}
         onClose={() => setDetailsModalOpen(false)}
         roleId={selectedRoleId}
+        initialTab={detailsInitialTab}
         onEdit={(targetRole) => handleOpenEdit(targetRole)}
         onDuplicate={(targetRole) => handleOpenDuplicate(targetRole)}
       />
@@ -828,30 +1002,8 @@ export default function RolesPage() {
             <div style={{ padding: '1.25rem' }}>
               <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.9rem', color: '#334155', lineHeight: 1.5 }}>
                 Are you sure you want to permanently delete the role{' '}
-                <strong style={{ color: '#0f172a' }}>"{roleToDelete.name}"</strong> (Key: <code>{roleToDelete.key}</code>)?
+                <strong style={{ color: '#0f172a' }}>"{roleToDelete.name}"</strong>?
               </p>
-
-              {roleToDelete.isSystem && (
-                <div
-                  style={{
-                    padding: '0.65rem 0.85rem',
-                    backgroundColor: '#eff6ff',
-                    border: '1px solid #bfdbfe',
-                    borderRadius: '6px',
-                    color: '#1e40af',
-                    fontSize: '0.8rem',
-                    marginBottom: '0.85rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                  }}
-                >
-                  <Info size={15} />
-                  <span>
-                    <strong>System Role:</strong> This built-in system role will be permanently removed. It will not be automatically recreated on restart or page refresh.
-                  </span>
-                </div>
-              )}
 
               {/* Error Banner */}
               {deleteError && (
@@ -871,7 +1023,7 @@ export default function RolesPage() {
                 </div>
               )}
 
-              {/* Dependency Warning when assigned users exist */}
+              {/* Dependency Warning & Safe Reassignment Selector */}
               {(roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0) ? (
                 <div
                   style={{
@@ -886,10 +1038,10 @@ export default function RolesPage() {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', marginBottom: '0.4rem', fontWeight: 600 }}>
                     <AlertTriangle size={16} color="#d97706" />
-                    <span>Active User Assignments Detected ({roleToDelete.assignedUserCount || assignedUsersDetails.length} Users)</span>
+                    <span>Assigned Users Detected ({roleToDelete.assignedUserCount || assignedUsersDetails.length})</span>
                   </div>
                   <p style={{ margin: '0 0 0.65rem 0', lineHeight: 1.4, fontSize: '0.8rem' }}>
-                    This role is currently assigned to active user accounts. Deleting this role will automatically unassign it from these users to prevent orphaned accounts or broken permission references:
+                    This role cannot be deleted while users are assigned to it. Select a replacement role below to safely reassign all affected users before deleting:
                   </p>
 
                   {loadingAssignedUsers ? (
@@ -909,23 +1061,34 @@ export default function RolesPage() {
                     </ul>
                   ) : null}
 
-                  <Link
-                    to="/users"
-                    className="btn btn-secondary"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                      fontSize: '0.75rem',
-                      padding: '0.35rem 0.65rem',
-                      color: '#b45309',
-                      borderColor: '#fcd34d',
-                      backgroundColor: '#ffffff',
-                      textDecoration: 'none',
-                    }}
-                  >
-                    Go to User Management to Reassign <ArrowRight size={13} />
-                  </Link>
+                  <div style={{ marginTop: '0.5rem' }}>
+                    <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 700, color: '#78350f', marginBottom: '0.3rem' }}>
+                      Reassign Users To Replacement Role *
+                    </label>
+                    <select
+                      className="form-select"
+                      value={reassignToRoleId}
+                      onChange={(e) => setReassignToRoleId(e.target.value)}
+                      style={{ backgroundColor: '#ffffff', borderColor: '#f59e0b' }}
+                    >
+                      <option value="">-- Select Replacement Role --</option>
+                      {roles
+                        .filter(
+                          (r) =>
+                            r._id !== roleToDelete._id &&
+                            r.status === 'active' &&
+                            r.key !== 'super_admin' &&
+                            (!roleToDelete.company?._id ||
+                              r.company?._id === roleToDelete.company?._id ||
+                              r.company === roleToDelete.company?._id)
+                        )
+                        .map((r) => (
+                          <option key={r._id} value={r._id}>
+                            {r.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
                 </div>
               ) : (
                 <div
@@ -969,23 +1132,28 @@ export default function RolesPage() {
               <button
                 type="button"
                 className="btn btn-danger"
-                onClick={() => handleConfirmDelete(true)}
-                disabled={deleteLoading}
+                onClick={handleConfirmDelete}
+                disabled={
+                  deleteLoading ||
+                  ((roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0) && !reassignToRoleId)
+                }
                 style={{
                   backgroundColor: '#dc2626',
                   color: '#ffffff',
                   border: 'none',
-                  minWidth: '110px',
+                  minWidth: '130px',
+                  opacity:
+                    (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0) && !reassignToRoleId
+                      ? 0.55
+                      : 1,
                   cursor: deleteLoading ? 'wait' : 'pointer',
                 }}
               >
-                {deleteLoading ? (
-                  'Deleting...'
-                ) : (roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0) ? (
-                  'Unassign & Delete Role'
-                ) : (
-                  'Delete Role'
-                )}
+                {deleteLoading
+                  ? 'Deleting...'
+                  : roleToDelete.assignedUserCount > 0 || assignedUsersDetails.length > 0
+                  ? 'Reassign & Delete Role'
+                  : 'Delete Role'}
               </button>
             </div>
           </div>

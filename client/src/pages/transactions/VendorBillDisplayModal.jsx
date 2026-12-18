@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { formatINR } from '../../utils/currency.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   FileText,
   Printer,
@@ -24,6 +25,8 @@ export default function VendorBillDisplayModal({
   const [cancelReason, setCancelReason] = useState('');
   const [processing, setProcessing] = useState(false);
   const [actionError, setActionError] = useState('');
+
+  useSyncNotification(actionError, 'error', 'Vendor Bill Action Error');
 
   if (!isOpen || !bill) return null;
 

@@ -1,5 +1,10 @@
 import AccountingGroup, { PREDEFINED_ACCOUNTING_GROUPS } from '../models/AccountingGroup.js';
 import Ledger from '../models/Ledger.js';
+import {
+  MASTER_CODE_CONFIG,
+  previewNextCode,
+  allocateNextCode,
+} from './codeGeneratorService.js';
 
 /**
  * Initializes the standard 28 predefined Tally.ERP 9 groups for a company
@@ -24,9 +29,11 @@ export async function seedCompanyPredefinedGroups(companyId) {
     });
 
     if (!group) {
+      const code = await allocateNextAccountingGroupCode(companyId);
       group = await AccountingGroup.create({
         company: companyId,
         name: def.name,
+        code,
         parent: null,
         nature: def.nature,
         affectsGrossProfit: def.affectsGrossProfit,
@@ -53,9 +60,11 @@ export async function seedCompanyPredefinedGroups(companyId) {
     });
 
     if (!existingSub) {
+      const code = await allocateNextAccountingGroupCode(companyId);
       await AccountingGroup.create({
         company: companyId,
         name: def.name,
+        code,
         parent: parentDoc._id,
         nature: def.nature || parentDoc.nature,
         affectsGrossProfit: def.affectsGrossProfit ?? parentDoc.affectsGrossProfit,
@@ -185,31 +194,29 @@ export async function validateGroupDeletion(companyId, groupId) {
 }
 
 /**
- * Auto-generates the next sequential group code for a company (e.g. GRP-001, GRP-002, etc.)
+ * Previews the next sequential group code for a company (e.g. GRP-001, GRP-002, etc.)
  */
 export async function getNextAccountingGroupCode(companyId) {
-  const groups = await AccountingGroup.find(
-    { company: companyId, code: { $regex: /^GRP-(\d+)$/i } },
-    { code: 1 }
-  ).lean();
+  const result = await previewNextCode({
+    companyId,
+    branchId: null,
+    ...MASTER_CODE_CONFIG.AccountingGroup,
+    model: AccountingGroup,
+  });
+  return result.code;
+}
 
-  let maxNum = 0;
-  for (const g of groups) {
-    const match = g.code?.match(/^GRP-(\d+)$/i);
-    if (match) {
-      const num = parseInt(match[1], 10);
-      if (!isNaN(num) && num > maxNum) maxNum = num;
-    }
-  }
-
-  if (maxNum === 0) {
-    const totalCount = await AccountingGroup.countDocuments({ company: companyId });
-    maxNum = totalCount;
-  }
-
-  const nextNum = maxNum + 1;
-  const padded = String(nextNum).padStart(3, '0');
-  return `GRP-${padded}`;
+/**
+ * Atomically allocates the next sequential group code for a company using MasterSequence.
+ */
+export async function allocateNextAccountingGroupCode(companyId) {
+  const result = await allocateNextCode({
+    companyId,
+    branchId: null,
+    ...MASTER_CODE_CONFIG.AccountingGroup,
+    model: AccountingGroup,
+  });
+  return result.code;
 }
 
 /**

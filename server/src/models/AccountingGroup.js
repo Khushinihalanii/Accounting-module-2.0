@@ -334,8 +334,8 @@ accountingGroupSchema.index(
   { company: 1, code: 1 },
   {
     unique: true,
-    sparse: true,
     partialFilterExpression: { code: { $gt: '' } },
+    collation: { locale: 'en', strength: 2 },
   }
 );
 

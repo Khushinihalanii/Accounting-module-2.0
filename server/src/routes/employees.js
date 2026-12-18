@@ -44,7 +44,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission('ledgers.create'),
+  requirePermission('ledgers.create', 'companies.create'),
   createEmployee
 );
 
@@ -56,19 +56,25 @@ router.get(
 
 router.put(
   '/:id',
-  requirePermission('ledgers.update'),
+  requirePermission('ledgers.update', 'companies.update'),
+  updateEmployee
+);
+
+router.patch(
+  '/:id',
+  requirePermission('ledgers.update', 'companies.update'),
   updateEmployee
 );
 
 router.patch(
   '/:id/status',
-  requirePermission('ledgers.update'),
+  requirePermission('ledgers.update', 'companies.update'),
   toggleEmployeeStatus
 );
 
 router.delete(
   '/:id',
-  requirePermission('ledgers.delete'),
+  requirePermission('ledgers.delete', 'companies.update'),
   deleteEmployee
 );
 

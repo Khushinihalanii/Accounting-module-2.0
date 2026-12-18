@@ -56,6 +56,14 @@ const branchGroupSchema = new mongoose.Schema(
 
 // Compound unique index: A group name must be unique within a company
 branchGroupSchema.index({ company: 1, name: 1 }, { unique: true });
+branchGroupSchema.index(
+  { company: 1, code: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { code: { $gt: '' } },
+    collation: { locale: 'en', strength: 2 },
+  }
+);
 branchGroupSchema.index({ company: 1, status: 1 });
 branchGroupSchema.index({ branches: 1 });
 

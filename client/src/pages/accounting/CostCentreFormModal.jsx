@@ -1,9 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Target, AlertCircle, Save, Plus, Tag, HelpCircle } from 'lucide-react';
 import Modal from '../../components/common/Modal.jsx';
+import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { costCentresApi } from '../../api/costCentres.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
+import { branchesApi } from '../../api/branches.js';
+import { useBranch } from '../../context/BranchContext.jsx';
 import CostCategoryFormModal from './CostCategoryFormModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 
 export default function CostCentreFormModal({
   isOpen,
@@ -15,14 +19,18 @@ export default function CostCentreFormModal({
 }) {
   const isView = mode === 'view';
   const isEdit = mode === 'edit';
+  const { selectedBranch } = useBranch();
 
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
+  const [codeLoading, setCodeLoading] = useState(false);
+  const [branch, setBranch] = useState('');
   const [category, setCategory] = useState('');
   const [parent, setParent] = useState('');
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState('active');
 
+  const [branches, setBranches] = useState([]);
   const [categories, setCategories] = useState([]);
   const [existingCentres, setExistingCentres] = useState([]);
   const [loadingOptions, setLoadingOptions] = useState(false);
@@ -30,6 +38,8 @@ export default function CostCentreFormModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [errors, setErrors] = useState({});
+
+  useSyncNotification(error, 'error', 'Cost Centre Validation');
 
   // Quick category creation modal from inside cost centre modal
   const [quickCategoryOpen, setQuickCategoryOpen] = useState(false);
@@ -40,11 +50,13 @@ export default function CostCentreFormModal({
     Promise.all([
       costCategoriesApi.list(companyId, { status: 'active' }),
       costCentresApi.list(companyId, { status: 'active' }),
+      branchesApi.list(companyId).catch(() => ({ branches: [] })),
     ])
-      .then(([catRes, centreRes]) => {
+      .then(([catRes, centreRes, branchRes]) => {
         const catList = catRes.categories || [];
         setCategories(catList);
         setExistingCentres(centreRes.centres || []);
+        setBranches(branchRes?.branches || branchRes || []);
         if (preferredCategoryId) {
           setCategory(preferredCategoryId);
           if (errors.category) setErrors((prev) => ({ ...prev, category: null }));
@@ -70,6 +82,7 @@ export default function CostCentreFormModal({
       if (centre) {
         setName(centre.name || '');
         setCode(centre.code || '');
+        setBranch(centre.branch?._id || centre.branch || '');
         setCategory(centre.category?._id || centre.category || '');
         setParent(centre.parent?._id || centre.parent || '');
         setDescription(centre.description || '');
@@ -77,6 +90,7 @@ export default function CostCentreFormModal({
       } else {
         setName('');
         setCode('');
+        setBranch(selectedBranch?._id || '');
         setCategory('');
         setParent('');
         setDescription('');
@@ -84,6 +98,25 @@ export default function CostCentreFormModal({
       }
     }
   }, [isOpen, companyId, centre]);
+
+  useEffect(() => {
+    let active = true;
+    if (isOpen && companyId && !centre && !isEdit && !isView) {
+      setCodeLoading(true);
+      costCentresApi
+        .getNextCode(companyId, branch || null)
+        .then((res) => {
+          if (active && res?.nextCode) setCode(res.nextCode);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setCodeLoading(false);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [isOpen, companyId, centre, isEdit, isView, branch]);
 
   // Filter available parent cost centres:
   // Cannot select itself, and preferably within the same category
@@ -101,9 +134,6 @@ export default function CostCentreFormModal({
     const errs = {};
     if (!name.trim()) {
       errs.name = 'Cost centre name is required.';
-    }
-    if (!code.trim()) {
-      errs.code = 'Cost centre code is required.';
     }
     if (!category) {
       errs.category = 'Cost category is required.';
@@ -129,11 +159,12 @@ export default function CostCentreFormModal({
 
     const payload = {
       name: name.trim(),
-      code: code.trim().toUpperCase(),
       category,
+      branch: branch || null,
       parent: parent || null,
       description: description.trim(),
       status,
+      ...(isEdit ? {} : { autoGenerateCode: true }),
     };
 
     try {
@@ -234,34 +265,40 @@ export default function CostCentreFormModal({
                 )}
               </div>
 
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label required" style={{ fontWeight: 600, color: '#1e293b' }}>
-                  Cost Centre Code
-                </label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="e.g. CC-001, DEPT-MUM"
-                  value={code}
-                  onChange={(e) => {
-                    setCode(e.target.value.toUpperCase());
-                    if (errors.code) setErrors((prev) => ({ ...prev, code: null }));
-                  }}
-                  disabled={isView || loading}
-                  style={{
-                    borderColor: errors.code ? '#fca5a5' : undefined,
-                    backgroundColor: isView ? '#f8fafc' : undefined,
-                    textTransform: 'uppercase',
-                    fontWeight: 600,
-                    letterSpacing: '0.03em',
-                  }}
-                />
-                {errors.code ? (
-                  <span className="form-error">{errors.code}</span>
-                ) : (
-                  <span className="form-hint">Unique alphanumeric code within company</span>
-                )}
-              </div>
+              <AutoCodeField
+                label="Cost Centre Code"
+                value={code}
+                loading={codeLoading}
+                isEditing={isEdit || isView}
+                required={!isEdit}
+                hint={branch ? 'Unit-wise auto-generated code (e.g. JAM-CC-001)' : 'Auto-generated code (select a unit below)'}
+              />
+            </div>
+
+            {/* Unit / Branch */}
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label" style={{ fontWeight: 600, color: '#1e293b' }}>
+                Unit / Branch
+              </label>
+              <select
+                className="form-select"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+                disabled={isView || loading}
+                style={{ backgroundColor: isView ? '#f8fafc' : undefined }}
+              >
+                <option value="">Central / Company-Wide (No Specific Unit)</option>
+                {branches.map((b) => (
+                  <option key={b._id} value={b._id}>
+                    {b.name} ({b.code || b.shortCode || 'BR'})
+                  </option>
+                ))}
+              </select>
+              <span className="form-hint">
+                {isEdit
+                  ? 'Unit association for cost reporting (code remains unchanged).'
+                  : 'Determines unit prefix in the auto-generated cost centre code.'}
+              </span>
             </div>
 
             {/* Row 2: Cost Category & Parent Cost Centre */}

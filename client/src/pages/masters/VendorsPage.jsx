@@ -30,8 +30,10 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { vendorsApi } from '../../api/vendors.js';
 import VendorFormModal from './VendorFormModal.jsx';
 import VendorDisplayModal from './VendorDisplayModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
-export default function VendorsPage() {
+export default function VendorsPage({ initialRoleFilter = 'All' }) {
   const { selectedCompany } = useCompany();
   const companyId = selectedCompany?._id;
   const { hasPermission } = useAuth();
@@ -45,12 +47,17 @@ export default function VendorsPage() {
   const [stats, setStats] = useState({ total: 0, active: 0, inactive: 0, totalOpeningBalance: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Vendors Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [typeFilter, setTypeFilter] = useState('All');
+  const [roleFilter, setRoleFilter] = useState(initialRoleFilter);
   const [sortField, setSortField] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState('desc');
 
@@ -68,6 +75,10 @@ export default function VendorsPage() {
     return () => clearTimeout(timer);
   }, [successToast]);
 
+  useEffect(() => {
+    setRoleFilter(initialRoleFilter);
+  }, [initialRoleFilter]);
+
   // Load Vendors
   const fetchVendors = useCallback(async () => {
     if (!companyId) return;
@@ -79,6 +90,7 @@ export default function VendorsPage() {
       if (search.trim()) params.search = search.trim();
       if (statusFilter !== 'All') params.status = statusFilter;
       if (typeFilter !== 'All') params.vendorType = typeFilter;
+      if (roleFilter !== 'All') params.partyRole = roleFilter;
       params.sortField = sortField;
       params.sortOrder = sortOrder;
       params.limit = 100;
@@ -94,7 +106,7 @@ export default function VendorsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, typeFilter, sortField, sortOrder]);
+  }, [companyId, search, statusFilter, typeFilter, roleFilter, sortField, sortOrder]);
 
   useEffect(() => {
     fetchVendors();
@@ -500,6 +512,18 @@ export default function VendorsPage() {
             <option value="Service Provider">Service Provider</option>
             <option value="Contractor">Contractor</option>
           </select>
+
+          <select
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value)}
+            className="form-select"
+            style={{ width: 170, height: 36, fontSize: '0.82rem' }}
+          >
+            <option value="All">All Roles</option>
+            <option value="Supplier">Supplier / Vendor</option>
+            <option value="Customer">Customer / Buyer</option>
+            <option value="Both">Both Roles</option>
+          </select>
         </div>
       </div>
 
@@ -657,7 +681,24 @@ export default function VendorsPage() {
                           >
                             {v.vendorType}
                           </span>
+                          <span
+                            style={{
+                              fontSize: '0.7rem',
+                              fontWeight: 600,
+                              padding: '2px 6px',
+                              borderRadius: 4,
+                              backgroundColor: v.partyRole === 'Both' ? '#ede9fe' : '#eff6ff',
+                              color: v.partyRole === 'Both' ? '#6d28d9' : '#1d4ed8',
+                            }}
+                          >
+                            {v.partyRole || 'Supplier'}
+                          </span>
                         </div>
+                        {v.branchId && (
+                          <div style={{ fontSize: '0.71rem', color: '#64748b', marginTop: 3 }}>
+                            Unit: {v.branchId.name} ({v.branchId.code})
+                          </div>
+                        )}
                       </td>
 
                       {/* GSTIN & PAN */}

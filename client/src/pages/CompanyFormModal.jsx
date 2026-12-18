@@ -10,6 +10,7 @@ import {
 } from "../data/indiaLocations.js";
 import { companiesApi } from "../api/companies.js";
 import { groupsApi } from "../api/groups.js";
+import { useAuth } from "../context/AuthContext.jsx";
 
 const STEP_TITLES = ["Company Details", "Financial & Currency", "Contact Information", "Review & Create"];
 const STEP_DESCRIPTIONS = [
@@ -20,17 +21,20 @@ const STEP_DESCRIPTIONS = [
 ];
 
 export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }) {
+  const { isSuperAdmin, hasPermission } = useAuth();
   const isEditing = !!company;
 
   const initialForm = {
     name: "", mailingName: "", legalName: "", pan: "", gstRegistrationType: "Unregistered", gstin: "",
+    fpoCode: "", registeredUnder: "", dateOfIncorporation: "", cinNumber: "", tanNumber: "",
+    pfRegistrationCode: "", esicRegistrationCode: "", ptOrganizationNo: "", ptEmployerNo: "", logo: "",
     address: "", country: "India", state: "", city: "", pinCode: "",
     financialYearFrom: "2026-04-01", booksBeginningFrom: "2026-04-01",
     currencyCode: "INR", currencySymbol: "₹", currencyFormalName: "Indian Rupees",
     suffixSymbolToAmount: false, addSpaceBetweenAmountAndSymbol: true, showAmountInMillions: false,
     decimalPlaces: 2, wordRepresentingAmountAfterDecimal: "Paise", decimalPlacesForAmountInWords: 2,
     phone: "", mobile: "", fax: "", email: "", website: "", whatsapp: "", group: "",
-    useSecurityControl: false, adminName: "", adminPassword: "",
+    useSecurityControl: false, adminName: "", adminEmail: "", adminPassword: "",
     useTallyAuditFeatures: false, disallowEducationalMode: false,
   };
 
@@ -45,7 +49,11 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
   useEffect(() => {
     if (!isOpen) return;
-    groupsApi.list().then((res) => setGroups(res.groups || [])).catch(() => {});
+    if (isSuperAdmin || hasPermission('groups.manage') || hasPermission('companies.read')) {
+      groupsApi.list().then((res) => setGroups(res.groups || [])).catch(() => {});
+    } else {
+      setGroups([]);
+    }
     if (company) {
       const savedState = company.state
         ? findOfficialStateName(company.state) || company.state
@@ -60,6 +68,16 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       setForm({
         name: company.name || "", mailingName: company.mailingName || company.name || "",
         legalName: company.legalName || "",
+        fpoCode: company.fpoCode || "",
+        registeredUnder: company.registeredUnder || "",
+        dateOfIncorporation: company.dateOfIncorporation ? new Date(company.dateOfIncorporation).toISOString().split("T")[0] : "",
+        cinNumber: company.cinNumber || "",
+        tanNumber: company.tanNumber || "",
+        pfRegistrationCode: company.pfRegistrationCode || "",
+        esicRegistrationCode: company.esicRegistrationCode || "",
+        ptOrganizationNo: company.ptOrganizationNo || "",
+        ptEmployerNo: company.ptEmployerNo || "",
+        logo: company.logo || "",
         pan: company.pan || "",
         gstRegistrationType: company.gstRegistrationType || "Unregistered",
         gstin: company.gstin || "",
@@ -151,6 +169,11 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         setStep(0);
         return false;
       }
+      if (form.tanNumber && !/^[A-Z]{4}[0-9]{5}[A-Z]{1}$/.test(form.tanNumber.trim().toUpperCase())) {
+        setError("Invalid TAN format. Expected 10 alphanumeric characters (e.g. ABCD12345E).");
+        setStep(0);
+        return false;
+      }
       const gstType = form.gstRegistrationType || "Unregistered";
       const cleanGst = form.gstin ? form.gstin.trim().toUpperCase() : "";
       if (["Regular", "Composition", "SEZ"].includes(gstType)) {
@@ -193,6 +216,25 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         return false;
       }
     }
+    if (s === 2 && !isEditing && isSuperAdmin) {
+      const hasAnyAdminField = Boolean(
+        form.adminName?.trim() || form.adminEmail?.trim() || form.adminPassword
+      );
+      if (hasAnyAdminField) {
+        if (!form.adminName?.trim()) {
+          setError("Initial Company Admin full name is required.");
+          return false;
+        }
+        if (!form.adminEmail?.trim() || !/^\S+@\S+\.\S+$/.test(form.adminEmail.trim())) {
+          setError("Please provide a valid email address for the initial Company Admin.");
+          return false;
+        }
+        if (!form.adminPassword || form.adminPassword.length < 8) {
+          setError("Initial Company Admin password must be at least 8 characters.");
+          return false;
+        }
+      }
+    }
     return true;
   };
 
@@ -229,7 +271,30 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
     setLoading(true);
     try {
+      if (!isEditing && !hasPermission('companies.create')) {
+        setError("Access denied. You do not have permission to create companies.");
+        return;
+      }
+      if (isEditing && !isSuperAdmin) {
+        setError("Access denied. Only Super Admin can update existing company records.");
+        return;
+      }
+      if (!validateStep(2)) {
+        setStep(2);
+        return;
+      }
       const payload = { ...form, group: form.group || null };
+      if (!isEditing && form.adminEmail?.trim()) {
+        payload.initialAdmin = {
+          name: form.adminName.trim(),
+          email: form.adminEmail.trim().toLowerCase(),
+          password: form.adminPassword,
+          mustChangePassword: true,
+        };
+      }
+      delete payload.adminName;
+      delete payload.adminEmail;
+      delete payload.adminPassword;
       const result = isEditing ? await companiesApi.update(company._id, payload) : await companiesApi.create(payload);
       onSuccess(result.company);
       onClose();
@@ -399,7 +464,130 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
           </div>
         </div>
 
-        <SH>Statutory & Tax Registration</SH>
+        <SH>FPO / Organization Master &amp; Statutory Registration</SH>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem" }}>
+          <div className="form-group">
+            <label className="form-label" htmlFor="company-fpoCode">FPO Code</label>
+            <input
+              id="company-fpoCode"
+              type="text"
+              name="fpoCode"
+              className="form-input"
+              placeholder="Auto-generated if blank (e.g. FPO-001)"
+              value={form.fpoCode}
+              onChange={(e) => setForm((p) => ({ ...p, fpoCode: e.target.value.toUpperCase() }))}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="company-registeredUnder">Registered Under</label>
+            <input
+              id="company-registeredUnder"
+              type="text"
+              name="registeredUnder"
+              className="form-input"
+              placeholder="e.g. Companies Act, 2013 (Producer Company)"
+              value={form.registeredUnder}
+              onChange={handleChange}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="company-dateOfIncorporation">Date of Incorporation</label>
+            <input
+              id="company-dateOfIncorporation"
+              type="date"
+              name="dateOfIncorporation"
+              className="form-input"
+              value={form.dateOfIncorporation}
+              onChange={handleChange}
+            />
+          </div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem", marginTop: "0.5rem" }}>
+          <div className="form-group">
+            <label className="form-label" htmlFor="company-cinNumber">CIN / Registration No.</label>
+            <input
+              id="company-cinNumber"
+              type="text"
+              name="cinNumber"
+              className="form-input"
+              placeholder="e.g. U01100MP2023PTC012345"
+              value={form.cinNumber}
+              onChange={(e) => setForm((p) => ({ ...p, cinNumber: e.target.value.toUpperCase() }))}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="company-tanNumber">TAN No.</label>
+            <input
+              id="company-tanNumber"
+              type="text"
+              name="tanNumber"
+              maxLength={10}
+              className="form-input"
+              placeholder="e.g. BPLA12345E"
+              value={form.tanNumber}
+              onChange={(e) => setForm((p) => ({ ...p, tanNumber: e.target.value.toUpperCase().trim() }))}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="company-pfRegistrationCode">PF Registration Code</label>
+            <input
+              id="company-pfRegistrationCode"
+              type="text"
+              name="pfRegistrationCode"
+              className="form-input"
+              placeholder="e.g. MPBPL0012345000"
+              value={form.pfRegistrationCode}
+              onChange={handleChange}
+            />
+          </div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem", marginTop: "0.5rem", marginBottom: "0.5rem" }}>
+          <div className="form-group">
+            <label className="form-label" htmlFor="company-esicRegistrationCode">ESIC Registration Code</label>
+            <input
+              id="company-esicRegistrationCode"
+              type="text"
+              name="esicRegistrationCode"
+              className="form-input"
+              placeholder="e.g. 18000123450000101"
+              value={form.esicRegistrationCode}
+              onChange={handleChange}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="company-ptOrganizationNo">PT No. (Organization)</label>
+            <input
+              id="company-ptOrganizationNo"
+              type="text"
+              name="ptOrganizationNo"
+              className="form-input"
+              placeholder="Organization PT No."
+              value={form.ptOrganizationNo}
+              onChange={handleChange}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="company-ptEmployerNo">PT No. (Employer)</label>
+            <input
+              id="company-ptEmployerNo"
+              type="text"
+              name="ptEmployerNo"
+              className="form-input"
+              placeholder="Employer PT No."
+              value={form.ptEmployerNo}
+              onChange={handleChange}
+            />
+          </div>
+        </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
           <div className="form-group">
             <label className="form-label">Legal Name</label>
@@ -580,7 +768,97 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               {groups.map((g) => <option key={g._id} value={g._id}>{g.name}</option>)}
             </select>
           </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="company-logo-input">FPO / Organization Logo (PNG, JPG, WEBP up to 1.5 MB)</label>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+              {form.logo && (
+                <img
+                  src={form.logo}
+                  alt="FPO logo preview"
+                  style={{ width: 40, height: 40, objectFit: "contain", borderRadius: 6, border: "1px solid #e2e8f0", backgroundColor: "#fff" }}
+                />
+              )}
+              <input
+                id="company-logo-input"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="form-input"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+                    setError("FPO logo must be a PNG, JPG/JPEG, or WEBP image.");
+                    return;
+                  }
+                  if (file.size > 1.5 * 1024 * 1024) {
+                    setError("FPO logo file size must not exceed 1.5 MB.");
+                    return;
+                  }
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    setError("");
+                    setForm((p) => ({ ...p, logo: String(reader.result || "") }));
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+              {form.logo && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setForm((p) => ({ ...p, logo: "" }))}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          </div>
         </div>
+        {!isEditing && isSuperAdmin && (
+          <>
+            <SH>Initial Company Admin Account (Auto-Creates Fixed Company Admin Role)</SH>
+            <div style={{ fontSize: "0.76rem", color: "#475569", marginBottom: "0.55rem" }}>
+              Every company receives its own isolated <strong>Company Admin</strong> role automatically. Optionally create the initial Company Admin user now, or assign one later in User Management.
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "0.75rem" }}>
+              <div className="form-group">
+                <label className="form-label">Admin Full Name</label>
+                <input
+                  type="text"
+                  name="adminName"
+                  className="form-input"
+                  placeholder="e.g. Rajesh Sharma"
+                  value={form.adminName}
+                  onChange={handleChange}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Admin Email</label>
+                <input
+                  type="email"
+                  name="adminEmail"
+                  className="form-input"
+                  placeholder="admin@company.com"
+                  value={form.adminEmail}
+                  onChange={handleChange}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Admin Password</label>
+                <input
+                  type="password"
+                  name="adminPassword"
+                  className="form-input"
+                  placeholder="Min 8 characters"
+                  value={form.adminPassword}
+                  onChange={handleChange}
+                  autoComplete="new-password"
+                />
+              </div>
+            </div>
+          </>
+        )}
       </div>
     );
 
@@ -591,10 +869,14 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
           <tbody>
             {[
               ["Company Name", form.name], ["Mailing Name", form.mailingName],
+              ["FPO Code", form.fpoCode], ["Registered Under", form.registeredUnder],
+              ["Date of Incorporation", form.dateOfIncorporation], ["CIN / Registration No.", form.cinNumber],
               ["Legal Name", form.legalName],
-              ["PAN Number", form.pan],
+              ["PAN Number", form.pan], ["TAN Number", form.tanNumber],
               ["GST Registration Type", form.gstRegistrationType],
               ["GSTIN", form.gstin],
+              ["PF Registration Code", form.pfRegistrationCode], ["ESIC Registration Code", form.esicRegistrationCode],
+              ["PT No. (Org / Employer)", [form.ptOrganizationNo, form.ptEmployerNo].filter(Boolean).join(" / ")],
               ["Address", form.address],
               ["Country / State / City", [form.country, form.state, form.city].filter(Boolean).join(", ")],
               ["PIN Code", form.pinCode], ["Financial Year From", form.financialYearFrom],
@@ -607,6 +889,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               ["Show in Millions", form.showAmountInMillions ? "Yes" : "No"],
               ["Phone", form.phone], ["Mobile", form.mobile], ["Fax", form.fax],
               ["Email", form.email], ["Website", form.website], ["WhatsApp", form.whatsapp],
+              ["Initial Company Admin Name", form.adminName], ["Initial Company Admin Email", form.adminEmail],
             ].filter(([, v]) => v !== "" && v !== undefined && v !== null).map(([k, v]) => (
               <tr key={k} style={{ borderBottom: "1px solid #f1f5f9" }}>
                 <td style={{ padding: "4px 8px", fontWeight: 600, color: "#374151", width: "40%" }}>{k}</td>
@@ -680,9 +963,31 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   );
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={isEditing ? `Alter Company — ${company.name}` : "Create New Company"} maxWidth="780px">
+    <Modal isOpen={isOpen} onClose={onClose} title={isEditing ? `Super Admin Edit — ${company.name}` : "Create New Company"} maxWidth="780px">
       <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown}>
         <div className="modal-body">
+          {isEditing && (
+            <div
+              style={{
+                backgroundColor: "#fffbeb",
+                border: "1px solid #fde68a",
+                padding: "0.6rem 0.85rem",
+                borderRadius: 6,
+                color: "#92400e",
+                fontSize: "0.8rem",
+                marginBottom: "0.9rem",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "0.5rem",
+              }}
+            >
+              <span>
+                <strong>Controlled Super Admin Edit:</strong> Updates preserve Company ID <code>{company._id}</code> and are recorded in the Audit Log.
+              </span>
+            </div>
+          )}
           {error && (
             <div
               style={{

@@ -5,6 +5,7 @@ import AccountingGroup from '../models/AccountingGroup.js';
 import Voucher from '../models/Voucher.js';
 import VoucherType from '../models/VoucherType.js';
 import { parseDateBounds } from './dayBookService.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyGstLedgers } from './ledgerService.js';
 
@@ -57,6 +58,7 @@ export async function getGstSummaryReport(companyId, query = {}) {
   }
 
   const { from, to } = parseDateBounds(effectiveFrom, effectiveTo);
+  const branchFilter = await resolveReportBranchFilter(companyId, query);
 
   // Fetch all ledgers for this company to identify tax, customer, vendor, sales, purchase heads
   const allLedgers = await Ledger.find({ company: compId })
@@ -94,6 +96,9 @@ export async function getGstSummaryReport(companyId, query = {}) {
     company: compId,
     status: 'posted',
   };
+  if (branchFilter.isFiltered) {
+    voucherFilter.branch = { $in: branchFilter.branchIds };
+  }
 
   if (from || to) {
     voucherFilter.date = {};

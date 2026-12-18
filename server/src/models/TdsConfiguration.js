@@ -88,6 +88,11 @@ const tdsConfigurationSchema = new mongoose.Schema(
       default: '',
       maxlength: [200, 'Section description cannot exceed 200 characters'],
     },
+    actFramework: {
+      type: String,
+      enum: ['IT_ACT_1961', 'IT_ACT_2025', 'BOTH'],
+      default: 'BOTH',
+    },
     transactionType: {
       type: String,
       enum: [
@@ -155,6 +160,17 @@ const tdsConfigurationSchema = new mongoose.Schema(
       required: [true, 'Threshold amount is required'],
       min: [0, 'Threshold amount cannot be negative'],
       default: 5000000, // ₹50 Lakh default client requirement
+    },
+    singleTransactionThreshold: {
+      type: Number,
+      min: [0, 'Single transaction threshold cannot be negative'],
+      default: 0,
+    },
+    nonPanTdsPercentage: {
+      type: Number,
+      min: [0, 'Non-PAN TDS percentage cannot be negative'],
+      max: [100, 'Non-PAN TDS percentage cannot exceed 100%'],
+      default: 20,
     },
     thresholdBasis: {
       type: String,

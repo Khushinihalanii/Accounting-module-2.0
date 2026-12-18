@@ -8,6 +8,23 @@ import CostCentre from '../models/CostCentre.js';
 import Voucher from '../models/Voucher.js';
 import AccountBranchMapping from '../models/AccountBranchMapping.js';
 import Branch from '../models/Branch.js';
+import {
+  MASTER_CODE_CONFIG,
+  previewNextCode,
+  allocateNextCode,
+  syncSequenceFloor,
+  assertCodeImmutable,
+} from './codeGeneratorService.js';
+
+export async function getNextBudgetCode(companyId) {
+  const result = await previewNextCode({
+    companyId,
+    branchId: null,
+    ...MASTER_CODE_CONFIG.Budget,
+    model: Budget,
+  });
+  return result.code;
+}
 
 /**
  * Generate period breakdowns (Monthly, Quarterly, Half-Yearly, Annually)
@@ -382,20 +399,35 @@ export async function createBudget(companyId, data, userId = null) {
     throw err;
   }
 
-  // Check unique code per company if supplied
-  const trimmedCode = code.trim().toUpperCase();
-  if (trimmedCode) {
+  // Auto-generate code when requested or omitted; otherwise validate explicit code
+  const shouldAutoGenerate = Boolean(data.autoGenerateCode) || !code || !code.trim();
+  let finalCode;
+  if (shouldAutoGenerate) {
+    const allocated = await allocateNextCode({
+      companyId,
+      branchId: null,
+      ...MASTER_CODE_CONFIG.Budget,
+      model: Budget,
+    });
+    finalCode = allocated.code;
+  } else {
+    finalCode = code.trim().toUpperCase();
     const existingCode = await Budget.findOne({
       company: companyId,
-      code: trimmedCode,
+      code: finalCode,
     }).collation({ locale: 'en', strength: 2 });
 
     if (existingCode) {
-      const err = new Error(`A budget with code "${trimmedCode}" already exists for this company.`);
+      const err = new Error(`A budget with code "${finalCode}" already exists for this company.`);
       err.code = 'DUPLICATE_BUDGET_CODE';
       err.statusCode = 409;
       throw err;
     }
+    await syncSequenceFloor({
+      companyId,
+      ...MASTER_CODE_CONFIG.Budget,
+      codeValue: finalCode,
+    });
   }
 
   const processedAllocations = await validateAndProcessAllocations(
@@ -409,7 +441,7 @@ export async function createBudget(companyId, data, userId = null) {
   const budget = new Budget({
     company: companyId,
     name: name.trim(),
-    code: trimmedCode,
+    code: finalCode,
     financialYear: financialYear.trim(),
     startDate: sDate,
     endDate: eDate,
@@ -623,22 +655,26 @@ export async function updateBudget(companyId, budgetId, data, userId = null) {
   }
 
   if (code !== undefined) {
-    const trimmedCode = (code || '').trim().toUpperCase();
-    if (trimmedCode) {
-      const duplicateCode = await Budget.findOne({
-        company: companyId,
-        code: trimmedCode,
-        _id: { $ne: budgetId },
-      }).collation({ locale: 'en', strength: 2 });
+    if (budget.code) {
+      assertCodeImmutable(budget.code, code, 'Budget');
+    } else {
+      const trimmedCode = (code || '').trim().toUpperCase();
+      if (trimmedCode) {
+        const duplicateCode = await Budget.findOne({
+          company: companyId,
+          code: trimmedCode,
+          _id: { $ne: budgetId },
+        }).collation({ locale: 'en', strength: 2 });
 
-      if (duplicateCode) {
-        const err = new Error(`A budget with code "${trimmedCode}" already exists for this company.`);
-        err.code = 'DUPLICATE_BUDGET_CODE';
-        err.statusCode = 409;
-        throw err;
+        if (duplicateCode) {
+          const err = new Error(`A budget with code "${trimmedCode}" already exists for this company.`);
+          err.code = 'DUPLICATE_BUDGET_CODE';
+          err.statusCode = 409;
+          throw err;
+        }
+        budget.code = trimmedCode;
       }
     }
-    budget.code = trimmedCode;
   }
 
   if (financialYear !== undefined) {

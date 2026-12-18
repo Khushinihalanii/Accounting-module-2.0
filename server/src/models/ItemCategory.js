@@ -62,6 +62,15 @@ itemCategorySchema.index(
   }
 );
 
+itemCategorySchema.index(
+  { company: 1, code: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { code: { $gt: '' } },
+    collation: { locale: 'en', strength: 2 },
+  }
+);
+
 itemCategorySchema.index({ company: 1, status: 1 });
 
 const ItemCategory = mongoose.model('ItemCategory', itemCategorySchema);

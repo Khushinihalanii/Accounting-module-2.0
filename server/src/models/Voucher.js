@@ -93,6 +93,15 @@ const voucherEntrySchema = new mongoose.Schema(
       default: 0,
       min: [0, 'RCM amount cannot be negative'],
     },
+    isInterstate: {
+      type: Boolean,
+      default: null,
+    },
+    gstSupplyType: {
+      type: String,
+      enum: ['auto', 'intra', 'inter'],
+      default: 'auto',
+    },
   },
   { _id: true }
 );
@@ -274,6 +283,27 @@ const billAllocationItemSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: [0, 'Remaining outstanding cannot be negative'],
+    },
+    allocationBatchId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ManualBillAllocation',
+      default: null,
+    },
+    partyReferenceNumber: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [100, 'Party reference number cannot exceed 100 characters'],
+    },
+    partyReferenceDate: {
+      type: Date,
+      default: null,
+    },
+    narration: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Allocation narration cannot exceed 500 characters'],
     },
     isOpening: {
       type: Boolean,
@@ -461,6 +491,15 @@ const voucherSchema = new mongoose.Schema(
       default: 0,
       min: [0, 'RCM amount cannot be negative'],
     },
+    isInterstate: {
+      type: Boolean,
+      default: null,
+    },
+    gstSupplyType: {
+      type: String,
+      enum: ['auto', 'intra', 'inter'],
+      default: 'auto',
+    },
     status: {
       type: String,
       enum: ['draft', 'posted', 'cancelled'],
@@ -539,6 +578,54 @@ const voucherSchema = new mongoose.Schema(
     tdsLedger: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Ledger',
+      default: null,
+    },
+    tdsConfiguration: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'TdsConfiguration',
+      default: null,
+    },
+    tdsAct: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    tdsFinancialYear: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    tdsPartyType: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    tdsVendorPan: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    tdsPanAvailable: {
+      type: Boolean,
+      default: true,
+    },
+    tdsThresholdAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    tdsPriorCumulativeAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    tdsThresholdCrossed: {
+      type: Boolean,
+      default: false,
+    },
+    tdsCalculationDetails: {
+      type: mongoose.Schema.Types.Mixed,
       default: null,
     },
     isPaymentHold: {
@@ -651,6 +738,16 @@ const voucherSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    postedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     cancelledAt: {
       type: Date,
       default: null,
@@ -704,6 +801,14 @@ voucherSchema.index(
   {
     unique: true,
     collation: { locale: 'en', strength: 2 },
+  }
+);
+
+voucherSchema.index(
+  { company: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $gt: '' } },
   }
 );
 

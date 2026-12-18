@@ -5,6 +5,12 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import { env } from './config/env.js';
+import {
+  verifyDbReady,
+  getDbReadinessInfo,
+  waitForInFlightConnection,
+  scheduleReconnect,
+} from './config/db.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { errorResponse } from './utils/response.js';
 
@@ -49,34 +55,60 @@ import departmentRoutes from './routes/departments.js';
 import gstConfigurationRoutes from './routes/gstConfigurations.js';
 import billAllocationRoutes from './routes/billAllocations.js';
 import serviceOrderRecordRoutes from './routes/serviceOrderRecords.js';
+import operationalBatchRoutes from './routes/operationalBatches.js';
+import breederRoutes from './routes/breeder.js';
 import receivableInvoiceRoutes from './routes/receivableInvoices.js';
 import vendorBillRoutes from './routes/vendorBills.js';
+import systemSettingsRoutes from './routes/systemSettings.js';
 
 const app = express();
+
+// Trust reverse proxy headers (Render / Vercel) so rate limiters and cookies work reliably
+if (process.env.RENDER || process.env.VERCEL || env.nodeEnv === 'production') {
+  app.set('trust proxy', 1);
+}
 
 // Security headers
 app.use(helmet());
 
-// CORS configuration
-const allowedOrigins = [
-  env.clientOrigin,
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  'http://localhost:5174',
-  'http://127.0.0.1:5174',
-];
+// CORS configuration (configured frontend origin(s) in production + localhost only outside production)
+const allowedOrigins = Array.from(
+  new Set(
+    [
+      ...(Array.isArray(env.clientOrigins) ? env.clientOrigins : [env.clientOrigin]),
+      ...(env.nodeEnv !== 'production'
+        ? [
+            'http://localhost:5173',
+            'http://127.0.0.1:5173',
+            'http://localhost:5174',
+            'http://127.0.0.1:5174',
+          ]
+        : []),
+    ]
+      .map((o) => String(o || '').trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+  )
+);
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (!origin) {
         return callback(null, true);
       }
-      return callback(new Error(`CORS origin ${origin} not allowed by policy.`));
+      const normalizedOrigin = origin.replace(/\/+$/, '');
+      if (allowedOrigins.includes(normalizedOrigin)) {
+        return callback(null, true);
+      }
+      const corsErr = new Error(`CORS origin ${origin} not allowed by policy.`);
+      corsErr.statusCode = 403;
+      corsErr.code = 'CORS_NOT_ALLOWED';
+      return callback(corsErr);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Branch-Id', 'X-Company-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Branch-Id', 'X-Company-Id', 'X-Active-Role-Context'],
+    exposedHeaders: ['Content-Disposition'],
   })
 );
 
@@ -101,25 +133,57 @@ const apiLimiter = rateLimit({
 });
 app.use('/api', apiLimiter);
 
-// Database connection guard for API routes to prevent buffering timeouts
+// Database readiness gate middleware: prevents auth and ERP routes from running on disconnected/stale DB state
 app.use('/api', async (req, res, next) => {
   if (req.path === '/health' || req.path === '/health/db') {
     return next();
   }
-  if (mongoose.connection.readyState !== 1) {
-    try {
-      const { connectDB } = await import('./config/db.js');
-      await connectDB();
-    } catch {
-      return res.status(503).json({
-        success: false,
-        error: {
-          code: 'DATABASE_UNAVAILABLE',
-          message: 'Database connection is still establishing or temporarily unavailable. Please retry in a few moments.',
-        },
-      });
+
+  let isReady = await verifyDbReady({ activePing: false });
+
+  if (!isReady) {
+    const info = getDbReadinessInfo();
+
+    // If a connection handshake is currently active (and not already rejected for IP whitelist / auth), wait briefly
+    if (info.isConnecting && info.lastErrorCategory !== 'ATLAS_IP_NOT_WHITELISTED' && info.lastErrorCategory !== 'AUTH_FAILED') {
+      isReady = await waitForInFlightConnection(1500);
+    } else if (!info.explicitDisconnect && !info.isConnecting) {
+      scheduleReconnect();
     }
   }
+
+  if (!isReady) {
+    const latestInfo = getDbReadinessInfo();
+    const isHandshakeActive =
+      latestInfo.isConnecting &&
+      latestInfo.lastErrorCategory !== 'ATLAS_IP_NOT_WHITELISTED' &&
+      latestInfo.lastErrorCategory !== 'AUTH_FAILED';
+
+    const code = isHandshakeActive
+      ? 'DB_CONNECTING'
+      : latestInfo.lastErrorCategory || 'DATABASE_UNAVAILABLE';
+
+    const message = isHandshakeActive
+      ? 'Database connection is still establishing. Please retry in a few moments.'
+      : latestInfo.lastErrorMessage ||
+        'Database connection is temporarily unavailable. Automatic reconnection is in progress.';
+
+    res.setHeader('Retry-After', '5');
+    return res.status(503).json({
+      success: false,
+      error: {
+        code,
+        message,
+        details: {
+          databaseStatus: latestInfo.status,
+          category: latestInfo.lastErrorCategory || null,
+          reconnectAttempts: latestInfo.reconnectAttempts,
+          retryable: latestInfo.lastErrorCategory !== 'ATLAS_IP_NOT_WHITELISTED' && latestInfo.lastErrorCategory !== 'AUTH_FAILED',
+        },
+      },
+    });
+  }
+
   next();
 });
 
@@ -179,10 +243,13 @@ app.use('/api/companies/:companyId/bill-allocations', billAllocationRoutes);
 app.use('/api/bill-allocations', billAllocationRoutes);
 app.use('/api/companies/:companyId/service-order-records', serviceOrderRecordRoutes);
 app.use('/api/service-order-records', serviceOrderRecordRoutes);
+app.use('/api/companies/:companyId/operational-batches', operationalBatchRoutes);
+app.use('/api/companies/:companyId/breeder', breederRoutes);
 app.use('/api/companies/:companyId/receivable-invoices', receivableInvoiceRoutes);
 app.use('/api/receivable-invoices', receivableInvoiceRoutes);
 app.use('/api/companies/:companyId/vendor-bills', vendorBillRoutes);
 app.use('/api/vendor-bills', vendorBillRoutes);
+app.use('/api/system-settings', systemSettingsRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {

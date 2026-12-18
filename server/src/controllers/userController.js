@@ -1,27 +1,111 @@
+import mongoose from 'mongoose';
 import User from '../models/User.js';
-import Role, { SAFE_DEFAULT_PERMISSIONS } from '../models/Role.js';
+import Role from '../models/Role.js';
 import Company from '../models/Company.js';
 import Branch from '../models/Branch.js';
+import AuditLog from '../models/AuditLog.js';
+import { getOrCreateGlobalSettings } from '../models/SystemSettings.js';
 import { expandEffectivePermissions } from '../config/modulesRegistry.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import {
+  CANONICAL_SUPER_ADMIN_EMAIL,
+  CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL,
+  hasSuperAdmin,
+} from '../services/bootstrapService.js';
+import {
+  resolveAssignedCompanyIds,
+  isUserDocSuperAdmin,
+  isRoleDocCompanyAdmin,
+  validateAndFilterPermissionsForActor,
+  enforceEffectivePermissionsCeiling,
+  aggregateUserAuthorization,
+  getClientIp,
+} from '../utils/tenantScope.js';
+
+function escapeRegex(str) {
+  return str.replace(/[/\-\\^$*+?.()|[\]{}]/g, '\\$&');
+}
+
+async function findDuplicateCompanyAdminConflict({ roleDocs, resolvedCompanies, excludeUserId = null }) {
+  const compAdminRoles = (roleDocs || []).filter((r) => isRoleDocCompanyAdmin(r) && r.company);
+  for (const caRole of compAdminRoles) {
+    const compId = caRole.company.toString();
+    if (!resolvedCompanies.includes(compId)) continue;
+    const conflict = await User.findOne({
+      ...(excludeUserId ? { _id: { $ne: excludeUserId } } : {}),
+      roles: caRole._id,
+      assignedCompanies: caRole.company,
+      status: 'active',
+    })
+      .select('email name')
+      .lean();
+    if (conflict) {
+      return `Company already has an active Company Admin (${conflict.email}). Duplicate Company Admin assignments are not allowed.`;
+    }
+  }
+  return null;
+}
 
 export async function listUsers(req, res, next) {
   try {
-    const { search, status, page = 1, limit = 50 } = req.query;
+    const { search, status, companyId, page = 1, limit = 50 } = req.query;
+    const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
+
     const query = {};
+    const andConditions = [];
 
-    if (status) {
-      query.status = status;
+    if (status && ['active', 'disabled'].includes(status)) {
+      andConditions.push({ status });
     }
 
-    if (search) {
-      query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
-      ];
+    if (search && search.trim()) {
+      const reg = new RegExp(escapeRegex(search.trim()), 'i');
+      andConditions.push({
+        $or: [{ name: reg }, { email: reg }, { employeeCode: reg }, { department: reg }],
+      });
     }
 
-    const skip = (parseInt(page, 10) - 1) * parseInt(limit, 10);
+    if (req.isSuperAdmin) {
+      if (companyId && companyId !== 'all' && mongoose.Types.ObjectId.isValid(companyId)) {
+        andConditions.push({ assignedCompanies: companyId });
+      }
+    } else {
+      if (assignedCompanyIds.length === 0) {
+        return successResponse(res, {
+          users: [],
+          pagination: { page: 1, limit: parseInt(limit, 10) || 50, total: 0, pages: 0 },
+        });
+      }
+
+      if (companyId && companyId !== 'all' && !assignedCompanyIds.includes(String(companyId))) {
+        return errorResponse(
+          res,
+          'Cross-company access denied: You cannot list users from an unassigned company.',
+          'FORBIDDEN',
+          403
+        );
+      }
+
+      const targetCompanyIds =
+        companyId && companyId !== 'all' ? [String(companyId)] : assignedCompanyIds;
+
+      andConditions.push({ assignedCompanies: { $in: targetCompanyIds } });
+
+      // Strictly hide Super Admin users from Company Admins & staff
+      const superAdminRole = await Role.findOne({ key: 'super_admin' }).select('_id').lean();
+      if (superAdminRole) {
+        andConditions.push({ roles: { $ne: superAdminRole._id } });
+      }
+    }
+
+    if (andConditions.length > 0) {
+      query.$and = andConditions;
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+    const skip = (pageNum - 1) * limitNum;
+
     const [users, total] = await Promise.all([
       User.find(query)
         .populate('roles')
@@ -30,17 +114,17 @@ export async function listUsers(req, res, next) {
         .populate('defaultBranch', 'name code city')
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(parseInt(limit, 10)),
+        .limit(limitNum),
       User.countDocuments(query),
     ]);
 
     return successResponse(res, {
       users,
       pagination: {
-        page: parseInt(page, 10),
-        limit: parseInt(limit, 10),
+        page: pageNum,
+        limit: limitNum,
         total,
-        pages: Math.ceil(total / parseInt(limit, 10)),
+        pages: Math.ceil(total / limitNum),
       },
     });
   } catch (err) {
@@ -54,20 +138,44 @@ export async function createUser(req, res, next) {
       name,
       email,
       password,
+      employeeCode = '',
+      department = '',
+      dataAccessScope = 'role_default',
       roles,
       assignedCompanies,
       assignedBranches,
       defaultBranch,
       allBranchesAccess,
       permissionOverrides,
+      reason = '',
+      status = 'active',
     } = req.body;
 
     if (!name || !email || !password) {
       return errorResponse(res, 'Name, email, and password are required.', 'VALIDATION_ERROR', 400);
     }
 
-    if (password.length < 8) {
-      return errorResponse(res, 'Password must be at least 8 characters long.', 'VALIDATION_ERROR', 400);
+    const settings = await getOrCreateGlobalSettings();
+    const minPwdLen = settings?.security?.enforcePasswordMinLength || 8;
+
+    if (password.length < minPwdLen) {
+      return errorResponse(
+        res,
+        `Password must be at least ${minPwdLen} characters long.`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
+
+    if (!req.isSuperAdmin && settings?.security?.allowCompanyAdminCreateUsers === false) {
+      return errorResponse(
+        res,
+        'User creation by Company Administrators is currently disabled in System Settings.',
+        'FORBIDDEN',
+        403
+      );
     }
 
     const normalizedEmail = email.trim().toLowerCase();
@@ -76,9 +184,75 @@ export async function createUser(req, res, next) {
       return errorResponse(res, 'A user with this email address already exists.', 'DUPLICATE_RECORD', 409);
     }
 
-    // Role checks: Non-super-admins cannot assign the super_admin role
+    // Resolve and validate assignedCompanies
+    let resolvedCompanies = Array.isArray(assignedCompanies)
+      ? assignedCompanies.map((c) => (typeof c === 'object' && c !== null ? (c._id || c).toString() : String(c))).filter(Boolean)
+      : [];
+
+    if (!req.isSuperAdmin) {
+      if (resolvedCompanies.length === 0) {
+        const headerComp = req.headers?.['x-company-id'];
+        if (headerComp && assignedCompanyIds.includes(String(headerComp))) {
+          resolvedCompanies = [String(headerComp)];
+        } else if (assignedCompanyIds.length > 0) {
+          resolvedCompanies = [assignedCompanyIds[0]];
+        }
+      }
+
+      if (resolvedCompanies.length === 0) {
+        return errorResponse(
+          res,
+          'Company assignment is required when creating a company user.',
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+
+      const unauthorizedCompanies = resolvedCompanies.filter((cid) => !assignedCompanyIds.includes(cid));
+      if (unauthorizedCompanies.length > 0) {
+        return errorResponse(
+          res,
+          'Cross-company access denied: You can only create users within your assigned company.',
+          'FORBIDDEN',
+          403
+        );
+      }
+    }
+
+    if (resolvedCompanies.length > 0) {
+      const validCompanies = await Company.find({ _id: { $in: resolvedCompanies } });
+      if (validCompanies.length !== resolvedCompanies.length) {
+        return errorResponse(res, 'One or more assigned companies do not exist.', 'VALIDATION_ERROR', 400);
+      }
+
+      if (!req.isSuperAdmin) {
+        const maxUsers = settings?.security?.maxUsersPerCompany || 500;
+        for (const compId of resolvedCompanies) {
+          const currentCount = await User.countDocuments({ assignedCompanies: compId });
+          if (currentCount >= maxUsers) {
+            return errorResponse(
+              res,
+              `User account limit (${maxUsers}) reached for this company.`,
+              'LIMIT_EXCEEDED',
+              400
+            );
+          }
+        }
+      }
+    }
+
+    // Validate roles (hierarchy, company isolation, escalation)
+    const primaryCompanyDoc =
+      resolvedCompanies.length > 0
+        ? await Company.findById(resolvedCompanies[0]).select('name enabledModules permissionCeilings').lean()
+        : null;
+
     if (Array.isArray(roles) && roles.length > 0) {
       const roleDocs = await Role.find({ _id: { $in: roles } });
+      if (roleDocs.length !== roles.length) {
+        return errorResponse(res, 'One or more selected roles do not exist.', 'VALIDATION_ERROR', 400);
+      }
+
       const hasSuperAdminRole = roleDocs.some((r) => r.key === 'super_admin');
       if (hasSuperAdminRole && !req.isSuperAdmin) {
         return errorResponse(
@@ -88,50 +262,144 @@ export async function createUser(req, res, next) {
           403
         );
       }
+      if (hasSuperAdminRole) {
+        const superExists = await hasSuperAdmin();
+        if (superExists || normalizedEmail !== CANONICAL_SUPER_ADMIN_EMAIL) {
+          return errorResponse(
+            res,
+            `Only one canonical Super Admin account (${CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL}) is permitted in the ERP.`,
+            'SINGLE_SUPER_ADMIN_ENFORCED',
+            400
+          );
+        }
+      }
+
+      if (req.isSuperAdmin) {
+        for (const r of roleDocs) {
+          if (r.company && !resolvedCompanies.includes(r.company.toString())) {
+            return errorResponse(
+              res,
+              `Cross-company role denied: Role "${r.name}" belongs to a different company.`,
+              'FORBIDDEN',
+              403
+            );
+          }
+          if (r.key !== 'super_admin' && !isRoleDocCompanyAdmin(r)) {
+            return errorResponse(
+              res,
+              `Super Admin can only provision platform users (Super Admin) or initial Company Admins. Role "${r.name}" is managed inside the company by its Company Admin.`,
+              'FORBIDDEN',
+              403
+            );
+          }
+        }
+        const assigningCompAdmin = roleDocs.some((r) => isRoleDocCompanyAdmin(r));
+        if (assigningCompAdmin && resolvedCompanies.length === 0) {
+          return errorResponse(
+            res,
+            'Company Admin role requires assigning the user to the corresponding company.',
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+      }
+
+      const duplicateAdminError = await findDuplicateCompanyAdminConflict({
+        roleDocs,
+        resolvedCompanies,
+      });
+      if (duplicateAdminError) {
+        return errorResponse(res, duplicateAdminError, 'DUPLICATE_COMPANY_ADMIN', 409);
+      }
+
+      if (!req.isSuperAdmin) {
+        for (const r of roleDocs) {
+          if (!r.company) {
+            return errorResponse(
+              res,
+              `Unauthorized role assignment: Global role "${r.name}" cannot be assigned by Company Admin.`,
+              'FORBIDDEN',
+              403
+            );
+          }
+          if (!resolvedCompanies.includes(r.company.toString())) {
+            return errorResponse(
+              res,
+              `Cross-company role denied: Role "${r.name}" belongs to another company.`,
+              'FORBIDDEN',
+              403
+            );
+          }
+          // Ensure Company Admin doesn't elevate permissions via a role they aren't allowed to grant
+          if (!r.isSystem) {
+            const check = validateAndFilterPermissionsForActor({
+              permissions: r.permissions || [],
+              isSuperAdmin: false,
+              userPermissions: req.userPermissions,
+              company: primaryCompanyDoc,
+              systemSettings: settings,
+            });
+            if (!check.valid) {
+              return errorResponse(
+                res,
+                `Privilege escalation denied for role "${r.name}": ${check.message}`,
+                'FORBIDDEN',
+                403
+              );
+            }
+          }
+        }
+      }
     }
 
-    // Privilege escalation check on custom permission overrides:
-    // Non-super-admins cannot grant permissions that they themselves do not possess
+    // Privilege escalation check on custom permission overrides
     if (Array.isArray(permissionOverrides) && permissionOverrides.length > 0 && !req.isSuperAdmin) {
       const positiveOverrides = permissionOverrides
         .filter((p) => typeof p === 'string' && !p.startsWith('-'))
         .map((p) => p.trim());
-      const unauthorized = positiveOverrides.filter((p) => !req.userPermissions.includes(p));
-      if (unauthorized.length > 0) {
-        return errorResponse(
-          res,
-          `Privilege escalation detected: You cannot delegate permissions you do not possess (${unauthorized.join(', ')}).`,
-          'FORBIDDEN',
-          403
-        );
+      const check = validateAndFilterPermissionsForActor({
+        permissions: positiveOverrides,
+        isSuperAdmin: false,
+        userPermissions: req.userPermissions,
+        company: primaryCompanyDoc,
+        systemSettings: settings,
+      });
+      if (!check.valid) {
+        return errorResponse(res, check.message, check.code || 'FORBIDDEN', 403);
       }
     }
 
-    // Validate assigned companies if provided
-    if (Array.isArray(assignedCompanies) && assignedCompanies.length > 0) {
-      const validCompanies = await Company.find({ _id: { $in: assignedCompanies } });
-      if (validCompanies.length !== assignedCompanies.length) {
-        return errorResponse(res, 'One or more assigned companies do not exist.', 'VALIDATION_ERROR', 400);
-      }
-    }
-
-    // Validate assigned branches if provided
+    // Validate assigned branches belong to assignedCompanies
     if (Array.isArray(assignedBranches) && assignedBranches.length > 0) {
-      const validBranches = await Branch.find({ _id: { $in: assignedBranches } });
+      const validBranches = await Branch.find({ _id: { $in: assignedBranches } }).lean();
       if (validBranches.length !== assignedBranches.length) {
         return errorResponse(res, 'One or more assigned branches do not exist.', 'VALIDATION_ERROR', 400);
       }
-    }
-
-    // Validate default branch if provided
-    if (defaultBranch) {
-      const validDefault = await Branch.findById(defaultBranch);
-      if (!validDefault) {
-        return errorResponse(res, 'Specified default branch does not exist.', 'VALIDATION_ERROR', 400);
+      if (resolvedCompanies.length > 0) {
+        const invalidBranchCompany = validBranches.some(
+          (b) => !resolvedCompanies.includes(b.company.toString())
+        );
+        if (invalidBranchCompany) {
+          return errorResponse(
+            res,
+            'Cross-company branch denied: Selected branches must belong to the user assigned company.',
+            'FORBIDDEN',
+            403
+          );
+        }
       }
     }
 
-    // Privilege escalation check on allBranchesAccess: only Super Admin or allBranches user can grant it
+    if (defaultBranch) {
+      const validDefault = await Branch.findById(defaultBranch).lean();
+      if (!validDefault) {
+        return errorResponse(res, 'Specified default branch does not exist.', 'VALIDATION_ERROR', 400);
+      }
+      if (resolvedCompanies.length > 0 && !resolvedCompanies.includes(validDefault.company.toString())) {
+        return errorResponse(res, 'Default branch must belong to the user assigned company.', 'FORBIDDEN', 403);
+      }
+    }
+
     if (allBranchesAccess === true && !req.isSuperAdmin && !req.canAccessAllBranches) {
       return errorResponse(
         res,
@@ -145,16 +413,40 @@ export async function createUser(req, res, next) {
       name: name.trim(),
       email: normalizedEmail,
       passwordHash: password,
+      employeeCode: employeeCode ? String(employeeCode).trim() : '',
+      department: department ? String(department).trim() : '',
+      dataAccessScope: dataAccessScope || 'role_default',
       roles: roles || [],
-      assignedCompanies: assignedCompanies || [],
+      assignedCompanies: resolvedCompanies,
       assignedBranches: assignedBranches || [],
       defaultBranch: defaultBranch || null,
       allBranchesAccess: Boolean(allBranchesAccess),
       permissionOverrides: permissionOverrides || [],
-      status: 'active',
+      status: ['active', 'disabled'].includes(status) ? status : 'active',
     });
 
     await user.save();
+
+    await AuditLog.create({
+      action: 'USER_CREATED',
+      targetType: 'User',
+      targetId: user._id,
+      targetName: user.name,
+      company: resolvedCompanies[0] || null,
+      performedBy: req.user._id,
+      oldValues: null,
+      newValues: {
+        email: user.email,
+        employeeCode: user.employeeCode,
+        department: user.department,
+        roles: user.roles,
+        allBranchesAccess: user.allBranchesAccess,
+      },
+      reason: String(reason || '').trim(),
+      ipAddress: getClientIp(req),
+      details: { email: user.email, companiesCount: resolvedCompanies.length },
+    });
+
     const populated = await User.findById(user._id)
       .populate('roles')
       .populate('assignedCompanies', 'name')
@@ -171,7 +463,7 @@ export async function getUser(req, res, next) {
   try {
     const user = await User.findById(req.params.id)
       .populate('roles')
-      .populate('assignedCompanies', 'name mailingName')
+      .populate('assignedCompanies', 'name mailingName enabledModules permissionCeilings')
       .populate('assignedBranches', 'name code city company')
       .populate('defaultBranch', 'name code city');
 
@@ -179,32 +471,29 @@ export async function getUser(req, res, next) {
       return errorResponse(res, 'User not found.', 'NOT_FOUND', 404);
     }
 
-    const rawPermissions = [];
-    const revokedPermissions = new Set();
+    const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
+    const targetIsSuper = isUserDocSuperAdmin(user);
 
-    (user.roles || []).forEach((r) => {
-      if (r && r.status !== 'inactive') {
-        (r.permissions || []).forEach((p) => rawPermissions.push(p));
+    if (!req.isSuperAdmin) {
+      if (targetIsSuper) {
+        return errorResponse(res, 'Access denied: Cannot inspect Super Admin accounts.', 'FORBIDDEN', 403);
       }
-    });
-
-    (user.permissionOverrides || []).forEach((p) => {
-      if (typeof p === 'string') {
-        if (p.startsWith('-')) {
-          revokedPermissions.add(p.slice(1).trim());
-        } else {
-          rawPermissions.push(p.trim());
-        }
+      const targetCompanies = resolveAssignedCompanyIds(user);
+      if (!targetCompanies.some((c) => assignedCompanyIds.includes(c))) {
+        return errorResponse(res, 'Cross-company user access denied.', 'FORBIDDEN', 403);
       }
+    }
+
+    const settings = await getOrCreateGlobalSettings();
+    const authCtx = aggregateUserAuthorization({
+      user,
+      company: user.assignedCompanies?.[0] || null,
+      systemSettings: settings,
     });
-
-    // Role permissions are source of truth
-
-    const expanded = expandEffectivePermissions(rawPermissions);
-    const effectivePermissions = expanded.filter((p) => !revokedPermissions.has(p));
 
     const userDoc = user.toObject();
-    userDoc.effectivePermissions = effectivePermissions;
+    userDoc.effectivePermissions = authCtx.effectivePermissions;
+    userDoc.effectiveDataScope = authCtx.dataAccessScope;
 
     return successResponse(res, { user: userDoc });
   } catch (err) {
@@ -217,6 +506,9 @@ export async function updateUser(req, res, next) {
     const { id } = req.params;
     const {
       name,
+      employeeCode,
+      department,
+      dataAccessScope,
       roles,
       assignedCompanies,
       assignedBranches,
@@ -224,6 +516,8 @@ export async function updateUser(req, res, next) {
       allBranchesAccess,
       permissionOverrides,
       password,
+      reason = '',
+      status,
     } = req.body;
 
     const user = await User.findById(id).populate('roles');
@@ -231,19 +525,113 @@ export async function updateUser(req, res, next) {
       return errorResponse(res, 'User not found.', 'NOT_FOUND', 404);
     }
 
-    // Check if target user is super_admin and this action changes their role or removes it
-    const isTargetSuperAdmin = user.roles.some((r) => r.key === 'super_admin');
+    const oldUserSnapshot = {
+      name: user.name,
+      employeeCode: user.employeeCode || '',
+      department: user.department || '',
+      dataAccessScope: user.dataAccessScope || 'role_default',
+      status: user.status,
+      roles: (user.roles || []).map((r) => (r._id || r).toString()),
+      assignedBranches: (user.assignedBranches || []).map((b) => b.toString()),
+      allBranchesAccess: Boolean(user.allBranchesAccess),
+      permissionOverrides: [...(user.permissionOverrides || [])],
+    };
+
+    const isTargetSuperAdmin = isUserDocSuperAdmin(user);
+    if (
+      isTargetSuperAdmin &&
+      req.body?.email !== undefined &&
+      String(req.body.email).trim().toLowerCase() !== CANONICAL_SUPER_ADMIN_EMAIL
+    ) {
+      return errorResponse(
+        res,
+        `Canonical Super Admin login email (${CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL}) cannot be modified.`,
+        'CANONICAL_EMAIL_LOCKED',
+        400
+      );
+    }
+    const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
+    const existingTargetCompanies = resolveAssignedCompanyIds(user);
+
+    if (!req.isSuperAdmin) {
+      if (isTargetSuperAdmin) {
+        return errorResponse(
+          res,
+          'Forbidden: Only a Super Admin can modify a Super Admin user.',
+          'FORBIDDEN',
+          403
+        );
+      }
+      if (!existingTargetCompanies.some((c) => assignedCompanyIds.includes(c))) {
+        return errorResponse(
+          res,
+          'Cross-company access denied: User belongs to another company.',
+          'FORBIDDEN',
+          403
+        );
+      }
+    }
+
+    const settings = await getOrCreateGlobalSettings();
+    const minPwdLen = settings?.security?.enforcePasswordMinLength || 8;
+
+    let resolvedCompanies = existingTargetCompanies;
+    if (assignedCompanies !== undefined) {
+      const nextCompanies = Array.isArray(assignedCompanies)
+        ? assignedCompanies.map((c) => (typeof c === 'object' && c !== null ? (c._id || c).toString() : String(c))).filter(Boolean)
+        : [];
+
+      if (!req.isSuperAdmin) {
+        if (nextCompanies.length === 0) {
+          return errorResponse(res, 'User must remain assigned to at least one company.', 'VALIDATION_ERROR', 400);
+        }
+        const unauthorizedCompanies = nextCompanies.filter((cid) => !assignedCompanyIds.includes(cid));
+        if (unauthorizedCompanies.length > 0) {
+          return errorResponse(
+            res,
+            'Cross-company access denied: Cannot assign user to a company outside your authority.',
+            'FORBIDDEN',
+            403
+          );
+        }
+      }
+      if (nextCompanies.length > 0) {
+        const validCompanies = await Company.find({ _id: { $in: nextCompanies } });
+        if (validCompanies.length !== nextCompanies.length) {
+          return errorResponse(res, 'One or more assigned companies do not exist.', 'VALIDATION_ERROR', 400);
+        }
+      }
+      resolvedCompanies = nextCompanies;
+      user.assignedCompanies = resolvedCompanies;
+    }
+
+    const primaryCompanyDoc =
+      resolvedCompanies.length > 0
+        ? await Company.findById(resolvedCompanies[0]).select('name enabledModules permissionCeilings').lean()
+        : null;
 
     if (roles !== undefined) {
-      // Role checks: Non-super-admins cannot assign or remove super_admin
       const roleDocs = await Role.find({ _id: { $in: roles } });
-      const willBeSuperAdmin = roleDocs.some((r) => r.key === 'super_admin');
+      if (roleDocs.length !== roles.length) {
+        return errorResponse(res, 'One or more selected roles do not exist.', 'VALIDATION_ERROR', 400);
+      }
 
+      const willBeSuperAdmin = roleDocs.some((r) => r.key === 'super_admin');
       if (willBeSuperAdmin && !req.isSuperAdmin) {
         return errorResponse(res, 'Only a Super Admin can assign the Super Admin role.', 'FORBIDDEN', 403);
       }
+      if (willBeSuperAdmin && !isTargetSuperAdmin) {
+        const superExists = await hasSuperAdmin();
+        if (superExists || user.email !== CANONICAL_SUPER_ADMIN_EMAIL) {
+          return errorResponse(
+            res,
+            `Only one canonical Super Admin account (${CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL}) is permitted in the ERP.`,
+            'SINGLE_SUPER_ADMIN_ENFORCED',
+            400
+          );
+        }
+      }
 
-      // If user was Super Admin and won't be, ensure we're not removing the last Super Admin
       if (isTargetSuperAdmin && !willBeSuperAdmin) {
         const superAdminRole = await Role.findOne({ key: 'super_admin' });
         const activeCount = await User.countDocuments({
@@ -256,45 +644,121 @@ export async function updateUser(req, res, next) {
         }
       }
 
+      if (req.isSuperAdmin) {
+        for (const r of roleDocs) {
+          if (r.company && !resolvedCompanies.includes(r.company.toString())) {
+            return errorResponse(
+              res,
+              `Cross-company role denied: Role "${r.name}" belongs to a different company.`,
+              'FORBIDDEN',
+              403
+            );
+          }
+          if (r.key !== 'super_admin' && !isRoleDocCompanyAdmin(r)) {
+            return errorResponse(
+              res,
+              `Super Admin can only assign platform Super Admin or per-company Company Admin roles. Operational roles like "${r.name}" are managed by the Company Admin.`,
+              'FORBIDDEN',
+              403
+            );
+          }
+        }
+      } else {
+        for (const r of roleDocs) {
+          if (!r.company) {
+            return errorResponse(
+              res,
+              `Unauthorized role assignment: Global role "${r.name}" cannot be assigned by Company Admin.`,
+              'FORBIDDEN',
+              403
+            );
+          }
+          if (!resolvedCompanies.includes(r.company.toString())) {
+            return errorResponse(
+              res,
+              `Cross-company role denied: Role "${r.name}" belongs to another company.`,
+              'FORBIDDEN',
+              403
+            );
+          }
+          if (!r.isSystem) {
+            const check = validateAndFilterPermissionsForActor({
+              permissions: r.permissions || [],
+              isSuperAdmin: false,
+              userPermissions: req.userPermissions,
+              company: primaryCompanyDoc,
+              systemSettings: settings,
+            });
+            if (!check.valid) {
+              return errorResponse(
+                res,
+                `Privilege escalation denied for role "${r.name}": ${check.message}`,
+                'FORBIDDEN',
+                403
+              );
+            }
+          }
+        }
+      }
+
+      const duplicateAdminError = await findDuplicateCompanyAdminConflict({
+        roleDocs,
+        resolvedCompanies,
+        excludeUserId: user._id,
+      });
+      if (duplicateAdminError) {
+        return errorResponse(res, duplicateAdminError, 'DUPLICATE_COMPANY_ADMIN', 409);
+      }
+
       user.roles = roles;
+      user.tokenVersion = Number(user.tokenVersion || 0) + 1;
     }
 
-    // Privilege escalation check on permission overrides
     if (permissionOverrides !== undefined) {
       if (Array.isArray(permissionOverrides) && permissionOverrides.length > 0 && !req.isSuperAdmin) {
         const positiveOverrides = permissionOverrides
           .filter((p) => typeof p === 'string' && !p.startsWith('-'))
           .map((p) => p.trim());
-        const unauthorized = positiveOverrides.filter((p) => !req.userPermissions.includes(p));
-        if (unauthorized.length > 0) {
-          return errorResponse(
-            res,
-            `Privilege escalation detected: You cannot delegate permissions you do not possess (${unauthorized.join(', ')}).`,
-            'FORBIDDEN',
-            403
-          );
+        const check = validateAndFilterPermissionsForActor({
+          permissions: positiveOverrides,
+          isSuperAdmin: false,
+          userPermissions: req.userPermissions,
+          company: primaryCompanyDoc,
+          systemSettings: settings,
+        });
+        if (!check.valid) {
+          return errorResponse(res, check.message, check.code || 'FORBIDDEN', 403);
         }
       }
       user.permissionOverrides = permissionOverrides;
+      user.tokenVersion = Number(user.tokenVersion || 0) + 1;
     }
 
-    // Validate assigned branches if provided
     if (assignedBranches !== undefined && Array.isArray(assignedBranches) && assignedBranches.length > 0) {
-      const validBranches = await Branch.find({ _id: { $in: assignedBranches } });
+      const validBranches = await Branch.find({ _id: { $in: assignedBranches } }).lean();
       if (validBranches.length !== assignedBranches.length) {
         return errorResponse(res, 'One or more assigned branches do not exist.', 'VALIDATION_ERROR', 400);
       }
-    }
-
-    // Validate default branch if provided
-    if (defaultBranch !== undefined && defaultBranch !== null && defaultBranch !== '') {
-      const validDefault = await Branch.findById(defaultBranch);
-      if (!validDefault) {
-        return errorResponse(res, 'Specified default branch does not exist.', 'VALIDATION_ERROR', 400);
+      if (resolvedCompanies.length > 0 && validBranches.some((b) => !resolvedCompanies.includes(b.company.toString()))) {
+        return errorResponse(
+          res,
+          'Cross-company branch denied: Assigned branches must belong to the user assigned company.',
+          'FORBIDDEN',
+          403
+        );
       }
     }
 
-    // Privilege escalation check on allBranchesAccess
+    if (defaultBranch !== undefined && defaultBranch !== null && defaultBranch !== '') {
+      const validDefault = await Branch.findById(defaultBranch).lean();
+      if (!validDefault) {
+        return errorResponse(res, 'Specified default branch does not exist.', 'VALIDATION_ERROR', 400);
+      }
+      if (resolvedCompanies.length > 0 && !resolvedCompanies.includes(validDefault.company.toString())) {
+        return errorResponse(res, 'Default branch must belong to the user assigned company.', 'FORBIDDEN', 403);
+      }
+    }
+
     if (allBranchesAccess !== undefined && allBranchesAccess !== user.allBranchesAccess) {
       if (!req.isSuperAdmin && !req.canAccessAllBranches) {
         return errorResponse(
@@ -307,15 +771,142 @@ export async function updateUser(req, res, next) {
       user.allBranchesAccess = Boolean(allBranchesAccess);
     }
 
+    if (status && ['active', 'disabled'].includes(status)) {
+      if (isTargetSuperAdmin && status === 'disabled') {
+        const superAdminRole = await Role.findOne({ key: 'super_admin' });
+        const activeCount = await User.countDocuments({
+          _id: { $ne: user._id },
+          roles: superAdminRole._id,
+          status: 'active',
+        });
+        if (activeCount === 0) {
+          return errorResponse(res, 'Cannot disable the last active Super Admin.', 'LAST_SUPER_ADMIN', 400);
+        }
+      }
+      user.status = status;
+    }
+
     if (name) user.name = name.trim();
-    if (assignedCompanies !== undefined) user.assignedCompanies = assignedCompanies;
+    if (employeeCode !== undefined) user.employeeCode = String(employeeCode || '').trim();
+    if (department !== undefined) user.department = String(department || '').trim();
+    if (dataAccessScope !== undefined) {
+      if (dataAccessScope === 'all_branches' && !req.isSuperAdmin && !req.canAccessAllBranches) {
+        return errorResponse(
+          res,
+          'Privilege escalation detected: Cannot grant all-branches data scope without all-branches authority.',
+          'FORBIDDEN',
+          403
+        );
+      }
+      user.dataAccessScope = dataAccessScope || 'role_default';
+    }
     if (assignedBranches !== undefined) user.assignedBranches = assignedBranches;
     if (defaultBranch !== undefined) user.defaultBranch = defaultBranch || null;
-    if (password && password.length >= 8) {
+
+    if (password !== undefined && password !== '') {
+      if (password.length < minPwdLen) {
+        return errorResponse(
+          res,
+          `Password must be at least ${minPwdLen} characters long.`,
+          'VALIDATION_ERROR',
+          400
+        );
+      }
       user.passwordHash = password;
+      user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+      if (req.body.mustChangePassword !== undefined) {
+        user.mustChangePassword = Boolean(req.body.mustChangePassword);
+      }
     }
 
     await user.save();
+
+    const newRoleIds = (user.roles || []).map((r) => (r._id || r).toString());
+    const addedRoles = newRoleIds.filter((rId) => !oldUserSnapshot.roles.includes(rId));
+    const removedRoles = oldUserSnapshot.roles.filter((rId) => !newRoleIds.includes(rId));
+    const newBranchIds = (user.assignedBranches || []).map((b) => b.toString());
+    const branchesChanged =
+      oldUserSnapshot.allBranchesAccess !== Boolean(user.allBranchesAccess) ||
+      JSON.stringify([...oldUserSnapshot.assignedBranches].sort()) !== JSON.stringify([...newBranchIds].sort());
+
+    const auditDocs = [
+      {
+        action: 'USER_UPDATED',
+        targetType: 'User',
+        targetId: user._id,
+        targetName: user.name,
+        company: resolvedCompanies[0] || null,
+        performedBy: req.user._id,
+        oldValues: oldUserSnapshot,
+        newValues: {
+          name: user.name,
+          employeeCode: user.employeeCode,
+          department: user.department,
+          dataAccessScope: user.dataAccessScope,
+          status: user.status,
+          roles: newRoleIds,
+          assignedBranches: newBranchIds,
+          allBranchesAccess: Boolean(user.allBranchesAccess),
+        },
+        reason: String(reason || '').trim(),
+        ipAddress: getClientIp(req),
+        details: { status: user.status },
+      },
+    ];
+
+    if (addedRoles.length > 0) {
+      auditDocs.push({
+        action: 'USER_ROLE_ASSIGNED',
+        targetType: 'User',
+        targetId: user._id,
+        targetName: user.name,
+        company: resolvedCompanies[0] || null,
+        performedBy: req.user._id,
+        oldValues: { roles: oldUserSnapshot.roles },
+        newValues: { addedRoles, roles: newRoleIds },
+        reason: String(reason || '').trim(),
+        ipAddress: getClientIp(req),
+      });
+    }
+
+    if (removedRoles.length > 0) {
+      auditDocs.push({
+        action: 'USER_ROLE_REMOVED',
+        targetType: 'User',
+        targetId: user._id,
+        targetName: user.name,
+        company: resolvedCompanies[0] || null,
+        performedBy: req.user._id,
+        oldValues: { removedRoles, roles: oldUserSnapshot.roles },
+        newValues: { roles: newRoleIds },
+        reason: String(reason || '').trim(),
+        ipAddress: getClientIp(req),
+      });
+    }
+
+    if (branchesChanged) {
+      auditDocs.push({
+        action: 'BRANCH_ACCESS_CHANGED',
+        targetType: 'User',
+        targetId: user._id,
+        targetName: user.name,
+        company: resolvedCompanies[0] || null,
+        performedBy: req.user._id,
+        oldValues: {
+          assignedBranches: oldUserSnapshot.assignedBranches,
+          allBranchesAccess: oldUserSnapshot.allBranchesAccess,
+        },
+        newValues: {
+          assignedBranches: newBranchIds,
+          allBranchesAccess: Boolean(user.allBranchesAccess),
+        },
+        reason: String(reason || '').trim(),
+        ipAddress: getClientIp(req),
+      });
+    }
+
+    await AuditLog.create(auditDocs);
+
     const updated = await User.findById(user._id)
       .populate('roles')
       .populate('assignedCompanies', 'name')
@@ -342,9 +933,25 @@ export async function updateUserStatus(req, res, next) {
       return errorResponse(res, 'User not found.', 'NOT_FOUND', 404);
     }
 
-    // Protect against disabling the last active Super Admin
-    const isSuperAdmin = user.roles.some((r) => r.key === 'super_admin');
-    if (isSuperAdmin && status === 'disabled') {
+    const isTargetSuperAdmin = isUserDocSuperAdmin(user);
+    const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
+
+    if (!req.isSuperAdmin) {
+      if (isTargetSuperAdmin) {
+        return errorResponse(
+          res,
+          'Forbidden: Only a Super Admin can enable or disable a Super Admin user.',
+          'FORBIDDEN',
+          403
+        );
+      }
+      const targetCompanies = resolveAssignedCompanyIds(user);
+      if (!targetCompanies.some((c) => assignedCompanyIds.includes(c))) {
+        return errorResponse(res, 'Cross-company user status change denied.', 'FORBIDDEN', 403);
+      }
+    }
+
+    if (isTargetSuperAdmin && status === 'disabled') {
       const superAdminRole = await Role.findOne({ key: 'super_admin' });
       const activeCount = await User.countDocuments({
         _id: { $ne: user._id },
@@ -357,11 +964,83 @@ export async function updateUserStatus(req, res, next) {
     }
 
     user.status = status;
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
     await user.save({ validateBeforeSave: false });
+
+    await AuditLog.create({
+      action: 'USER_STATUS_CHANGED',
+      targetId: user._id,
+      targetName: user.name,
+      company: resolveAssignedCompanyIds(user)[0] || null,
+      performedBy: req.user._id,
+      details: { status: user.status },
+    });
 
     return successResponse(res, {
       message: `User status updated to ${status}.`,
       user: { id: user._id, status: user.status },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resetUserPassword(req, res, next) {
+  try {
+    const { id } = req.params;
+    const { newPassword } = req.body;
+
+    const settings = await getOrCreateGlobalSettings();
+    const minPwdLen = settings?.security?.enforcePasswordMinLength || 8;
+
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < minPwdLen) {
+      return errorResponse(
+        res,
+        `New password must be at least ${minPwdLen} characters long.`,
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const user = await User.findById(id).populate('roles');
+    if (!user) {
+      return errorResponse(res, 'User not found.', 'NOT_FOUND', 404);
+    }
+
+    const isTargetSuperAdmin = isUserDocSuperAdmin(user);
+    const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
+
+    if (!req.isSuperAdmin) {
+      if (isTargetSuperAdmin) {
+        return errorResponse(
+          res,
+          'Forbidden: Only a Super Admin can reset a Super Admin password.',
+          'FORBIDDEN',
+          403
+        );
+      }
+      const targetCompanies = resolveAssignedCompanyIds(user);
+      if (!targetCompanies.some((c) => assignedCompanyIds.includes(c))) {
+        return errorResponse(res, 'Cross-company password reset denied.', 'FORBIDDEN', 403);
+      }
+    }
+
+    user.passwordHash = newPassword;
+    user.mustChangePassword = req.body.requirePasswordChange !== false;
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+    await user.save();
+
+    await AuditLog.create({
+      action: 'USER_PASSWORD_RESET',
+      targetId: user._id,
+      targetName: user.name,
+      company: resolveAssignedCompanyIds(user)[0] || null,
+      performedBy: req.user._id,
+      details: { resetBy: req.user.email },
+    });
+
+    return successResponse(res, {
+      message: `Password reset successfully for "${user.name}".`,
     });
   } catch (err) {
     next(err);

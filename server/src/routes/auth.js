@@ -6,6 +6,7 @@ import {
   login,
   logout,
   getCurrentUser,
+  changePassword,
 } from '../controllers/authController.js';
 import { authenticate } from '../middleware/auth.js';
 
@@ -31,5 +32,6 @@ router.post('/setup-admin', authLimiter, setupSuperAdmin);
 router.post('/login', authLimiter, login);
 router.post('/logout', logout);
 router.get('/me', authenticate, getCurrentUser);
+router.post('/change-password', authenticate, changePassword);
 
 export default router;

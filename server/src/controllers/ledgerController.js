@@ -13,7 +13,18 @@ import {
   getLedgerVoucherMovements,
   enrichLedgerWithBalances,
   getNextLedgerCode,
+  allocateNextLedgerCode,
+  resolveLedgerPrefix,
 } from '../services/ledgerService.js';
+import {
+  syncSequenceFloor,
+  assertCodeImmutable,
+} from '../services/codeGeneratorService.js';
+import {
+  validatePartyLedgerConflicts,
+  syncLedgerToPartyMaster,
+  unlinkPartyFromDeletedLedger,
+} from '../services/partySyncService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 /**
@@ -271,10 +282,40 @@ export async function createLedger(req, res, next) {
       return errorResponse(res, 'Opening balance type must be either "Dr" or "Cr".', 'INVALID_BALANCE_TYPE', 400);
     }
 
-    let finalCode = (code || '').trim();
-    if (!finalCode) {
-      finalCode = await getNextLedgerCode(companyId, accountType);
+    const normalizedAccountType = ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(accountType)
+      ? accountType
+      : 'General Ledger';
+
+    let finalCode = (code || '').trim().toUpperCase();
+    const shouldAutoGenerate = Boolean(req.body.autoGenerateCode) || !finalCode;
+    if (shouldAutoGenerate) {
+      finalCode = await allocateNextLedgerCode(companyId, normalizedAccountType);
+    } else {
+      const existingCode = await Ledger.findOne({ company: companyId, code: finalCode })
+        .collation({ locale: 'en', strength: 2 })
+        .select('_id name')
+        .lean();
+      if (existingCode) {
+        return errorResponse(
+          res,
+          `Account code "${finalCode}" already exists in this company.`,
+          'DUPLICATE_LEDGER_CODE',
+          400
+        );
+      }
+      await syncSequenceFloor({
+        companyId,
+        branchId: null,
+        entityType: `Ledger:${resolveLedgerPrefix(normalizedAccountType)}`,
+        entityPrefix: resolveLedgerPrefix(normalizedAccountType),
+        codeValue: finalCode,
+      });
     }
+
+    await validatePartyLedgerConflicts(companyId, {
+      accountType: normalizedAccountType,
+      gstin: taxDetails?.gstin,
+    });
 
     const ledger = await Ledger.create({
       company: companyId,
@@ -347,6 +388,16 @@ export async function createLedger(req, res, next) {
       isActive: Boolean(isActive),
     });
 
+    let syncResult = null;
+    try {
+      syncResult = await syncLedgerToPartyMaster(ledger, {
+        userId: req.user?._id || null,
+      });
+    } catch (syncError) {
+      await Ledger.deleteOne({ _id: ledger._id });
+      throw syncError;
+    }
+
     const populated = await Ledger.findById(ledger._id)
       .populate({
         path: 'group',
@@ -358,11 +409,17 @@ export async function createLedger(req, res, next) {
       .populate('groupMapping.consolidationDebitGroup', 'name code')
       .populate('groupMapping.consolidationCreditGroup', 'name code');
 
-    return successResponse(res, { ledger: populated }, 201);
-
-    return successResponse(res, { ledger: populated }, 201);
+    return successResponse(res, { ledger: populated, syncedParty: syncResult }, 201);
   } catch (error) {
     if (error.code === 11000) {
+      if (error.keyPattern?.code || String(error.message || '').includes('code_1')) {
+        return errorResponse(
+          res,
+          `Account code "${req.body.code || ''}" already exists in this company.`,
+          'DUPLICATE_LEDGER_CODE',
+          400
+        );
+      }
       return errorResponse(
         res,
         `A ledger named "${req.body.name}" already exists in this company.`,
@@ -420,11 +477,20 @@ export async function createMultipleLedgers(req, res, next) {
       const bal = Number(item.openingBalance) || 0;
       const balType = ['Dr', 'Cr'].includes(item.openingBalanceType) ? item.openingBalanceType : 'Dr';
 
+      const itemCode = (item.code || '').trim().toUpperCase();
+      const resolvedItemType = ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(item.accountType)
+        ? item.accountType
+        : 'General Ledger';
+      const finalItemCode = (item.autoGenerateCode || !itemCode)
+        ? await allocateNextLedgerCode(companyId, resolvedItemType)
+        : itemCode;
+
       const created = await Ledger.create({
         company: companyId,
         name: item.name.trim(),
         alias: (item.alias || '').trim(),
-        code: (item.code || '').trim(),
+        code: finalItemCode,
+        accountType: resolvedItemType,
         group: item.group,
         openingBalance: Math.max(0, bal),
         openingBalanceType: balType,
@@ -433,6 +499,10 @@ export async function createMultipleLedgers(req, res, next) {
         defaultCreditPeriod: Math.max(0, parseInt(item.defaultCreditPeriod, 10) || 0),
         costCentresApplicable: Boolean(item.costCentresApplicable),
       });
+
+      if (['Customer', 'Vendor'].includes(created.accountType)) {
+        await syncLedgerToPartyMaster(created, { userId: req.user?._id || null });
+      }
 
       createdDocs.push(created);
     }
@@ -491,13 +561,33 @@ export async function updateLedger(req, res, next) {
       return errorResponse(res, 'Ledger not found.', 'NOT_FOUND', 404);
     }
 
-    // System ledger protection: cannot rename Cash or Profit & Loss A/c
+    const previousAccountType = ledger.accountType;
+
+    // Critical default account protection: preserve core name, accounting group, and active availability
     if (ledger.isSystem && name && name.trim().toLowerCase() !== ledger.name.toLowerCase()) {
       return errorResponse(
         res,
-        `Cannot rename system-defined ledger "${ledger.name}".`,
+        `Cannot rename default account "${ledger.name}". Core default accounts are required for statutory accounting integrity.`,
         'CANNOT_RENAME_SYSTEM_LEDGER',
         403
+      );
+    }
+
+    if (ledger.isSystem && groupId && groupId.toString() !== ledger.group.toString()) {
+      return errorResponse(
+        res,
+        `Cannot change the accounting group of default account "${ledger.name}".`,
+        'CANNOT_CHANGE_DEFAULT_GROUP',
+        403
+      );
+    }
+
+    if (ledger.isSystem && typeof isActive !== 'undefined' && !Boolean(isActive)) {
+      return errorResponse(
+        res,
+        `Default account "${ledger.name}" cannot be deactivated.`,
+        'CANNOT_DEACTIVATE_DEFAULT_LEDGER',
+        400
       );
     }
 
@@ -522,7 +612,30 @@ export async function updateLedger(req, res, next) {
     }
 
     if (typeof alias !== 'undefined') ledger.alias = alias.trim();
-    if (typeof code !== 'undefined') ledger.code = code.trim();
+    if (typeof code !== 'undefined') {
+      if (ledger.code) {
+        assertCodeImmutable(ledger.code, code, 'Ledger');
+      } else if (code.trim()) {
+        const cleanCode = code.trim().toUpperCase();
+        const existingCode = await Ledger.findOne({
+          company: companyId,
+          _id: { $ne: ledger._id },
+          code: cleanCode,
+        })
+          .collation({ locale: 'en', strength: 2 })
+          .select('_id')
+          .lean();
+        if (existingCode) {
+          return errorResponse(
+            res,
+            `Account code "${cleanCode}" already exists in this company.`,
+            'DUPLICATE_LEDGER_CODE',
+            400
+          );
+        }
+        ledger.code = cleanCode;
+      }
+    }
     if (typeof description !== 'undefined') ledger.description = description.trim();
     if (typeof paymentTerms !== 'undefined') ledger.paymentTerms = paymentTerms.trim();
 
@@ -640,7 +753,18 @@ export async function updateLedger(req, res, next) {
       ledger.isActive = Boolean(isActive);
     }
 
+    await validatePartyLedgerConflicts(companyId, {
+      accountType: ledger.accountType,
+      gstin: ledger.taxDetails?.gstin,
+      excludeLedgerId: ledger._id,
+    });
+
     await ledger.save();
+
+    const syncResult = await syncLedgerToPartyMaster(ledger, {
+      previousAccountType,
+      userId: req.user?._id || null,
+    });
 
     const updated = await Ledger.findById(ledger._id)
       .populate({
@@ -653,9 +777,17 @@ export async function updateLedger(req, res, next) {
       .populate('groupMapping.consolidationDebitGroup', 'name code')
       .populate('groupMapping.consolidationCreditGroup', 'name code');
 
-    return successResponse(res, { ledger: updated });
+    return successResponse(res, { ledger: updated, syncedParty: syncResult });
   } catch (error) {
     if (error.code === 11000) {
+      if (error.keyPattern?.code || String(error.message || '').includes('code_1')) {
+        return errorResponse(
+          res,
+          `Account code "${req.body.code || ''}" already exists in this company.`,
+          'DUPLICATE_LEDGER_CODE',
+          400
+        );
+      }
       return errorResponse(
         res,
         `A ledger named "${req.body.name}" already exists in this company.`,
@@ -696,6 +828,7 @@ export async function deleteLedger(req, res, next) {
     const ledger = await validateLedgerDeletion(companyId, id);
 
     await Ledger.deleteOne({ _id: id });
+    await unlinkPartyFromDeletedLedger(companyId, id, req.user?._id || null);
 
     return successResponse(res, { deletedId: id, name: ledger.name });
   } catch (error) {

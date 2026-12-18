@@ -4,6 +4,10 @@ import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import Branch from '../models/Branch.js';
+import {
+  previewNextCode,
+  allocateNextCode,
+} from './codeGeneratorService.js';
 
 export const STANDARD_SERVICE_TYPES = [
   { code: 'MSC', name: 'Maintenance Services' },
@@ -13,33 +17,45 @@ export const STANDARD_SERVICE_TYPES = [
   { code: 'ITS', name: 'IT & Software Subscription Services' },
   { code: 'HKP', name: 'Housekeeping & Facility Services' },
   { code: 'LOG', name: 'Logistics, Freight & Courier Charges' },
+  { code: 'ADV', name: 'Advertising & Marketing Services' },
   { code: 'AUD', name: 'Statutory & Internal Audit Charges' },
   { code: 'OTH', name: 'Other Service Charges' },
 ];
 
 /**
- * Generate sequential service code for a company (e.g. SCO-0001).
+ * Preview sequential service code for a company (e.g. SCO-0001 or JAM-SCO-0001 when unit-scoped).
  */
-export async function getNextServiceCode(companyId, prefix = 'SCO') {
-  const codePrefix = `${prefix}-`;
+export async function getNextServiceCode(companyId, prefix = 'SCO', branchId = null) {
+  const cleanPrefix = (prefix || 'SCO').trim().toUpperCase() || 'SCO';
+  const result = await previewNextCode({
+    companyId,
+    branchId: branchId || null,
+    entityType: `ServiceChargeOther:${cleanPrefix}`,
+    entityPrefix: cleanPrefix,
+    padLength: 4,
+    model: ServiceChargeOther,
+    companyField: 'company',
+    codeField: 'serviceCode',
+  });
+  return result.code;
+}
 
-  const latest = await ServiceChargeOther.findOne({
-    company: companyId,
-    serviceCode: new RegExp(`^${codePrefix}\\d+$`),
-  })
-    .sort({ serviceCode: -1 })
-    .lean();
-
-  let nextSeq = 1;
-  if (latest && latest.serviceCode) {
-    const parts = latest.serviceCode.split('-');
-    const lastNum = parseInt(parts[parts.length - 1], 10);
-    if (!isNaN(lastNum)) {
-      nextSeq = lastNum + 1;
-    }
-  }
-
-  return `${codePrefix}${String(nextSeq).padStart(4, '0')}`;
+/**
+ * Atomically allocate sequential service code for a company/unit.
+ */
+export async function allocateNextServiceCode(companyId, prefix = 'SCO', branchId = null) {
+  const cleanPrefix = (prefix || 'SCO').trim().toUpperCase() || 'SCO';
+  const result = await allocateNextCode({
+    companyId,
+    branchId: branchId || null,
+    entityType: `ServiceChargeOther:${cleanPrefix}`,
+    entityPrefix: cleanPrefix,
+    padLength: 4,
+    model: ServiceChargeOther,
+    companyField: 'company',
+    codeField: 'serviceCode',
+  });
+  return result.code;
 }
 
 /**
@@ -186,6 +202,22 @@ export async function calculateServiceChargeStats(companyId) {
   };
 }
 
+const ALLOWED_SORT_FIELDS = new Set([
+  'serviceCode',
+  'serviceName',
+  'serviceType',
+  'serviceTypeCode',
+  'tdsPercentage',
+  'defaultTaxRate',
+  'status',
+  'createdAt',
+  'updatedAt',
+]);
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /**
  * List Service Charges - Others with search, filters and pagination.
  */
@@ -194,6 +226,7 @@ export async function listServiceCharges(companyId, {
   serviceType = '',
   status = '',
   branchId = '',
+  branch = '',
   tdsApplicable = '',
   page = 1,
   limit = 25,
@@ -203,17 +236,30 @@ export async function listServiceCharges(companyId, {
   await seedCompanyDefaultServiceCharges(companyId);
 
   const filter = { company: companyId };
+  const andConditions = [];
 
-  if (status) {
-    filter.status = status;
+  if (status && status.trim()) {
+    filter.status = status.trim();
   }
 
-  if (serviceType) {
-    filter.serviceType = serviceType;
+  if (serviceType && serviceType.trim()) {
+    const trimmedType = serviceType.trim();
+    const exactTypeRegex = new RegExp(`^${escapeRegex(trimmedType)}$`, 'i');
+    andConditions.push({
+      $or: [
+        { serviceTypeCode: trimmedType.toUpperCase() },
+        { serviceType: exactTypeRegex },
+      ],
+    });
   }
 
-  if (branchId) {
-    filter.branch = branchId;
+  const effectiveBranch = branchId || branch;
+  if (effectiveBranch) {
+    if (effectiveBranch === 'global' || effectiveBranch === 'null' || effectiveBranch === 'none') {
+      filter.branch = null;
+    } else {
+      filter.branch = effectiveBranch;
+    }
   }
 
   if (tdsApplicable !== undefined && tdsApplicable !== '' && tdsApplicable !== 'all') {
@@ -221,20 +267,28 @@ export async function listServiceCharges(companyId, {
   }
 
   if (search && search.trim()) {
-    const s = search.trim();
-    filter.$or = [
-      { serviceCode: { $regex: s, $options: 'i' } },
-      { serviceName: { $regex: s, $options: 'i' } },
-      { serviceType: { $regex: s, $options: 'i' } },
-      { serviceTypeCode: { $regex: s, $options: 'i' } },
-      { serviceNature: { $regex: s, $options: 'i' } },
-    ];
+    const escaped = escapeRegex(search.trim());
+    andConditions.push({
+      $or: [
+        { serviceCode: { $regex: escaped, $options: 'i' } },
+        { serviceName: { $regex: escaped, $options: 'i' } },
+        { serviceType: { $regex: escaped, $options: 'i' } },
+        { serviceTypeCode: { $regex: escaped, $options: 'i' } },
+        { serviceNature: { $regex: escaped, $options: 'i' } },
+        { remarks: { $regex: escaped, $options: 'i' } },
+      ],
+    });
+  }
+
+  if (andConditions.length > 0) {
+    filter.$and = andConditions;
   }
 
   const numPage = Math.max(1, parseInt(page, 10) || 1);
   const numLimit = Math.max(1, parseInt(limit, 10) || 25);
   const skip = (numPage - 1) * numLimit;
-  const sortDirection = sortOrder.toLowerCase() === 'asc' ? 1 : -1;
+  const resolvedSortBy = ALLOWED_SORT_FIELDS.has(sortBy) ? sortBy : 'createdAt';
+  const sortDirection = String(sortOrder).toLowerCase() === 'asc' ? 1 : -1;
 
   const [items, totalCount] = await Promise.all([
     ServiceChargeOther.find(filter)
@@ -242,8 +296,8 @@ export async function listServiceCharges(companyId, {
       .populate('expenseAccount', 'name code accountType')
       .populate('serviceProvider', 'name code accountType phone')
       .populate('tdsAccount', 'name code accountType')
-      .populate('tdsConfiguration', 'ruleName documentNumber tdsNature thresholdAmount')
-      .sort({ [sortBy]: sortDirection })
+      .populate('tdsConfiguration', 'ruleName documentNumber tdsNature tdsPercentage thresholdAmount')
+      .sort({ [resolvedSortBy]: sortDirection })
       .skip(skip)
       .limit(numLimit)
       .lean(),

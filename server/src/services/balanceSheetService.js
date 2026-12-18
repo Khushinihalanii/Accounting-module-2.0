@@ -8,6 +8,7 @@ import { parseDateBounds } from './dayBookService.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
+import { getFinancialYearBounds, getFinancialYearLabel } from './invoiceBillingHelper.js';
 
 /**
  * Generate a complete, hierarchical Balance Sheet Report as of a specific cut-off date.
@@ -66,14 +67,26 @@ export async function getBalanceSheet(companyId, query = {}) {
     throw err;
   }
 
-  // 2. Parse As-on cut-off date
-  // Balance sheet uses a single cut-off date. We accept asOnDate, toDate, or date.
+  // 2. Parse As-on cut-off date / Financial Year
+  // Balance sheet uses a single cut-off date. Accept asOnDate, toDate, date, or financialYear.
   const rawCutoff = query.asOnDate || query.toDate || query.date;
   let cutoffDate = null;
+  let fyApplied = '';
 
   if (rawCutoff) {
     const { to } = parseDateBounds(null, rawCutoff);
     cutoffDate = to;
+    if (to) {
+      fyApplied = getFinancialYearLabel(to, company.financialYearFrom);
+    }
+  } else if (query.financialYear && String(query.financialYear).trim().toUpperCase() !== 'ALL') {
+    const fyMatch = String(query.financialYear).trim().match(/^(\d{4})(?:-(\d{2,4}))?$/);
+    if (fyMatch) {
+      const startYear = parseInt(fyMatch[1], 10);
+      fyApplied = `${startYear}-${String(startYear + 1).slice(-2)}`;
+      const { end } = getFinancialYearBounds(new Date(startYear, 6, 1), company.financialYearFrom);
+      cutoffDate = end;
+    }
   }
 
   // 3. Load all Accounting Groups for this company with nature Assets or Liabilities
@@ -334,6 +347,10 @@ export async function getBalanceSheet(companyId, query = {}) {
       }
     }
 
+    const openingAmt = Number(ledger.openingBalance) || 0;
+    const openingType = ledger.openingBalanceType || (nature === 'Assets' ? 'Dr' : 'Cr');
+    const openingSignedDr = openingType === 'Cr' ? -openingAmt : openingAmt;
+
     const enriched = {
       _id: ledger._id,
       name: ledger.name,
@@ -347,11 +364,12 @@ export async function getBalanceSheet(companyId, query = {}) {
       originalGroupId: group._id ? group._id.toString() : 'unassigned',
       originalGroupName: group.name || 'Unassigned',
       isBankOverdraft: isReclassifiedToOverdraft || isBankODAccount,
-      openingBalance: ledger.openingBalance || 0,
-      openingBalanceType: ledger.openingBalanceType || (nature === 'Assets' ? 'Dr' : 'Cr'),
+      openingBalance: openingAmt,
+      openingBalanceType: openingType,
+      openingSignedDr,
       totalDebit: mov.totalDebit,
       totalCredit: mov.totalCredit,
-      closingBalance: Math.abs(normalAmount),
+      closingBalance: Math.round(Math.abs(normalAmount) * 100) / 100,
       closingBalanceType:
         normalAmount >= 0
           ? presentationNature === 'Assets'
@@ -363,6 +381,7 @@ export async function getBalanceSheet(companyId, query = {}) {
       normalAmount,
       isSystem: Boolean(ledger.isSystem),
       isPLLedger,
+      adjustmentAmount: isPLLedger ? netProfit : 0,
       currentPeriodNetProfit: isPLLedger ? netProfit : undefined,
     };
 
@@ -395,13 +414,15 @@ export async function getBalanceSheet(companyId, query = {}) {
         originalGroupName: capitalGroup.name,
         openingBalance: 0,
         openingBalanceType: 'Cr',
+        openingSignedDr: 0,
         totalDebit: 0,
         totalCredit: 0,
-        closingBalance: Math.abs(netProfit),
+        closingBalance: Math.round(Math.abs(netProfit) * 100) / 100,
         closingBalanceType: netProfit >= 0 ? 'Cr' : 'Dr',
         normalAmount: netProfit,
         isSystem: true,
         isPLLedger: true,
+        adjustmentAmount: netProfit,
         currentPeriodNetProfit: netProfit,
       };
       enrichedLedgers.push(virtualPL);
@@ -422,6 +443,18 @@ export async function getBalanceSheet(companyId, query = {}) {
     const directLedgers = ledgersByGroup.get(gIdStr) || [];
     const directTotal = Math.round(
       directLedgers.reduce((sum, l) => sum + l.normalAmount, 0) * 100
+    ) / 100;
+    const directTotalDebit = Math.round(
+      directLedgers.reduce((sum, l) => sum + (Number(l.totalDebit) || 0), 0) * 100
+    ) / 100;
+    const directTotalCredit = Math.round(
+      directLedgers.reduce((sum, l) => sum + (Number(l.totalCredit) || 0), 0) * 100
+    ) / 100;
+    const directOpeningSignedDr = Math.round(
+      directLedgers.reduce((sum, l) => sum + (Number(l.openingSignedDr) || 0), 0) * 100
+    ) / 100;
+    const directAdjustmentAmount = Math.round(
+      directLedgers.reduce((sum, l) => sum + (Number(l.adjustmentAmount) || 0), 0) * 100
     ) / 100;
 
     const isOD =
@@ -449,6 +482,30 @@ export async function getBalanceSheet(companyId, query = {}) {
       totalLedgersCount: directLedgers.length,
       directTotal,
       totalAmount: directTotal,
+      directOpeningSignedDr,
+      openingSignedDr: directOpeningSignedDr,
+      openingBalance: Math.round(Math.abs(directOpeningSignedDr) * 100) / 100,
+      openingBalanceType:
+        directOpeningSignedDr > 0 ? 'Dr' : directOpeningSignedDr < 0 ? 'Cr' : (g.nature === 'Assets' ? 'Dr' : 'Cr'),
+      directTotalDebit,
+      totalDebit: directTotalDebit,
+      directTotalCredit,
+      totalCredit: directTotalCredit,
+      directAdjustmentAmount,
+      adjustmentAmount: directAdjustmentAmount,
+      closingBalance: Math.round(Math.abs(directTotal) * 100) / 100,
+      closingBalanceType:
+        directTotal > 0
+          ? g.nature === 'Assets'
+            ? 'Dr'
+            : 'Cr'
+          : directTotal < 0
+          ? g.nature === 'Assets'
+            ? 'Cr'
+            : 'Dr'
+          : g.nature === 'Assets'
+          ? 'Dr'
+          : 'Cr',
     });
   }
 
@@ -457,6 +514,15 @@ export async function getBalanceSheet(companyId, query = {}) {
     const odLedgers = ledgersByGroup.get('virtual-bank-od') || [];
     const directTotal = Math.round(
       odLedgers.reduce((sum, l) => sum + l.normalAmount, 0) * 100
+    ) / 100;
+    const directTotalDebit = Math.round(
+      odLedgers.reduce((sum, l) => sum + (Number(l.totalDebit) || 0), 0) * 100
+    ) / 100;
+    const directTotalCredit = Math.round(
+      odLedgers.reduce((sum, l) => sum + (Number(l.totalCredit) || 0), 0) * 100
+    ) / 100;
+    const directOpeningSignedDr = Math.round(
+      odLedgers.reduce((sum, l) => sum + (Number(l.openingSignedDr) || 0), 0) * 100
     ) / 100;
     const virtualODNode = {
       _id: 'virtual-bank-od',
@@ -475,6 +541,18 @@ export async function getBalanceSheet(companyId, query = {}) {
       totalLedgersCount: odLedgers.length,
       directTotal,
       totalAmount: directTotal,
+      directOpeningSignedDr,
+      openingSignedDr: directOpeningSignedDr,
+      openingBalance: Math.round(Math.abs(directOpeningSignedDr) * 100) / 100,
+      openingBalanceType: directOpeningSignedDr > 0 ? 'Dr' : 'Cr',
+      directTotalDebit,
+      totalDebit: directTotalDebit,
+      directTotalCredit,
+      totalCredit: directTotalCredit,
+      directAdjustmentAmount: 0,
+      adjustmentAmount: 0,
+      closingBalance: Math.round(Math.abs(directTotal) * 100) / 100,
+      closingBalanceType: directTotal >= 0 ? 'Cr' : 'Dr',
     };
     groupMap.set('virtual-bank-od', virtualODNode);
     if (loansLiabilityGroup && groupMap.has(loansLiabilityGroup._id.toString())) {
@@ -502,20 +580,54 @@ export async function getBalanceSheet(companyId, query = {}) {
     }
   }
 
-  // Bottom-up recursive rollup of group totals
+  // Bottom-up recursive rollup of group totals & opening/debit/credit/closing breakdown
   function rollupGroup(node, currentLevel = 0) {
     node.level = currentLevel;
     let subTotal = 0;
     let subCount = 0;
+    let subDebit = 0;
+    let subCredit = 0;
+    let subOpenSignedDr = 0;
+    let subAdjustment = 0;
 
     for (const child of node.subgroups) {
       rollupGroup(child, currentLevel + 1);
       subTotal += child.totalAmount;
       subCount += child.totalLedgersCount;
+      subDebit += child.totalDebit || 0;
+      subCredit += child.totalCredit || 0;
+      subOpenSignedDr += child.openingSignedDr || 0;
+      subAdjustment += child.adjustmentAmount || 0;
     }
 
     node.totalLedgersCount = node.directLedgersCount + subCount;
     node.totalAmount = Math.round((node.directTotal + subTotal) * 100) / 100;
+    node.totalDebit = Math.round(((node.directTotalDebit || 0) + subDebit) * 100) / 100;
+    node.totalCredit = Math.round(((node.directTotalCredit || 0) + subCredit) * 100) / 100;
+    node.openingSignedDr = Math.round(((node.directOpeningSignedDr || 0) + subOpenSignedDr) * 100) / 100;
+    node.openingBalance = Math.round(Math.abs(node.openingSignedDr) * 100) / 100;
+    node.openingBalanceType =
+      node.openingSignedDr > 0
+        ? 'Dr'
+        : node.openingSignedDr < 0
+        ? 'Cr'
+        : node.nature === 'Assets'
+        ? 'Dr'
+        : 'Cr';
+    node.adjustmentAmount = Math.round(((node.directAdjustmentAmount || 0) + subAdjustment) * 100) / 100;
+    node.closingBalance = Math.round(Math.abs(node.totalAmount) * 100) / 100;
+    node.closingBalanceType =
+      node.totalAmount > 0
+        ? node.nature === 'Assets'
+          ? 'Dr'
+          : 'Cr'
+        : node.totalAmount < 0
+        ? node.nature === 'Assets'
+          ? 'Cr'
+          : 'Dr'
+        : node.nature === 'Assets'
+        ? 'Dr'
+        : 'Cr';
   }
 
   for (const root of rootLiabilitiesGroups) {
@@ -588,6 +700,7 @@ export async function getBalanceSheet(companyId, query = {}) {
     period: {
       asOnDate: cutoffDate ? asOnDateStr : null,
       displayAsOnDate,
+      financialYear: fyApplied || null,
     },
     summary: {
       totalAssets,

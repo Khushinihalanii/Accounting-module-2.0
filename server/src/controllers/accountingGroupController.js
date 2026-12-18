@@ -6,10 +6,16 @@ import {
   isDescendantOrSelf,
   validateGroupDeletion,
   getNextAccountingGroupCode,
+  allocateNextAccountingGroupCode,
   copySingleGroup,
   copyMultipleGroups,
   previewCopyMultipleGroups,
 } from '../services/accountingGroupService.js';
+import {
+  MASTER_CODE_CONFIG,
+  syncSequenceFloor,
+  assertCodeImmutable,
+} from '../services/codeGeneratorService.js';
 import { resolveGroupClassification } from '../utils/accountingNature.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
@@ -127,6 +133,7 @@ export async function createAccountingGroup(req, res, next) {
       name,
       alias,
       code,
+      autoGenerateCode,
       parent,
       nature,
       affectsGrossProfit,
@@ -144,6 +151,7 @@ export async function createAccountingGroup(req, res, next) {
 
     const trimmedName = name.trim();
     const trimmedCode = (code || '').trim();
+    const shouldAutoGenerate = Boolean(autoGenerateCode) || !trimmedCode;
 
     // Check duplicate name within this company (case-insensitive)
     const existing = await AccountingGroup.findOne({
@@ -160,10 +168,10 @@ export async function createAccountingGroup(req, res, next) {
       );
     }
 
-    // Auto-generate code if not provided, or check duplicate code
+    // Auto-generate code atomically if requested or omitted, or check duplicate explicit code
     let finalCode = trimmedCode;
-    if (!finalCode) {
-      finalCode = await getNextAccountingGroupCode(companyId);
+    if (shouldAutoGenerate) {
+      finalCode = await allocateNextAccountingGroupCode(companyId);
     } else {
       const codeExists = await AccountingGroup.findOne({ company: companyId, code: finalCode });
       if (codeExists) {
@@ -174,6 +182,11 @@ export async function createAccountingGroup(req, res, next) {
           400
         );
       }
+      await syncSequenceFloor({
+        companyId,
+        ...MASTER_CODE_CONFIG.AccountingGroup,
+        codeValue: finalCode,
+      });
     }
 
     let resolvedNature = nature;
@@ -324,13 +337,14 @@ export async function createMultipleAccountingGroups(req, res, next) {
       const affectsGrossProfit = classification.affectsGrossProfit;
 
       let codeToUse = (item.code || '').trim();
-      if (!codeToUse) {
-        codeToUse = await getNextAccountingGroupCode(companyId);
-        while (created.some((c) => c.code === codeToUse)) {
-          const match = codeToUse.match(/^GRP-(\d+)$/i);
-          const nextNum = match ? parseInt(match[1], 10) + 1 : created.length + 1;
-          codeToUse = `GRP-${String(nextNum).padStart(3, '0')}`;
-        }
+      if (item.autoGenerateCode || !codeToUse) {
+        codeToUse = await allocateNextAccountingGroupCode(companyId);
+      } else {
+        await syncSequenceFloor({
+          companyId,
+          ...MASTER_CODE_CONFIG.AccountingGroup,
+          codeValue: codeToUse,
+        });
       }
 
       const doc = await AccountingGroup.create({
@@ -521,7 +535,13 @@ export async function updateAccountingGroup(req, res, next) {
 
       // Safe fields on system groups
       if (alias !== undefined) group.alias = alias.trim();
-      if (code !== undefined) group.code = code.trim();
+      if (code !== undefined) {
+        if (group.code) {
+          assertCodeImmutable(group.code, code, 'Accounting Group');
+        } else if (code.trim()) {
+          group.code = code.trim();
+        }
+      }
       if (isSubLedger !== undefined) group.isSubLedger = Boolean(isSubLedger);
       if (description !== undefined) group.description = description.trim();
       if (status && ['active', 'inactive'].includes(status)) group.status = status;
@@ -554,20 +574,22 @@ export async function updateAccountingGroup(req, res, next) {
       group.name = trimmedName;
     }
 
-    // Code uniqueness check
+    // Code immutability & uniqueness check
     if (code !== undefined) {
       const trimmedCode = code.trim();
-      if (trimmedCode && trimmedCode !== group.code) {
+      if (group.code) {
+        assertCodeImmutable(group.code, trimmedCode, 'Accounting Group');
+      } else if (trimmedCode) {
         const codeExists = await AccountingGroup.findOne({
           _id: { $ne: group._id },
           company: companyId,
-          code: finalCode,
+          code: trimmedCode,
         });
         if (codeExists) {
           return errorResponse(res, `Group code "${trimmedCode}" is already used by another group.`, 'DUPLICATE_GROUP_CODE', 400);
         }
+        group.code = trimmedCode;
       }
-      group.code = trimmedCode;
     }
 
     // Handle parent change with circular hierarchy prevention

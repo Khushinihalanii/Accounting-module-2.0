@@ -27,6 +27,8 @@ import { employeesApi } from '../../api/employees.js';
 import { listBranches } from '../../api/branches.js';
 import EmployeeFormModal from './EmployeeFormModal.jsx';
 import EmployeeDisplayModal from './EmployeeDisplayModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function EmployeesPage() {
   const { selectedCompany } = useCompany();
@@ -44,7 +46,11 @@ export default function EmployeesPage() {
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Employees Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');
@@ -74,7 +80,8 @@ export default function EmployeesPage() {
     if (!companyId) return;
     listBranches(companyId)
       .then((res) => {
-        if (res?.success) setBranches(res.data || []);
+        const list = Array.isArray(res) ? res : res?.branches || res?.data?.branches || res?.data || [];
+        setBranches(Array.isArray(list) ? list : []);
       })
       .catch((err) => console.warn('Could not load branches:', err));
   }, [companyId]);
@@ -97,12 +104,22 @@ export default function EmployeesPage() {
       params.limit = 100;
 
       const res = await employeesApi.list(companyId, params);
-      if (res?.success) {
-        setEmployees(res.data || []);
-        if (res.stats) setStats(res.stats);
-        if (res.departments) setDepartments(res.departments);
+      const list = Array.isArray(res) ? res : res?.employees || res?.data?.employees || res?.data || [];
+      setEmployees(Array.isArray(list) ? list : []);
+      if (res?.stats) {
+        setStats(res.stats);
       } else {
-        setError(res?.error?.message || 'Failed to load employees.');
+        setStats({
+          total: list.length,
+          active: list.filter((e) => e.employmentStatus === 'Active').length,
+          probation: list.filter((e) => e.employmentStatus === 'Probation').length,
+          inactive: list.filter((e) => ['Suspended', 'Resigned', 'Terminated'].includes(e.employmentStatus)).length,
+        });
+      }
+      if (Array.isArray(res?.departments)) {
+        setDepartments(res.departments);
+      } else {
+        setDepartments(Array.from(new Set(list.map((e) => e.department).filter(Boolean))));
       }
     } catch (err) {
       setError(err?.message || 'Network error fetching employees.');
@@ -120,13 +137,9 @@ export default function EmployeesPage() {
     if (!canUpdate) return;
     const newStatus = employee.employmentStatus === 'Active' ? 'Suspended' : 'Active';
     try {
-      const res = await employeesApi.toggleStatus(companyId, employee._id, newStatus);
-      if (res?.success) {
-        setSuccessToast(`Employee "${employee.fullName}" status updated to ${newStatus}.`);
-        fetchEmployees();
-      } else {
-        alert(res?.error?.message || 'Failed to update status.');
-      }
+      await employeesApi.toggleStatus(companyId, employee._id, newStatus);
+      setSuccessToast(`Employee "${employee.fullName}" status updated to ${newStatus}.`);
+      fetchEmployees();
     } catch (err) {
       alert(err?.message || 'Network error updating status.');
     }
@@ -137,14 +150,10 @@ export default function EmployeesPage() {
     if (!employeeToDelete || !canDelete) return;
     setDeleting(true);
     try {
-      const res = await employeesApi.delete(companyId, employeeToDelete._id);
-      if (res?.success) {
-        setSuccessToast(`Employee "${employeeToDelete.fullName}" was deleted.`);
-        setEmployeeToDelete(null);
-        fetchEmployees();
-      } else {
-        alert(res?.error?.message || 'Failed to delete employee.');
-      }
+      await employeesApi.delete(companyId, employeeToDelete._id);
+      setSuccessToast(`Employee "${employeeToDelete.fullName}" was deleted.`);
+      setEmployeeToDelete(null);
+      fetchEmployees();
     } catch (err) {
       alert(err?.message || 'Network error deleting employee.');
     } finally {
@@ -260,7 +269,7 @@ export default function EmployeesPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
           <div>
             <h1 style={{ margin: 0, fontSize: '1.6rem', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <UserCheck size={28} color="#7c3aed" /> Employee Master
+              <UserCheck size={28} color="var(--color-primary)" /> Employee Master
             </h1>
             <p style={{ margin: '0.25rem 0 0', color: '#64748b', fontSize: '0.9rem' }}>
               Staff personnel directory, department postings, statutory identifiers, and salary ledger configuration.
@@ -272,20 +281,8 @@ export default function EmployeesPage() {
               type="button"
               onClick={handleExportCSV}
               disabled={!employees.length}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                padding: '0.55rem 0.95rem',
-                border: '1px solid #cbd5e1',
-                borderRadius: 6,
-                backgroundColor: '#fff',
-                color: '#334155',
-                fontSize: '0.85rem',
-                fontWeight: 500,
-                cursor: employees.length ? 'pointer' : 'not-allowed',
-                opacity: employees.length ? 1 : 0.6,
-              }}
+              className="btn btn-secondary"
+              style={{ fontSize: '0.85rem' }}
             >
               <Download size={16} /> Export CSV
             </button>
@@ -297,20 +294,8 @@ export default function EmployeesPage() {
                   setSelectedEmployee(null);
                   setIsFormModalOpen(true);
                 }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  padding: '0.55rem 1.15rem',
-                  backgroundColor: '#7c3aed',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 6,
-                  fontSize: '0.85rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  boxShadow: '0 1px 3px rgba(124, 58, 237, 0.3)',
-                }}
+                className="btn btn-primary"
+                style={{ fontSize: '0.85rem' }}
               >
                 <Plus size={18} /> Add Employee
               </button>
@@ -322,7 +307,7 @@ export default function EmployeesPage() {
       {/* KPI Stats Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
         <div style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: 'var(--color-primary-light)', color: 'var(--color-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Users size={22} />
           </div>
           <div>
@@ -380,19 +365,16 @@ export default function EmployeesPage() {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center', flex: 1 }}>
           {/* Search Input */}
           <div style={{ position: 'relative', minWidth: 260, flex: 1, maxWidth: 360 }}>
-            <Search size={16} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
+            <Search size={16} color="#94a3b8" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
             <input
               type="text"
               placeholder="Search by Name, Code, Email, Mobile, PAN..."
               value={search}
               onChange={(e) => setSearchTerm(e.target.value)}
+              className="form-input"
               style={{
-                width: '100%',
-                padding: '0.45rem 0.75rem 0.45rem 2.1rem',
-                border: '1px solid #cbd5e1',
-                borderRadius: 6,
+                paddingLeft: '2.1rem',
                 fontSize: '0.85rem',
-                outline: 'none',
               }}
             />
           </div>
@@ -401,13 +383,11 @@ export default function EmployeesPage() {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
+            className="form-select"
             style={{
-              padding: '0.45rem 0.75rem',
-              border: '1px solid #cbd5e1',
-              borderRadius: 6,
+              width: 'auto',
+              minWidth: 135,
               fontSize: '0.85rem',
-              color: '#334155',
-              backgroundColor: '#fff',
             }}
           >
             <option value="All">All Statuses</option>
@@ -422,13 +402,11 @@ export default function EmployeesPage() {
           <select
             value={departmentFilter}
             onChange={(e) => setDepartmentFilter(e.target.value)}
+            className="form-select"
             style={{
-              padding: '0.45rem 0.75rem',
-              border: '1px solid #cbd5e1',
-              borderRadius: 6,
+              width: 'auto',
+              minWidth: 155,
               fontSize: '0.85rem',
-              color: '#334155',
-              backgroundColor: '#fff',
             }}
           >
             <option value="All">All Departments</option>
@@ -441,13 +419,11 @@ export default function EmployeesPage() {
           <select
             value={branchFilter}
             onChange={(e) => setBranchFilter(e.target.value)}
+            className="form-select"
             style={{
-              padding: '0.45rem 0.75rem',
-              border: '1px solid #cbd5e1',
-              borderRadius: 6,
+              width: 'auto',
+              minWidth: 150,
               fontSize: '0.85rem',
-              color: '#334155',
-              backgroundColor: '#fff',
             }}
           >
             <option value="All">All Branches</option>
@@ -460,13 +436,11 @@ export default function EmployeesPage() {
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
+            className="form-select"
             style={{
-              padding: '0.45rem 0.75rem',
-              border: '1px solid #cbd5e1',
-              borderRadius: 6,
+              width: 'auto',
+              minWidth: 120,
               fontSize: '0.85rem',
-              color: '#334155',
-              backgroundColor: '#fff',
             }}
           >
             <option value="All">All Types</option>
@@ -487,18 +461,8 @@ export default function EmployeesPage() {
             setBranchFilter('All');
             setTypeFilter('All');
           }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.35rem',
-            padding: '0.45rem 0.75rem',
-            backgroundColor: '#f8fafc',
-            border: '1px solid #cbd5e1',
-            borderRadius: 6,
-            fontSize: '0.82rem',
-            color: '#475569',
-            cursor: 'pointer',
-          }}
+          className="btn btn-secondary"
+          style={{ fontSize: '0.82rem', padding: '0.45rem 0.75rem' }}
         >
           <RotateCcw size={14} /> Reset Filters
         </button>
@@ -508,7 +472,7 @@ export default function EmployeesPage() {
       <div style={{ backgroundColor: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden' }}>
         {loading ? (
           <div style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>
-            <div className="spinner" style={{ margin: '0 auto 1rem', width: 32, height: 32, border: '3px solid #f3f3f3', borderTop: '3px solid #7c3aed', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+            <div className="spinner" style={{ margin: '0 auto 1rem', width: 32, height: 32, border: '3px solid #f3f3f3', borderTop: '3px solid var(--color-primary)', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
             Loading employees directory...
           </div>
         ) : error ? (
@@ -519,15 +483,8 @@ export default function EmployeesPage() {
             <button
               type="button"
               onClick={fetchEmployees}
-              style={{
-                padding: '0.45rem 1rem',
-                backgroundColor: '#7c3aed',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 6,
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-              }}
+              className="btn btn-primary"
+              style={{ fontSize: '0.85rem', padding: '0.45rem 1rem' }}
             >
               Retry
             </button>
@@ -548,18 +505,10 @@ export default function EmployeesPage() {
                   setSelectedEmployee(null);
                   setIsFormModalOpen(true);
                 }}
-                style={{
-                  padding: '0.5rem 1rem',
-                  backgroundColor: '#7c3aed',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 6,
-                  fontSize: '0.85rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+                className="btn btn-primary"
+                style={{ fontSize: '0.85rem' }}
               >
-                <Plus size={16} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 4 }} />
+                <Plus size={16} />
                 Add Employee
               </button>
             )}
@@ -590,7 +539,7 @@ export default function EmployeesPage() {
                         borderBottom: '1px solid #f1f5f9',
                         transition: 'background-color 0.15s ease',
                       }}
-                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#faf5ff')}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f8fafc')}
                       onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#fff')}
                     >
                       {/* Code */}
@@ -782,6 +731,8 @@ export default function EmployeesPage() {
           setIsFormModalOpen(false);
           setSelectedEmployee(null);
         }}
+        companyId={companyId}
+        selectedCompany={selectedCompany}
         employee={selectedEmployee}
         onSuccess={() => {
           setSuccessToast(
@@ -859,16 +810,8 @@ export default function EmployeesPage() {
                 type="button"
                 onClick={() => setEmployeeToDelete(null)}
                 disabled={deleting}
-                style={{
-                  padding: '0.5rem 1rem',
-                  borderRadius: 6,
-                  border: '1px solid #cbd5e1',
-                  backgroundColor: '#f8fafc',
-                  color: '#334155',
-                  fontSize: '0.85rem',
-                  fontWeight: 500,
-                  cursor: 'pointer',
-                }}
+                className="btn btn-secondary"
+                style={{ fontSize: '0.85rem' }}
               >
                 Cancel
               </button>
@@ -876,16 +819,8 @@ export default function EmployeesPage() {
                 type="button"
                 onClick={confirmDelete}
                 disabled={deleting}
-                style={{
-                  padding: '0.5rem 1rem',
-                  borderRadius: 6,
-                  border: 'none',
-                  backgroundColor: '#dc2626',
-                  color: '#fff',
-                  fontSize: '0.85rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+                className="btn btn-danger"
+                style={{ fontSize: '0.85rem' }}
               >
                 {deleting ? 'Deleting...' : 'Confirm Delete'}
               </button>

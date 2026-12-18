@@ -2,6 +2,7 @@ import React, { useMemo, useEffect, useState } from 'react';
 import SearchableSelect from './SearchableSelect.jsx';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { listLedgers } from '../../api/ledgers.js';
+import { buildHierarchicalGroupOptions } from '../../utils/voucherLedgerFiltering.js';
 
 /**
  * Recursively collects groupId and all its descendant subgroup IDs.
@@ -52,30 +53,29 @@ export function AccountGroupSelect({
   id,
   name = 'accountGroup',
   groups = [],
+  ledgers = [],
+  groupOptionsOverride = null,
   value = '',
   onChange,
   disabled = false,
   placeholder = 'Search & Select Account Group...',
-  searchPlaceholder = 'Type group name...',
+  searchPlaceholder = 'Type group or parent group name...',
   noResultsText = 'No matching groups found',
   className = '',
   filterGroupFn = null,
+  hideEmptyGroups = false,
+  minMenuWidth = null,
 }) {
   const options = useMemo(() => {
-    let list = Array.isArray(groups) ? groups.filter((g) => g.isActive !== false) : [];
-    if (typeof filterGroupFn === 'function') {
-      list = list.filter(filterGroupFn);
+    if (Array.isArray(groupOptionsOverride)) {
+      return groupOptionsOverride;
     }
-    // Sort groups alphabetically by name
-    const sorted = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-    return sorted.map((g) => ({
-      value: String(g._id),
-      label: g.nature ? `${g.name} (${g.nature})` : g.name,
-      groupName: g.name,
-      nature: g.nature,
-      raw: g,
-    }));
-  }, [groups, filterGroupFn]);
+    return buildHierarchicalGroupOptions(groups, ledgers, {
+      currentGroupId: value,
+      filterGroupFn,
+      hideEmptyGroups,
+    });
+  }, [groupOptionsOverride, groups, ledgers, value, filterGroupFn, hideEmptyGroups]);
 
   return (
     <SearchableSelect
@@ -89,6 +89,7 @@ export function AccountGroupSelect({
       searchPlaceholder={searchPlaceholder}
       noResultsText={noResultsText}
       className={className}
+      minMenuWidth={minMenuWidth}
     />
   );
 }
@@ -109,52 +110,70 @@ export function LedgerSelect({
   placeholder = 'Search & Select Ledger...',
   disabledPlaceholder = 'Select Account Group first',
   noLedgersText = 'No ledgers available under this group',
-  searchPlaceholder = 'Type ledger name or code...',
+  searchPlaceholder = 'Type ledger name, code or group...',
   className = '',
+  minMenuWidth = null,
 }) {
   // Collect group and all descendant subgroups
   const validGroupIds = useMemo(() => {
     return getDescendantGroupIds(selectedGroupId, groups);
   }, [selectedGroupId, groups]);
 
+  const groupNameById = useMemo(() => {
+    const map = new Map();
+    (Array.isArray(groups) ? groups : []).forEach((g) => {
+      if (g?._id) map.set(String(g._id), g.name || '');
+    });
+    return map;
+  }, [groups]);
+
   // Filter ledgers by selected group (and optional custom filter like cash/bank)
   const filteredLedgers = useMemo(() => {
     if (!selectedGroupId) return [];
-    return ledgers.filter((l) => {
-      if (l.isActive === false) return false;
-      const ledgerGroupId = typeof l.group === 'object' ? l.group?._id : l.group;
-      if (!ledgerGroupId || !validGroupIds.has(String(ledgerGroupId))) {
-        return false;
-      }
-      if (typeof filterLedgerFn === 'function') {
-        return filterLedgerFn(l);
-      }
-      return true;
-    });
+    return [...ledgers]
+      .filter((l) => {
+        if (l.isActive === false) return false;
+        const ledgerGroupId = typeof l.group === 'object' ? l.group?._id : l.group;
+        if (!ledgerGroupId || !validGroupIds.has(String(ledgerGroupId))) {
+          return false;
+        }
+        if (typeof filterLedgerFn === 'function') {
+          return filterLedgerFn(l);
+        }
+        return true;
+      })
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [selectedGroupId, validGroupIds, ledgers, filterLedgerFn]);
 
   const options = useMemo(() => {
     return filteredLedgers.map((l) => {
-      const groupName = l.group?.name || '';
+      const ledgerGroupId = typeof l.group === 'object' ? l.group?._id : l.group;
+      const groupName = l.group?.name || groupNameById.get(String(ledgerGroupId)) || '';
       const codeStr = l.code ? ` [${l.code}]` : '';
       return {
         value: String(l._id),
         label: groupName ? `${l.name}${codeStr} (${groupName})` : `${l.name}${codeStr}`,
+        searchText: `${l.name || ''} ${l.code || ''} ${l.alias || ''} ${groupName}`,
         ledgerName: l.name,
         code: l.code,
         groupName,
         raw: l,
       };
     });
-  }, [filteredLedgers]);
+  }, [filteredLedgers, groupNameById]);
 
   const isDropdownDisabled = disabled || !selectedGroupId;
+  const selectedGroupName = selectedGroupId ? groupNameById.get(String(selectedGroupId)) : '';
 
-  const dynamicPlaceholder = useMemo(() => {
+  const emptyMessage = useMemo(() => {
     if (!selectedGroupId) return disabledPlaceholder;
-    if (filteredLedgers.length === 0) return noLedgersText;
+    if (filteredLedgers.length === 0) {
+      return selectedGroupName
+        ? `No eligible ledgers available in "${selectedGroupName}"`
+        : noLedgersText;
+    }
     return placeholder;
-  }, [selectedGroupId, filteredLedgers.length, disabledPlaceholder, noLedgersText, placeholder]);
+  }, [selectedGroupId, filteredLedgers.length, selectedGroupName, disabledPlaceholder, noLedgersText, placeholder]);
 
   return (
     <SearchableSelect
@@ -164,11 +183,12 @@ export function LedgerSelect({
       value={value}
       onChange={onChange}
       disabled={isDropdownDisabled}
-      placeholder={dynamicPlaceholder}
+      placeholder={emptyMessage}
       disabledPlaceholder={disabledPlaceholder}
       searchPlaceholder={searchPlaceholder}
-      noResultsText={noLedgersText}
+      noResultsText={selectedGroupName && filteredLedgers.length === 0 ? emptyMessage : noLedgersText}
       className={className}
+      minMenuWidth={minMenuWidth}
     />
   );
 }
@@ -296,6 +316,7 @@ export default function GroupLedgerCascadingSelect({
         )}
         <AccountGroupSelect
           groups={activeGroups}
+          ledgers={typeof filterLedgerFn === 'function' ? activeLedgers.filter(filterLedgerFn) : activeLedgers}
           value={selectedGroupId}
           onChange={handleGroupSelect}
           disabled={disabled || loading}

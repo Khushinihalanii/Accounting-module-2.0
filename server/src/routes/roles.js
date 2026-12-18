@@ -11,6 +11,8 @@ import {
   deleteRole,
   getRoleUsers,
   assignUsersToRole,
+  getRoleHistory,
+  listAuditLogs,
 } from '../controllers/roleController.js';
 import { authenticate, requirePermission } from '../middleware/auth.js';
 
@@ -25,6 +27,9 @@ router.get(
   getPermissionsRegistry
 );
 
+// RBAC Audit Trail (must precede /:id route)
+router.get('/audit-logs', requirePermission('roles.read', 'users.read'), listAuditLogs);
+
 // Role catalog & statistics
 router.get('/templates', requirePermission('roles.read', 'roles.create'), getRoleTemplates);
 router.get('/', requirePermission('roles.read'), listRoles);
@@ -32,6 +37,7 @@ router.post('/', requirePermission('roles.create'), createRole);
 
 // Single role management
 router.get('/:id', requirePermission('roles.read'), getRole);
+router.get('/:id/history', requirePermission('roles.read'), getRoleHistory);
 router.patch('/:id', requirePermission('roles.update'), updateRole);
 router.delete('/:id', requirePermission('roles.delete', 'roles.update'), deleteRole);
 

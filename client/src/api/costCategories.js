@@ -21,6 +21,9 @@ export const costCategoriesApi = {
   getStats: (companyId) => {
     return apiRequest(`/companies/${companyId}/cost-categories/stats`);
   },
+  getNextCode: (companyId) => {
+    return apiRequest(`/companies/${companyId}/cost-categories/next-code`);
+  },
   get: (companyId, id) => {
     return apiRequest(`/companies/${companyId}/cost-categories/${id}`);
   },

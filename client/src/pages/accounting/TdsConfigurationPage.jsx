@@ -19,13 +19,19 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import tdsConfigurationsApi from '../../api/tdsConfigurations.js';
 import TdsConfigurationModal, { TDS_NATURE_OPTIONS } from './TdsConfigurationModal.jsx';
 import TdsConfigurationDisplayModal from './TdsConfigurationDisplayModal.jsx';
+import AdvanceTdsCalculatorModal from '../../components/accounting/AdvanceTdsCalculatorModal.jsx';
 
 export default function TdsConfigurationPage() {
   const { selectedCompany } = useCompany();
+  const { hasPermission } = useAuth();
   const companyId = selectedCompany?._id;
+  const canCreate = hasPermission('tds_configuration.create') || hasPermission('ledgers.create');
+  const canEdit = hasPermission('tds_configuration.update') || hasPermission('ledgers.update');
+  const canDelete = hasPermission('tds_configuration.delete') || hasPermission('ledgers.delete');
 
   // Data state
   const [rules, setRules] = useState([]);
@@ -56,6 +62,7 @@ export default function TdsConfigurationPage() {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [ruleToDelete, setRuleToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [isAdvanceWorkflowOpen, setIsAdvanceWorkflowOpen] = useState(false);
 
   // Fetch rules from API
   const fetchRules = useCallback(async () => {
@@ -183,6 +190,16 @@ export default function TdsConfigurationPage() {
           <button
             type="button"
             className="btn btn-secondary"
+            onClick={() => setIsAdvanceWorkflowOpen(true)}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', backgroundColor: '#eef2ff', borderColor: '#c7d2fe', color: '#4338ca', fontWeight: 600 }}
+          >
+            <Calculator size={15} />
+            TDS on Advance Payment
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
             onClick={fetchRules}
             disabled={loading}
             style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem' }}
@@ -191,18 +208,20 @@ export default function TdsConfigurationPage() {
             Refresh
           </button>
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              setEditingRule(null);
-              setIsCreateEditOpen(true);
-            }}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', fontWeight: 600 }}
-          >
-            <Plus size={16} />
-            Create TDS Configuration
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setEditingRule(null);
+                setIsCreateEditOpen(true);
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', fontWeight: 600 }}
+            >
+              <Plus size={16} />
+              Create TDS Configuration
+            </button>
+          )}
         </div>
       </div>
 
@@ -561,40 +580,44 @@ export default function TdsConfigurationPage() {
                         >
                           <Eye size={16} />
                         </button>
-                        <button
-                          type="button"
-                          title="Edit Rule"
-                          onClick={() => {
-                            setEditingRule(r);
-                            setIsCreateEditOpen(true);
-                          }}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: '#2563eb',
-                            cursor: 'pointer',
-                            padding: 4,
-                          }}
-                        >
-                          <Edit2 size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          title="Delete Rule"
-                          onClick={() => {
-                            setRuleToDelete(r);
-                            setIsDeleteModalOpen(true);
-                          }}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: '#ef4444',
-                            cursor: 'pointer',
-                            padding: 4,
-                          }}
-                        >
-                          <Trash2 size={16} />
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            title="Edit Rule"
+                            onClick={() => {
+                              setEditingRule(r);
+                              setIsCreateEditOpen(true);
+                            }}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: '#2563eb',
+                              cursor: 'pointer',
+                              padding: 4,
+                            }}
+                          >
+                            <Edit2 size={16} />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            title="Delete Rule"
+                            onClick={() => {
+                              setRuleToDelete(r);
+                              setIsDeleteModalOpen(true);
+                            }}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: '#ef4444',
+                              cursor: 'pointer',
+                              padding: 4,
+                            }}
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -660,10 +683,14 @@ export default function TdsConfigurationPage() {
         isOpen={Boolean(displayRule)}
         onClose={() => setDisplayRule(null)}
         rule={displayRule}
-        onEdit={(ruleToEdit) => {
-          setEditingRule(ruleToEdit);
-          setIsCreateEditOpen(true);
-        }}
+        onEdit={
+          canEdit
+            ? (ruleToEdit) => {
+                setEditingRule(ruleToEdit);
+                setIsCreateEditOpen(true);
+              }
+            : undefined
+        }
       />
 
       {/* Delete Confirmation Modal */}
@@ -731,6 +758,12 @@ export default function TdsConfigurationPage() {
           </div>
         </div>
       )}
+      <AdvanceTdsCalculatorModal
+        isOpen={isAdvanceWorkflowOpen}
+        onClose={() => setIsAdvanceWorkflowOpen(false)}
+        companyId={companyId}
+        onTransactionSuccess={fetchRules}
+      />
     </div>
   );
 }

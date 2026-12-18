@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Tag, AlertCircle, Save, Plus, CheckCircle2 } from 'lucide-react';
 import Modal from '../../components/common/Modal.jsx';
+import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { costCategoriesApi } from '../../api/costCategories.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 
 export default function CostCategoryFormModal({
   isOpen,
@@ -16,6 +18,7 @@ export default function CostCategoryFormModal({
 
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
+  const [codeLoading, setCodeLoading] = useState(false);
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState('active');
 
@@ -23,7 +26,10 @@ export default function CostCategoryFormModal({
   const [error, setError] = useState(null);
   const [errors, setErrors] = useState({});
 
+  useSyncNotification(error, 'error', 'Cost Category Validation');
+
   useEffect(() => {
+    let active = true;
     if (isOpen) {
       setError(null);
       setErrors({});
@@ -32,22 +38,35 @@ export default function CostCategoryFormModal({
         setCode(category.code || '');
         setDescription(category.description || '');
         setStatus(category.status || 'active');
+        setCodeLoading(false);
       } else {
         setName('');
         setCode('');
         setDescription('');
         setStatus('active');
+        if (companyId) {
+          setCodeLoading(true);
+          costCategoriesApi
+            .getNextCode(companyId)
+            .then((res) => {
+              if (active && res?.nextCode) setCode(res.nextCode);
+            })
+            .catch(() => {})
+            .finally(() => {
+              if (active) setCodeLoading(false);
+            });
+        }
       }
     }
-  }, [isOpen, category]);
+    return () => {
+      active = false;
+    };
+  }, [isOpen, companyId, category]);
 
   const validate = () => {
     const errs = {};
     if (!name.trim()) {
       errs.name = 'Cost category name is required.';
-    }
-    if (!code.trim()) {
-      errs.code = 'Cost category code is required.';
     }
     setErrors(errs);
     return Object.keys(errs).length === 0;
@@ -67,9 +86,9 @@ export default function CostCategoryFormModal({
 
     const payload = {
       name: name.trim(),
-      code: code.trim().toUpperCase(),
       description: description.trim(),
       status,
+      ...(isEdit ? {} : { autoGenerateCode: true }),
     };
 
     try {
@@ -172,34 +191,14 @@ export default function CostCategoryFormModal({
               )}
             </div>
 
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label required" style={{ fontWeight: 600, color: '#1e293b' }}>
-                Category Code
-              </label>
-              <input
-                type="text"
-                className="form-input"
-                placeholder="e.g. CAT-001, PRJ"
-                value={code}
-                onChange={(e) => {
-                  setCode(e.target.value.toUpperCase());
-                  if (errors.code) setErrors((prev) => ({ ...prev, code: null }));
-                }}
-                disabled={isView || loading}
-                style={{
-                  borderColor: errors.code ? '#fca5a5' : undefined,
-                  backgroundColor: isView ? '#f8fafc' : undefined,
-                  textTransform: 'uppercase',
-                  fontWeight: 600,
-                  letterSpacing: '0.03em',
-                }}
-              />
-              {errors.code ? (
-                <span className="form-error">{errors.code}</span>
-              ) : (
-                <span className="form-hint">Unique company-wide identifier</span>
-              )}
-            </div>
+            <AutoCodeField
+              label="Category Code"
+              value={code}
+              loading={codeLoading}
+              isEditing={isEdit || isView}
+              required={!isEdit}
+              hint="Auto-generated company-wide cost category code"
+            />
           </div>
 
           {/* Description */}

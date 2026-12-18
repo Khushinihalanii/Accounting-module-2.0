@@ -26,6 +26,7 @@ import {
   Sliders,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { costCentresApi } from '../../api/costCentres.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
 import { listBranches } from '../../api/branches.js';
@@ -57,7 +58,10 @@ function formatDate(dateStr) {
 
 export default function CostCentreReportsPage() {
   const { selectedCompany } = useCompany();
+  const { hasPermission } = useAuth();
   const companyId = selectedCompany?._id;
+  const canExport = hasPermission('reports.export') || hasPermission('cost_centres.export');
+  const canPrint = hasPermission('reports.print') || hasPermission('cost_centres.print');
 
   // Active View Tab: 'person_wise' | 'expense_head_wise'
   const [activeTab, setActiveTab] = useState('person_wise');
@@ -301,23 +305,27 @@ export default function CostCentreReportsPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleExportExcel}
-            disabled={loading || !reportData}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem' }}
-          >
-            <Download size={14} /> Export Excel
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => window.print()}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem' }}
-          >
-            <Printer size={14} /> Print
-          </button>
+          {canExport && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleExportExcel}
+              disabled={loading || !reportData}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem' }}
+            >
+              <Download size={14} /> Export Excel
+            </button>
+          )}
+          {canPrint && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => window.print()}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem' }}
+            >
+              <Printer size={14} /> Print
+            </button>
+          )}
         </div>
       </div>
 

@@ -2,42 +2,66 @@ import mongoose from 'mongoose';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
+import {
+  previewNextCode,
+  allocateNextCode,
+} from './codeGeneratorService.js';
 
 export const STANDARD_TDS_SECTIONS = [
-  { nature: '194Q', name: 'TDS on Purchase of Goods', rate: 0.1, threshold: 5000000, type: 'Purchase' },
-  { nature: '194C', name: 'TDS on Contractor Payments', rate: 1.0, threshold: 100000, type: 'Contract' },
-  { nature: '194J', name: 'TDS on Professional / Technical Services', rate: 10.0, threshold: 30000, type: 'Professional Fees' },
-  { nature: '194I', name: 'TDS on Rent of Land, Building or Furniture', rate: 10.0, threshold: 240000, type: 'Rent' },
-  { nature: '194H', name: 'TDS on Commission or Brokerage', rate: 5.0, threshold: 15000, type: 'Commission' },
-  { nature: '194A', name: 'TDS on Interest other than Securities', rate: 10.0, threshold: 40000, type: 'Interest' },
-  { nature: '192', name: 'TDS on Salary', rate: 10.0, threshold: 250000, type: 'Service' },
+  // Income-tax Act, 2025 (Effective 01-Apr-2026 / FY 2026-27 onwards)
+  { nature: '393(1) Table Sl. No. 6(i)', name: 'TDS on Contractor Payments (Sec 393(1) Sl. 6(i))', rate: 2.0, singleThreshold: 30000, threshold: 100000, type: 'Contract', actFramework: 'IT_ACT_2025' },
+  { nature: '393(1) Table Sl. No. 6(iii)', name: 'TDS on Professional / Technical Services (Sec 393(1) Sl. 6(iii))', rate: 10.0, singleThreshold: 0, threshold: 50000, type: 'Professional Fees', actFramework: 'IT_ACT_2025' },
+  { nature: '393(1) Table Sl. No. 1(ii)', name: 'TDS on Commission or Brokerage (Sec 393(1) Sl. 1(ii))', rate: 2.0, singleThreshold: 0, threshold: 20000, type: 'Commission', actFramework: 'IT_ACT_2025' },
+  { nature: '393(1) Table Sl. No. 2', name: 'TDS on Rent (Sec 393(1) Sl. 2)', rate: 10.0, singleThreshold: 50000, threshold: 240000, type: 'Rent', actFramework: 'IT_ACT_2025' },
+  { nature: '393(1) Table Sl. No. 8(ii)', name: 'TDS on Purchase of Goods (Sec 393(1) Sl. 8(ii))', rate: 0.1, singleThreshold: 0, threshold: 5000000, type: 'Purchase', actFramework: 'IT_ACT_2025' },
+  { nature: '393(1) Table Sl. No. 5', name: 'TDS on Interest other than Securities (Sec 393(1) Sl. 5)', rate: 10.0, singleThreshold: 0, threshold: 40000, type: 'Interest', actFramework: 'IT_ACT_2025' },
+  // Income-tax Act, 1961 (Up to 31-Mar-2026)
+  { nature: '194Q', name: 'TDS on Purchase of Goods (Sec 194Q)', rate: 0.1, singleThreshold: 0, threshold: 5000000, type: 'Purchase', actFramework: 'IT_ACT_1961' },
+  { nature: '194C', name: 'TDS on Contractor Payments (Sec 194C)', rate: 1.0, singleThreshold: 30000, threshold: 100000, type: 'Contract', actFramework: 'IT_ACT_1961' },
+  { nature: '194J', name: 'TDS on Professional / Technical Services (Sec 194J)', rate: 10.0, singleThreshold: 0, threshold: 30000, type: 'Professional Fees', actFramework: 'IT_ACT_1961' },
+  { nature: '194I', name: 'TDS on Rent of Land, Building or Furniture (Sec 194I)', rate: 10.0, singleThreshold: 0, threshold: 240000, type: 'Rent', actFramework: 'IT_ACT_1961' },
+  { nature: '194H', name: 'TDS on Commission or Brokerage (Sec 194H)', rate: 5.0, singleThreshold: 0, threshold: 15000, type: 'Commission', actFramework: 'IT_ACT_1961' },
+  { nature: '194A', name: 'TDS on Interest other than Securities (Sec 194A)', rate: 10.0, singleThreshold: 0, threshold: 40000, type: 'Interest', actFramework: 'IT_ACT_1961' },
+  { nature: '192', name: 'TDS on Salary (Sec 192)', rate: 10.0, singleThreshold: 0, threshold: 250000, type: 'Service', actFramework: 'IT_ACT_1961' },
 ];
 
 /**
- * Generate the next sequential document number for TDS configuration within a company.
+ * Preview the next sequential document number for TDS configuration within a company.
  * Format: TDS-YYYY-0001
  */
 export async function getNextDocumentNumber(companyId) {
   const currentYear = new Date().getFullYear();
-  const prefix = `TDS-${currentYear}-`;
+  const prefix = `TDS-${currentYear}`;
+  const result = await previewNextCode({
+    companyId,
+    branchId: null,
+    entityType: `TdsConfiguration:${currentYear}`,
+    entityPrefix: prefix,
+    padLength: 4,
+    model: TdsConfiguration,
+    companyField: 'company',
+    codeField: 'documentNumber',
+  });
+  return result.code;
+}
 
-  const latestDoc = await TdsConfiguration.findOne({
-    company: companyId,
-    documentNumber: new RegExp(`^${prefix}\\d+$`),
-  })
-    .sort({ documentNumber: -1 })
-    .lean();
-
-  let nextSeq = 1;
-  if (latestDoc && latestDoc.documentNumber) {
-    const parts = latestDoc.documentNumber.split('-');
-    const lastNum = parseInt(parts[parts.length - 1], 10);
-    if (!isNaN(lastNum)) {
-      nextSeq = lastNum + 1;
-    }
-  }
-
-  return `${prefix}${String(nextSeq).padStart(4, '0')}`;
+/**
+ * Atomically allocate the next sequential document number for TDS configuration.
+ */
+export async function allocateNextDocumentNumber(companyId) {
+  const currentYear = new Date().getFullYear();
+  const prefix = `TDS-${currentYear}`;
+  const result = await allocateNextCode({
+    companyId,
+    branchId: null,
+    entityType: `TdsConfiguration:${currentYear}`,
+    entityPrefix: prefix,
+    padLength: 4,
+    model: TdsConfiguration,
+    companyField: 'company',
+    codeField: 'documentNumber',
+  });
+  return result.code;
 }
 
 /**
@@ -153,6 +177,75 @@ export async function seedCompanyDefaultTdsRules(companyId, userId = null) {
   };
 
   await TdsConfiguration.create(default194Q);
+
+  // Also seed Income-tax Act, 2025 defaults effective 01-Apr-2026
+  const act2025Start = new Date(Date.UTC(2026, 3, 1));
+  const default393Contractor = {
+    company: companyId,
+    documentNumber: `TDS-${now.getFullYear()}-0002`,
+    documentDate: now,
+    ruleName: 'Contractor Payments (Sec 393(1) Table Sl. No. 6(i))',
+    tdsAccount: defaultLedger._id,
+    tdsNature: '393(1) Table Sl. No. 6(i)',
+    sectionDescription: 'Income-tax Act, 2025 — Section 393(1), Table Sl. No. 6(i) Contractor Payments',
+    actFramework: 'IT_ACT_2025',
+    transactionType: 'Contract',
+    applicableTo: 'Contractor',
+    tdsPercentage: 2.0,
+    effectiveFrom: act2025Start,
+    effectiveTo: null,
+    status: 'active',
+    description: '1% for Individual/HUF and 2% for Others once single payment exceeds ₹30,000 or FY aggregate exceeds ₹1,00,000.',
+    thresholdType: 'Both',
+    thresholdAmount: 100000,
+    singleTransactionThreshold: 30000,
+    nonPanTdsPercentage: 20,
+    thresholdBasis: 'Payment Amount',
+    deductionRule: 'Full Amount Once Crossed',
+    thresholdTracking: { vendorWise: true, financialYearWise: true, cumulativeTransactionValue: true },
+    gstApplicable: false,
+    gstTreatment: 'Exclude GST from TDS Calculation',
+    calculationBase: 'Before GST',
+    automaticCalculation: true,
+    deductionTrigger: 'Earlier of Credit or Payment',
+    applyVendorCumulativeThreshold: true,
+    recalculateOnSubsequent: true,
+    generateAutomaticAccountingEntry: true,
+    allowManualOverride: true,
+    tdsPayableLedger: defaultLedger._id,
+    taxDetails: [
+      {
+        taxId: 'TAX-393-6i-IND',
+        taxDescription: 'Contractor — Individual / HUF [Sl. No. 6(i).D(a)]',
+        tdsPercentage: 1.0,
+        thresholdAmount: 100000,
+        accountCode: defaultLedger.code || 'TDS-PAY-01',
+        tdsAccount: defaultLedger._id,
+        status: 'active',
+      },
+      {
+        taxId: 'TAX-393-6i-OTH',
+        taxDescription: 'Contractor — Company / Firm / Other [Sl. No. 6(i).D(b)]',
+        tdsPercentage: 2.0,
+        thresholdAmount: 100000,
+        accountCode: defaultLedger.code || 'TDS-PAY-01',
+        tdsAccount: defaultLedger._id,
+        status: 'active',
+      },
+      {
+        taxId: 'TAX-393-6i-NONPAN',
+        taxDescription: 'Higher Rate for Non-PAN / Inoperative PAN Contractors',
+        tdsPercentage: 20.0,
+        thresholdAmount: 100000,
+        accountCode: defaultLedger.code || 'TDS-PAY-01',
+        tdsAccount: defaultLedger._id,
+        status: 'active',
+      },
+    ],
+    createdBy: userId,
+  };
+
+  await TdsConfiguration.create(default393Contractor);
 }
 
 /**

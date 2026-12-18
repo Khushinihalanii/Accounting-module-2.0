@@ -3,8 +3,15 @@ import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import Transaction from '../models/Transaction.js';
 import Voucher from '../models/Voucher.js';
+import ReceivableInvoice from '../models/ReceivableInvoice.js';
+import VendorBill from '../models/VendorBill.js';
 import Company from '../models/Company.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
+import {
+  previewNextCode,
+  allocateNextCode,
+} from './codeGeneratorService.js';
+import { syncLedgerToPartyMaster } from './partySyncService.js';
 
 /**
  * Auto-initialize the 2 predefined system ledgers mandated by Tally.ERP 9:
@@ -255,21 +262,49 @@ export async function validateLedgerDeletion(companyId, ledgerId) {
   }
 
   if (ledger.isSystem) {
-    const err = new Error(`Cannot delete system-defined ledger "${ledger.name}". System accounts are required for accounting integrity.`);
+    const err = new Error(
+      `Cannot delete default account "${ledger.name}". It is required for core accounting and financial reporting integrity.`
+    );
     err.code = 'SYSTEM_LEDGER_PROTECTED';
     err.statusCode = 403;
     throw err;
   }
 
-  // Check if any transaction references this ledger
-  // Future-proofing: check Transaction schema for ledger references or line items
-  const referencingTransaction = await Transaction.findOne({
-    company: companyId,
-    $or: [{ ledger: ledgerId }, { 'entries.ledger': ledgerId }, { 'items.ledger': ledgerId }],
-  });
+  const [refTx, refVoucher, refInvoice, refBill] = await Promise.all([
+    Transaction.findOne({
+      company: companyId,
+      $or: [{ ledger: ledgerId }, { 'entries.ledger': ledgerId }, { 'items.ledger': ledgerId }],
+    }).select('_id').lean(),
+    Voucher.findOne({
+      company: companyId,
+      $or: [{ party: ledgerId }, { 'entries.ledger': ledgerId }],
+    }).select('_id').lean(),
+    ReceivableInvoice.findOne({
+      company: companyId,
+      $or: [
+        { customerLedger: ledgerId },
+        { salesLedger: ledgerId },
+        { otherChargesLedger: ledgerId },
+        { discountLedger: ledgerId },
+        { 'items.salesLedger': ledgerId },
+      ],
+    }).select('_id').lean(),
+    VendorBill.findOne({
+      company: companyId,
+      $or: [
+        { vendorLedger: ledgerId },
+        { purchaseLedger: ledgerId },
+        { otherChargesLedger: ledgerId },
+        { tdsPayableLedger: ledgerId },
+        { 'items.purchaseLedger': ledgerId },
+      ],
+    }).select('_id').lean(),
+  ]);
 
-  if (referencingTransaction || (await Voucher.findOne({ company: companyId, 'entries.ledger': ledgerId }))) {
-    const err = new Error(`Cannot delete ledger "${ledger.name}" because it is referenced in posted accounting transactions or vouchers.`);
+  if (refTx || refVoucher || refInvoice || refBill) {
+    const err = new Error(
+      `Cannot delete account "${ledger.name}" because it is referenced in existing vouchers, invoices, bills, or historical transactions.`
+    );
     err.code = 'LEDGER_REFERENCED_IN_TRANSACTIONS';
     err.statusCode = 400;
     throw err;
@@ -547,41 +582,50 @@ export async function calculateLedgerStats(companyId, movementMap = null) {
   };
 }
 
+export function resolveLedgerPrefix(accountType = 'General Ledger') {
+  if (accountType === 'Customer') return 'CUST';
+  if (accountType === 'Vendor') return 'VEND';
+  if (accountType === 'Bank') return 'BANK';
+  if (accountType === 'Cash') return 'CASH';
+  if (accountType === 'Employee') return 'EMP';
+  return 'ACC';
+}
+
 /**
- * Generates the next sequential ledger/account code for a company based on account type.
+ * Previews the next sequential ledger/account code for a company based on account type.
+ * Uses centralized MasterSequence counter without mutating state.
  */
 export async function getNextLedgerCode(companyId, accountType = 'General Ledger') {
-  let prefix = 'ACC';
-  if (accountType === 'Customer') prefix = 'CUST';
-  else if (accountType === 'Vendor') prefix = 'VEND';
-  else if (accountType === 'Bank') prefix = 'BANK';
-  else if (accountType === 'Cash') prefix = 'CASH';
-  else if (accountType === 'Employee') prefix = 'EMP';
+  const prefix = resolveLedgerPrefix(accountType);
+  const result = await previewNextCode({
+    companyId,
+    branchId: null,
+    entityType: `Ledger:${prefix}`,
+    entityPrefix: prefix,
+    padLength: 3,
+    model: Ledger,
+    companyField: 'company',
+    codeField: 'code',
+  });
+  return result.code;
+}
 
-  const regex = new RegExp(`^${prefix}-(\\d+)$`, 'i');
-  const ledgers = await Ledger.find(
-    { company: companyId, code: { $regex: regex } },
-    { code: 1 }
-  ).lean();
-
-  let maxNum = 0;
-  for (const l of ledgers) {
-    const match = l.code?.match(regex);
-    if (match) {
-      const num = parseInt(match[1], 10);
-      if (!isNaN(num) && num > maxNum) maxNum = num;
-    }
-  }
-
-  if (maxNum === 0) {
-    // If no existing code with this prefix, count ledgers of this accountType
-    const count = await Ledger.countDocuments({ company: companyId, accountType });
-    maxNum = count;
-  }
-
-  const nextNum = maxNum + 1;
-  const padded = String(nextNum).padStart(3, '0');
-  return `${prefix}-${padded}`;
+/**
+ * Atomically allocates the next sequential ledger/account code for a company based on account type.
+ */
+export async function allocateNextLedgerCode(companyId, accountType = 'General Ledger') {
+  const prefix = resolveLedgerPrefix(accountType);
+  const result = await allocateNextCode({
+    companyId,
+    branchId: null,
+    entityType: `Ledger:${prefix}`,
+    entityPrefix: prefix,
+    padLength: 3,
+    model: Ledger,
+    companyField: 'company',
+    codeField: 'code',
+  });
+  return result.code;
 }
 
 /**
@@ -1019,6 +1063,10 @@ export async function executeImportLedgers(companyId, previewResult, options = {
             }
           );
           updatedCount++;
+          const syncedDoc = await Ledger.findOne({ _id: existingLedger._id, company: companyId });
+          if (syncedDoc && ['Customer', 'Vendor'].includes(syncedDoc.accountType)) {
+            await syncLedgerToPartyMaster(syncedDoc);
+          }
         } catch (err) {
           failureErrors.push({ row: item.rowIndex, name: parsedData.name, message: err.message });
         }

@@ -16,6 +16,16 @@ const allocatedBillItemSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    partyReferenceNumber: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [100, 'Party reference number cannot exceed 100 characters'],
+    },
+    partyReferenceDate: {
+      type: Date,
+      default: null,
+    },
     originalAmount: {
       type: Number,
       default: 0,
@@ -32,6 +42,17 @@ const allocatedBillItemSchema = new mongoose.Schema(
     remainingOutstanding: {
       type: Number,
       default: 0,
+    },
+    narration: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Line narration cannot exceed 500 characters'],
+    },
+    entryNature: {
+      type: String,
+      enum: ['CREDIT', 'DEBIT', ''],
+      default: '',
     },
     isOpening: {
       type: Boolean,
@@ -78,16 +99,68 @@ const manualBillAllocationSchema = new mongoose.Schema(
       required: [true, 'Company reference is required'],
       index: true,
     },
+    documentNumber: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
     party: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Ledger',
       required: [true, 'Party Ledger reference is required'],
       index: true,
     },
+    partyType: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    billType: {
+      type: String,
+      enum: ['CREDIT', 'DEBIT'],
+      default: 'CREDIT',
+    },
     allocationDate: {
       type: Date,
       default: Date.now,
       index: true,
+    },
+    sourceBill: {
+      voucherId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Voucher',
+        default: null,
+      },
+      billNumber: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+      billDate: {
+        type: Date,
+        default: null,
+      },
+      billAmount: {
+        type: Number,
+        default: 0,
+      },
+      previouslyAllocatedAmount: {
+        type: Number,
+        default: 0,
+      },
+      balanceBefore: {
+        type: Number,
+        default: 0,
+      },
+      allocationAmount: {
+        type: Number,
+        default: 0,
+      },
+      balanceAllocationAmount: {
+        type: Number,
+        default: 0,
+      },
     },
     allocations: {
       type: [allocatedBillItemSchema],
@@ -140,6 +213,13 @@ const manualBillAllocationSchema = new mongoose.Schema(
 );
 
 manualBillAllocationSchema.index({ company: 1, party: 1, createdAt: -1 });
+manualBillAllocationSchema.index(
+  { company: 1, documentNumber: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { documentNumber: { $type: 'string', $gt: '' } },
+  }
+);
 
 export default mongoose.models.ManualBillAllocation ||
   mongoose.model('ManualBillAllocation', manualBillAllocationSchema);

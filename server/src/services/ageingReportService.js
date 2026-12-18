@@ -198,9 +198,18 @@ export async function getAgeingReport(companyId, query = {}) {
     throw err;
   }
 
-  // 2. Resolve eligible branches based on divisionId / zoneId / branchId
+  const branchReportFilter = await resolveReportBranchFilter(compId, query);
+
+  // 2. Resolve eligible branches based on divisionId / zoneId / branchId / auth scope
   const branchFilter = { company: compId, status: 'active' };
-  if (branchId && branchId !== 'all') {
+  if (branchReportFilter.isFiltered) {
+    const nonNullIds = (branchReportFilter.branchIds || []).filter((id) => id !== null);
+    if (nonNullIds.length === 0 && branchReportFilter.branchIds?.includes(null)) {
+      branchFilter._id = null;
+    } else {
+      branchFilter._id = { $in: nonNullIds };
+    }
+  } else if (branchId && branchId !== 'all') {
     if (mongoose.Types.ObjectId.isValid(branchId)) {
       branchFilter._id = new mongoose.Types.ObjectId(branchId);
     }
@@ -273,7 +282,6 @@ export async function getAgeingReport(companyId, query = {}) {
     'entries.ledger': { $in: partyIds },
   };
 
-  const branchReportFilter = await resolveReportBranchFilter(compId, query);
   if (branchReportFilter.isFiltered) {
     voucherQuery.branch = { $in: branchReportFilter.branchIds };
   } else if (branchId !== 'all' && eligibleBranchIds.length > 0) {

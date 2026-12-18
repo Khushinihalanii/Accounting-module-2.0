@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { bankingApi } from '../../api/banking.js';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
@@ -40,6 +41,10 @@ function formatDate(dateStr) {
 
 export default function BankReconciliationReportPage() {
   const { selectedCompany } = useCompany();
+  const { hasPermission } = useAuth();
+  const canOpenWorkbench = hasPermission('banking.read') || hasPermission('banking.update');
+  const canExport = hasPermission('reports.export') || hasPermission('banking.export');
+  const canPrint = hasPermission('reports.print') || hasPermission('banking.print');
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -162,53 +167,59 @@ export default function BankReconciliationReportPage() {
         subtitle="Official financial reconciliation statement showing book vs bank balance variance"
         actions={
           <>
-            <button
-              type="button"
-              onClick={() => navigate('/accounting/banking?tab=reconciliation')}
-              className="btn btn-secondary"
-              style={{
-                fontSize: '0.825rem',
-                backgroundColor: '#eff6ff',
-                border: '1px solid #bfdbfe',
-                color: '#1d4ed8',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              Open BRS Workbench
-            </button>
+            {canOpenWorkbench && (
+              <button
+                type="button"
+                onClick={() => navigate('/accounting/banking?tab=reconciliation')}
+                className="btn btn-secondary"
+                style={{
+                  fontSize: '0.825rem',
+                  backgroundColor: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  color: '#1d4ed8',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Open BRS Workbench
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              className="btn btn-secondary"
-              style={{
-                fontSize: '0.825rem',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5,
-              }}
-            >
-              <Download size={14} />
-              <span>CSV</span>
-            </button>
+            {canExport && (
+              <button
+                type="button"
+                onClick={handleExportCSV}
+                className="btn btn-secondary"
+                style={{
+                  fontSize: '0.825rem',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
+                <Download size={14} />
+                <span>CSV</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="btn btn-secondary"
-              style={{
-                fontSize: '0.825rem',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5,
-              }}
-            >
-              <Printer size={14} />
-              <span>Print</span>
-            </button>
+            {canPrint && (
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="btn btn-secondary"
+                style={{
+                  fontSize: '0.825rem',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
+                <Printer size={14} />
+                <span>Print</span>
+              </button>
+            )}
 
             <button
               type="button"

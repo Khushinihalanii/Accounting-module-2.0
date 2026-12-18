@@ -10,23 +10,17 @@ import {
   deleteVoucher as serviceDeleteVoucher,
 } from '../services/voucherService.js';
 import { getPartyBillsAndAdvances } from '../services/billAllocationService.js';
+import { isUserDocCompanyAdmin } from '../utils/tenantScope.js';
+import {
+  extractRawBranchParam,
+  getUserBranchAuthContext,
+  getCompanyAuthorizedBranchObjectIds,
+  resolveAuthorizedBranchReadFilter,
+  resolveAuthorizedWritableBranch,
+  validateAndAuthorizeBranch,
+  assertDocumentBranchAccess,
+} from '../utils/branchAccess.js';
 import { successResponse, errorResponse } from '../utils/response.js';
-
-/**
- * Helper to check branch authorization for non-superAdmin users.
- */
-function checkBranchAuthorization(req, branchId) {
-  if (!branchId || req.isSuperAdmin) return true;
-  const canAccessAll =
-    req.user?.allBranchesAccess === true ||
-    (req.user?.allBranchesAccess !== false &&
-      ((req.userPermissions || []).includes('branches.manage') ||
-        (req.userPermissions || []).includes('companies.manage')));
-  if (canAccessAll) return true;
-
-  const userAssigned = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
-  return userAssigned.includes(branchId.toString());
-}
 
 export async function getNextVoucherNumber(req, res, next) {
   try {
@@ -37,29 +31,49 @@ export async function getNextVoucherNumber(req, res, next) {
       return errorResponse(res, 'Voucher type ID is required.', 'VALIDATION_ERROR', 400);
     }
 
-    let effectiveBranchId =
-      req.branchId ||
-      req.headers['x-branch-id'] ||
-      branchId ||
-      branch ||
-      null;
+    const rawBranch = req.branchId || branchId || branch || req.headers['x-branch-id'] || '';
+    const rawStr = rawBranch ? String(rawBranch).trim() : '';
+    const lower = rawStr.toLowerCase();
 
-    if (
-      effectiveBranchId === 'all' ||
-      effectiveBranchId === 'consolidated' ||
-      effectiveBranchId === 'null' ||
-      effectiveBranchId === ''
-    ) {
-      effectiveBranchId = null;
-    }
-
-    if (effectiveBranchId && !checkBranchAuthorization(req, effectiveBranchId)) {
-      return errorResponse(
-        res,
-        'Access denied. You do not have permission to access records for this branch.',
-        'FORBIDDEN',
-        403
-      );
+    let effectiveBranchId = null;
+    if (rawStr && lower !== 'all' && lower !== 'consolidated' && lower !== 'null' && lower !== 'undefined') {
+      if (lower === 'legacy' || lower === 'unassigned' || lower === 'none') {
+        const ctx = getUserBranchAuthContext(req);
+        if (!ctx.canViewLegacyUnassigned) {
+          return errorResponse(
+            res,
+            'Access denied. You do not have permission to generate numbers for unassigned branches.',
+            'FORBIDDEN',
+            403
+          );
+        }
+        effectiveBranchId = null;
+      } else {
+        const verifiedBranch = await validateAndAuthorizeBranch(req, companyId, rawStr, {
+          actionLabel: 'access records for',
+        });
+        effectiveBranchId = verifiedBranch._id.toString();
+      }
+    } else {
+      const ctx = getUserBranchAuthContext(req);
+      if (!ctx.canAccessAllBranches) {
+        const authorizedIds = await getCompanyAuthorizedBranchObjectIds(req, companyId);
+        const defaultId = req.user?.defaultBranch
+          ? (req.user.defaultBranch._id || req.user.defaultBranch).toString()
+          : '';
+        if (authorizedIds.length === 1) {
+          effectiveBranchId = authorizedIds[0].toString();
+        } else if (defaultId && authorizedIds.some((id) => id.toString() === defaultId)) {
+          effectiveBranchId = defaultId;
+        } else {
+          return errorResponse(
+            res,
+            'Access denied. Select an authorized branch to generate the next voucher number.',
+            'FORBIDDEN',
+            403
+          );
+        }
+      }
     }
 
     const targetDate = date && !isNaN(new Date(date).getTime()) ? new Date(date) : new Date();
@@ -96,30 +110,15 @@ export async function listVouchers(req, res, next) {
 
     const filter = { company: companyId };
 
-    // Branch scoping
-    const queryBranch = branchId || branch;
-    if (queryBranch) {
-      if (queryBranch === 'legacy' || queryBranch === 'unassigned') {
-        filter.branch = null;
-      } else if (queryBranch !== 'all' && queryBranch !== 'consolidated') {
-        if (!checkBranchAuthorization(req, queryBranch)) {
-          return errorResponse(
-            res,
-            'Access denied. You do not have permission to view vouchers for this branch.',
-            'FORBIDDEN',
-            403
-          );
-        }
-        filter.branch = queryBranch;
-      }
-    } else if (req.branchId) {
-      filter.branch = req.branchId;
-    } else if (req.isConsolidated) {
-      // Consolidated view: All branches + legacy unassigned vouchers
-    } else if (!req.isSuperAdmin && !req.user?.allBranchesAccess) {
-      // Non-admin without all-branches access: restrict to assigned branches
-      const assigned = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
-      filter.branch = { $in: assigned };
+    // Strict server-side branch scoping (explicit query params take precedence over header)
+    const rawBranch =
+      req.branchId || branchId || branch || (req.isConsolidated ? 'consolidated' : '') || req.headers['x-branch-id'] || '';
+    const branchScope = await resolveAuthorizedBranchReadFilter(req, companyId, rawBranch, {
+      strictConsolidatedPermission: true,
+    });
+
+    if (branchScope.isFiltered) {
+      filter.branch = branchScope.mongoFilter;
     }
 
     if (voucherType) {
@@ -187,8 +186,14 @@ export async function listVouchers(req, res, next) {
         .limit(limitNum)
         .populate('branch', 'name code city state')
         .populate('voucherType', 'name category nature numberingMethod prefix suffix')
+        .populate('party', 'name code alias accountType gstin pan mailingDetails taxDetails')
+        .populate('linkedInventoryVoucher', 'voucherNumber date')
         .populate('bankAccount', 'name code alias')
-        .populate('entries.ledger', 'name code alias group costCentresApplicable')
+        .populate({
+          path: 'entries.ledger',
+          select: 'name code alias group costCentresApplicable taxDetails hsnSacCode',
+          populate: { path: 'group', select: 'name nature classification' },
+        })
         .populate('entries.costCentreAllocations.costCategory', 'name code')
         .populate('entries.costCentreAllocations.costCentre', 'name code parent')
         .populate('createdBy', 'name email'),
@@ -251,10 +256,12 @@ export async function getVoucher(req, res, next) {
     const voucher = await Voucher.findOne({ _id: id, company: companyId })
       .populate('branch', 'name code city state')
       .populate('voucherType')
+      .populate('party', 'name code alias accountType gstin pan mailingDetails taxDetails')
+      .populate('linkedInventoryVoucher', 'voucherNumber date')
       .populate('bankAccount', 'name code alias')
       .populate({
         path: 'entries.ledger',
-        select: 'name code alias group openingBalance openingBalanceType costCentresApplicable',
+        select: 'name code alias group openingBalance openingBalanceType costCentresApplicable taxDetails hsnSacCode',
         populate: { path: 'group', select: 'name nature classification' },
       })
       .populate('entries.costCentreAllocations.costCategory', 'name code')
@@ -268,15 +275,8 @@ export async function getVoucher(req, res, next) {
       return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);
     }
 
-    // Branch authorization check
-    if (voucher.branch && !checkBranchAuthorization(req, voucher.branch._id || voucher.branch)) {
-      return errorResponse(
-        res,
-        'Access denied. You do not have permission to view vouchers for this branch.',
-        'FORBIDDEN',
-        403
-      );
-    }
+    // Branch authorization check (blocks unauthorized & legacy unassigned records)
+    assertDocumentBranchAccess(req, voucher, 'view vouchers for');
 
     return successResponse(res, { voucher });
   } catch (err) {
@@ -296,7 +296,9 @@ export async function getPartyBills(req, res, next) {
       return errorResponse(res, 'Valid Party ID is required.', 'INVALID_ID', 400);
     }
 
-    const data = await getPartyBillsAndAdvances(companyId, partyId, asOfDate || new Date());
+    const rawBranch = extractRawBranchParam(req);
+    const branchScope = await resolveAuthorizedBranchReadFilter(req, companyId, rawBranch);
+    const data = await getPartyBillsAndAdvances(companyId, partyId, asOfDate || new Date(), branchScope);
     return successResponse(res, data);
   } catch (err) {
     next(err);
@@ -308,12 +310,14 @@ export async function createVoucher(req, res, next) {
     const { companyId } = req.params;
 
     // Reject voucher creation in consolidated view
+    const rawHeaderBranch = String(req.headers['x-branch-id'] || '').trim().toLowerCase();
+    const rawBodyBranch = String(req.body?.branch || req.body?.branchId || '').trim().toLowerCase();
     const isExplicitConsolidated =
       req.isConsolidated ||
-      req.headers['x-branch-id'] === 'all' ||
-      req.headers['x-branch-id'] === 'consolidated' ||
-      req.body?.branch === 'all' ||
-      req.body?.branchId === 'all';
+      rawHeaderBranch === 'all' ||
+      rawHeaderBranch === 'consolidated' ||
+      rawBodyBranch === 'all' ||
+      rawBodyBranch === 'consolidated';
 
     if (isExplicitConsolidated) {
       return errorResponse(
@@ -324,55 +328,18 @@ export async function createVoucher(req, res, next) {
       );
     }
 
-    let effectiveBranchId =
+    const rawRequestedBranch =
       req.branchId ||
-      req.headers['x-branch-id'] ||
       req.body?.branchId ||
       req.body?.branch ||
-      null;
-
-    if (
-      effectiveBranchId === 'all' ||
-      effectiveBranchId === 'consolidated' ||
-      effectiveBranchId === 'null' ||
-      effectiveBranchId === ''
-    ) {
-      effectiveBranchId = null;
-    }
-
-    // If non-admin user didn't specify branch, auto-resolve assigned branch if single
-    if (!effectiveBranchId && !req.isSuperAdmin) {
-      const canAccessAll =
-        req.user?.allBranchesAccess === true ||
-        (req.user?.allBranchesAccess !== false &&
-          ((req.userPermissions || []).includes('branches.manage') ||
-            (req.userPermissions || []).includes('companies.manage')));
-      if (!canAccessAll) {
-        const userAssigned = (req.user?.assignedBranches || []).map((b) => (b._id || b).toString());
-        if (userAssigned.length === 1) {
-          effectiveBranchId = userAssigned[0];
-        } else if (req.user?.defaultBranch) {
-          effectiveBranchId = (req.user.defaultBranch._id || req.user.defaultBranch).toString();
-        } else {
-          return errorResponse(
-            res,
-            'Branch selection is required to post vouchers.',
-            'BRANCH_REQUIRED',
-            400
-          );
-        }
-      }
-    }
-
-    // Branch authorization check
-    if (effectiveBranchId && !checkBranchAuthorization(req, effectiveBranchId)) {
-      return errorResponse(
-        res,
-        'Access denied. You do not have permission to create vouchers for this branch.',
-        'FORBIDDEN',
-        403
-      );
-    }
+      req.headers['x-branch-id'] ||
+      '';
+    const ctx = getUserBranchAuthContext(req);
+    const resolvedBranchDoc = await resolveAuthorizedWritableBranch(req, companyId, rawRequestedBranch, {
+      required: !ctx.canAccessAllBranches,
+      actionLabel: 'create vouchers for',
+    });
+    const effectiveBranchId = resolvedBranchDoc ? resolvedBranchDoc._id.toString() : null;
 
     // Sanitize and validate critical ObjectId fields to prevent CastErrors
     const rawVoucherType = req.body?.voucherType || req.body?.voucherTypeId;
@@ -436,14 +403,6 @@ export async function createVoucher(req, res, next) {
 
 export async function updateVoucher(req, res, next) {
   try {
-    if (!req.isSuperAdmin) {
-      return errorResponse(
-        res,
-        'Forbidden. Only Super Admin has permission to edit vouchers.',
-        'FORBIDDEN',
-        403
-      );
-    }
     const { companyId, id } = req.params;
     if (!id || !mongoose.Types.ObjectId.isValid(id)) {
       return errorResponse(res, 'Invalid voucher ID format.', 'INVALID_ID', 400);
@@ -453,16 +412,90 @@ export async function updateVoucher(req, res, next) {
       return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);
     }
 
-    if (existing.branch && !checkBranchAuthorization(req, existing.branch)) {
+    assertDocumentBranchAccess(req, existing, 'update vouchers for');
+
+    // Restrict posted voucher editing to Super Admin; draft vouchers can be updated by authorized users
+    if (existing.status === 'posted' && !req.isSuperAdmin) {
       return errorResponse(
         res,
-        'Access denied. You do not have permission to update vouchers for this branch.',
+        'Forbidden. Posted vouchers cannot be edited through the draft-edit workflow; Super Admin authorization is required.',
         'FORBIDDEN',
         403
       );
     }
 
-    const voucher = await serviceUpdateVoucher(companyId, id, req.body, req.user._id);
+    // Keep posting separate unless user has posting/super-admin permission
+    if (existing.status === 'draft' && req.body?.status === 'posted' && !req.isSuperAdmin) {
+      const perms = Array.isArray(req.userPermissions) ? req.userPermissions : [];
+      if (!perms.includes('vouchers.post') && !perms.includes('vouchers.create')) {
+        return errorResponse(
+          res,
+          'Forbidden. Separate voucher posting authorization is required to post a draft.',
+          'FORBIDDEN',
+          403
+        );
+      }
+    }
+
+    // Sanitize ObjectId fields on update payload
+    const sanitizedBody = { ...req.body };
+    if (sanitizedBody.voucherType && typeof sanitizedBody.voucherType === 'object' && sanitizedBody.voucherType._id) {
+      sanitizedBody.voucherType = sanitizedBody.voucherType._id.toString();
+    }
+    if (sanitizedBody.branch !== undefined) {
+      let nextBranch = sanitizedBody.branch && typeof sanitizedBody.branch === 'object' && sanitizedBody.branch._id
+        ? sanitizedBody.branch._id
+        : sanitizedBody.branch;
+      if (nextBranch === '' || nextBranch === 'all' || nextBranch === 'consolidated' || nextBranch === 'undefined' || nextBranch === 'null') {
+        const ctx = getUserBranchAuthContext(req);
+        if (!ctx.canViewLegacyUnassigned) {
+          return errorResponse(
+            res,
+            'Access denied. You do not have permission to clear branch assignment.',
+            'FORBIDDEN',
+            403
+          );
+        }
+        nextBranch = null;
+      } else if (nextBranch) {
+        const verifiedBranch = await validateAndAuthorizeBranch(req, companyId, nextBranch, {
+          requireActive: true,
+          actionLabel: 'assign',
+        });
+        nextBranch = verifiedBranch._id.toString();
+      }
+      sanitizedBody.branch = nextBranch ? nextBranch.toString() : null;
+    }
+    if (sanitizedBody.party !== undefined) {
+      let nextParty = sanitizedBody.party && typeof sanitizedBody.party === 'object' && sanitizedBody.party._id
+        ? sanitizedBody.party._id
+        : sanitizedBody.party;
+      if (nextParty === '' || nextParty === 'undefined' || nextParty === 'null') {
+        nextParty = null;
+      } else if (nextParty && !mongoose.Types.ObjectId.isValid(nextParty.toString())) {
+        return errorResponse(res, 'Invalid party ID format.', 'INVALID_ID', 400);
+      }
+      sanitizedBody.party = nextParty ? nextParty.toString() : null;
+    }
+    if (sanitizedBody.bankAccount !== undefined) {
+      let nextBank = sanitizedBody.bankAccount && typeof sanitizedBody.bankAccount === 'object' && sanitizedBody.bankAccount._id
+        ? sanitizedBody.bankAccount._id
+        : sanitizedBody.bankAccount;
+      if (nextBank === '' || nextBank === 'undefined' || nextBank === 'null') {
+        nextBank = null;
+      } else if (nextBank && !mongoose.Types.ObjectId.isValid(nextBank.toString())) {
+        return errorResponse(res, 'Invalid bank account ID format.', 'INVALID_ID', 400);
+      }
+      sanitizedBody.bankAccount = nextBank ? nextBank.toString() : null;
+    }
+    if (Array.isArray(sanitizedBody.entries)) {
+      sanitizedBody.entries = sanitizedBody.entries.map((ent) => {
+        const ledId = ent.ledger && typeof ent.ledger === 'object' ? ent.ledger._id : ent.ledger;
+        return { ...ent, ledger: ledId ? ledId.toString() : ledId };
+      });
+    }
+
+    const voucher = await serviceUpdateVoucher(companyId, id, sanitizedBody, req.user._id);
     return successResponse(res, { voucher });
   } catch (err) {
     next(err);
@@ -480,14 +513,7 @@ export async function postVoucher(req, res, next) {
       return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);
     }
 
-    if (existing.branch && !checkBranchAuthorization(req, existing.branch)) {
-      return errorResponse(
-        res,
-        'Access denied. You do not have permission to post vouchers for this branch.',
-        'FORBIDDEN',
-        403
-      );
-    }
+    assertDocumentBranchAccess(req, existing, 'post vouchers for');
 
     const voucher = await servicePostVoucher(companyId, id, req.user._id, req.body);
     const budgetWarnings = voucher.budgetWarnings || [];
@@ -509,14 +535,7 @@ export async function cancelVoucher(req, res, next) {
       return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);
     }
 
-    if (existing.branch && !checkBranchAuthorization(req, existing.branch)) {
-      return errorResponse(
-        res,
-        'Access denied. You do not have permission to cancel vouchers for this branch.',
-        'FORBIDDEN',
-        403
-      );
-    }
+    assertDocumentBranchAccess(req, existing, 'cancel vouchers for');
 
     const { reason } = req.body;
     const voucher = await serviceCancelVoucher(companyId, id, reason, req.user._id);
@@ -537,17 +556,10 @@ export async function deleteVoucher(req, res, next) {
       return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);
     }
 
-    if (existing.branch && !checkBranchAuthorization(req, existing.branch)) {
-      return errorResponse(
-        res,
-        'Access denied. You do not have permission to delete vouchers for this branch.',
-        'FORBIDDEN',
-        403
-      );
-    }
+    assertDocumentBranchAccess(req, existing, 'delete vouchers for');
 
-    const isSuperAdmin = !!req.isSuperAdmin;
-    const result = await serviceDeleteVoucher(companyId, id, req.user?._id, isSuperAdmin);
+    const isCompanyAdmin = isUserDocCompanyAdmin(req.user, req.userPermissions);
+    const result = await serviceDeleteVoucher(companyId, id, req.user?._id, isCompanyAdmin);
     return successResponse(res, result, 'Voucher successfully deleted.');
   } catch (err) {
     next(err);

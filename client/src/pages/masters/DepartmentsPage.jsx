@@ -20,6 +20,8 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { departmentsApi } from '../../api/departments.js';
 import { listBranches } from '../../api/branches.js';
 import DepartmentModal from './DepartmentModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 
 export default function DepartmentsPage() {
   const { selectedCompany } = useCompany();
@@ -35,7 +37,11 @@ export default function DepartmentsPage() {
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [successToast, setSuccessToast] = useState(null);
+  const [successToast] = useState(null);
+  const setSuccessToast = useCallback((msg) => {
+    if (msg) notify.success(msg);
+  }, []);
+  useSyncNotification(error, 'error', 'Departments Error');
 
   // Filters
   const [search, setSearchTerm] = useState('');

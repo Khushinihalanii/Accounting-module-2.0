@@ -103,15 +103,15 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
                 width: 52,
                 height: 52,
                 borderRadius: '50%',
-                backgroundColor: '#f5f3ff',
+                backgroundColor: 'var(--color-primary-light)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#7c3aed',
+                color: 'var(--color-primary)',
                 fontSize: '1.2rem',
                 fontWeight: 700,
                 flexShrink: 0,
-                border: '2px solid #ddd6fe',
+                border: '2px solid #bfdbfe',
               }}
             >
               {employee.photoUrl ? (
@@ -227,7 +227,7 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
           {/* Card 2: Contact & Personal Details */}
           <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', backgroundColor: '#fff' }}>
             <h4 style={{ margin: '0 0 0.75rem', fontSize: '0.9rem', color: '#334155', display: 'flex', alignItems: 'center', gap: '0.5rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem' }}>
-              <Phone size={16} color="#059669" /> Contact & Personal Details
+              <Phone size={16} color="var(--color-primary)" /> Contact & Personal Details
             </h4>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -258,7 +258,7 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
           {/* Card 3: Address & Location */}
           <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', backgroundColor: '#fff' }}>
             <h4 style={{ margin: '0 0 0.75rem', fontSize: '0.9rem', color: '#334155', display: 'flex', alignItems: 'center', gap: '0.5rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem' }}>
-              <MapPin size={16} color="#ea580c" /> Residential Address
+              <MapPin size={16} color="var(--color-primary)" /> Residential Address
             </h4>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem' }}>
               <div>
@@ -288,23 +288,17 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
           <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', backgroundColor: '#fff' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem', marginBottom: '0.75rem' }}>
               <h4 style={{ margin: 0, fontSize: '0.9rem', color: '#334155', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <ShieldCheck size={16} color="#7c3aed" /> Statutory Identifiers
+                <ShieldCheck size={16} color="var(--color-primary)" /> Statutory Identifiers
               </h4>
               <button
                 type="button"
                 onClick={() => setUnmaskSensitive(!unmaskSensitive)}
                 title="Toggle sensitive details view"
+                className="btn btn-secondary"
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.25rem',
                   fontSize: '0.72rem',
                   padding: '2px 8px',
                   borderRadius: 4,
-                  border: '1px solid #cbd5e1',
-                  backgroundColor: '#f8fafc',
-                  color: '#475569',
-                  cursor: 'pointer',
                 }}
               >
                 {unmaskSensitive ? <><EyeOff size={12} /> Mask Values</> : <><Eye size={12} /> Reveal Values</>}
@@ -338,7 +332,7 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', backgroundColor: '#fff' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem', marginBottom: '0.75rem' }}>
             <h4 style={{ margin: 0, fontSize: '0.9rem', color: '#334155', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Landmark size={16} color="#0891b2" /> Accounting Mapping & Financial Profile
+              <Landmark size={16} color="var(--color-primary)" /> Accounting Mapping & Financial Profile
             </h4>
             <Link
               to={`/master-management/employee-financial-profile?employeeId=${employee._id}`}
@@ -348,12 +342,12 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
                 gap: '0.35rem',
                 fontSize: '0.75rem',
                 fontWeight: 600,
-                color: '#7c3aed',
+                color: 'var(--color-primary)',
                 textDecoration: 'none',
-                backgroundColor: '#f5f3ff',
+                backgroundColor: 'var(--color-primary-light)',
                 padding: '3px 8px',
                 borderRadius: 4,
-                border: '1px solid #ddd6fe',
+                border: '1px solid #bfdbfe',
               }}
             >
               <CreditCard size={13} /> Open Financial Profile <ExternalLink size={11} />
@@ -431,16 +425,8 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
         <button
           type="button"
           onClick={onClose}
-          style={{
-            padding: '0.5rem 1.25rem',
-            borderRadius: 6,
-            border: '1px solid #cbd5e1',
-            backgroundColor: '#f8fafc',
-            color: '#475569',
-            fontSize: '0.85rem',
-            fontWeight: 500,
-            cursor: 'pointer',
-          }}
+          className="btn btn-secondary"
+          style={{ fontSize: '0.85rem' }}
         >
           Close
         </button>

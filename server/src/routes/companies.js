@@ -6,46 +6,67 @@ import {
   updateCompany,
   updateCompanyStatus,
   getLastEntryDate,
+  provisionCompanyAdmin,
 } from '../controllers/companyController.js';
 import {
+  getNextBranchCode,
   listBranches,
   createBranch,
 } from '../controllers/branchController.js';
 import {
+  getNextBranchGroupCode,
   listBranchGroups,
   createBranchGroup,
 } from '../controllers/branchGroupController.js';
-import { authenticate, requirePermission, requireBranchAccess } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireSuperAdmin, requireOperationalUser, requireBranchAccess } from '../middleware/auth.js';
+import { BREEDER_MODULE_IDS } from '../config/modulesRegistry.js';
 import { successResponse } from '../utils/response.js';
+
+const BREEDER_READ_PERMISSIONS = BREEDER_MODULE_IDS.map((m) => `${m}.read`);
 
 const router = Router();
 
 router.use(authenticate);
 
 // Company routes
-router.get('/', requirePermission('companies.read'), listCompanies);
+router.get('/', requirePermission('companies.read', 'companies.create', 'branches.manage', ...BREEDER_READ_PERMISSIONS), listCompanies);
 router.post('/', requirePermission('companies.create'), createCompany);
-router.get('/:id', requirePermission('companies.read'), getCompany);
-router.patch('/:id', requirePermission('companies.update'), updateCompany);
-router.put('/:id', requirePermission('companies.update'), updateCompany);
-router.patch('/:id/status', requirePermission('companies.archive'), updateCompanyStatus);
-router.get('/:id/last-entry', requirePermission('companies.read'), getLastEntryDate);
+router.get('/:id', requirePermission('companies.read', 'branches.manage'), getCompany);
+router.patch('/:id', requireSuperAdmin, updateCompany);
+router.put('/:id', requireSuperAdmin, updateCompany);
+router.patch('/:id/status', requireSuperAdmin, updateCompanyStatus);
+router.post('/:id/provision-admin', requireSuperAdmin, provisionCompanyAdmin);
+router.get('/:id/last-entry', requireOperationalUser, requirePermission('companies.read', 'vouchers.read', 'reports.read'), getLastEntryDate);
 
-// Sub-resource: Branches under a company
+// Sub-resource: Branches under a company (operational company administration only)
+router.get(
+  '/:companyId/branches/next-code',
+  requireOperationalUser,
+  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
+  getNextBranchCode
+);
 router.get(
   '/:companyId/branches',
-  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
+  requireOperationalUser,
+  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read', ...BREEDER_READ_PERMISSIONS),
   listBranches
 );
-router.post('/:companyId/branches', requirePermission('branches.manage'), createBranch);
+router.post('/:companyId/branches', requireOperationalUser, requirePermission('branches.manage'), createBranch);
 
-// Sub-resource: Branch Groups under a company
+// Sub-resource: Branch Groups under a company (operational company administration only)
+router.get(
+  '/:companyId/branch-groups/next-code',
+  requireOperationalUser,
+  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
+  getNextBranchGroupCode
+);
 router.get(
   '/:companyId/branch-groups',
+  requireOperationalUser,
   requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
   listBranchGroups
 );
-router.post('/:companyId/branch-groups', requirePermission('branches.manage'), createBranchGroup);
+router.post('/:companyId/branch-groups', requireOperationalUser, requirePermission('branches.manage'), createBranchGroup);
 
 // Branch access verification endpoints:
 router.get(

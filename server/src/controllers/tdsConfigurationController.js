@@ -4,6 +4,7 @@ import Ledger from '../models/Ledger.js';
 import Voucher from '../models/Voucher.js';
 import {
   getNextDocumentNumber,
+  allocateNextDocumentNumber,
   calculateTdsDashboardStats,
   listTdsConfigurations,
   checkRuleOverlap,
@@ -13,7 +14,20 @@ import {
   calculateAdvanceTds,
   calculateFinalBillTdsAdjustment,
 } from '../services/tdsCalculationEngine.js';
+import {
+  getAdvanceTdsOptions,
+  calculateAndValidateAdvanceTds,
+  createAdvancePaymentVoucher,
+  postAdvancePaymentDraft,
+  listAdvancePaymentsWithHistory,
+  getAdvancePaymentDetails,
+  linkPriorAdvanceToPurchaseInvoices,
+} from '../services/advancePaymentTdsService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import {
+  syncSequenceFloor,
+  assertCodeImmutable,
+} from '../services/codeGeneratorService.js';
 
 /**
  * GET /api/companies/:companyId/tds-configurations/dashboard-stats
@@ -120,6 +134,7 @@ export async function createRule(req, res, next) {
       tdsAccount,
       tdsNature,
       sectionDescription,
+      actFramework,
       transactionType = 'Purchase',
       applicableTo = 'Vendor',
       tdsPercentage,
@@ -129,6 +144,8 @@ export async function createRule(req, res, next) {
       description,
       thresholdType = 'Financial Year Aggregate',
       thresholdAmount = 5000000,
+      singleTransactionThreshold = 0,
+      nonPanTdsPercentage = 20,
       thresholdBasis = 'Invoice Amount',
       deductionRule = 'Exceeding Threshold',
       thresholdTracking,
@@ -183,9 +200,20 @@ export async function createRule(req, res, next) {
     }
 
     // Auto-generate or sanitize document number
-    let finalDocNumber = documentNumber && documentNumber.trim();
-    if (!finalDocNumber) {
-      finalDocNumber = await getNextDocumentNumber(companyId);
+    const shouldAutoGenerate = Boolean(req.body.autoGenerateCode) || !documentNumber || !documentNumber.trim();
+    let finalDocNumber;
+    if (shouldAutoGenerate) {
+      finalDocNumber = await allocateNextDocumentNumber(companyId);
+    } else {
+      finalDocNumber = documentNumber.trim().toUpperCase();
+      const currentYear = new Date().getFullYear();
+      await syncSequenceFloor({
+        companyId,
+        branchId: null,
+        entityType: `TdsConfiguration:${currentYear}`,
+        entityPrefix: `TDS-${currentYear}`,
+        codeValue: finalDocNumber,
+      });
     }
 
     // Ensure document number is unique in this company
@@ -228,6 +256,7 @@ export async function createRule(req, res, next) {
       tdsAccount,
       tdsNature: tdsNature.trim(),
       sectionDescription: sectionDescription || '',
+      actFramework: actFramework || (/39[234]/.test(tdsNature) ? 'IT_ACT_2025' : /19[2345]/.test(tdsNature) ? 'IT_ACT_1961' : 'BOTH'),
       transactionType,
       applicableTo,
       tdsPercentage: parseFloat(tdsPercentage),
@@ -237,6 +266,8 @@ export async function createRule(req, res, next) {
       description: description || '',
       thresholdType,
       thresholdAmount: parseFloat(thresholdAmount) || 0,
+      singleTransactionThreshold: parseFloat(singleTransactionThreshold) || 0,
+      nonPanTdsPercentage: nonPanTdsPercentage !== undefined ? parseFloat(nonPanTdsPercentage) : 20,
       thresholdBasis,
       deductionRule,
       thresholdTracking: thresholdTracking || {
@@ -351,23 +382,8 @@ export async function updateRule(req, res, next) {
       return errorResponse(res, 'Effective To date cannot be earlier than Effective From date', 'INVALID_DATE_RANGE', 400);
     }
 
-    // Check duplicate document number if changed
-    if (documentNumber && documentNumber.toUpperCase() !== existingRule.documentNumber) {
-      const duplicateDoc = await TdsConfiguration.findOne({
-        company: companyId,
-        _id: { $ne: id },
-        documentNumber: documentNumber.toUpperCase(),
-      });
-      if (duplicateDoc) {
-        return errorResponse(
-          res,
-          `Document Number "${documentNumber}" already exists in this company`,
-          'DUPLICATE_DOCUMENT_NUMBER',
-          409
-        );
-      }
-      existingRule.documentNumber = documentNumber.toUpperCase();
-    }
+    // Document number is permanently locked once assigned
+    assertCodeImmutable(existingRule.documentNumber, documentNumber, 'TDS Rule Document Number');
 
     // Check overlap if key criteria or status changed
     const targetStatus = status !== undefined ? status : existingRule.status;
@@ -399,6 +415,7 @@ export async function updateRule(req, res, next) {
     if (tdsAccount !== undefined) existingRule.tdsAccount = tdsAccount;
     if (tdsNature !== undefined) existingRule.tdsNature = tdsNature.trim();
     if (sectionDescription !== undefined) existingRule.sectionDescription = sectionDescription;
+    if (req.body.actFramework !== undefined) existingRule.actFramework = req.body.actFramework;
     if (transactionType !== undefined) existingRule.transactionType = transactionType;
     if (applicableTo !== undefined) existingRule.applicableTo = applicableTo;
     if (tdsPercentage !== undefined) existingRule.tdsPercentage = parseFloat(tdsPercentage);
@@ -409,6 +426,8 @@ export async function updateRule(req, res, next) {
 
     if (thresholdType !== undefined) existingRule.thresholdType = thresholdType;
     if (thresholdAmount !== undefined) existingRule.thresholdAmount = parseFloat(thresholdAmount) || 0;
+    if (req.body.singleTransactionThreshold !== undefined) existingRule.singleTransactionThreshold = parseFloat(req.body.singleTransactionThreshold) || 0;
+    if (req.body.nonPanTdsPercentage !== undefined) existingRule.nonPanTdsPercentage = parseFloat(req.body.nonPanTdsPercentage) || 20;
     if (thresholdBasis !== undefined) existingRule.thresholdBasis = thresholdBasis;
     if (deductionRule !== undefined) existingRule.deductionRule = deductionRule;
     if (thresholdTracking !== undefined) existingRule.thresholdTracking = thresholdTracking;
@@ -525,19 +544,96 @@ export async function simulateCalculation(req, res, next) {
 }
 
 /**
+ * GET /api/companies/:companyId/tds-configurations/advance-sections
+ * Returns financial-year-aware TDS sections & configurable statutory rules
+ */
+export async function getAdvanceTdsSections(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const { date, vendorLedgerId, partyType } = req.query;
+    const result = await getAdvanceTdsOptions(companyId, {
+      date: date || new Date(),
+      vendorLedgerId: vendorLedgerId || null,
+      partyType: partyType || '',
+    });
+    return successResponse(res, result, 'Financial-year aware TDS sections retrieved successfully');
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
  * POST /api/companies/:companyId/tds-configurations/calculate-advance-tds
- * Computes TDS on advance with Normal or Gross-Up reverse calculation
+ * Computes TDS on advance with Normal or Gross-Up reverse calculation, PAN & FY compliance validation
  */
 export async function calculateAdvancePaymentTds(req, res, next) {
   try {
-    const { amount, tdsRate, calculationMode, tdsSection } = req.body;
-    const result = calculateAdvanceTds({
-      amount,
-      tdsRate,
-      calculationMode,
-      tdsSection,
-    });
+    const { companyId } = req.params;
+    const result = await calculateAndValidateAdvanceTds(companyId, req.body);
     return successResponse(res, result, 'Advance TDS computed successfully');
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/companies/:companyId/tds-configurations/advance-payments
+ * Creates an Advance Payment voucher (Draft or Posted) with TDS & GL integration
+ */
+export async function createAdvancePayment(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const userId = req.user?._id || null;
+    const result = await createAdvancePaymentVoucher(companyId, req.body, userId);
+    const statusCode = req.body?.status === 'posted' ? 201 : 201;
+    const msg =
+      req.body?.status === 'posted'
+        ? `Advance Payment #${result.voucher.voucherNumber} posted successfully.`
+        : `Advance Payment #${result.voucher.voucherNumber} saved as draft.`;
+    return successResponse(res, result, msg, statusCode);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/companies/:companyId/tds-configurations/advance-payments/:voucherId/post
+ * Posts a saved Draft Advance Payment voucher while preventing duplicate posting
+ */
+export async function postAdvancePayment(req, res, next) {
+  try {
+    const { companyId, voucherId } = req.params;
+    const userId = req.user?._id || null;
+    const voucher = await postAdvancePaymentDraft(companyId, voucherId, userId);
+    return successResponse(res, { voucher }, `Advance Payment #${voucher.voucherNumber} posted successfully.`);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /api/companies/:companyId/tds-configurations/advance-payments
+ * Lists advance payment vouchers & TDS deduction history
+ */
+export async function listAdvancePayments(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const data = await listAdvancePaymentsWithHistory(companyId, req.query);
+    return successResponse(res, data, 'Advance payment history retrieved successfully');
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /api/companies/:companyId/tds-configurations/advance-payments/:voucherId
+ * Returns complete TDS & audit details for an advance payment voucher
+ */
+export async function getAdvancePaymentById(req, res, next) {
+  try {
+    const { companyId, voucherId } = req.params;
+    const data = await getAdvancePaymentDetails(companyId, voucherId);
+    return successResponse(res, data, 'Advance payment TDS details retrieved successfully');
   } catch (err) {
     next(err);
   }
@@ -568,20 +664,61 @@ export async function calculateFinalBillTds(req, res, next) {
 export async function getPartyAdvancesWithTds(req, res, next) {
   try {
     const { companyId, partyId } = req.params;
-    const advances = await Voucher.find({
+    const includeFullyAdjusted = req.query.includeAdjusted === 'true';
+    const filter = {
       company: companyId,
       party: partyId,
       isAdvance: true,
       status: 'posted',
-      advanceRemaining: { $gt: 0 },
-    })
+    };
+    if (!includeFullyAdjusted) {
+      filter.advanceRemaining = { $gt: 0 };
+    }
+
+    const advances = await Voucher.find(filter)
       .select(
-        'voucherNumber date totalDebit totalCredit advanceRemaining tdsDeductedOnAdvance tdsSection tdsRate tdsCalculationMode grossAdvanceAmount netDisbursedAmount narration'
+        'voucherNumber referenceNumber date totalDebit totalCredit docValue advanceRemaining totalAllocated tdsDeductedOnAdvance tdsSection tdsRate tdsCalculationMode grossAdvanceAmount netDisbursedAmount tdsAct tdsFinancialYear tdsVendorPan tdsPartyType narration billAllocations postedAt createdAt createdBy postedBy'
       )
+      .populate('createdBy', 'name email')
+      .populate('postedBy', 'name email')
       .sort({ date: 1 })
       .lean();
 
-    return successResponse(res, advances, 'Party advances retrieved successfully');
+    const formatted = advances.map((adv) => {
+      const gross = adv.grossAdvanceAmount || adv.docValue || adv.totalDebit || adv.totalCredit || 0;
+      const tds = adv.tdsDeductedOnAdvance || 0;
+      const net = adv.netDisbursedAmount || Math.max(0, Math.round((gross - tds) * 100) / 100);
+      const remaining = Math.round((adv.advanceRemaining || 0) * 100) / 100;
+      return {
+        ...adv,
+        grossAdvanceAmount: gross,
+        netDisbursedAmount: net,
+        availableAdvance: remaining,
+        adjustedAmount: Math.max(0, Math.round((gross - remaining) * 100) / 100),
+      };
+    });
+
+    return successResponse(res, formatted, 'Party advances retrieved successfully');
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/companies/:companyId/tds-configurations/parties/:partyId/link-advance
+ * Links eligible prior advances against open purchase invoices (prevents duplicate adjustment)
+ */
+export async function linkPartyAdvanceToBills(req, res, next) {
+  try {
+    const { companyId, partyId } = req.params;
+    const { allocations, advanceAdjustments, remarks } = req.body;
+    const result = await linkPriorAdvanceToPurchaseInvoices(companyId, partyId, {
+      allocations,
+      advanceAdjustments,
+      remarks,
+      userId: req.user?._id || null,
+    });
+    return successResponse(res, result, 'Prior advance linked to purchase invoice(s) successfully.', 201);
   } catch (err) {
     next(err);
   }

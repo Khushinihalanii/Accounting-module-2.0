@@ -1,8 +1,9 @@
 import React from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import AppLayout from '../components/layout/AppLayout.jsx';
 import LoginPage from '../pages/LoginPage.jsx';
+import ForcePasswordChangeScreen from '../components/auth/ForcePasswordChangeScreen.jsx';
 import SetupAdminPage from '../pages/SetupAdminPage.jsx';
 import DashboardPage from '../pages/DashboardPage.jsx';
 import CompaniesPage from '../pages/CompaniesPage.jsx';
@@ -10,6 +11,7 @@ import GroupsPage from '../pages/GroupsPage.jsx';
 import BranchesPage from '../pages/BranchesPage.jsx';
 import UsersPage from '../pages/UsersPage.jsx';
 import RolesPage from '../pages/RolesPage.jsx';
+import SystemSettingsPage from '../pages/SystemSettingsPage.jsx';
 import AccountingGroupsPage from '../pages/accounting/AccountingGroupsPage.jsx';
 import AccountsMasterPage from '../pages/accounting/AccountsMasterPage.jsx';
 import AccountBranchMappingPage from '../pages/accounting/AccountBranchMappingPage.jsx';
@@ -60,9 +62,23 @@ import PaymentTermsPage from '../pages/masters/PaymentTermsPage.jsx';
 import LocationsPage from '../pages/masters/LocationsPage.jsx';
 import DepartmentsPage from '../pages/masters/DepartmentsPage.jsx';
 import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
+import OperationalBatchesPage from '../pages/masters/OperationalBatchesPage.jsx';
+import InventoryMastersPage from '../pages/inventory/InventoryMastersPage.jsx';
+import BreederEntryPage from '../pages/breeder/BreederEntryPage.jsx';
+import BreederBreedsPage from '../pages/breeder/BreederBreedsPage.jsx';
+import BreederShedsPage from '../pages/breeder/BreederShedsPage.jsx';
+import BreederFlocksPage from '../pages/breeder/BreederFlocksPage.jsx';
+import BreederBreedCurvesPage from '../pages/breeder/BreederBreedCurvesPage.jsx';
+import BreederDailyPerformancePage from '../pages/breeder/BreederDailyPerformancePage.jsx';
+import BreederFeedDetailPage from '../pages/breeder/BreederFeedDetailPage.jsx';
+import BreederEggGradingPage from '../pages/breeder/BreederEggGradingPage.jsx';
+import BreederVaccinationPage from '../pages/breeder/BreederVaccinationPage.jsx';
+import BreederDispatchPage from '../pages/breeder/BreederDispatchPage.jsx';
+import BreederReportsPage from '../pages/breeder/BreederReportsPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
+import UnauthorizedPage from '../pages/UnauthorizedPage.jsx';
 import {
   Truck,
   Users as UsersIcon,
@@ -88,23 +104,80 @@ import {
 } from 'lucide-react';
 import { LoadingState } from '../components/common/Feedback.jsx';
 
-function ProtectedRoute({ children, permission }) {
-  const { isAuthenticated, loading, isSuperAdmin, hasPermission } = useAuth();
+function ProtectedRoute({
+  children,
+  permission,
+  superAdminOnly = false,
+  allowSuperAdmin = false,
+  loginPath = '/login',
+}) {
+  const {
+    user,
+    isAuthenticated,
+    loading,
+    isSuperAdmin,
+    isBreederSupervisor,
+    activeRoleContext,
+    hasPermission,
+  } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return <LoadingState message="Verifying authentication session..." />;
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to={loginPath} replace state={{ from: location }} />;
   }
 
-  if (permission && !isSuperAdmin) {
+  if (user?.status && user.status !== 'active') {
+    return <UnauthorizedPage reason="Your user account is inactive or disabled." />;
+  }
+
+  if (user?.mustChangePassword) {
+    return <ForcePasswordChangeScreen />;
+  }
+
+  if (superAdminOnly && !isSuperAdmin) {
+    return (
+      <UnauthorizedPage reason="This screen is restricted to Platform Super Admin accounts." />
+    );
+  }
+
+  const isBreederRoute = location.pathname.startsWith('/breeder');
+  const isSupervisorContext = !isSuperAdmin && activeRoleContext === 'supervisor';
+
+  if (isSupervisorContext && !isBreederRoute && location.pathname !== '/') {
+    return (
+      <UnauthorizedPage
+        reason="Your active Supervisor role context grants access only to the Breeder Module. Accounting and administrative modules are restricted."
+        requiredPermission={permission || null}
+      />
+    );
+  }
+
+  if (isSupervisorContext && isBreederRoute && !isBreederSupervisor) {
+    return (
+      <UnauthorizedPage reason="Access denied. Breeder Supervisor access requires an active Supervisor role." />
+    );
+  }
+
+  if (permission) {
+    if (isSuperAdmin && !allowSuperAdmin && !superAdminOnly) {
+      return (
+        <UnauthorizedPage reason="Super Admin accounts administer the platform, companies, CRM, Breeder operations, and system settings and cannot access company operational accounting modules." />
+      );
+    }
     const hasAccess = Array.isArray(permission)
       ? permission.some((p) => hasPermission(p))
       : hasPermission(permission);
     if (!hasAccess) {
-      return <Navigate to="/" replace />;
+      return (
+        <UnauthorizedPage
+          reason="Your assigned role does not grant access to this module."
+          requiredPermission={permission}
+        />
+      );
     }
   }
 
@@ -112,7 +185,7 @@ function ProtectedRoute({ children, permission }) {
 }
 
 export default function AppRoutes() {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, pendingRoleSelection, defaultLandingPath, activeRoleContext } = useAuth();
 
   if (loading) {
     return <LoadingState message="Initializing FIDS ERP..." />;
@@ -122,11 +195,21 @@ export default function AppRoutes() {
     <Routes>
       <Route
         path="/login"
-        element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />}
+        element={
+          isAuthenticated && !pendingRoleSelection ? (
+            <Navigate to={defaultLandingPath} replace />
+          ) : (
+            <LoginPage />
+          )
+        }
+      />
+      <Route
+        path="/breeder/login"
+        element={<Navigate to="/login" replace state={{ from: { pathname: '/breeder' } }} />}
       />
       <Route path="/setup" element={<SetupAdminPage />} />
 
-      {/* Protected ERP Application Shell */}
+      {/* Unified ERP Application Shell (Accounting + Breeder Integrated) */}
       <Route
         path="/"
         element={
@@ -135,7 +218,16 @@ export default function AppRoutes() {
           </ProtectedRoute>
         }
       >
-        <Route index element={<DashboardPage />} />
+        <Route
+          index
+          element={
+            activeRoleContext === 'supervisor' ? (
+              <Navigate to="/breeder" replace />
+            ) : (
+              <DashboardPage />
+            )
+          }
+        />
         {/* Master Records - Group Master & Accounts Master */}
         <Route
           path="master-records/groups"
@@ -164,7 +256,7 @@ export default function AppRoutes() {
         <Route
           path="master-records/tds-configuration"
           element={
-            <ProtectedRoute permission="companies.read">
+            <ProtectedRoute permission={['tds_configuration.read', 'ledgers.read']}>
               <TdsConfigurationPage />
             </ProtectedRoute>
           }
@@ -172,7 +264,7 @@ export default function AppRoutes() {
         <Route
           path="master-records/service-charges-others"
           element={
-            <ProtectedRoute permission="companies.read">
+            <ProtectedRoute permission={['service_charges_others.read', 'ledgers.read']}>
               <ServiceChargesOthersPage />
             </ProtectedRoute>
           }
@@ -186,7 +278,7 @@ export default function AppRoutes() {
         <Route
           path="master-management"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <MasterManagementOverviewPage />
             </ProtectedRoute>
           }
@@ -194,7 +286,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/vendors"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <VendorsPage />
             </ProtectedRoute>
           }
@@ -202,7 +294,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/customers"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <CustomersPage />
             </ProtectedRoute>
           }
@@ -210,7 +302,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/contractors"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <ContractorsPage />
             </ProtectedRoute>
           }
@@ -218,7 +310,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/transporters"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <TransportersPage />
             </ProtectedRoute>
           }
@@ -226,7 +318,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/agents"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <AgentsPage />
             </ProtectedRoute>
           }
@@ -234,15 +326,23 @@ export default function AppRoutes() {
         <Route
           path="master-management/employees"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <EmployeesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="master-management/batches"
+          element={
+            <ProtectedRoute permission={['ledgers.read', 'vouchers.read']}>
+              <OperationalBatchesPage />
             </ProtectedRoute>
           }
         />
         <Route
           path="master-management/employee-financial-profile"
           element={
-            <ProtectedRoute permission={['ledgers.read', 'companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <EmployeeFinancialProfilesPage />
             </ProtectedRoute>
           }
@@ -250,7 +350,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/departments"
           element={
-            <ProtectedRoute permission={['companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <DepartmentsPage />
             </ProtectedRoute>
           }
@@ -258,7 +358,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/locations"
           element={
-            <ProtectedRoute permission={['companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <LocationsPage />
             </ProtectedRoute>
           }
@@ -266,7 +366,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/payment-terms"
           element={
-            <ProtectedRoute permission={['companies.read']}>
+            <ProtectedRoute permission="ledgers.read">
               <PaymentTermsPage />
             </ProtectedRoute>
           }
@@ -274,7 +374,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/gst-tax-configuration"
           element={
-            <ProtectedRoute permission={['companies.read']}>
+            <ProtectedRoute permission={['gst_configuration.read', 'ledgers.read']}>
               <GstConfigurationsPage />
             </ProtectedRoute>
           }
@@ -373,6 +473,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="vouchers.read">
               <VouchersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="inventory/masters"
+          element={
+            <ProtectedRoute permission={['inventory_management.read', 'vouchers.read', 'ledgers.read']}>
+              <InventoryMastersPage />
             </ProtectedRoute>
           }
         />
@@ -826,7 +934,7 @@ export default function AppRoutes() {
         <Route
           path="companies"
           element={
-            <ProtectedRoute permission="companies.read">
+            <ProtectedRoute permission={['companies.read', 'companies.create']} allowSuperAdmin>
               <CompaniesPage />
             </ProtectedRoute>
           }
@@ -834,7 +942,7 @@ export default function AppRoutes() {
         <Route
           path="groups"
           element={
-            <ProtectedRoute permission="groups.manage">
+            <ProtectedRoute permission="groups.manage" allowSuperAdmin>
               <GroupsPage />
             </ProtectedRoute>
           }
@@ -850,7 +958,7 @@ export default function AppRoutes() {
         <Route
           path="users"
           element={
-            <ProtectedRoute permission="users.read">
+            <ProtectedRoute permission="users.read" allowSuperAdmin>
               <UsersPage />
             </ProtectedRoute>
           }
@@ -858,14 +966,124 @@ export default function AppRoutes() {
         <Route
           path="roles"
           element={
-            <ProtectedRoute permission="roles.read">
+            <ProtectedRoute permission="roles.read" allowSuperAdmin>
               <RolesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="system-settings"
+          element={
+            <ProtectedRoute superAdminOnly>
+              <SystemSettingsPage />
+            </ProtectedRoute>
+          }
+        />
+        {/* Integrated Breeder Module Routes (/breeder/*) inside unified ERP Shell */}
+        <Route
+          path="breeder"
+          element={
+            <ProtectedRoute
+              permission={[
+                'breeder_masters.read',
+                'breeder_sheds.read',
+                'breeder_flocks.read',
+                'breeder_production.read',
+                'breeder_egg_grading.read',
+                'breeder_vaccination.read',
+                'breeder_dispatch.read',
+                'breeder_reports.read',
+              ]}
+              allowSuperAdmin
+            >
+              <BreederEntryPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="breeder/unit-setup" element={<Navigate to="/breeder" replace />} />
+        <Route
+          path="breeder/breeds"
+          element={
+            <ProtectedRoute permission="breeder_masters.read" allowSuperAdmin>
+              <BreederBreedsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="breeder/sheds"
+          element={
+            <ProtectedRoute permission="breeder_sheds.read" allowSuperAdmin>
+              <BreederShedsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="breeder/flocks"
+          element={
+            <ProtectedRoute permission="breeder_flocks.read" allowSuperAdmin>
+              <BreederFlocksPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="breeder/breed-standard-curves"
+          element={
+            <ProtectedRoute permission="breeder_masters.read" allowSuperAdmin>
+              <BreederBreedCurvesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="breeder/daily-performance"
+          element={
+            <ProtectedRoute permission="breeder_production.read" allowSuperAdmin>
+              <BreederDailyPerformancePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="breeder/feed-details"
+          element={
+            <ProtectedRoute permission="breeder_production.read" allowSuperAdmin>
+              <BreederFeedDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="breeder/egg-grading"
+          element={
+            <ProtectedRoute permission="breeder_egg_grading.read" allowSuperAdmin>
+              <BreederEggGradingPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="breeder/vaccination"
+          element={
+            <ProtectedRoute permission="breeder_vaccination.read" allowSuperAdmin>
+              <BreederVaccinationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="breeder/dispatch"
+          element={
+            <ProtectedRoute permission="breeder_dispatch.read" allowSuperAdmin>
+              <BreederDispatchPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="breeder/reports"
+          element={
+            <ProtectedRoute permission="breeder_reports.read" allowSuperAdmin>
+              <BreederReportsPage />
             </ProtectedRoute>
           }
         />
       </Route>
 
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to={defaultLandingPath} replace />} />
     </Routes>
   );
 }

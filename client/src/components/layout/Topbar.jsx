@@ -1,9 +1,9 @@
 import React from 'react';
-import { Building, Calendar, GitBranch, Layers, AlertCircle } from 'lucide-react';
+import { Building, Calendar, GitBranch, Layers, AlertCircle, Menu, X } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
 
-export default function Topbar() {
+export default function Topbar({ mobileSidebarOpen = false, onToggleMobileSidebar }) {
   const { companies, selectedCompany, setSelectedCompany } = useCompany();
   const {
     authorizedBranches,
@@ -12,11 +12,12 @@ export default function Topbar() {
     canAccessAllBranches,
     isConsolidated,
     hasNoAssignedBranches,
+    hasBranchesInCompany,
     loadingBranches,
   } = useBranch();
 
   const fyDisplay = selectedCompany?.financialYearFrom
-    ? `FY: ${new Date(selectedCompany.financialYearFrom).getFullYear()}-${(
+    ? `FY ${new Date(selectedCompany.financialYearFrom).getFullYear()}-${(
         new Date(selectedCompany.financialYearFrom).getFullYear() + 1
       )
         .toString()
@@ -26,9 +27,21 @@ export default function Topbar() {
   return (
     <header className="topbar">
       <div className="topbar-left">
+        {typeof onToggleMobileSidebar === 'function' && (
+          <button
+            type="button"
+            className="mobile-menu-btn"
+            onClick={onToggleMobileSidebar}
+            aria-label={mobileSidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileSidebarOpen}
+          >
+            {mobileSidebarOpen ? <X size={18} /> : <Menu size={18} />}
+          </button>
+        )}
+
         {/* Company Selector */}
-        <div className="company-selector-box" title="Selected Company">
-          <Building size={16} color="#64748b" />
+        <div className="company-selector-box" title={selectedCompany?.name || 'Selected Company'}>
+          <Building size={15} className="topbar-icon" aria-hidden="true" />
           {companies.length > 0 ? (
             <select
               className="company-select"
@@ -43,7 +56,7 @@ export default function Topbar() {
               ))}
             </select>
           ) : (
-            <span style={{ fontSize: '0.85rem', color: '#64748b' }}>No Companies Assigned</span>
+            <span className="topbar-empty-label">No Companies Assigned</span>
           )}
         </div>
 
@@ -53,12 +66,23 @@ export default function Topbar() {
             className={`branch-selector-box ${hasNoAssignedBranches ? 'branch-selector-empty' : ''}`}
             title="Operational Branch Context"
           >
-            <GitBranch size={16} color={hasNoAssignedBranches ? '#ef4444' : '#64748b'} />
+            <GitBranch
+              size={15}
+              className={hasNoAssignedBranches ? 'topbar-icon-danger' : 'topbar-icon'}
+              aria-hidden="true"
+            />
             {loadingBranches ? (
-              <span style={{ fontSize: '0.85rem', color: '#64748b' }}>Loading Branches...</span>
+              <span className="topbar-empty-label">Loading Branches...</span>
             ) : hasNoAssignedBranches ? (
-              <span style={{ fontSize: '0.82rem', color: '#b91c1c', fontWeight: 600 }}>
-                No Branch Assigned
+              <span
+                className="topbar-error-label"
+                title={
+                  hasBranchesInCompany
+                    ? 'Branches exist under this company, but none are assigned to your user profile. Ask an Administrator to assign a branch in User Management.'
+                    : 'No branches have been created for this company yet.'
+                }
+              >
+                {hasBranchesInCompany ? 'No Branch Assigned' : 'No Branches Configured'}
               </span>
             ) : (
               <select
@@ -67,12 +91,14 @@ export default function Topbar() {
                 onChange={(e) => setSelectedBranch(e.target.value)}
                 aria-label="Select Branch"
               >
-                {/* Consolidated View: ONLY available for authorized administrators */}
                 {canAccessAllBranches && (
-                  <option value="all">All Branches (Consolidated)</option>
+                  <option value="all">
+                    {authorizedBranches.length === 0
+                      ? 'All Branches (No Branches Configured)'
+                      : 'All Branches (Consolidated)'}
+                  </option>
                 )}
 
-                {/* Prompt option when a branch user hasn't made a choice yet */}
                 {!canAccessAllBranches && !selectedBranch && (
                   <option value="" disabled>
                     Select Assigned Branch...
@@ -88,25 +114,15 @@ export default function Topbar() {
             )}
           </div>
         )}
+      </div>
 
+      <div className="topbar-right">
         {/* Fiscal Year & Currency Badge */}
         {fyDisplay && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              fontSize: '0.78rem',
-              fontWeight: 600,
-              color: '#475569',
-              background: '#f1f5f9',
-              padding: '0.35rem 0.65rem',
-              borderRadius: '6px',
-            }}
-          >
-            <Calendar size={14} />
+          <div className="topbar-meta-pill" title="Active Financial Year & Base Currency">
+            <Calendar size={14} aria-hidden="true" />
             <span>{fyDisplay}</span>
-            <span style={{ color: '#94a3b8' }}>•</span>
+            <span className="topbar-meta-sep" aria-hidden="true">•</span>
             <span>{selectedCompany?.currencySymbol || '₹'} {selectedCompany?.currencyCode || 'INR'}</span>
           </div>
         )}
@@ -114,81 +130,28 @@ export default function Topbar() {
         {/* Active Branch Status Pill */}
         {selectedCompany && !loadingBranches && (
           isConsolidated ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                color: '#4338ca',
-                background: '#e0e7ff',
-                padding: '0.3rem 0.6rem',
-                borderRadius: '6px',
-              }}
-              title="Consolidated Multi-Branch View"
-            >
-              <Layers size={13} />
-              <span>Consolidated (All Branches)</span>
+            <div className="topbar-scope-pill is-consolidated" title="Consolidated Multi-Branch View">
+              <Layers size={13} aria-hidden="true" />
+              <span>Consolidated</span>
+              <span className="topbar-scope-detail">(All Branches)</span>
             </div>
           ) : selectedBranch ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                color: '#047857',
-                background: '#d1fae5',
-                padding: '0.3rem 0.6rem',
-                borderRadius: '6px',
-              }}
-              title={`Active Branch: ${selectedBranch.name}`}
-            >
-              <GitBranch size={13} />
+            <div className="topbar-scope-pill is-branch" title={`Active Branch: ${selectedBranch.name}`}>
+              <GitBranch size={13} aria-hidden="true" />
               <span>Branch: {selectedBranch.code || selectedBranch.name}</span>
             </div>
           ) : hasNoAssignedBranches ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                color: '#b91c1c',
-                background: '#fee2e2',
-                padding: '0.3rem 0.6rem',
-                borderRadius: '6px',
-              }}
-            >
-              <AlertCircle size={13} />
-              <span>Unassigned User</span>
+            <div className="topbar-scope-pill is-danger">
+              <AlertCircle size={13} aria-hidden="true" />
+              <span>{hasBranchesInCompany ? 'Unassigned User' : 'No Branches'}</span>
             </div>
           ) : (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                color: '#b45309',
-                background: '#fef3c7',
-                padding: '0.3rem 0.6rem',
-                borderRadius: '6px',
-              }}
-            >
-              <AlertCircle size={13} />
-              <span>Please Select Branch</span>
+            <div className="topbar-scope-pill is-warning">
+              <AlertCircle size={13} aria-hidden="true" />
+              <span>Select Branch</span>
             </div>
           )
         )}
-      </div>
-
-      <div className="topbar-right">
-        {/* Clean topbar */}
       </div>
     </header>
   );

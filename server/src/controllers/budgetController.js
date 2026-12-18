@@ -1,4 +1,5 @@
 import {
+  getNextBudgetCode as serviceGetNextBudgetCode,
   createBudget as serviceCreateBudget,
   getBudgets as serviceGetBudgets,
   getBudgetById as serviceGetBudgetById,
@@ -9,6 +10,16 @@ import {
   checkVoucherBudgetImpact as serviceCheckVoucherBudgetImpact,
 } from '../services/budgetService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+
+export async function getNextCode(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const nextCode = await serviceGetNextBudgetCode(companyId);
+    return successResponse(res, { nextCode });
+  } catch (err) {
+    next(err);
+  }
+}
 
 export async function listBudgets(req, res, next) {
   try {

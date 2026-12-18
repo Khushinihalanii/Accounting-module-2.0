@@ -1,9 +1,14 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
-import { createLedger, updateLedger } from '../../api/ledgers.js';
+import { createLedger, updateLedger, getNextLedgerCode } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
+import { branchesApi } from '../../api/branches.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 import { INDIAN_STATES, getCitiesForState } from '../../data/indiaLocations.js';
+import { normalizeIndianState } from '../../utils/gstUtils.js';
 import {
   Shield,
   MapPin,
@@ -228,6 +233,8 @@ export default function LedgerFormModal({
   ledger = null,
   onSaved,
   initialGroupId = null,
+  existingBranches = null,
+  initialBranchId = '',
 }) {
   const isEditing = Boolean(ledger);
 
@@ -238,7 +245,9 @@ export default function LedgerFormModal({
   const [name, setName] = useState('');
   const [alias, setAlias] = useState('');
   const [code, setCode] = useState('');
+  const [codeLoading, setCodeLoading] = useState(false);
   const [groupId, setGroupId] = useState('');
+  const [branchId, setBranchId] = useState('');
   const [openingBalance, setOpeningBalance] = useState('0');
   const [openingBalanceType, setOpeningBalanceType] = useState('Dr');
 
@@ -259,6 +268,8 @@ export default function LedgerFormModal({
   const [panNumber, setPanNumber] = useState('');
   const [gstin, setGstin] = useState('');
   const [gstRegistrationType, setGstRegistrationType] = useState('Unregistered');
+  const [legalName, setLegalName] = useState('');
+  const [tradeName, setTradeName] = useState('');
 
   // Tax Ledger Specific Configuration (Duties & Taxes)
   const [taxType, setTaxType] = useState('GST');
@@ -302,9 +313,12 @@ export default function LedgerFormModal({
 
   // Data sources & UI states
   const [groups, setGroups] = useState([]);
+  const [branches, setBranches] = useState([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+
+  useSyncNotification(error, 'error', 'Ledger Validation');
 
   const prevGroupIdRef = useRef(null);
   const isSubmittingRef = useRef(false);
@@ -328,7 +342,18 @@ export default function LedgerFormModal({
         setError('Failed to load accounting groups: ' + err.message);
       })
       .finally(() => setLoadingGroups(false));
-  }, [isOpen, companyId]);
+
+    if (Array.isArray(existingBranches)) {
+      setBranches(existingBranches);
+    } else {
+      branchesApi
+        .listByCompany(companyId)
+        .then((res) => {
+          setBranches(res?.branches || []);
+        })
+        .catch(() => {});
+    }
+  }, [isOpen, companyId, existingBranches]);
 
   // Selected Group Document and Derived Context Type
   const selectedGroupDoc = useMemo(() => {
@@ -355,8 +380,15 @@ export default function LedgerFormModal({
   }, [selectedGroupDoc, ledgerContextType]);
 
   const isGstEligible = useMemo(() => {
-    return ledgerContextType === 'EXPENSE' || ledgerContextType === 'INCOME' || isAssetLedger;
-  }, [ledgerContextType, isAssetLedger]);
+    const gName = (selectedGroupDoc?.name || '').toLowerCase();
+    return (
+      ledgerContextType === 'EXPENSE' ||
+      ledgerContextType === 'INCOME' ||
+      isAssetLedger ||
+      gName.includes('purchase') ||
+      gName.includes('sales')
+    );
+  }, [ledgerContextType, isAssetLedger, selectedGroupDoc]);
 
   // Active steps dynamically resolved from ledger type
   const activeSteps = useMemo(() => {
@@ -385,6 +417,8 @@ export default function LedgerFormModal({
       const gId = ledger.group?._id ? ledger.group._id.toString() : (ledger.group ? ledger.group.toString() : '');
       setGroupId(gId);
       prevGroupIdRef.current = gId;
+      const bId = ledger.branch?._id ? ledger.branch._id.toString() : (ledger.branch ? ledger.branch.toString() : '');
+      setBranchId(bId);
 
       setOpeningBalance(String(ledger.openingBalance ?? '0'));
       setOpeningBalanceType(ledger.openingBalanceType || 'Dr');
@@ -408,6 +442,12 @@ export default function LedgerFormModal({
       setPanNumber(ledger.taxDetails?.panNumber || '');
       setGstin(ledger.taxDetails?.gstin || '');
       setGstRegistrationType(ledger.taxDetails?.gstRegistrationType || 'Unregistered');
+      setLegalName(ledger.taxDetails?.legalName || '');
+      setTradeName(ledger.taxDetails?.tradeName || '');
+      const normPartyState = normalizeIndianState(ledger.mailingDetails?.state || '', ledger.taxDetails?.gstin || '');
+      if (normPartyState.name) {
+        setState(normPartyState.name);
+      }
       setTaxType(ledger.taxDetails?.taxType && ledger.taxDetails.taxType !== 'Not Applicable' ? ledger.taxDetails.taxType : 'GST');
       setTaxSubtype(ledger.taxDetails?.taxSubtype || 'CGST');
       setTaxRate(String(ledger.taxDetails?.taxRate ?? '0'));
@@ -464,6 +504,7 @@ export default function LedgerFormModal({
       const defaultGId = initialGroupId ? String(initialGroupId) : '';
       setGroupId(defaultGId);
       prevGroupIdRef.current = defaultGId;
+      setBranchId(initialBranchId ? String(initialBranchId) : '');
 
       setOpeningBalance('0');
       setOpeningBalanceType('Dr');
@@ -485,6 +526,8 @@ export default function LedgerFormModal({
       setPanNumber('');
       setGstin('');
       setGstRegistrationType('Unregistered');
+      setLegalName('');
+      setTradeName('');
       setTaxType('GST');
       setTaxSubtype('CGST');
       setTaxRate('0');
@@ -515,7 +558,28 @@ export default function LedgerFormModal({
       setShowOptionalMailing(false);
       setShowOptionalBanking(false);
     }
-  }, [isOpen, ledger?._id, initialGroupId]);
+  }, [isOpen, ledger?._id, initialGroupId, initialBranchId]);
+
+  useEffect(() => {
+    let active = true;
+    if (isOpen && companyId && !ledger) {
+      setCodeLoading(true);
+      getNextLedgerCode(companyId, { accountType: 'General Ledger' })
+        .then((res) => {
+          const next = res?.nextCode || res?.data?.nextCode;
+          if (active && next) setCode(next);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setCodeLoading(false);
+        });
+    } else {
+      setCodeLoading(false);
+    }
+    return () => {
+      active = false;
+    };
+  }, [isOpen, companyId, ledger?._id]);
 
   // When group selection changes, auto-suggest Dr/Cr type and defaults safely
   const handleGroupChange = (newGroupId) => {
@@ -566,6 +630,23 @@ export default function LedgerFormModal({
   const handleStateChange = (selectedState) => {
     setState(selectedState);
     setCity('');
+  };
+
+  const handlePartyGstinChange = (rawVal) => {
+    const formatted = rawVal.toUpperCase().trim();
+    setGstin(formatted);
+    if (formatted.length >= 2 && !state) {
+      const inferred = normalizeIndianState('', formatted);
+      if (inferred.name) {
+        setState(inferred.name);
+      }
+    }
+    if (formatted.length >= 12 && /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}/.test(formatted)) {
+      const extractedPan = formatted.substring(2, 12);
+      if (!panNumber) {
+        setPanNumber(extractedPan);
+      }
+    }
   };
 
   // Safe Step Validation - Does NOT cause unmounting or erratic page jumps
@@ -666,9 +747,10 @@ export default function LedgerFormModal({
       const payload = {
         name: name.trim(),
         alias: alias.trim(),
-        code: code.trim(),
         group: groupId,
+        branch: branchId || null,
         openingBalance: numBalance,
+        ...(isEditing ? {} : { autoGenerateCode: true }),
         openingBalanceType,
         description: description.trim(),
         isActive,
@@ -686,8 +768,10 @@ export default function LedgerFormModal({
           website: website.trim(),
         },
         taxDetails: {
+          legalName: legalName.trim(),
+          tradeName: tradeName.trim(),
           panNumber: panNumber.trim().toUpperCase(),
-          gstin: gstin.trim().toUpperCase(),
+          gstin: gstRegistrationType === 'Unregistered' ? '' : gstin.trim().toUpperCase(),
           gstRegistrationType,
           taxType: ledgerContextType === 'TAX'
             ? taxType
@@ -729,6 +813,10 @@ export default function LedgerFormModal({
         savedLedger = res.data?.ledger || res.ledger;
       }
 
+      notify.success(
+        `Ledger "${savedLedger?.name || name.trim()}" ${isEditing ? 'updated' : 'created'} successfully.`,
+        { title: isEditing ? 'Ledger Updated' : 'Ledger Created' }
+      );
       if (onSaved) onSaved(savedLedger);
       onClose();
     } catch (err) {
@@ -1129,15 +1217,9 @@ export default function LedgerFormModal({
                       setMailingName(e.target.value);
                     }
                   }}
-                  disabled={isEditing && ledger?.isSystem}
                   required
                   autoFocus
                 />
-                {isEditing && ledger?.isSystem && (
-                  <div style={{ fontSize: '0.75rem', color: '#1d4ed8', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Shield size={12} /> Standard Predefined Ledger (Name cannot be altered)
-                  </div>
-                )}
               </div>
 
               {/* Alias */}
@@ -1153,16 +1235,14 @@ export default function LedgerFormModal({
               </div>
 
               {/* Code */}
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>Ledger Code</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Optional internal code"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                />
-              </div>
+              <AutoCodeField
+                label="Ledger Code"
+                value={code}
+                loading={codeLoading}
+                isEditing={isEditing}
+                required={false}
+                hint="Company-level shared ledger code (e.g. ACC-001)"
+              />
 
               {/* Accounting Group (Under) - Spans full width */}
               <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
@@ -1175,7 +1255,7 @@ export default function LedgerFormModal({
                   onChange={handleGroupChange}
                   placeholder={loadingGroups ? 'Loading groups...' : 'Select or search accounting group...'}
                   searchPlaceholder="Search group by name, nature..."
-                  disabled={loadingGroups || (isEditing && ledger?.isSystem)}
+                  disabled={loadingGroups}
                 />
                 {selectedGroupDoc && (
                   <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.75rem', flexWrap: 'wrap' }}>
@@ -1200,6 +1280,27 @@ export default function LedgerFormModal({
                   </div>
                 )}
               </div>
+
+              {branches.length > 0 && (
+                <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
+                  <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>
+                    Branch Mapping
+                  </label>
+                  <select
+                    className="form-select"
+                    value={branchId}
+                    onChange={(e) => setBranchId(e.target.value)}
+                    style={{ height: '38px' }}
+                  >
+                    <option value="">Head Office / Global (All Branches)</option>
+                    {branches.map((b) => (
+                      <option key={b._id} value={b._id}>
+                        {b.name} ({b.code || 'BR'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Opening Balance with Dr/Cr toggle */}
               <div className="form-group" style={{ marginBottom: 0 }}>
@@ -1591,18 +1692,25 @@ export default function LedgerFormModal({
               }}
             >
               <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>PAN / IT No.</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="e.g., ABCDE1234F"
-                  maxLength={10}
-                  value={panNumber}
-                  onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
-                />
-                <span style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4, display: 'block' }}>
-                  10-character Permanent Account Number
-                </span>
+                <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>
+                  GST Registration Applicability
+                </label>
+                <select
+                  className="form-select"
+                  value={gstRegistrationType === 'Unregistered' ? 'Not Applicable' : 'Applicable'}
+                  onChange={(e) => {
+                    if (e.target.value === 'Not Applicable') {
+                      setGstRegistrationType('Unregistered');
+                      setGstin('');
+                    } else if (gstRegistrationType === 'Unregistered') {
+                      setGstRegistrationType('Regular');
+                    }
+                  }}
+                  style={{ height: '40px' }}
+                >
+                  <option value="Applicable">Applicable (GST Registered / Liable)</option>
+                  <option value="Not Applicable">Not Applicable (Unregistered)</option>
+                </select>
               </div>
 
               <div className="form-group" style={{ marginBottom: 0 }}>
@@ -1610,7 +1718,11 @@ export default function LedgerFormModal({
                 <select
                   className="form-select"
                   value={gstRegistrationType}
-                  onChange={(e) => setGstRegistrationType(e.target.value)}
+                  onChange={(e) => {
+                    const nextReg = e.target.value;
+                    setGstRegistrationType(nextReg);
+                    if (nextReg === 'Unregistered') setGstin('');
+                  }}
                   style={{ height: '40px' }}
                 >
                   <option value="Regular">Regular</option>
@@ -1621,19 +1733,66 @@ export default function LedgerFormModal({
                 </select>
               </div>
 
-              <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>GSTIN / UIN</label>
                 <input
                   type="text"
                   className="form-input"
-                  placeholder="15-digit Goods & Services Tax Identification Number"
+                  disabled={gstRegistrationType === 'Unregistered'}
+                  placeholder={gstRegistrationType === 'Unregistered' ? 'Unregistered (Not applicable)' : 'e.g., 24AAAAA0000A1Z5'}
                   maxLength={15}
                   value={gstin}
-                  onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                  onChange={(e) => handlePartyGstinChange(e.target.value)}
+                  style={gstRegistrationType === 'Unregistered' ? { backgroundColor: '#f1f5f9' } : {}}
                 />
-                <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
-                  Format: 2 state code digits + 10 PAN chars + 1 entity code + 'Z' + 1 checksum
+                <div style={{ fontSize: '0.73rem', color: '#64748b', marginTop: 4 }}>
+                  Format: 2 state digits + 10 PAN chars + entity code + &lsquo;Z&rsquo; + checksum
                 </div>
+              </div>
+
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>Party State (Place of Supply)</label>
+                <SearchableSelect
+                  options={INDIAN_STATES}
+                  value={state}
+                  onChange={handleStateChange}
+                  placeholder="Select State / UT..."
+                  searchPlaceholder="Search 28 states & 8 UTs..."
+                />
+              </div>
+
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>PAN / IT No.</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g., ABCDE1234F"
+                  maxLength={10}
+                  value={panNumber}
+                  onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                />
+              </div>
+
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>Legal Name (as per GST)</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Registered business entity name"
+                  value={legalName}
+                  onChange={(e) => setLegalName(e.target.value)}
+                />
+              </div>
+
+              <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
+                <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>Trade Name</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Optional trade / brand name"
+                  value={tradeName}
+                  onChange={(e) => setTradeName(e.target.value)}
+                />
               </div>
             </div>
           )}

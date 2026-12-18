@@ -1,18 +1,39 @@
 import React, { useState, useEffect } from 'react';
 import Modal from '../components/common/Modal.jsx';
 import Badge from '../components/common/Badge.jsx';
-import { ShieldCheck, Shield, Key, Users, Calendar, UserCheck, Copy, Edit2, Lock } from 'lucide-react';
+import {
+  ShieldCheck,
+  Key,
+  Users,
+  Copy,
+  Edit2,
+  Lock,
+  History,
+} from 'lucide-react';
 import { rolesApi } from '../api/roles.js';
-import { PERMISSION_MODULES } from '../data/permissionRegistry.js';
 import { LoadingState } from '../components/common/Feedback.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 
-export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDuplicate }) {
+export default function RoleDetailsModal({
+  isOpen,
+  onClose,
+  roleId,
+  initialTab = 'permissions',
+  onEdit,
+  onDuplicate,
+}) {
+  const { isSuperAdmin, hasPermission } = useAuth();
   const [role, setRole] = useState(null);
   const [assignedUsers, setAssignedUsers] = useState([]);
-  const [dynamicModules, setDynamicModules] = useState(PERMISSION_MODULES);
+  const [moduleTree, setModuleTree] = useState([]);
+  const [historyLogs, setHistoryLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('permissions'); // 'permissions' | 'users'
+  const [activeTab, setActiveTab] = useState(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab || 'permissions');
+  }, [initialTab, roleId, isOpen]);
 
   useEffect(() => {
     if (isOpen && roleId) {
@@ -20,27 +41,14 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
       setError(null);
       Promise.all([
         rolesApi.get(roleId),
-        rolesApi.getPermissionsRegistry().catch(() => ({ modules: [] })),
+        rolesApi.getPermissionsRegistry().catch(() => ({ moduleTree: [] })),
+        rolesApi.getHistory(roleId).catch(() => ({ history: [] })),
       ])
-        .then(([roleRes, regRes]) => {
+        .then(([roleRes, regRes, histRes]) => {
           setRole(roleRes.role);
           setAssignedUsers(roleRes.assignedUsers || []);
-
-          if (regRes && Array.isArray(regRes.modules) && regRes.modules.length > 0) {
-            const mapped = regRes.modules.map((m) => ({
-              id: m.id,
-              name: m.name,
-              description: m.description,
-              managePermission: m.managePermission || `${m.id}.manage`,
-              permissions: m.actions.map((act) => ({
-                id: act.permissionKey,
-                name: act.name,
-                action: act.key.charAt(0).toUpperCase() + act.key.slice(1),
-                description: act.description,
-              })),
-            }));
-            setDynamicModules(mapped);
-          }
+          setModuleTree(regRes?.moduleTree || []);
+          setHistoryLogs(histRes?.history || []);
         })
         .catch((err) => {
           setError(err.message || 'Failed to load role details.');
@@ -51,23 +59,29 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
     } else {
       setRole(null);
       setAssignedUsers([]);
+      setHistoryLogs([]);
     }
   }, [isOpen, roleId]);
 
   if (!isOpen) return null;
 
   const permissions = role?.permissions || [];
+  const permSet = new Set(permissions);
+  const canEditThisRole =
+    role &&
+    hasPermission('roles.update') &&
+    (!role.isSystem || (isSuperAdmin && role.key !== 'super_admin'));
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={role ? `Role Details — ${role.name}` : 'Role Details'}
-      maxWidth="780px"
+      title={role ? `Role Profile — ${role.name}` : 'Role Details'}
+      maxWidth="880px"
     >
-      <div className="modal-body" style={{ maxHeight: '78vh', overflowY: 'auto' }}>
+      <div className="modal-body" style={{ maxHeight: '80vh', overflowY: 'auto' }}>
         {loading ? (
-          <LoadingState message="Loading role profile and user assignments..." />
+          <LoadingState message="Loading role profile, permissions, and audit history..." />
         ) : error ? (
           <div
             style={{
@@ -93,38 +107,32 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
                 border: '1px solid #e2e8f0',
                 borderRadius: '8px',
                 padding: '1rem 1.25rem',
-                marginBottom: '1.25rem',
+                marginBottom: '1.15rem',
+                flexWrap: 'wrap',
+                gap: '0.75rem',
               }}
             >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.35rem' }}>
-                  <ShieldCheck size={22} color={role.isSystem ? '#2563eb' : '#7c3aed'} />
-                  <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 700, color: '#0f172a' }}>{role.name}</h3>
-                  <span
-                    style={{
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      padding: '0.2rem 0.55rem',
-                      borderRadius: '4px',
-                      backgroundColor: role.isSystem ? '#eff6ff' : '#f5f3ff',
-                      color: role.isSystem ? '#1d4ed8' : '#6d28d9',
-                      border: `1px solid ${role.isSystem ? '#bfdbfe' : '#ddd6fe'}`,
-                    }}
-                  >
-                    {role.isSystem ? 'SYSTEM ROLE' : 'CUSTOM ROLE'}
-                  </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
+                  <ShieldCheck size={22} color="#2563eb" />
+                  <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: '#0f172a' }}>{role.name}</h3>
+                  {role.code && (
+                    <code style={{ fontSize: '0.72rem', backgroundColor: '#e2e8f0', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>
+                      {role.code}
+                    </code>
+                  )}
                   <Badge status={role.status || 'active'} />
                 </div>
-                <p style={{ margin: 0, fontSize: '0.85rem', color: '#64748b' }}>
+                <p style={{ margin: 0, fontSize: '0.84rem', color: '#64748b' }}>
                   {role.description || 'No description provided for this role.'}
                 </p>
-                <div style={{ marginTop: '0.5rem', display: 'flex', gap: '1rem', fontSize: '0.75rem', color: '#94a3b8' }}>
+                <div style={{ marginTop: '0.5rem', display: 'flex', gap: '1rem', fontSize: '0.75rem', color: '#64748b', flexWrap: 'wrap' }}>
                   <span>
                     <strong>Key:</strong> <code>{role.key}</code>
                   </span>
-                  {role.createdAt && (
+                  {role.department && (
                     <span>
-                      <strong>Created:</strong> {new Date(role.createdAt).toLocaleDateString('en-IN')}
+                      <strong>Department:</strong> {role.department}
                     </span>
                   )}
                   {role.createdBy?.name && (
@@ -144,11 +152,11 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
                     onClose();
                     if (onDuplicate) onDuplicate(role);
                   }}
-                  title="Duplicate as new custom role"
+                  title="Clone as new custom role"
                 >
-                  <Copy size={14} /> Duplicate
+                  <Copy size={14} /> Clone
                 </button>
-                {!role.isSystem && onEdit && (
+                {canEditThisRole && onEdit && (
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -157,22 +165,22 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
                       onClose();
                       onEdit(role);
                     }}
-                    title="Edit custom role"
+                    title="Edit role permissions"
                   >
-                    <Edit2 size={14} /> Edit Role
+                    <Edit2 size={14} /> Edit Permissions
                   </button>
                 )}
               </div>
             </div>
 
             {/* Tab navigation */}
-            <div style={{ display: 'flex', borderBottom: '1px solid #e2e8f0', marginBottom: '1.25rem', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', borderBottom: '1px solid #e2e8f0', marginBottom: '1.1rem', gap: '0.5rem' }}>
               <button
                 type="button"
                 onClick={() => setActiveTab('permissions')}
                 style={{
                   padding: '0.55rem 1rem',
-                  fontSize: '0.85rem',
+                  fontSize: '0.84rem',
                   fontWeight: 600,
                   border: 'none',
                   borderBottom: activeTab === 'permissions' ? '2px solid #2563eb' : '2px solid transparent',
@@ -191,7 +199,7 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
                 onClick={() => setActiveTab('users')}
                 style={{
                   padding: '0.55rem 1rem',
-                  fontSize: '0.85rem',
+                  fontSize: '0.84rem',
                   fontWeight: 600,
                   border: 'none',
                   borderBottom: activeTab === 'users' ? '2px solid #2563eb' : '2px solid transparent',
@@ -205,78 +213,102 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
               >
                 <Users size={15} /> Assigned Users ({assignedUsers.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('history')}
+                style={{
+                  padding: '0.55rem 1rem',
+                  fontSize: '0.84rem',
+                  fontWeight: 600,
+                  border: 'none',
+                  borderBottom: activeTab === 'history' ? '2px solid #2563eb' : '2px solid transparent',
+                  color: activeTab === 'history' ? '#2563eb' : '#64748b',
+                  backgroundColor: 'transparent',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                }}
+              >
+                <History size={15} /> Permission History ({historyLogs.length})
+              </button>
             </div>
 
-            {/* Tab 1: Permissions Breakdown */}
+            {/* Tab 1: 4-Level Hierarchical Permissions */}
             {activeTab === 'permissions' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {dynamicModules.map((module) => {
-                  const hasManage = permissions.includes(module.managePermission || `${module.id}.manage`);
-                  const grantedInModule = module.permissions.filter((p) => hasManage || permissions.includes(p.id));
-                  if (!hasManage && grantedInModule.length === 0) return null;
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                {moduleTree.map((mod) => {
+                  const grantedSubmodules = (mod.submodules || [])
+                    .map((sub) => {
+                      const matchedOps = [];
+                      (sub.features || []).forEach((feat) => {
+                        (feat.operations || []).forEach((o) => {
+                          if (permSet.has('*') || permSet.has(o.permissionKey)) {
+                            matchedOps.push({ ...o, featureName: feat.name });
+                          }
+                        });
+                      });
+                      return matchedOps.length > 0 ? { ...sub, matchedOps } : null;
+                    })
+                    .filter(Boolean);
+
+                  if (grantedSubmodules.length === 0) return null;
 
                   return (
                     <div
-                      key={module.id}
+                      key={mod.id}
                       style={{
                         border: '1px solid #e2e8f0',
-                        borderRadius: '6px',
-                        padding: '0.85rem 1rem',
+                        borderRadius: '8px',
+                        overflow: 'hidden',
                         backgroundColor: '#ffffff',
                       }}
                     >
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          marginBottom: '0.65rem',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <span style={{ fontWeight: 700, fontSize: '0.875rem', color: '#1e293b' }}>
-                            {module.name}
-                          </span>
-                          {hasManage ? (
-                            <span
-                              style={{
-                                fontSize: '0.7rem',
-                                padding: '0.12rem 0.45rem',
-                                borderRadius: '4px',
-                                backgroundColor: '#dcfce7',
-                                color: '#15803d',
-                                fontWeight: 700,
-                              }}
-                            >
-                              ✓ Full Manage Access
-                            </span>
-                          ) : (
-                            <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
-                              ({grantedInModule.length} of {module.permissions.length} granted)
-                            </span>
-                          )}
-                        </div>
+                      <div style={{ padding: '0.65rem 1rem', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', fontWeight: 700, fontSize: '0.88rem', color: '#0f172a' }}>
+                        {mod.name}
                       </div>
-
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '0.4rem' }}>
-                        {grantedInModule.map((p) => (
-                          <div
-                            key={p.id}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '0.45rem',
-                              padding: '0.35rem 0.55rem',
-                              backgroundColor: '#f1f5f9',
-                              border: '1px solid #e2e8f0',
-                              borderRadius: '4px',
-                              fontSize: '0.78rem',
-                            }}
-                          >
-                            <Lock size={12} color="#2563eb" />
-                            <div>
-                              <div style={{ fontWeight: 600, color: '#334155' }}>{p.name}</div>
-                              <code style={{ fontSize: '0.7rem', color: '#64748b' }}>{p.id}</code>
+                      <div style={{ padding: '0.7rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                        {grantedSubmodules.map((sub) => (
+                          <div key={sub.id}>
+                            <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155', marginBottom: '0.3rem' }}>
+                              ↳ {sub.name}
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', paddingLeft: '1rem' }}>
+                              {(sub.features || [])
+                                .map((feat) => {
+                                  const ops = (feat.operations || []).filter(
+                                    (o) => permSet.has('*') || permSet.has(o.permissionKey)
+                                  );
+                                  if (ops.length === 0) return null;
+                                  return (
+                                    <div key={feat.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem' }}>
+                                      <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#475569', minWidth: '170px' }}>
+                                        {feat.name}:
+                                      </span>
+                                      {ops.map((op) => (
+                                        <span
+                                          key={`${feat.id}-${op.permissionKey}`}
+                                          style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '0.25rem',
+                                            padding: '0.15rem 0.5rem',
+                                            backgroundColor: '#eff6ff',
+                                            border: '1px solid #bfdbfe',
+                                            borderRadius: '4px',
+                                            fontSize: '0.71rem',
+                                            fontWeight: 600,
+                                            color: '#1e40af',
+                                          }}
+                                          title={`${op.permissionKey}`}
+                                        >
+                                          {op.label}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  );
+                                })
+                                .filter(Boolean)}
                             </div>
                           </div>
                         ))}
@@ -344,6 +376,75 @@ export default function RoleDetailsModal({ isOpen, onClose, roleId, onEdit, onDu
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tab 3: Permission Audit History */}
+            {activeTab === 'history' && (
+              <div>
+                {historyLogs.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8', backgroundColor: '#f8fafc', borderRadius: '6px' }}>
+                    No permission audit events recorded yet for this role.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                    {historyLogs.map((log) => {
+                      const added = log.newValues?.addedPermissions || (log.action === 'PERMISSION_GRANTED' ? log.details?.permissions : null);
+                      const removed = log.oldValues?.revokedPermissions || (log.action === 'PERMISSION_REVOKED' ? log.details?.permissions : null);
+                      const prevStatus = log.oldValues?.status;
+                      const nextStatus = log.newValues?.status;
+                      const prevScope = log.oldValues?.dataAccessScope?.type;
+                      const nextScope = log.newValues?.dataAccessScope?.type;
+                      return (
+                        <div
+                          key={log._id}
+                          style={{
+                            padding: '0.75rem 0.95rem',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '6px',
+                            backgroundColor: '#ffffff',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                            <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#1d4ed8', backgroundColor: '#eff6ff', padding: '2px 7px', borderRadius: '4px' }}>
+                              {log.action.replace(/_/g, ' ')}
+                            </span>
+                            <span style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                              {new Date(log.createdAt).toLocaleString('en-IN')}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.8rem', color: '#334155' }}>
+                            Performed by <strong>{log.performedBy?.name || 'System'}</strong>
+                            {log.performedBy?.email ? ` (${log.performedBy.email})` : ''}
+                            {log.reason && (
+                              <span style={{ color: '#475569' }}> — Note: &ldquo;{log.reason}&rdquo;</span>
+                            )}
+                          </div>
+                          {Array.isArray(added) && added.length > 0 && (
+                            <div style={{ marginTop: 6, fontSize: '0.74rem', color: '#15803d' }}>
+                              <strong>Added Permissions:</strong> {added.join(', ')}
+                            </div>
+                          )}
+                          {Array.isArray(removed) && removed.length > 0 && (
+                            <div style={{ marginTop: 4, fontSize: '0.74rem', color: '#b91c1c' }}>
+                              <strong>Removed Permissions:</strong> {removed.join(', ')}
+                            </div>
+                          )}
+                          {(prevStatus || nextStatus) && prevStatus !== nextStatus && (
+                            <div style={{ marginTop: 4, fontSize: '0.74rem', color: '#475569' }}>
+                              <strong>Status:</strong> {prevStatus} → {nextStatus}
+                            </div>
+                          )}
+                          {(prevScope || nextScope) && prevScope !== nextScope && (
+                            <div style={{ marginTop: 4, fontSize: '0.74rem', color: '#475569' }}>
+                              <strong>Data Scope:</strong> {prevScope?.replace(/_/g, ' ')} → {nextScope?.replace(/_/g, ' ')}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

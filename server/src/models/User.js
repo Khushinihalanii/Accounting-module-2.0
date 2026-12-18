@@ -27,6 +27,23 @@ const userSchema = new mongoose.Schema(
       enum: ['active', 'disabled'],
       default: 'active',
     },
+    employeeCode: {
+      type: String,
+      trim: true,
+      maxlength: [40, 'Employee code cannot exceed 40 characters'],
+      default: '',
+    },
+    department: {
+      type: String,
+      trim: true,
+      maxlength: [100, 'Department cannot exceed 100 characters'],
+      default: '',
+    },
+    dataAccessScope: {
+      type: String,
+      enum: ['role_default', 'own_records', 'assigned_records', 'own_branch', 'selected_branches', 'all_branches'],
+      default: 'role_default',
+    },
     roles: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -63,6 +80,18 @@ const userSchema = new mongoose.Schema(
         type: String,
       },
     ],
+    mustChangePassword: {
+      type: Boolean,
+      default: false,
+    },
+    passwordChangedAt: {
+      type: Date,
+      default: null,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
     lastLoginAt: {
       type: Date,
       default: null,

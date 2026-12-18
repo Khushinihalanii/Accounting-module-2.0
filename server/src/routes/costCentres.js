@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   listCostCentres,
   getCostAllocationsReport,
+  getNextCostCentreCode,
   getBidirectionalCostReport,
   getCostCentre,
   createCostCentre,
@@ -20,6 +21,12 @@ router.get(
   '/allocations',
   requirePermission('cost_centres.read', 'cost_categories.read', 'ledgers.read', 'companies.read'),
   getCostAllocationsReport
+);
+
+router.get(
+  '/next-code',
+  requirePermission('cost_centres.read', 'companies.read', 'ledgers.read'),
+  getNextCostCentreCode
 );
 
 router.get(

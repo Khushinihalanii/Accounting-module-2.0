@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { locationsApi } from '../../api/locations.js';
 import { GST_STATE_MAP } from '../../utils/gstUtils.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { MapPin, Building, AlertCircle } from 'lucide-react';
 
 const LOCATION_TYPES = ['Warehouse', 'Factory', 'Branch Office', 'Head Office', 'Depot', 'Retail Store', 'Other'];
@@ -36,6 +37,8 @@ export default function LocationModal({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  useSyncNotification(error, 'error', 'Location Validation');
 
   useEffect(() => {
     if (location) {

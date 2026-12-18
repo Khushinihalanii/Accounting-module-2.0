@@ -1,5 +1,26 @@
 import * as bankingService from '../services/bankingService.js';
+import {
+  extractRawBranchParam,
+  resolveAuthorizedBranchReadFilter,
+  getCompanyAuthorizedBranchObjectIds,
+} from '../utils/branchAccess.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+
+async function buildScopedBankingQuery(req, companyId) {
+  const rawBranch = extractRawBranchParam(req);
+  const resolved = await resolveAuthorizedBranchReadFilter(req, companyId, rawBranch, {
+    strictConsolidatedPermission: true,
+  });
+  const authorizedBranchIds = resolved.canAccessAllBranches
+    ? null
+    : await getCompanyAuthorizedBranchObjectIds(req, companyId);
+
+  const clean = { ...(req.query || {}) };
+  delete clean._authBranchScope;
+  delete clean._authReq;
+  clean._authBranchScope = { ...resolved, authorizedBranchIds };
+  return clean;
+}
 
 export async function getBankAccounts(req, res, next) {
   try {
@@ -34,7 +55,8 @@ export async function updateBankAccount(req, res, next) {
 export async function getBankReconciliation(req, res, next) {
   try {
     const { companyId } = req.params;
-    const data = await bankingService.getBankReconciliation(companyId, req.query);
+    const scopedQuery = await buildScopedBankingQuery(req, companyId);
+    const data = await bankingService.getBankReconciliation(companyId, scopedQuery);
     return successResponse(res, data);
   } catch (err) {
     next(err);
@@ -131,7 +153,8 @@ export async function getBankStatementEntries(req, res, next) {
 export async function getCandidateVouchers(req, res, next) {
   try {
     const { companyId, entryId } = req.params;
-    const data = await bankingService.getCandidateVouchersForMatching(companyId, entryId);
+    const scopedQuery = await buildScopedBankingQuery(req, companyId);
+    const data = await bankingService.getCandidateVouchersForMatching(companyId, entryId, scopedQuery);
     return successResponse(res, data);
   } catch (err) {
     next(err);
@@ -171,7 +194,8 @@ export async function deleteBankStatement(req, res, next) {
 export async function getBrsReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const data = await bankingService.getBrsReport(companyId, req.query);
+    const scopedQuery = await buildScopedBankingQuery(req, companyId);
+    const data = await bankingService.getBrsReport(companyId, scopedQuery);
     return successResponse(res, data);
   } catch (err) {
     next(err);
@@ -181,7 +205,8 @@ export async function getBrsReport(req, res, next) {
 export async function getBankBook(req, res, next) {
   try {
     const { companyId } = req.params;
-    const data = await bankingService.getCashOrBankBook(companyId, 'bank', req.query);
+    const scopedQuery = await buildScopedBankingQuery(req, companyId);
+    const data = await bankingService.getCashOrBankBook(companyId, 'bank', scopedQuery);
     return successResponse(res, data);
   } catch (err) {
     next(err);
@@ -191,7 +216,8 @@ export async function getBankBook(req, res, next) {
 export async function getCashBook(req, res, next) {
   try {
     const { companyId } = req.params;
-    const data = await bankingService.getCashOrBankBook(companyId, 'cash', req.query);
+    const scopedQuery = await buildScopedBankingQuery(req, companyId);
+    const data = await bankingService.getCashOrBankBook(companyId, 'cash', scopedQuery);
     return successResponse(res, data);
   } catch (err) {
     next(err);

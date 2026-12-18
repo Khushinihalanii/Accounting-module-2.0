@@ -1,11 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Building2, ShieldCheck, MapPin, Phone, Image as ImageIcon, Upload, RotateCcw } from 'lucide-react';
 import Modal from '../components/common/Modal.jsx';
+import AutoCodeField from '../components/common/AutoCodeField.jsx';
+import SearchableSelect from '../components/common/SearchableSelect.jsx';
 import { branchesApi } from '../api/branches.js';
-import { GST_STATE_MAP, normalizeIndianState } from '../utils/gstUtils.js';
-import { INDIAN_STATES } from '../data/indiaLocations.js';
+import { companiesApi } from '../api/companies.js';
+import { normalizeIndianState } from '../utils/gstUtils.js';
+import { getCountryOptions, getStateOptions, getDistrictOptions } from '../utils/geoMaster.js';
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
-const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
+const PIN_REGEX = /^\d{6}$/;
+const MOBILE_REGEX = /^\d{10}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_LOGO_BYTES = 1.5 * 1024 * 1024;
+const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 
 const GST_REGISTRATION_TYPES = [
   { value: 'Unregistered', label: 'Unregistered (Not registered under GST)' },
@@ -15,637 +23,1277 @@ const GST_REGISTRATION_TYPES = [
   { value: 'SEZ', label: 'Special Economic Zone (SEZ)' },
 ];
 
+const INITIAL_FORM = {
+  // 1. Branch Basic Information
+  code: '',
+  name: '',
+  fpoId: '',
+  fpoCode: '',
+  // 2. FPO Profile Details (read-only from selected FPO)
+  fpoName: '',
+  registeredUnder: '',
+  dateOfIncorporation: '',
+  cinNumber: '',
+  // 3. Statutory & Registration Details
+  pan: '',
+  tanNumber: '',
+  hasSeparateGstin: false,
+  gstRegistrationType: 'Unregistered',
+  gstin: '',
+  stateCode: '',
+  gstRegistrationDate: '',
+  pfRegistrationCode: '',
+  esicRegistrationCode: '',
+  ptOrganizationNo: '',
+  ptEmployerNo: '',
+  // 4. Address Details
+  registeredAddress: '',
+  officeAddress: '',
+  communicationAddress: '',
+  country: 'India',
+  state: '',
+  district: '',
+  pinCode: '',
+  // 5. Contact Information
+  mobile: '',
+  email: '',
+  personalEmail: '',
+  // 6. Branch Logo
+  fpoLogo: '',
+  logo: '',
+  useFpoLogo: true,
+};
+
+function formatDateInput(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0];
+}
+
+function getFallbackFpoCode(fpo) {
+  if (!fpo) return '';
+  if (fpo.fpoCode && String(fpo.fpoCode).trim()) return String(fpo.fpoCode).trim().toUpperCase();
+  return fpo._id ? `FPO-${String(fpo._id).slice(-4).toUpperCase()}` : '';
+}
+
+function extractFpoFields(fpo) {
+  if (!fpo) return {};
+  return {
+    fpoId: fpo._id || '',
+    fpoCode: getFallbackFpoCode(fpo),
+    fpoName: fpo.name || '',
+    registeredUnder: fpo.registeredUnder || '',
+    dateOfIncorporation: formatDateInput(fpo.dateOfIncorporation),
+    cinNumber: fpo.cinNumber || '',
+    pan: fpo.pan || '',
+    tanNumber: fpo.tanNumber || '',
+    pfRegistrationCode: fpo.pfRegistrationCode || '',
+    esicRegistrationCode: fpo.esicRegistrationCode || '',
+    ptOrganizationNo: fpo.ptOrganizationNo || '',
+    ptEmployerNo: fpo.ptEmployerNo || '',
+    registeredAddress: fpo.address || '',
+    fpoLogo: fpo.logo || '',
+  };
+}
+
+function SectionHeading({ icon: Icon, title, subtitle }) {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '0.5rem',
+        paddingBottom: '0.4rem',
+        marginBottom: '0.75rem',
+        borderBottom: '1px solid #e2e8f0',
+      }}
+    >
+      {Icon && <Icon size={15} color="#2563eb" />}
+      <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#0f172a' }}>{title}</span>
+      {subtitle && <span style={{ fontSize: '0.74rem', color: '#64748b' }}>— {subtitle}</span>}
+    </div>
+  );
+}
+
+const READONLY_STYLE = {
+  backgroundColor: '#f8fafc',
+  color: '#334155',
+  borderColor: '#e2e8f0',
+  cursor: 'default',
+};
+
 export default function BranchFormModal({ isOpen, onClose, companyId, branch, onSuccess }) {
   const isEditing = !!branch;
+  const formRef = useRef(null);
 
-  const initialForm = {
-    name: '',
-    code: '',
-    address: '',
-    city: '',
-    state: '',
-    country: 'India',
-    pinCode: '',
-    phone: '',
-    email: '',
-    gstRegistrationType: 'Unregistered',
-    gstin: '',
-    stateCode: '',
-    pan: '',
-    gstRegistrationDate: '',
-  };
-
-  const [form, setForm] = useState(initialForm);
-  const [error, setError] = useState('');
+  const [form, setForm] = useState(INITIAL_FORM);
+  const [fpoList, setFpoList] = useState([]);
+  const [fpoListLoading, setFpoListLoading] = useState(false);
+  const [fpoDetailLoading, setFpoDetailLoading] = useState(false);
+  const [codeLoading, setCodeLoading] = useState(false);
+  const [sameAsOffice, setSameAsOffice] = useState(false);
+  const [touched, setTouched] = useState({});
   const [fieldErrors, setFieldErrors] = useState({});
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const countryOptions = useMemo(() => getCountryOptions(), []);
+  const stateOptions = useMemo(() => getStateOptions(form.country), [form.country]);
+  const districtOptions = useMemo(
+    () => getDistrictOptions(form.country, form.state),
+    [form.country, form.state]
+  );
+
+  // Sync GSTIN/Registration Type/State Code from selected FPO when not using a separate branch GSTIN
+  const applyFpoToForm = (fpo, prevForm) => {
+    const derived = extractFpoFields(fpo);
+    const next = { ...prevForm, ...derived };
+    if (!prevForm.hasSeparateGstin) {
+      next.gstin = fpo.gstin || '';
+      next.gstRegistrationType = fpo.gstRegistrationType || (fpo.gstin ? 'Regular' : 'Unregistered');
+      next.stateCode = fpo.gstin ? fpo.gstin.slice(0, 2) : prevForm.stateCode;
+      next.gstRegistrationDate = '';
+    }
+    if (prevForm.useFpoLogo) {
+      next.logo = '';
+    }
+    return next;
+  };
+
+  // Load authorized FPO list & initialize modal state when opened
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return undefined;
+
+    let active = true;
+    setError('');
+    setFieldErrors({});
+    setTouched({});
+    setSameAsOffice(false);
+
+    const initialize = async () => {
+      setFpoListLoading(true);
+      let loadedFpos = [];
+      try {
+        const res = await companiesApi.list({ status: 'active', limit: 200 });
+        loadedFpos = res.companies || [];
+        if (active) setFpoList(loadedFpos);
+      } catch {
+        if (active) setFpoList([]);
+      } finally {
+        if (active) setFpoListLoading(false);
+      }
+
+      if (!active) return;
+
       if (branch) {
-        setForm({
-          name: branch.name || '',
+        const branchFpoId = branch.fpoId?._id || branch.fpoId || branch.company?._id || branch.company || companyId || '';
+        const matchedFpo = loadedFpos.find((c) => c._id === branchFpoId) || (typeof branch.fpoId === 'object' ? branch.fpoId : null);
+        const branchOffice = branch.officeAddress || branch.address || '';
+        const branchComm = branch.communicationAddress || '';
+        const branchDistrict = branch.district || branch.city || '';
+        const branchMobile = branch.mobile || branch.phone || '';
+        const hasOverrideLogo = branch.useFpoLogo === false && Boolean(branch.logo);
+
+        const initialEdit = {
+          ...INITIAL_FORM,
           code: branch.code || '',
-          address: branch.address || '',
-          city: branch.city || '',
-          state: branch.state || '',
-          country: branch.country || 'India',
-          pinCode: branch.pinCode || '',
-          phone: branch.phone || '',
-          email: branch.email || '',
+          name: branch.name || '',
+          fpoId: branchFpoId,
+          fpoCode: branch.fpoCode || getFallbackFpoCode(matchedFpo),
+          fpoName: branch.fpoName || matchedFpo?.name || '',
+          registeredUnder: branch.registeredUnder || matchedFpo?.registeredUnder || '',
+          dateOfIncorporation: formatDateInput(branch.dateOfIncorporation || matchedFpo?.dateOfIncorporation),
+          cinNumber: branch.cinNumber || matchedFpo?.cinNumber || '',
+          pan: branch.pan || matchedFpo?.pan || '',
+          tanNumber: branch.tanNumber || matchedFpo?.tanNumber || '',
+          hasSeparateGstin: Boolean(branch.hasSeparateGstin),
           gstRegistrationType: branch.gstRegistrationType || 'Unregistered',
           gstin: branch.gstin || '',
           stateCode: branch.stateCode || '',
-          pan: branch.pan || '',
-          gstRegistrationDate: branch.gstRegistrationDate
-            ? new Date(branch.gstRegistrationDate).toISOString().slice(0, 10)
-            : '',
-        });
-      } else {
-        setForm(initialForm);
-      }
-      setError('');
-      setFieldErrors({});
-    }
-  }, [isOpen, branch]);
+          gstRegistrationDate: formatDateInput(branch.gstRegistrationDate),
+          pfRegistrationCode: branch.pfRegistrationCode || matchedFpo?.pfRegistrationCode || '',
+          esicRegistrationCode: branch.esicRegistrationCode || matchedFpo?.esicRegistrationCode || '',
+          ptOrganizationNo: branch.ptOrganizationNo || matchedFpo?.ptOrganizationNo || '',
+          ptEmployerNo: branch.ptEmployerNo || matchedFpo?.ptEmployerNo || '',
+          registeredAddress: branch.registeredAddress || matchedFpo?.address || '',
+          officeAddress: branchOffice,
+          communicationAddress: branchComm,
+          country: branch.country || 'India',
+          state: branch.state || '',
+          district: branchDistrict,
+          pinCode: branch.pinCode || '',
+          mobile: branchMobile,
+          email: branch.email || '',
+          personalEmail: branch.personalEmail || '',
+          fpoLogo: branch.fpoLogo || matchedFpo?.logo || '',
+          logo: hasOverrideLogo ? branch.logo : '',
+          useFpoLogo: !hasOverrideLogo,
+        };
 
-  // Synchronize state and stateCode
-  const handleStateChange = (selectedState) => {
-    const norm = normalizeIndianState(selectedState);
-    setForm((prev) => {
-      const next = { ...prev, state: selectedState };
-      // If no GSTIN is set or GSTIN is partial, update stateCode from state
-      if (!prev.gstin && norm.code) {
-        next.stateCode = norm.code;
+        setForm(initialEdit);
+        setSameAsOffice(Boolean(branchOffice && branchComm && branchOffice === branchComm));
+
+        // Ensure fresh FPO details (e.g., FPO logo if populated) without overwriting branch overrides
+        if (branchFpoId) {
+          setFpoDetailLoading(true);
+          try {
+            const detailRes = await companiesApi.getById(branchFpoId);
+            if (active && detailRes?.company) {
+              setForm((prev) => applyFpoToForm(detailRes.company, prev));
+            }
+          } catch {
+            // Retain already loaded FPO snapshot on fallback
+          } finally {
+            if (active) setFpoDetailLoading(false);
+          }
+        }
+      } else {
+        const defaultFpoId = companyId || loadedFpos[0]?._id || '';
+        setForm({ ...INITIAL_FORM, fpoId: defaultFpoId, country: 'India' });
+
+        if (defaultFpoId) {
+          setFpoDetailLoading(true);
+          setCodeLoading(true);
+          try {
+            const [fpoRes, codeRes] = await Promise.all([
+              companiesApi.getById(defaultFpoId).catch(() => null),
+              branchesApi.getNextCode(defaultFpoId, { prefix: 'BRN' }).catch(() => null),
+            ]);
+            if (active) {
+              setForm((prev) => {
+                let updated = { ...prev, fpoId: defaultFpoId };
+                if (fpoRes?.company) {
+                  updated = applyFpoToForm(fpoRes.company, updated);
+                } else {
+                  const cachedFpo = loadedFpos.find((f) => f._id === defaultFpoId);
+                  if (cachedFpo) updated = applyFpoToForm(cachedFpo, updated);
+                }
+                if (codeRes?.nextCode) {
+                  updated.code = codeRes.nextCode;
+                }
+                return updated;
+              });
+            }
+          } finally {
+            if (active) {
+              setFpoDetailLoading(false);
+              setCodeLoading(false);
+            }
+          }
+        }
       }
+    };
+
+    initialize();
+    return () => {
+      active = false;
+    };
+  }, [isOpen, branch, companyId]);
+
+  const handleFpoChange = async (e) => {
+    const selectedFpoId = e.target.value;
+    clearFieldError('fpoId');
+
+    if (!selectedFpoId) {
+      setForm((prev) => ({
+        ...prev,
+        ...extractFpoFields({}),
+        fpoId: '',
+        fpoCode: '',
+        gstin: prev.hasSeparateGstin ? prev.gstin : '',
+      }));
+      return;
+    }
+
+    const previewFpo = fpoList.find((c) => c._id === selectedFpoId);
+    if (previewFpo) {
+      setForm((prev) => applyFpoToForm(previewFpo, { ...prev, fpoId: selectedFpoId }));
+    } else {
+      setForm((prev) => ({ ...prev, fpoId: selectedFpoId }));
+    }
+
+    setFpoDetailLoading(true);
+    if (!isEditing) setCodeLoading(true);
+    try {
+      const [fpoRes, codeRes] = await Promise.all([
+        companiesApi.getById(selectedFpoId),
+        !isEditing ? branchesApi.getNextCode(selectedFpoId, { prefix: 'BRN' }) : Promise.resolve(null),
+      ]);
+      if (fpoRes?.company) {
+        setForm((prev) => {
+          const next = applyFpoToForm(fpoRes.company, prev);
+          if (!isEditing && codeRes?.nextCode) {
+            next.code = codeRes.nextCode;
+          }
+          return next;
+        });
+      }
+    } catch (err) {
+      setError(err.message || 'Failed to load selected FPO profile details.');
+    } finally {
+      setFpoDetailLoading(false);
+      setCodeLoading(false);
+    }
+  };
+
+  const clearFieldError = (field) => {
+    if (fieldErrors[field]) {
+      setFieldErrors((prev) => {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+    }
+  };
+
+  const validateSingleField = (fieldName, currentForm = form) => {
+    const val = currentForm[fieldName];
+    const trimmed = typeof val === 'string' ? val.trim() : val;
+
+    switch (fieldName) {
+      case 'name':
+        return !trimmed ? 'Branch Name is mandatory.' : '';
+      case 'fpoId':
+        return !trimmed ? 'Please select an FPO Code.' : '';
+      case 'officeAddress':
+        return !trimmed ? 'Office Address is mandatory.' : '';
+      case 'communicationAddress':
+        return !trimmed ? 'Communication Address is mandatory.' : '';
+      case 'country':
+        return !trimmed ? 'Country is mandatory.' : '';
+      case 'state':
+        return !trimmed ? 'State Name is mandatory.' : '';
+      case 'district':
+        return !trimmed ? 'District is mandatory.' : '';
+      case 'pinCode':
+        if (!trimmed) return 'Pin Code is mandatory.';
+        return PIN_REGEX.test(trimmed) ? '' : 'Pin Code must be exactly 6 numeric digits.';
+      case 'mobile':
+        if (!trimmed) return 'Mobile No. is mandatory.';
+        return MOBILE_REGEX.test(trimmed) ? '' : 'Mobile No. must be exactly 10 numeric digits.';
+      case 'email':
+        if (!trimmed) return 'Official Email ID is mandatory.';
+        return EMAIL_REGEX.test(trimmed) ? '' : 'Enter a valid official email address (e.g. branch@org.in).';
+      case 'personalEmail':
+        if (!trimmed) return '';
+        return EMAIL_REGEX.test(trimmed) ? '' : 'Enter a valid personal email address.';
+      case 'gstin': {
+        if (!currentForm.hasSeparateGstin) return '';
+        const cleanGstin = String(trimmed || '').toUpperCase();
+        if (!cleanGstin) return 'Separate state-specific GSTIN is required when enabled.';
+        if (!GSTIN_REGEX.test(cleanGstin)) return 'Invalid 15-character GSTIN format (e.g. 23ABCDE1234F1Z5).';
+        const derivedState = normalizeIndianState(currentForm.state);
+        if (currentForm.country === 'India' && derivedState.code && cleanGstin.slice(0, 2) !== derivedState.code) {
+          return `GSTIN state code (${cleanGstin.slice(0, 2)}) must match ${currentForm.state} (${derivedState.code}).`;
+        }
+        if (currentForm.pan && cleanGstin.slice(2, 12) !== currentForm.pan.toUpperCase()) {
+          return `GSTIN PAN (${cleanGstin.slice(2, 12)}) must match FPO PAN (${currentForm.pan.toUpperCase()}).`;
+        }
+        return '';
+      }
+      default:
+        return '';
+    }
+  };
+
+  const handleFieldBlur = (fieldName) => {
+    setTouched((prev) => ({ ...prev, [fieldName]: true }));
+    const errMsg = validateSingleField(fieldName, form);
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      if (errMsg) next[fieldName] = errMsg;
+      else delete next[fieldName];
       return next;
     });
-
-    // Validate consistency if GSTIN is present
-    if (form.gstin && form.gstin.length >= 2) {
-      const gstinState = form.gstin.slice(0, 2);
-      if (norm.code && norm.code !== gstinState) {
-        setFieldErrors((prev) => ({
-          ...prev,
-          state: `State code for ${norm.name} (${norm.code}) does not match GSTIN prefix (${gstinState}).`,
-        }));
-      } else {
-        setFieldErrors((prev) => ({ ...prev, state: undefined }));
-      }
-    }
-  };
-
-  // Synchronize GSTIN with stateCode, state, and PAN
-  const handleGstinChange = (value) => {
-    const upper = value.trim().toUpperCase();
-    const errors = { ...fieldErrors };
-
-    let derivedStateCode = form.stateCode;
-    let derivedPan = form.pan;
-    let derivedState = form.state;
-
-    if (upper.length >= 2) {
-      const prefix = upper.slice(0, 2);
-      if (/^\d{2}$/.test(prefix)) {
-        derivedStateCode = prefix;
-        const matchedState = GST_STATE_MAP.find((s) => s.code === prefix);
-        if (matchedState && !form.state) {
-          derivedState = matchedState.name;
-        }
-        // Verify against existing state if present
-        if (form.state) {
-          const norm = normalizeIndianState(form.state);
-          if (norm.code && norm.code !== prefix) {
-            errors.gstin = `GSTIN state code (${prefix}) does not match selected state '${form.state}' (${norm.code}).`;
-          } else {
-            delete errors.gstin;
-          }
-        } else {
-          delete errors.gstin;
-        }
-      }
-    }
-
-    if (upper.length >= 12) {
-      derivedPan = upper.slice(2, 12);
-      delete errors.pan;
-    }
-
-    if (upper.length === 15) {
-      if (!GSTIN_REGEX.test(upper)) {
-        errors.gstin = 'Invalid GSTIN format (e.g. 23AAAAA0000A1Z5).';
-      } else {
-        delete errors.gstin;
-      }
-    } else if (upper.length > 0 && upper.length < 15) {
-      // In progress
-    } else if (upper.length === 0) {
-      delete errors.gstin;
-    }
-
-    setFieldErrors(errors);
-    setForm((prev) => ({
-      ...prev,
-      gstin: upper,
-      stateCode: derivedStateCode,
-      pan: derivedPan,
-      state: derivedState,
-      gstRegistrationType: upper.length > 0 && prev.gstRegistrationType === 'Unregistered'
-        ? 'Regular'
-        : prev.gstRegistrationType,
-    }));
-  };
-
-  const handlePanChange = (value) => {
-    const upper = value.trim().toUpperCase();
-    const errors = { ...fieldErrors };
-
-    if (upper.length === 10) {
-      if (!PAN_REGEX.test(upper)) {
-        errors.pan = 'Invalid PAN format. 10 alphanumeric characters required (e.g. ABCDE1234F).';
-      } else if (form.gstin && form.gstin.length >= 12 && form.gstin.slice(2, 12) !== upper) {
-        errors.pan = `PAN does not match the PAN in GSTIN (${form.gstin.slice(2, 12)}).`;
-      } else {
-        delete errors.pan;
-      }
-    } else if (upper.length > 0 && upper.length !== 10) {
-      // In progress or invalid length
-    } else {
-      delete errors.pan;
-    }
-
-    setFieldErrors(errors);
-    setForm((prev) => ({ ...prev, pan: upper }));
   };
 
   const handleChange = (e) => {
-    const { name, value } = e.target;
-    if (name === 'code') {
-      setForm((prev) => ({ ...prev, code: value.toUpperCase() }));
-    } else if (name === 'state') {
-      handleStateChange(value);
-    } else if (name === 'gstin') {
-      handleGstinChange(value);
-    } else if (name === 'pan') {
-      handlePanChange(value);
-    } else if (name === 'gstRegistrationType') {
-      setForm((prev) => {
-        const next = { ...prev, gstRegistrationType: value };
-        if (value === 'Unregistered' && !isEditing) {
-          // Keep optional
+    const { name, value, type, checked } = e.target;
+    clearFieldError(name);
+    if (error) setError('');
+
+    setForm((prev) => {
+      let nextValue = type === 'checkbox' ? checked : value;
+
+      if (name === 'pinCode') {
+        nextValue = String(nextValue).replace(/\D/g, '').slice(0, 6);
+      } else if (name === 'mobile') {
+        nextValue = String(nextValue).replace(/\D/g, '').slice(0, 10);
+      } else if (name === 'gstin') {
+        nextValue = String(nextValue).toUpperCase();
+      }
+
+      const next = { ...prev, [name]: nextValue };
+
+      if (name === 'officeAddress' && sameAsOffice) {
+        next.communicationAddress = nextValue;
+        clearFieldError('communicationAddress');
+      }
+
+      if (name === 'gstin' && prev.hasSeparateGstin) {
+        if (nextValue.length >= 2 && /^\d{2}$/.test(nextValue.slice(0, 2))) {
+          next.stateCode = nextValue.slice(0, 2);
         }
-        return next;
-      });
-    } else {
-      setForm((prev) => ({ ...prev, [name]: value }));
-    }
+      }
+
+      return next;
+    });
   };
 
-  const validateForm = () => {
-    const errors = {};
-    if (!form.name.trim()) errors.name = 'Branch name is required.';
-    if (!form.code.trim()) errors.code = 'Branch code is required.';
+  const handleCountryChange = (newCountry) => {
+    clearFieldError('country');
+    clearFieldError('state');
+    clearFieldError('district');
+    setForm((prev) => ({
+      ...prev,
+      country: newCountry || 'India',
+      state: '',
+      district: '',
+      stateCode: newCountry === 'India' ? prev.stateCode : '',
+    }));
+  };
 
-    if (form.gstin) {
-      if (!GSTIN_REGEX.test(form.gstin)) {
-        errors.gstin = 'Invalid GSTIN format (15 characters alphanumeric, e.g. 23AAAAA0000A1Z5).';
+  const handleStateChange = (newState) => {
+    clearFieldError('state');
+    clearFieldError('district');
+    setForm((prev) => {
+      const derived = prev.country === 'India' ? normalizeIndianState(newState) : { code: '' };
+      return {
+        ...prev,
+        state: newState,
+        district: '',
+        stateCode: prev.hasSeparateGstin && prev.gstin.length >= 2 ? prev.gstin.slice(0, 2) : derived.code || '',
+      };
+    });
+  };
+
+  const handleDistrictChange = (newDistrict) => {
+    clearFieldError('district');
+    setForm((prev) => ({ ...prev, district: newDistrict }));
+  };
+
+  const handleSeparateGstinToggle = (e) => {
+    const checked = e.target.checked;
+    clearFieldError('gstin');
+    const selectedFpo = fpoList.find((c) => c._id === form.fpoId);
+    setForm((prev) => {
+      if (checked) {
+        return {
+          ...prev,
+          hasSeparateGstin: true,
+          gstRegistrationType:
+            prev.gstRegistrationType === 'Unregistered' ? 'Regular' : prev.gstRegistrationType,
+          gstin: '',
+          stateCode: prev.country === 'India' ? normalizeIndianState(prev.state).code || '' : '',
+        };
       }
-      const gstinState = form.gstin.slice(0, 2);
-      if (form.state) {
-        const norm = normalizeIndianState(form.state);
-        if (norm.code && norm.code !== gstinState) {
-          errors.gstin = `GSTIN state code (${gstinState}) does not match branch state '${form.state}' (${norm.code}).`;
-        }
-      }
+      const fallbackGstin = selectedFpo?.gstin || (branch?.hasSeparateGstin === false ? branch.gstin : '') || '';
+      return {
+        ...prev,
+        hasSeparateGstin: false,
+        gstin: fallbackGstin,
+        gstRegistrationType:
+          selectedFpo?.gstRegistrationType || (fallbackGstin ? 'Regular' : 'Unregistered'),
+        stateCode: fallbackGstin ? fallbackGstin.slice(0, 2) : '',
+        gstRegistrationDate: '',
+      };
+    });
+  };
+
+  const handleLogoUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        logo: 'Unsupported file type. Upload a PNG, JPG/JPEG, or WEBP image.',
+      }));
+      return;
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        logo: 'Branch logo exceeds maximum allowed size of 1.5 MB.',
+      }));
+      return;
     }
 
-    if (form.pan && !PAN_REGEX.test(form.pan)) {
-      errors.pan = 'Invalid PAN format (e.g. ABCDE1234F).';
-    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      clearFieldError('logo');
+      setForm((prev) => ({
+        ...prev,
+        logo: String(reader.result || ''),
+        useFpoLogo: false,
+      }));
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
-    setFieldErrors(errors);
-    return Object.keys(errors).length === 0;
+  const handleRevertToFpoLogo = () => {
+    clearFieldError('logo');
+    setForm((prev) => ({
+      ...prev,
+      logo: '',
+      useFpoLogo: true,
+    }));
+  };
+
+  const validateAll = () => {
+    const requiredFields = [
+      'name',
+      'fpoId',
+      'officeAddress',
+      'communicationAddress',
+      'country',
+      'state',
+      'district',
+      'pinCode',
+      'mobile',
+      'email',
+      'personalEmail',
+      'gstin',
+    ];
+    const nextErrors = {};
+    const nextTouched = { ...touched };
+    for (const f of requiredFields) {
+      nextTouched[f] = true;
+      const msg = validateSingleField(f, form);
+      if (msg) nextErrors[f] = msg;
+    }
+    setTouched(nextTouched);
+    setFieldErrors(nextErrors);
+
+    const firstInvalidKey = Object.keys(nextErrors)[0];
+    if (firstInvalidKey && formRef.current) {
+      const targetEl = formRef.current.querySelector(`[name="${firstInvalidKey}"], #branch-${firstInvalidKey}`);
+      if (targetEl && typeof targetEl.focus === 'function') {
+        targetEl.focus();
+      }
+      setError(nextErrors[firstInvalidKey]);
+      return false;
+    }
+    return true;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
-    if (!validateForm()) {
-      return;
-    }
+    if (!validateAll()) return;
 
     setLoading(true);
-
     try {
       const payload = {
-        ...form,
-        gstRegistrationDate: form.gstRegistrationDate ? form.gstRegistrationDate : null,
+        strictProfileValidation: true,
+        codeFormat: 'BRN',
+        fpoId: form.fpoId,
+        fpoCode: form.fpoCode,
+        name: form.name.trim(),
+        officeAddress: form.officeAddress.trim(),
+        address: form.officeAddress.trim(),
+        communicationAddress: form.communicationAddress.trim(),
+        country: form.country.trim(),
+        state: form.state.trim(),
+        district: form.district.trim(),
+        city: form.district.trim(),
+        pinCode: form.pinCode.trim(),
+        mobile: form.mobile.trim(),
+        phone: form.mobile.trim(),
+        email: form.email.trim().toLowerCase(),
+        personalEmail: form.personalEmail.trim().toLowerCase(),
+        hasSeparateGstin: Boolean(form.hasSeparateGstin),
+        gstRegistrationType: form.hasSeparateGstin
+          ? form.gstRegistrationType
+          : form.gstin
+            ? 'Regular'
+            : 'Unregistered',
+        gstin: form.gstin.trim().toUpperCase(),
+        stateCode: form.stateCode.trim(),
+        pan: form.pan.trim().toUpperCase(),
+        gstRegistrationDate: form.hasSeparateGstin ? form.gstRegistrationDate || null : null,
+        useFpoLogo: Boolean(form.useFpoLogo),
+        logo: form.useFpoLogo ? '' : form.logo,
       };
 
-      if (isEditing) {
-        await branchesApi.update(branch._id, payload);
-      } else {
-        await branchesApi.createForCompany(companyId, payload);
+      if (!isEditing) {
+        payload.autoGenerateCode = true;
       }
 
-      onSuccess();
+      const targetCompanyId = form.fpoId || companyId;
+      const result = isEditing
+        ? await branchesApi.update(branch._id, payload)
+        : await branchesApi.createForCompany(targetCompanyId, payload);
+
+      onSuccess(result?.branch || null);
       onClose();
     } catch (err) {
-      setError(err.message || 'Failed to save branch profile.');
+      setError(err.response?.data?.error?.message || err.message || 'Failed to save branch profile.');
     } finally {
       setLoading(false);
     }
   };
 
-  const isGstRegistered = form.gstRegistrationType !== 'Unregistered';
+  const displayedLogo = !form.useFpoLogo && form.logo ? form.logo : form.fpoLogo;
+
+  const renderFieldError = (fieldName, id) =>
+    fieldErrors[fieldName] ? (
+      <div id={id} role="alert" style={{ color: '#dc2626', fontSize: '0.73rem', marginTop: '0.25rem', fontWeight: 500 }}>
+        Error: {fieldErrors[fieldName]}
+      </div>
+    ) : null;
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={isEditing ? `Alter Branch — ${branch.name}` : 'Create New Branch'}
-      maxWidth="720px"
+      title={isEditing ? `Edit Branch Profile — ${branch.code}` : 'Create Branch Profile'}
+      maxWidth="880px"
     >
-      <form onSubmit={handleSubmit} noValidate>
-        <div className="modal-body" style={{ maxHeight: '78vh', overflowY: 'auto', paddingRight: '0.4rem' }}>
+      <form ref={formRef} onSubmit={handleSubmit} noValidate>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', maxHeight: '72vh', overflowY: 'auto' }}>
           {error && (
             <div
+              role="alert"
               style={{
+                padding: '0.7rem 0.9rem',
                 backgroundColor: '#fef2f2',
                 border: '1px solid #fecaca',
-                padding: '0.75rem 1rem',
-                borderRadius: '6px',
                 color: '#b91c1c',
-                fontSize: '0.85rem',
-                marginBottom: '1rem',
+                borderRadius: '6px',
+                fontSize: '0.84rem',
+                fontWeight: 500,
               }}
             >
-              <strong>Error: </strong> {error}
+              {error}
             </div>
           )}
 
-          {/* SECTION 1: BASIC DETAILS */}
-          <div
-            style={{
-              marginBottom: '1.25rem',
-              paddingBottom: '1rem',
-              borderBottom: '1px solid #e2e8f0',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                marginBottom: '0.75rem',
-                fontSize: '0.9rem',
-                fontWeight: 700,
-                color: '#1e293b',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-              }}
-            >
-              <span>1. Basic Details</span>
-            </div>
+          {/* Section 1: Branch Basic Information */}
+          <section>
+            <SectionHeading
+              icon={Building2}
+              title="1. Branch Basic Information"
+              subtitle="Unique branch code is generated automatically by backend"
+            />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr 1.4fr', gap: '0.85rem' }}>
+              <div>
+                <AutoCodeField
+                  label="Branch Code"
+                  value={form.code}
+                  loading={codeLoading}
+                  placeholder="BRN-001"
+                  hint="Auto-generated (BRN-001). Locked."
+                />
+              </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.85rem' }}>
               <div className="form-group">
-                <label className="form-label required">Branch Name</label>
+                <label className="form-label required" htmlFor="branch-name">
+                  Branch Name
+                </label>
                 <input
+                  id="branch-name"
                   type="text"
-                  required
                   name="name"
                   className="form-input"
-                  placeholder="e.g. Bangalore Tech Park Branch"
+                  required
+                  placeholder="e.g. Sehore Procurement Center"
                   value={form.name}
                   onChange={handleChange}
+                  onBlur={() => handleFieldBlur('name')}
+                  aria-invalid={Boolean(fieldErrors.name)}
+                  aria-describedby={fieldErrors.name ? 'err-branch-name' : undefined}
                 />
-                {fieldErrors.name && (
-                  <span style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
-                    {fieldErrors.name}
-                  </span>
-                )}
+                {renderFieldError('name', 'err-branch-name')}
               </div>
 
               <div className="form-group">
-                <label className="form-label required">Branch Code</label>
-                <input
-                  type="text"
+                <label className="form-label required" htmlFor="branch-fpoId">
+                  FPO Code
+                </label>
+                <select
+                  id="branch-fpoId"
+                  name="fpoId"
+                  className="form-select"
                   required
-                  name="code"
+                  value={form.fpoId}
+                  onChange={handleFpoChange}
+                  onBlur={() => handleFieldBlur('fpoId')}
+                  disabled={fpoListLoading || (isEditing && fpoList.length <= 1)}
+                  aria-invalid={Boolean(fieldErrors.fpoId)}
+                  aria-describedby={fieldErrors.fpoId ? 'err-branch-fpoId' : 'hint-branch-fpoId'}
+                >
+                  <option value="">
+                    {fpoListLoading ? 'Loading FPO Master...' : 'Select FPO Code...'}
+                  </option>
+                  {fpoList.map((fpo) => (
+                    <option key={fpo._id} value={fpo._id}>
+                      {getFallbackFpoCode(fpo)} — {fpo.name}
+                    </option>
+                  ))}
+                </select>
+                <div id="hint-branch-fpoId" style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem' }}>
+                  {fpoDetailLoading ? 'Fetching FPO Master details...' : 'Auto-fills FPO statutory & registered profile'}
+                </div>
+                {renderFieldError('fpoId', 'err-branch-fpoId')}
+              </div>
+            </div>
+          </section>
+
+          {/* Section 2: FPO Profile Details (Auto-Filled) */}
+          <section>
+            <SectionHeading
+              icon={ShieldCheck}
+              title="2. FPO Profile Details"
+              subtitle={fpoDetailLoading ? 'Loading from FPO Master...' : 'Auto-filled from selected FPO Master (read-only)'}
+            />
+            <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 0.9fr 1.1fr', gap: '0.75rem' }}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-fpoName">FPO Name</label>
+                <input
+                  id="branch-fpoName"
+                  type="text"
                   className="form-input"
-                  placeholder="e.g. BLR01"
-                  value={form.code}
-                  onChange={handleChange}
+                  value={form.fpoName}
+                  readOnly
+                  style={READONLY_STYLE}
                 />
-                {fieldErrors.code ? (
-                  <span style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
-                    {fieldErrors.code}
-                  </span>
-                ) : (
-                  <span className="form-hint">Unique branch identifier</span>
-                )}
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-registeredUnder">Registered Under</label>
+                <input
+                  id="branch-registeredUnder"
+                  type="text"
+                  className="form-input"
+                  value={form.registeredUnder || '—'}
+                  readOnly
+                  style={READONLY_STYLE}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-dateOfIncorporation">Date of Incorporation</label>
+                <input
+                  id="branch-dateOfIncorporation"
+                  type="text"
+                  className="form-input"
+                  value={form.dateOfIncorporation || '—'}
+                  readOnly
+                  style={READONLY_STYLE}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-cinNumber">CIN / Registration No.</label>
+                <input
+                  id="branch-cinNumber"
+                  type="text"
+                  className="form-input"
+                  value={form.cinNumber || '—'}
+                  readOnly
+                  style={{ ...READONLY_STYLE, fontFamily: 'monospace' }}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Section 3: Statutory & Registration Details */}
+          <section>
+            <SectionHeading
+              icon={ShieldCheck}
+              title="3. Statutory & Registration Details"
+              subtitle="Inherited from FPO; unlock GST No. only for separate state GSTIN"
+            />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.25fr 1fr', gap: '0.75rem' }}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-pan">PAN No.</label>
+                <input
+                  id="branch-pan"
+                  type="text"
+                  className="form-input"
+                  value={form.pan || '—'}
+                  readOnly
+                  style={{ ...READONLY_STYLE, fontFamily: 'monospace' }}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-tanNumber">TAN No.</label>
+                <input
+                  id="branch-tanNumber"
+                  type="text"
+                  className="form-input"
+                  value={form.tanNumber || '—'}
+                  readOnly
+                  style={{ ...READONLY_STYLE, fontFamily: 'monospace' }}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-gstin">
+                  GST No. {form.hasSeparateGstin ? '(Separate Branch GSTIN)' : '(From FPO)'}
+                </label>
+                <input
+                  id="branch-gstin"
+                  type="text"
+                  name="gstin"
+                  maxLength={15}
+                  className="form-input"
+                  value={form.gstin}
+                  readOnly={!form.hasSeparateGstin}
+                  onChange={handleChange}
+                  onBlur={() => handleFieldBlur('gstin')}
+                  placeholder={form.hasSeparateGstin ? 'e.g. 23ABCDE1234F1Z5' : 'Inherited from FPO'}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  aria-invalid={Boolean(fieldErrors.gstin)}
+                  aria-describedby={fieldErrors.gstin ? 'err-branch-gstin' : undefined}
+                  style={form.hasSeparateGstin ? { fontFamily: 'monospace' } : { ...READONLY_STYLE, fontFamily: 'monospace' }}
+                />
+                {renderFieldError('gstin', 'err-branch-gstin')}
+              </div>
+
+              <div className="form-group" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', paddingBottom: '0.35rem' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, color: '#1e293b' }}>
+                  <input
+                    type="checkbox"
+                    name="hasSeparateGstin"
+                    checked={form.hasSeparateGstin}
+                    onChange={handleSeparateGstinToggle}
+                    style={{ width: 15, height: 15 }}
+                  />
+                  <span>Separate State GSTIN</span>
+                </label>
               </div>
             </div>
 
-            <div className="form-group" style={{ marginTop: '0.5rem' }}>
-              <label className="form-label">Physical Address</label>
+            {form.hasSeparateGstin && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.7fr 1fr', gap: '0.75rem', marginTop: '0.65rem', padding: '0.65rem 0.75rem', backgroundColor: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="branch-gstRegistrationType">GST Registration Type</label>
+                  <select
+                    id="branch-gstRegistrationType"
+                    name="gstRegistrationType"
+                    className="form-select"
+                    value={form.gstRegistrationType}
+                    onChange={handleChange}
+                  >
+                    {GST_REGISTRATION_TYPES.map((t) => (
+                      <option key={t.value} value={t.value}>{t.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="branch-stateCode">GST State Code</label>
+                  <input
+                    id="branch-stateCode"
+                    type="text"
+                    name="stateCode"
+                    maxLength={2}
+                    className="form-input"
+                    value={form.stateCode}
+                    onChange={handleChange}
+                    placeholder="23"
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="branch-gstRegistrationDate">GST Reg. Date</label>
+                  <input
+                    id="branch-gstRegistrationDate"
+                    type="date"
+                    name="gstRegistrationDate"
+                    className="form-input"
+                    value={form.gstRegistrationDate}
+                    onChange={handleChange}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem', marginTop: '0.65rem' }}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-pfRegistrationCode">PF Registration Code</label>
+                <input
+                  id="branch-pfRegistrationCode"
+                  type="text"
+                  className="form-input"
+                  value={form.pfRegistrationCode || '—'}
+                  readOnly
+                  style={READONLY_STYLE}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-esicRegistrationCode">ESIC Registration Code</label>
+                <input
+                  id="branch-esicRegistrationCode"
+                  type="text"
+                  className="form-input"
+                  value={form.esicRegistrationCode || '—'}
+                  readOnly
+                  style={READONLY_STYLE}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-ptOrganizationNo">PT No. (Organization)</label>
+                <input
+                  id="branch-ptOrganizationNo"
+                  type="text"
+                  className="form-input"
+                  value={form.ptOrganizationNo || '—'}
+                  readOnly
+                  style={READONLY_STYLE}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-ptEmployerNo">PT No. (Employer)</label>
+                <input
+                  id="branch-ptEmployerNo"
+                  type="text"
+                  className="form-input"
+                  value={form.ptEmployerNo || '—'}
+                  readOnly
+                  style={READONLY_STYLE}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Section 4: Address Details */}
+          <section>
+            <SectionHeading
+              icon={MapPin}
+              title="4. Address Details"
+              subtitle="Registered address comes from FPO; enter physical and correspondence addresses"
+            />
+            <div className="form-group" style={{ marginBottom: '0.7rem' }}>
+              <label className="form-label" htmlFor="branch-registeredAddress">Registered Address (From FPO Master)</label>
               <textarea
-                name="address"
-                rows="2"
+                id="branch-registeredAddress"
+                rows={2}
                 className="form-textarea"
-                placeholder="Plot/Door No, Street, Industrial Area..."
-                value={form.address}
-                onChange={handleChange}
+                value={form.registeredAddress || '—'}
+                readOnly
+                style={READONLY_STYLE}
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.5fr 1fr 1fr', gap: '0.75rem', marginTop: '0.5rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem', marginBottom: '0.75rem' }}>
               <div className="form-group">
-                <label className="form-label">City</label>
-                <input
-                  type="text"
-                  name="city"
-                  className="form-input"
-                  placeholder="e.g. Indore"
-                  value={form.city}
+                <label className="form-label required" htmlFor="branch-officeAddress">
+                  Office Address
+                </label>
+                <textarea
+                  id="branch-officeAddress"
+                  name="officeAddress"
+                  rows={2}
+                  className="form-textarea"
+                  required
+                  placeholder="Physical operational branch address"
+                  value={form.officeAddress}
                   onChange={handleChange}
+                  onBlur={() => handleFieldBlur('officeAddress')}
+                  aria-invalid={Boolean(fieldErrors.officeAddress)}
+                  aria-describedby={fieldErrors.officeAddress ? 'err-branch-officeAddress' : undefined}
                 />
+                {renderFieldError('officeAddress', 'err-branch-officeAddress')}
               </div>
 
               <div className="form-group">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <label className="form-label">State</label>
-                  {form.stateCode && (
-                    <span
-                      style={{
-                        fontSize: '0.7rem',
-                        fontWeight: 600,
-                        color: '#2563eb',
-                        backgroundColor: '#eff6ff',
-                        padding: '0.1rem 0.35rem',
-                        borderRadius: '3px',
+                  <label className="form-label required" htmlFor="branch-communicationAddress">
+                    Communication Address
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.74rem', color: '#475569', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={sameAsOffice}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setSameAsOffice(checked);
+                        if (checked) {
+                          clearFieldError('communicationAddress');
+                          setForm((prev) => ({ ...prev, communicationAddress: prev.officeAddress }));
+                        }
                       }}
-                    >
-                      Code: {form.stateCode}
-                    </span>
-                  )}
+                    />
+                    <span>Same as Office</span>
+                  </label>
                 </div>
-                <input
-                  type="text"
-                  name="state"
-                  list="states-list"
-                  className="form-input"
-                  placeholder="e.g. Madhya Pradesh"
-                  value={form.state}
-                  onChange={handleChange}
+                <textarea
+                  id="branch-communicationAddress"
+                  name="communicationAddress"
+                  rows={2}
+                  className="form-textarea"
+                  required
+                  placeholder="Branch correspondence / mailing address"
+                  value={form.communicationAddress}
+                  onChange={(e) => {
+                    if (sameAsOffice) setSameAsOffice(false);
+                    handleChange(e);
+                  }}
+                  onBlur={() => handleFieldBlur('communicationAddress')}
+                  aria-invalid={Boolean(fieldErrors.communicationAddress)}
+                  aria-describedby={fieldErrors.communicationAddress ? 'err-branch-communicationAddress' : undefined}
                 />
-                <datalist id="states-list">
-                  {INDIAN_STATES.map((st) => (
-                    <option key={st} value={st} />
-                  ))}
-                </datalist>
-                {fieldErrors.state && (
-                  <span style={{ color: '#dc2626', fontSize: '0.72rem', marginTop: '0.2rem', display: 'block' }}>
-                    {fieldErrors.state}
-                  </span>
-                )}
+                {renderFieldError('communicationAddress', 'err-branch-communicationAddress')}
               </div>
+            </div>
 
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.1fr 1.1fr 0.8fr', gap: '0.75rem' }}>
               <div className="form-group">
-                <label className="form-label">Country</label>
-                <input
-                  type="text"
+                <label className="form-label required" htmlFor="branch-country">
+                  Country
+                </label>
+                <SearchableSelect
+                  id="branch-country"
                   name="country"
-                  className="form-input"
                   value={form.country}
-                  onChange={handleChange}
+                  onChange={handleCountryChange}
+                  options={countryOptions}
+                  placeholder="Select Country"
+                  searchPlaceholder="Search country..."
                 />
+                {renderFieldError('country', 'err-branch-country')}
               </div>
 
               <div className="form-group">
-                <label className="form-label">PIN Code</label>
+                <label className="form-label required" htmlFor="branch-state">
+                  State Name
+                </label>
+                <SearchableSelect
+                  id="branch-state"
+                  name="state"
+                  value={form.state}
+                  onChange={handleStateChange}
+                  options={stateOptions}
+                  disabled={!form.country}
+                  placeholder="Select State"
+                  disabledPlaceholder="Select Country first"
+                  searchPlaceholder="Search state..."
+                />
+                {renderFieldError('state', 'err-branch-state')}
+              </div>
+
+              <div className="form-group">
+                <label className="form-label required" htmlFor="branch-district">
+                  District
+                </label>
+                <SearchableSelect
+                  id="branch-district"
+                  name="district"
+                  value={form.district}
+                  onChange={handleDistrictChange}
+                  options={districtOptions}
+                  disabled={!form.state}
+                  placeholder="Select District"
+                  disabledPlaceholder="Select State first"
+                  searchPlaceholder="Search district..."
+                />
+                {renderFieldError('district', 'err-branch-district')}
+              </div>
+
+              <div className="form-group">
+                <label className="form-label required" htmlFor="branch-pinCode">
+                  Pin Code
+                </label>
                 <input
+                  id="branch-pinCode"
                   type="text"
+                  inputMode="numeric"
                   name="pinCode"
+                  maxLength={6}
+                  pattern="\d{6}"
                   className="form-input"
-                  placeholder="452001"
+                  required
+                  placeholder="6 digits (e.g. 462001)"
                   value={form.pinCode}
                   onChange={handleChange}
+                  onBlur={() => handleFieldBlur('pinCode')}
+                  aria-invalid={Boolean(fieldErrors.pinCode)}
+                  aria-describedby={fieldErrors.pinCode ? 'err-branch-pinCode' : undefined}
                 />
+                {renderFieldError('pinCode', 'err-branch-pinCode')}
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* SECTION 2: CONTACT DETAILS */}
-          <div
-            style={{
-              marginBottom: '1.25rem',
-              paddingBottom: '1rem',
-              borderBottom: '1px solid #e2e8f0',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                marginBottom: '0.75rem',
-                fontSize: '0.9rem',
-                fontWeight: 700,
-                color: '#1e293b',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-              }}
-            >
-              <span>2. Contact Details</span>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
+          {/* Section 5: Contact Information */}
+          <section>
+            <SectionHeading icon={Phone} title="5. Contact Information" />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr 1.2fr', gap: '0.85rem' }}>
               <div className="form-group">
-                <label className="form-label">Phone / Mobile</label>
+                <label className="form-label required" htmlFor="branch-mobile">
+                  Mobile No.
+                </label>
                 <input
+                  id="branch-mobile"
                   type="text"
-                  name="phone"
+                  inputMode="numeric"
+                  name="mobile"
+                  maxLength={10}
+                  pattern="\d{10}"
                   className="form-input"
-                  placeholder="+91 98765 43210"
-                  value={form.phone}
+                  required
+                  placeholder="10 digits (e.g. 9876543210)"
+                  value={form.mobile}
                   onChange={handleChange}
+                  onBlur={() => handleFieldBlur('mobile')}
+                  aria-invalid={Boolean(fieldErrors.mobile)}
+                  aria-describedby={fieldErrors.mobile ? 'err-branch-mobile' : undefined}
                 />
+                {renderFieldError('mobile', 'err-branch-mobile')}
               </div>
 
               <div className="form-group">
-                <label className="form-label">Official Email</label>
+                <label className="form-label required" htmlFor="branch-email">
+                  Email ID (Official)
+                </label>
                 <input
+                  id="branch-email"
                   type="email"
                   name="email"
                   className="form-input"
-                  placeholder="indore.branch@company.com"
+                  required
+                  placeholder="branch@fpo.org"
                   value={form.email}
                   onChange={handleChange}
+                  onBlur={() => handleFieldBlur('email')}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={fieldErrors.email ? 'err-branch-email' : undefined}
                 />
+                {renderFieldError('email', 'err-branch-email')}
+              </div>
+
+              <div className="form-group">
+                <label className="form-label" htmlFor="branch-personalEmail">
+                  Email ID (Personal — Optional)
+                </label>
+                <input
+                  id="branch-personalEmail"
+                  type="email"
+                  name="personalEmail"
+                  className="form-input"
+                  placeholder="manager@example.com"
+                  value={form.personalEmail}
+                  onChange={handleChange}
+                  onBlur={() => handleFieldBlur('personalEmail')}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  aria-invalid={Boolean(fieldErrors.personalEmail)}
+                  aria-describedby={fieldErrors.personalEmail ? 'err-branch-personalEmail' : undefined}
+                />
+                {renderFieldError('personalEmail', 'err-branch-personalEmail')}
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* SECTION 3: STATUTORY & GST DETAILS */}
-          <div style={{ marginBottom: '0.5rem' }}>
+          {/* Section 6: Branch Logo */}
+          <section>
+            <SectionHeading
+              icon={ImageIcon}
+              title="6. Branch Logo"
+              subtitle="Defaults to selected FPO Logo; upload a branch logo only if overriding"
+            />
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: '0.75rem',
+                gap: '1rem',
+                flexWrap: 'wrap',
+                padding: '0.75rem 0.9rem',
+                backgroundColor: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '8px',
               }}
             >
               <div
                 style={{
-                  fontSize: '0.9rem',
-                  fontWeight: 700,
-                  color: '#1e293b',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.04em',
+                  width: 68,
+                  height: 68,
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  overflow: 'hidden',
+                  flexShrink: 0,
                 }}
               >
-                <span>3. Statutory & GST Details</span>
+                {displayedLogo ? (
+                  <img
+                    src={displayedLogo}
+                    alt={form.useFpoLogo ? 'Inherited FPO Logo' : 'Branch Override Logo'}
+                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                  />
+                ) : (
+                  <ImageIcon size={24} color="#94a3b8" />
+                )}
               </div>
-              <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                Optional for unregistered branches
-              </span>
+
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      backgroundColor: form.useFpoLogo ? '#dbeafe' : '#fef3c7',
+                      color: form.useFpoLogo ? '#1d4ed8' : '#92400e',
+                    }}
+                  >
+                    {form.useFpoLogo ? 'Inherited from FPO' : 'Branch Specific Override'}
+                  </span>
+                  {!displayedLogo && (
+                    <span style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                      No FPO logo configured yet
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                  <label
+                    htmlFor="branch-logo-upload"
+                    className="btn btn-secondary btn-sm"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', cursor: 'pointer', margin: 0 }}
+                  >
+                    <Upload size={13} />
+                    <span>{form.useFpoLogo ? 'Upload Branch Logo Override' : 'Replace Branch Logo'}</span>
+                  </label>
+                  <input
+                    id="branch-logo-upload"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleLogoUpload}
+                    style={{ display: 'none' }}
+                  />
+
+                  {!form.useFpoLogo && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleRevertToFpoLogo}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                    >
+                      <RotateCcw size={13} />
+                      <span>Use FPO Logo</span>
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.25rem' }}>
+                  Supported formats: PNG, JPG/JPEG, WEBP (max 1.5 MB).
+                </div>
+                {renderFieldError('logo', 'err-branch-logo')}
+              </div>
             </div>
-
-            <div className="form-group" style={{ marginBottom: '0.85rem' }}>
-              <label className="form-label">GST Registration Type</label>
-              <select
-                name="gstRegistrationType"
-                className="form-select"
-                value={form.gstRegistrationType}
-                onChange={handleChange}
-              >
-                {GST_REGISTRATION_TYPES.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Conditionally visible or styled GST Details */}
-            {isGstRegistered ? (
-              <div
-                style={{
-                  backgroundColor: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '6px',
-                  padding: '0.85rem',
-                }}
-              >
-                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.85rem' }}>
-                  <div className="form-group">
-                    <label className="form-label">
-                      GSTIN (Goods and Services Tax Identification Number)
-                    </label>
-                    <input
-                      type="text"
-                      name="gstin"
-                      className="form-input"
-                      placeholder="e.g. 23AAAAA0000A1Z5"
-                      maxLength={15}
-                      value={form.gstin}
-                      onChange={handleChange}
-                      style={{
-                        fontFamily: 'monospace',
-                        fontWeight: 600,
-                        letterSpacing: '0.05em',
-                      }}
-                    />
-                    {fieldErrors.gstin ? (
-                      <span style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
-                        {fieldErrors.gstin}
-                      </span>
-                    ) : form.gstin && GSTIN_REGEX.test(form.gstin) ? (
-                      <span style={{ color: '#16a34a', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
-                        ✓ Valid 15-character GSTIN format
-                      </span>
-                    ) : (
-                      <span className="form-hint">
-                        Format: 2-digit State Code + 10-char PAN + 1-char Entity + 'Z' + 1 Checksum
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label">GST State Code</label>
-                    <input
-                      type="text"
-                      name="stateCode"
-                      className="form-input"
-                      placeholder="e.g. 23"
-                      maxLength={2}
-                      value={form.stateCode}
-                      onChange={handleChange}
-                      style={{ fontFamily: 'monospace', fontWeight: 600 }}
-                    />
-                    <span className="form-hint">e.g. MP: 23, KA: 29, MH: 27</span>
-                  </div>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem', marginTop: '0.65rem' }}>
-                  <div className="form-group">
-                    <label className="form-label">Permanent Account Number (PAN)</label>
-                    <input
-                      type="text"
-                      name="pan"
-                      className="form-input"
-                      placeholder="e.g. AAAAA0000A"
-                      maxLength={10}
-                      value={form.pan}
-                      onChange={handleChange}
-                      style={{ fontFamily: 'monospace', fontWeight: 600 }}
-                    />
-                    {fieldErrors.pan ? (
-                      <span style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
-                        {fieldErrors.pan}
-                      </span>
-                    ) : (
-                      <span className="form-hint">10-character alphanumeric PAN</span>
-                    )}
-                  </div>
-
-                  <div className="form-group">
-                    <label className="form-label">GST Registration Date</label>
-                    <input
-                      type="date"
-                      name="gstRegistrationDate"
-                      className="form-input"
-                      value={form.gstRegistrationDate}
-                      onChange={handleChange}
-                    />
-                    <span className="form-hint">Date of registration under GST Council</span>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div
-                style={{
-                  backgroundColor: '#f8fafc',
-                  border: '1px dashed #cbd5e1',
-                  borderRadius: '6px',
-                  padding: '0.85rem',
-                  color: '#64748b',
-                  fontSize: '0.82rem',
-                }}
-              >
-                <div style={{ marginBottom: '0.4rem', fontWeight: 500, color: '#475569' }}>
-                  Branch is currently marked as <strong>Unregistered</strong> under GST.
-                </div>
-                <div>
-                  No GSTIN or statutory tax registration is required for this branch. If this branch subsequently obtains a GST registration or belongs to a composition scheme, select <em>Regular</em> or <em>Composition</em> above to enter GSTIN and state details.
-                </div>
-              </div>
-            )}
-          </div>
+          </section>
         </div>
 
         <div className="modal-footer">
@@ -653,7 +1301,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
             Cancel
           </button>
           <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? <span className="loading-spinner" /> : isEditing ? 'Save Changes' : 'Create Branch'}
+            {loading ? <span className="loading-spinner" /> : isEditing ? 'Update Branch Profile' : 'Create Branch'}
           </button>
         </div>
       </form>

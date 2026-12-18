@@ -2,6 +2,13 @@ import { apiRequest } from './client.js';
 
 export const billAllocationsApi = {
   /**
+   * Preview next auto-generated Allocation Document Number
+   */
+  getNextDocumentNumber: (companyId) => {
+    return apiRequest(`/companies/${companyId}/bill-allocations/next-document-number`);
+  },
+
+  /**
    * Fetch open bills and unadjusted advances for a party
    */
   getPartyBills: (companyId, partyId, params = {}) => {

@@ -22,10 +22,10 @@ const warehouseSchema = new mongoose.Schema(
     },
     code: {
       type: String,
+      required: [true, 'Warehouse code is required'],
       trim: true,
       uppercase: true,
       maxlength: [30, 'Warehouse code cannot exceed 30 characters'],
-      default: '',
     },
     address: {
       type: String,
@@ -61,6 +61,14 @@ const warehouseSchema = new mongoose.Schema(
 
 warehouseSchema.index(
   { company: 1, name: 1 },
+  {
+    unique: true,
+    collation: { locale: 'en', strength: 2 },
+  }
+);
+
+warehouseSchema.index(
+  { company: 1, code: 1 },
   {
     unique: true,
     collation: { locale: 'en', strength: 2 },

@@ -5,6 +5,7 @@ import { contractorsApi } from '../../api/contractors.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { tdsConfigurationsApi } from '../../api/tdsConfigurations.js';
 import { GST_STATE_MAP, normalizeIndianState } from '../../utils/gstUtils.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Briefcase,
   Building,
@@ -110,6 +111,9 @@ export default function ContractorFormModal({
   const [loadingLedgers, setLoadingLedgers] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState(null);
+
+  useSyncNotification(stepError, 'error', 'Contractor Validation');
+  useSyncNotification(apiError, 'error', 'Contractor Error');
 
   // Load candidate ledgers and TDS configurations
   useEffect(() => {

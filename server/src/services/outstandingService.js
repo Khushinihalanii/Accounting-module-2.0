@@ -3,6 +3,7 @@ import Ledger from '../models/Ledger.js';
 import Voucher from '../models/Voucher.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import CreditLimitOverride from '../models/CreditLimitOverride.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 
 /**
  * Determine if a ledger represents a Receivable (Customer/Debtor) or Payable (Vendor/Creditor)
@@ -39,7 +40,7 @@ export async function determinePartyNature(companyId, ledgerDoc) {
 /**
  * Calculate dynamic outstanding balance, bill breakdown, and credit limit status for a single party
  */
-export async function getPartyOutstanding(companyId, partyLedgerId, asOfDateParam = new Date()) {
+export async function getPartyOutstanding(companyId, partyLedgerId, asOfDateParam = new Date(), branchQuery = null) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const pId = new mongoose.Types.ObjectId(partyLedgerId);
   const asOfDate = new Date(asOfDateParam);
@@ -103,13 +104,18 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
     }
   }
 
-  // 2. Fetch all posted vouchers for this party up to asOfDate
-  const vouchers = await Voucher.find({
+  // 2. Fetch all posted vouchers for this party up to asOfDate (scoped to authorized branches when provided)
+  const branchFilter = branchQuery ? await resolveReportBranchFilter(companyId, branchQuery) : { isFiltered: false };
+  const voucherQuery = {
     company: compId,
     status: 'posted',
     date: { $lte: asOfDate },
     'entries.ledger': pId,
-  })
+  };
+  if (branchFilter.isFiltered) {
+    voucherQuery.branch = { $in: branchFilter.branchIds };
+  }
+  const vouchers = await Voucher.find(voucherQuery)
     .populate('voucherType', 'name category')
     .sort({ date: 1, createdAt: 1 })
     .lean();
@@ -134,9 +140,12 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
         openBills.push({
           id: `bill_${v._id}_${billRef}`,
           billReference: billRef,
+          partyReferenceNumber: v.referenceNumber ? v.referenceNumber.trim() : billRef,
+          partyReferenceDate: v.referenceDate ? new Date(v.referenceDate) : vDate,
           voucherId: v._id,
           voucherNumber: v.voucherNumber,
           voucherType: v.voucherType?.name || 'Voucher',
+          entryType: invoiceEntryType === 'Dr' ? 'DEBIT' : 'CREDIT',
           billDate: refDate,
           dueDate,
           creditPeriod: creditDays,
@@ -154,11 +163,17 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
         const pRef = (v.referenceNumber && v.referenceNumber.trim()) ? v.referenceNumber.trim() : null;
         payments.push({
           date: vDate,
+          partyReferenceDate: v.referenceDate ? new Date(v.referenceDate) : vDate,
           amount: amt,
           reference: pRef,
           voucherNumber: v.voucherNumber,
           voucherId: v._id,
+          voucherType: v.voucherType?.name || 'Voucher',
+          entryType: paymentEntryType === 'Dr' ? 'DEBIT' : 'CREDIT',
           billAllocations: v.billAllocations || [],
+          isAdvance: Boolean(v.isAdvance),
+          allocationMethod: v.allocationMethod || 'None',
+          referenceType: v.referenceType || '',
           isOpening: false,
         });
       }
@@ -185,7 +200,14 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
           const allocAmt = Math.min(unapplied, Math.min(alloc.allocatedAmount || unapplied, match.remainingAmount));
           match.settledAmount += allocAmt;
           match.remainingAmount -= allocAmt;
-          match.settlementRecords.push({ date: p.date, amount: allocAmt, voucherNumber: p.voucherNumber });
+          match.settlementRecords.push({
+            date: p.date,
+            amount: allocAmt,
+            voucherNumber: p.voucherNumber,
+            voucherId: p.voucherId || null,
+            voucherType: p.voucherType || '',
+            reference: p.reference || '',
+          });
           unapplied -= allocAmt;
         }
       }
@@ -200,20 +222,35 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
         const alloc = Math.min(unapplied, match.remainingAmount);
         match.settledAmount += alloc;
         match.remainingAmount -= alloc;
-        match.settlementRecords.push({ date: p.date, amount: alloc, voucherNumber: p.voucherNumber });
+        match.settlementRecords.push({
+          date: p.date,
+          amount: alloc,
+          voucherNumber: p.voucherNumber,
+          voucherId: p.voucherId || null,
+          voucherType: p.voucherType || '',
+          reference: p.reference || '',
+        });
         unapplied -= alloc;
       }
     }
 
-    // B. Chronological FIFO settlement for remaining amount (Skipping held bills)
-    if (unapplied > 0) {
+    // B. Chronological FIFO settlement for remaining amount (Skipping held bills & explicit unlinked advances)
+    const skipAutoFifo = p.isAdvance || p.referenceType === 'ADVANCE TO SUPPLIER';
+    if (unapplied > 0 && !skipAutoFifo) {
       for (const bill of openBills) {
         if (bill.isPaymentHold) continue; // Skip bills on Payment Hold
         if (bill.remainingAmount > 0 && unapplied > 0) {
           const alloc = Math.min(unapplied, bill.remainingAmount);
           bill.settledAmount += alloc;
           bill.remainingAmount -= alloc;
-          bill.settlementRecords.push({ date: p.date, amount: alloc, voucherNumber: p.voucherNumber });
+          bill.settlementRecords.push({
+            date: p.date,
+            amount: alloc,
+            voucherNumber: p.voucherNumber,
+            voucherId: p.voucherId || null,
+            voucherType: p.voucherType || '',
+            reference: p.reference || '',
+          });
           unapplied -= alloc;
         }
       }
@@ -223,9 +260,14 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
     if (unapplied > 0) {
       unadjustedAdvances.push({
         date: p.date,
+        partyReferenceDate: p.partyReferenceDate || p.date,
+        partyReferenceNumber: p.reference || '',
         amount: Math.round(unapplied * 100) / 100,
+        originalAmount: Math.round(p.amount * 100) / 100,
         voucherNumber: p.voucherNumber,
         voucherId: p.voucherId || null,
+        voucherType: p.voucherType || '',
+        entryType: p.entryType || '',
         reference: p.reference || 'On Account',
       });
     }
@@ -509,7 +551,7 @@ export async function getOutstandingReport(companyId, query = {}) {
   const overduePartiesSet = new Set();
 
   for (const party of candidateLedgers) {
-    const partyData = await getPartyOutstanding(companyId, party._id, asOfDate);
+    const partyData = await getPartyOutstanding(companyId, party._id, asOfDate, query);
 
     // If requested type filter doesn't match this party's nature, skip
     if (type !== 'all' && partyData.party.nature !== type) {
@@ -683,7 +725,7 @@ export async function getCreditLimitUtilizationReport(companyId, query = {}) {
   const items = [];
 
   for (const party of ledgers) {
-    const summary = await getPartyOutstanding(companyId, party._id);
+    const summary = await getPartyOutstanding(companyId, party._id, new Date(), query);
 
     totalCreditExtended += summary.party.creditLimit;
     totalCreditUtilized += summary.netOutstanding;

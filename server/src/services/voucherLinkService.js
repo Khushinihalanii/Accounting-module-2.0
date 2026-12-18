@@ -25,7 +25,11 @@ export async function getLinkRegister(companyId, query = {}) {
 
   if (status) filter.status = status;
   if (linkType) filter.linkType = linkType;
-  if (branch) filter.branch = branch;
+  if (query._branchScope?.isFiltered) {
+    filter.branch = query._branchScope.mongoFilter;
+  } else if (branch && mongoose.Types.ObjectId.isValid(branch)) {
+    filter.branch = new mongoose.Types.ObjectId(branch);
+  }
 
   if (startDate || endDate) {
     filter.createdAt = {};
@@ -66,7 +70,7 @@ export async function getLinkRegister(companyId, query = {}) {
       .lean(),
     VoucherLink.countDocuments(filter),
     VoucherLink.aggregate([
-      { $match: { company: compId } },
+      { $match: filter.branch !== undefined ? { company: compId, branch: filter.branch } : { company: compId } },
       {
         $group: {
           _id: '$status',
@@ -97,7 +101,7 @@ export async function getLinkRegister(companyId, query = {}) {
 /**
  * Find unlinked candidates for pairing
  */
-export async function getUnlinkedCandidates(companyId, { accountingVoucherId, inventoryVoucherId }) {
+export async function getUnlinkedCandidates(companyId, { accountingVoucherId, inventoryVoucherId, branchScope = null }) {
   const compId = new mongoose.Types.ObjectId(companyId);
 
   if (accountingVoucherId) {
@@ -122,6 +126,9 @@ export async function getUnlinkedCandidates(companyId, { accountingVoucherId, in
       status: 'posted',
       linkingStatus: { $in: ['unlinked', 'partially_linked'] },
     };
+    if (branchScope?.isFiltered) {
+      candidateFilter.branch = branchScope.mongoFilter;
+    }
 
     if (targetInventoryType) {
       candidateFilter.voucherType = targetInventoryType;
@@ -159,6 +166,9 @@ export async function getUnlinkedCandidates(companyId, { accountingVoucherId, in
       status: 'posted',
       linkingStatus: { $in: ['unlinked', 'partially_linked'] },
     };
+    if (branchScope?.isFiltered) {
+      candidateFilter.branch = branchScope.mongoFilter;
+    }
 
     if (invVoucher.party) {
       candidateFilter.$or = [{ party: invVoucher.party._id }, { party: null }];

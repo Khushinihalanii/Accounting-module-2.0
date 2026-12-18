@@ -308,6 +308,30 @@ export function isCashOrBankLedger(ledgerDoc, groupMap = null) {
   return false;
 }
 
+export function isTdsPayableLedger(ledgerDoc, groupMap = null) {
+  if (!ledgerDoc) return false;
+  if (ledgerDoc.taxDetails?.taxType === 'TDS') return true;
+
+  const name = (ledgerDoc.name || '').trim().toLowerCase();
+  if (!name.includes('tds')) return false;
+
+  const groupId = ledgerDoc.group?._id ? ledgerDoc.group._id.toString() : (ledgerDoc.group ? ledgerDoc.group.toString() : null);
+  if (groupId && groupMap && groupMap.has(groupId)) {
+    const chain = getGroupAncestors(groupId, groupMap);
+    return chain.some((g) => {
+      const gName = (g.name || '').trim().toLowerCase();
+      return (
+        gName.includes('duties') ||
+        gName.includes('tax') ||
+        gName.includes('liabilit') ||
+        g.nature === 'Liabilities'
+      );
+    });
+  }
+
+  return /tds\s*(payable|deducted|liability)/i.test(ledgerDoc.name || '');
+}
+
 /**
  * Validate ledger selections according to voucher-type category rules.
  * Enforced on posted vouchers.
@@ -324,6 +348,7 @@ export async function validateVoucherTypeLedgerRules(companyId, voucherType, ent
   }
 
   const groupMap = await getCompanyGroupMap(companyId);
+  let paymentHasCashOrBankCredit = false;
 
   for (let idx = 0; idx < entries.length; idx++) {
     const item = entries[idx];
@@ -343,14 +368,18 @@ export async function validateVoucherTypeLedgerRules(companyId, voucherType, ent
         err.statusCode = 400;
         throw err;
       }
-      // Credit side: allow Cash or Bank ledgers by default
-      if (item.type === 'Cr' && !isCashOrBank) {
-        const err = new Error(
-          `Row #${rowNum}: Credit entry in a Payment voucher must be a Cash or Bank ledger. Ledger "${ledgerDoc.name}" is not a Cash or Bank account.`
-        );
-        err.code = 'INVALID_LEDGER_FOR_VOUCHER_TYPE';
-        err.statusCode = 400;
-        throw err;
+      // Credit side: allow Cash/Bank ledgers or TDS Payable statutory liability ledgers
+      if (item.type === 'Cr') {
+        if (isCashOrBank) {
+          paymentHasCashOrBankCredit = true;
+        } else if (!isTdsPayableLedger(ledgerDoc, groupMap)) {
+          const err = new Error(
+            `Row #${rowNum}: Credit entry in a Payment voucher must be a Cash, Bank, or TDS Payable ledger. Ledger "${ledgerDoc.name}" is not a Cash, Bank, or TDS account.`
+          );
+          err.code = 'INVALID_LEDGER_FOR_VOUCHER_TYPE';
+          err.statusCode = 400;
+          throw err;
+        }
       }
     } else if (category === 'receipt') {
       // Debit side: allow Cash or Bank ledgers by default
@@ -383,6 +412,15 @@ export async function validateVoucherTypeLedgerRules(companyId, voucherType, ent
         throw err;
       }
     }
+  }
+
+  if (category === 'payment' && entries.some((e) => e.type === 'Cr') && !paymentHasCashOrBankCredit) {
+    const err = new Error(
+      'Payment voucher must credit at least one Cash or Bank ledger.'
+    );
+    err.code = 'INVALID_LEDGER_FOR_VOUCHER_TYPE';
+    err.statusCode = 400;
+    throw err;
   }
 }
 
@@ -948,6 +986,36 @@ export async function createVoucher(companyId, data, userId = null) {
     effectiveVoucherAmt
   );
 
+  // Prevent duplicate submission via idempotencyKey
+  const cleanIdempotencyKey = String(data.idempotencyKey || '').trim();
+  if (cleanIdempotencyKey) {
+    const existingByKey = await Voucher.findOne({
+      company: companyId,
+      idempotencyKey: cleanIdempotencyKey,
+    }).lean();
+    if (existingByKey) {
+      const err = new Error(
+        `Duplicate advance payment submission detected (Voucher #${existingByKey.voucherNumber}). Duplicate posting is prevented.`
+      );
+      err.code = 'DUPLICATE_SUBMISSION';
+      err.statusCode = 409;
+      throw err;
+    }
+  }
+
+  const effectiveIsAdvance = Boolean(data.isAdvance || allocationProcessing.isAdvance);
+  const effectiveGrossAdvance =
+    typeof data.grossAdvanceAmount === 'number'
+      ? data.grossAdvanceAmount
+      : parseFloat(data.grossAdvanceAmount) || (effectiveIsAdvance ? effectiveVoucherAmt : 0);
+  const effectiveAdvanceRemaining = isDraft
+    ? 0
+    : effectiveIsAdvance
+    ? (allocationProcessing.billAllocations?.length > 0
+        ? allocationProcessing.advanceRemaining
+        : effectiveGrossAdvance || allocationProcessing.advanceRemaining)
+    : 0;
+
   const voucher = new Voucher({
     company: companyId,
     branch: effectiveBranchId,
@@ -968,6 +1036,8 @@ export async function createVoucher(companyId, data, userId = null) {
     debitNoteNumber: (debitNoteNumber || '').trim(),
     taxAmount: typeof taxAmount === 'number' ? taxAmount : (parseFloat(taxAmount) || 0),
     rcmAmount: typeof rcmAmount === 'number' ? rcmAmount : (parseFloat(rcmAmount) || 0),
+    isInterstate: typeof data.isInterstate === 'boolean' ? data.isInterstate : null,
+    gstSupplyType: ['auto', 'intra', 'inter'].includes(data.gstSupplyType) ? data.gstSupplyType : 'auto',
     status: isDraft ? 'draft' : 'posted',
     entries: processedEntries,
     party: party || null,
@@ -975,9 +1045,34 @@ export async function createVoucher(companyId, data, userId = null) {
     billAllocations: allocationProcessing.billAllocations,
     totalAllocated: allocationProcessing.totalAllocated,
     unallocatedAmount: allocationProcessing.unallocatedAmount,
-    isAdvance: allocationProcessing.isAdvance,
-    advanceRemaining: allocationProcessing.advanceRemaining,
+    isAdvance: effectiveIsAdvance,
+    advanceRemaining: effectiveAdvanceRemaining,
     advanceAdjustments: allocationProcessing.advanceAdjustments,
+    tdsDeductedOnAdvance: parseFloat(data.tdsDeductedOnAdvance) || 0,
+    tdsSection: (data.tdsSection || '').trim(),
+    tdsRate: parseFloat(data.tdsRate) || 0,
+    tdsCalculationMode: ['Normal', 'GrossUp', 'None'].includes(data.tdsCalculationMode)
+      ? data.tdsCalculationMode
+      : 'None',
+    grossAdvanceAmount: effectiveGrossAdvance,
+    netDisbursedAmount:
+      typeof data.netDisbursedAmount === 'number'
+        ? data.netDisbursedAmount
+        : parseFloat(data.netDisbursedAmount) || 0,
+    tdsLedger: data.tdsLedger && mongoose.Types.ObjectId.isValid(data.tdsLedger) ? data.tdsLedger : null,
+    tdsConfiguration:
+      data.tdsConfiguration && mongoose.Types.ObjectId.isValid(data.tdsConfiguration)
+        ? data.tdsConfiguration
+        : null,
+    tdsAct: (data.tdsAct || '').trim(),
+    tdsFinancialYear: (data.tdsFinancialYear || '').trim(),
+    tdsPartyType: (data.tdsPartyType || '').trim(),
+    tdsVendorPan: (data.tdsVendorPan || '').trim().toUpperCase(),
+    tdsPanAvailable: data.tdsPanAvailable !== undefined ? Boolean(data.tdsPanAvailable) : true,
+    tdsThresholdAmount: parseFloat(data.tdsThresholdAmount) || 0,
+    tdsPriorCumulativeAmount: parseFloat(data.tdsPriorCumulativeAmount) || 0,
+    tdsThresholdCrossed: Boolean(data.tdsThresholdCrossed),
+    tdsCalculationDetails: data.tdsCalculationDetails || null,
     serviceOrderRecord: data.serviceOrderRecord || null,
     sorNumber: (data.sorNumber || '').trim(),
     inventoryItems: processedInventoryItems,
@@ -990,6 +1085,8 @@ export async function createVoucher(companyId, data, userId = null) {
     totalCredit,
     difference,
     postedAt: isDraft ? null : new Date(),
+    postedBy: isDraft ? null : userId,
+    idempotencyKey: cleanIdempotencyKey,
     createdBy: userId,
     updatedBy: userId,
   });
@@ -1123,11 +1220,17 @@ export async function createVoucher(companyId, data, userId = null) {
   }
 
   const savedDoc = await Voucher.findById(voucher._id)
+    .populate('branch', 'name code city state')
     .populate('voucherType')
-    .populate('party', 'name code alias accountType gstin pan')
+    .populate('party', 'name code alias accountType gstin pan mailingDetails taxDetails')
+    .populate('linkedInventoryVoucher', 'voucherNumber date')
     .populate('inventoryItems.stockItem', 'name code hsnCode gstRate uom')
     .populate('inventoryItems.warehouse', 'name code')
-    .populate('entries.ledger', 'name code alias group costCentresApplicable')
+    .populate({
+      path: 'entries.ledger',
+      select: 'name code alias group costCentresApplicable taxDetails hsnSacCode',
+      populate: { path: 'group', select: 'name nature classification' },
+    })
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent')
     .populate('createdBy', 'name email');
@@ -1170,6 +1273,13 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
     const err = new Error('Voucher type not found.');
     err.code = 'VOUCHER_TYPE_NOT_FOUND';
     err.statusCode = 404;
+    throw err;
+  }
+
+  if (voucher.status === 'posted' && updateData.status === 'draft') {
+    const err = new Error('Posted vouchers cannot be reverted to draft.');
+    err.code = 'CANNOT_REVERT_POSTED_TO_DRAFT';
+    err.statusCode = 400;
     throw err;
   }
 
@@ -1288,6 +1398,12 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   if (updateData.debitNoteNumber !== undefined) voucher.debitNoteNumber = (updateData.debitNoteNumber || '').trim();
   if (updateData.taxAmount !== undefined) voucher.taxAmount = parseFloat(updateData.taxAmount) || 0;
   if (updateData.rcmAmount !== undefined) voucher.rcmAmount = parseFloat(updateData.rcmAmount) || 0;
+  if (updateData.isInterstate !== undefined) {
+    voucher.isInterstate = typeof updateData.isInterstate === 'boolean' ? updateData.isInterstate : null;
+  }
+  if (updateData.gstSupplyType !== undefined && ['auto', 'intra', 'inter'].includes(updateData.gstSupplyType)) {
+    voucher.gstSupplyType = updateData.gstSupplyType;
+  }
   if (updateData.narration !== undefined) {
     const narrationValidation = validateNarration(updateData.narration);
     if (!narrationValidation.isValid) {
@@ -1306,6 +1422,24 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   voucher.updatedBy = userId;
 
   if (updateData.party !== undefined) voucher.party = updateData.party || null;
+  if (updateData.isAdvance !== undefined) voucher.isAdvance = Boolean(updateData.isAdvance);
+  if (updateData.tdsDeductedOnAdvance !== undefined) voucher.tdsDeductedOnAdvance = parseFloat(updateData.tdsDeductedOnAdvance) || 0;
+  if (updateData.tdsSection !== undefined) voucher.tdsSection = (updateData.tdsSection || '').trim();
+  if (updateData.tdsRate !== undefined) voucher.tdsRate = parseFloat(updateData.tdsRate) || 0;
+  if (updateData.tdsCalculationMode !== undefined) voucher.tdsCalculationMode = updateData.tdsCalculationMode;
+  if (updateData.grossAdvanceAmount !== undefined) voucher.grossAdvanceAmount = parseFloat(updateData.grossAdvanceAmount) || 0;
+  if (updateData.netDisbursedAmount !== undefined) voucher.netDisbursedAmount = parseFloat(updateData.netDisbursedAmount) || 0;
+  if (updateData.tdsLedger !== undefined) voucher.tdsLedger = updateData.tdsLedger || null;
+  if (updateData.tdsConfiguration !== undefined) voucher.tdsConfiguration = updateData.tdsConfiguration || null;
+  if (updateData.tdsAct !== undefined) voucher.tdsAct = (updateData.tdsAct || '').trim();
+  if (updateData.tdsFinancialYear !== undefined) voucher.tdsFinancialYear = (updateData.tdsFinancialYear || '').trim();
+  if (updateData.tdsPartyType !== undefined) voucher.tdsPartyType = (updateData.tdsPartyType || '').trim();
+  if (updateData.tdsVendorPan !== undefined) voucher.tdsVendorPan = (updateData.tdsVendorPan || '').trim().toUpperCase();
+  if (updateData.tdsPanAvailable !== undefined) voucher.tdsPanAvailable = Boolean(updateData.tdsPanAvailable);
+  if (updateData.tdsThresholdAmount !== undefined) voucher.tdsThresholdAmount = parseFloat(updateData.tdsThresholdAmount) || 0;
+  if (updateData.tdsPriorCumulativeAmount !== undefined) voucher.tdsPriorCumulativeAmount = parseFloat(updateData.tdsPriorCumulativeAmount) || 0;
+  if (updateData.tdsThresholdCrossed !== undefined) voucher.tdsThresholdCrossed = Boolean(updateData.tdsThresholdCrossed);
+  if (updateData.tdsCalculationDetails !== undefined) voucher.tdsCalculationDetails = updateData.tdsCalculationDetails;
   if (updateData.serviceOrderRecord !== undefined) voucher.serviceOrderRecord = updateData.serviceOrderRecord || null;
   if (updateData.sorNumber !== undefined) voucher.sorNumber = (updateData.sorNumber || '').trim();
   if (updateData.inventoryItems !== undefined) {
@@ -1353,6 +1487,17 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
 
   if (targetStatus === 'posted' && !voucher.postedAt) {
     voucher.postedAt = new Date();
+  }
+  if (targetStatus === 'posted' && !voucher.postedBy) {
+    voucher.postedBy = userId;
+  }
+  if (
+    targetStatus === 'posted' &&
+    voucher.isAdvance &&
+    (!voucher.billAllocations || voucher.billAllocations.length === 0) &&
+    (voucher.advanceRemaining || 0) === 0
+  ) {
+    voucher.advanceRemaining = voucher.grossAdvanceAmount || voucher.unallocatedAmount || totalDebit || 0;
   }
 
   await voucher.save();
@@ -1420,11 +1565,17 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
   }
 
   return await Voucher.findById(voucher._id)
+    .populate('branch', 'name code city state')
     .populate('voucherType')
-    .populate('party', 'name code alias accountType gstin pan')
+    .populate('party', 'name code alias accountType gstin pan mailingDetails taxDetails')
+    .populate('linkedInventoryVoucher', 'voucherNumber date')
     .populate('inventoryItems.stockItem', 'name code hsnCode gstRate uom')
     .populate('inventoryItems.warehouse', 'name code')
-    .populate('entries.ledger', 'name code alias group costCentresApplicable')
+    .populate({
+      path: 'entries.ledger',
+      select: 'name code alias group costCentresApplicable taxDetails hsnSacCode',
+      populate: { path: 'group', select: 'name nature classification' },
+    })
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent')
     .populate('createdBy', 'name email')
@@ -1511,7 +1662,15 @@ export async function postVoucher(companyId, voucherId, userId = null, overrideD
   voucher.difference = difference;
   voucher.status = 'posted';
   voucher.postedAt = new Date();
+  voucher.postedBy = userId;
   voucher.updatedBy = userId;
+  if (
+    voucher.isAdvance &&
+    (!voucher.billAllocations || voucher.billAllocations.length === 0) &&
+    (voucher.advanceRemaining || 0) === 0
+  ) {
+    voucher.advanceRemaining = voucher.grossAdvanceAmount || voucher.unallocatedAmount || totalDebit || 0;
+  }
 
   let postCreditLimitWarnings = [];
   const postOverridesToRecord = [];
@@ -1605,11 +1764,17 @@ export async function postVoucher(companyId, voucherId, userId = null, overrideD
   } catch (e) {}
 
   const savedPostDoc = await Voucher.findById(voucher._id)
+    .populate('branch', 'name code city state')
     .populate('voucherType')
-    .populate('party', 'name code alias accountType gstin pan')
+    .populate('party', 'name code alias accountType gstin pan mailingDetails taxDetails')
+    .populate('linkedInventoryVoucher', 'voucherNumber date')
     .populate('inventoryItems.stockItem', 'name code hsnCode gstRate uom')
     .populate('inventoryItems.warehouse', 'name code')
-    .populate('entries.ledger', 'name code alias group costCentresApplicable')
+    .populate({
+      path: 'entries.ledger',
+      select: 'name code alias group costCentresApplicable taxDetails hsnSacCode',
+      populate: { path: 'group', select: 'name nature classification' },
+    })
     .populate('entries.costCentreAllocations.costCategory', 'name code')
     .populate('entries.costCentreAllocations.costCentre', 'name code parent');
 
@@ -1680,7 +1845,7 @@ export async function cancelVoucher(companyId, voucherId, reason, userId = null)
  * Delete a draft voucher.
  * Note: Only draft vouchers can be deleted. Posted or cancelled vouchers must be cancelled, not deleted.
  */
-export async function deleteVoucher(companyId, voucherId, userId = null, isSuperAdmin = false) {
+export async function deleteVoucher(companyId, voucherId, userId = null, isCompanyAdmin = false) {
   const voucher = await Voucher.findOne({
     _id: voucherId,
     company: companyId,
@@ -1693,9 +1858,9 @@ export async function deleteVoucher(companyId, voucherId, userId = null, isSuper
     throw err;
   }
 
-  if (voucher.status !== 'draft' && !isSuperAdmin) {
-    const err = new Error('Only Super Admin has permission to delete posted or cancelled accounting vouchers.');
-    err.code = 'SUPER_ADMIN_REQUIRED';
+  if (voucher.status !== 'draft' && !isCompanyAdmin) {
+    const err = new Error('Only Company Admin has permission to delete posted or cancelled accounting vouchers.');
+    err.code = 'COMPANY_ADMIN_REQUIRED';
     err.statusCode = 403;
     throw err;
   }

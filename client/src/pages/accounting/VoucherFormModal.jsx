@@ -1,7 +1,20 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
-import { AccountGroupSelect, LedgerSelect, isLedgerInGroupOrSubgroup } from '../../components/common/GroupLedgerCascadingSelect.jsx';
+import {
+  AccountGroupSelect,
+  LedgerSelect,
+  isLedgerInGroupOrSubgroup,
+  findLedgerGroupId,
+} from '../../components/common/GroupLedgerCascadingSelect.jsx';
+import {
+  buildGroupMap,
+  isCashOrBankLedgerDoc,
+  isLedgerAllowedForVoucherSide,
+  isGroupRelevantForVoucherSide,
+  buildHierarchicalGroupOptions,
+  getGroupBreadcrumb,
+} from '../../utils/voucherLedgerFiltering.js';
 import { getNextVoucherNumber, createVoucher, updateVoucher } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers, getLedger } from '../../api/ledgers.js';
@@ -13,7 +26,10 @@ import { costCategoriesApi } from '../../api/costCategories.js';
 import { costCentresApi } from '../../api/costCentres.js';
 import { budgetsApi } from '../../api/budgets.js';
 import { getVoucherDisplayLabel } from '../../utils/voucherUtils.js';
+import { numberToWords } from '../../utils/numberToWords.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 import {
   Plus,
   Trash2,
@@ -45,6 +61,24 @@ import {
 } from 'lucide-react';
 import { applySmartAutoBalance, getBalancingRowDefaults, parseAmount, calculateVoucherTotals } from '../../utils/voucherBalancing.js';
 import { getInventoryMasters, calculateInventoryAccountingEntries } from '../../api/inventory.js';
+
+// Inventory integration inside accounting vouchers is temporarily on hold; set true to re-enable Section A.
+const INVENTORY_MODULE_ENABLED = false;
+
+function formatDateInputValue(val) {
+  if (!val) return '';
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    if (/^\d{4}-\d{2}-\d{2}T00:00:00/.test(trimmed)) return trimmed.slice(0, 10);
+  }
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 const VOUCHER_SHORTCUTS = [
   { key: 'F4', label: 'Contra', category: 'Contra', color: '#1d4ed8' },
@@ -80,6 +114,13 @@ export default function VoucherFormModal({
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [error, setError] = useState(null);
 
+  useSyncNotification(error, 'error', 'Voucher Validation');
+  useSyncNotification(
+    creditLimitBlock ? (creditLimitBlock.message || 'Credit limit exceeded — override authorization required.') : '',
+    'warning',
+    'Credit Limit Warning'
+  );
+
   const {
     selectedBranch,
     isConsolidated,
@@ -90,7 +131,7 @@ export default function VoucherFormModal({
   const [voucherTypeId, setVoucherTypeId] = useState('');
   const [voucherNumber, setVoucherNumber] = useState('');
   const [isManualNumberOverride, setIsManualNumberOverride] = useState(false);
-  const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(() => formatDateInputValue(new Date()));
   const [referenceNumber, setReferenceNumber] = useState('');
   const [referenceDate, setReferenceDate] = useState('');
   const [narration, setNarration] = useState('');
@@ -122,9 +163,10 @@ export default function VoucherFormModal({
 
   // Entry rows
   const [gstSupplyType, setGstSupplyType] = useState('auto'); // 'auto' | 'intra' | 'inter'
+  const [showAllAccountGroups, setShowAllAccountGroups] = useState(false);
   const [entries, setEntries] = useState([
-    { id: '1', type: 'Dr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
-    { id: '2', type: 'Cr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
+    { id: '1', type: 'Dr', group: '', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
+    { id: '2', type: 'Cr', group: '', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
   ]);
 
   // Load masters on open
@@ -142,15 +184,25 @@ export default function VoucherFormModal({
       branchesApi.listByCompany(companyId).catch(() => ({ branches: [] })),
       costCategoriesApi.list(companyId, { status: 'active' }).catch(() => ({ categories: [] })),
       costCentresApi.list(companyId, { status: 'active' }).catch(() => ({ centres: [] })),
-      getInventoryMasters(companyId).catch(() => ({
-        items: [],
-        categories: [],
-        uoms: [],
-        warehouses: [],
-        parties: [],
-        defaultSalesLedgerId: null,
-        defaultPurchaseLedgerId: null,
-      })),
+      INVENTORY_MODULE_ENABLED
+        ? getInventoryMasters(companyId).catch(() => ({
+            items: [],
+            categories: [],
+            uoms: [],
+            warehouses: [],
+            parties: [],
+            defaultSalesLedgerId: null,
+            defaultPurchaseLedgerId: null,
+          }))
+        : Promise.resolve({
+            items: [],
+            categories: [],
+            uoms: [],
+            warehouses: [],
+            parties: [],
+            defaultSalesLedgerId: null,
+            defaultPurchaseLedgerId: null,
+          }),
     ])
       .then(([vtRes, lRes, gRes, bRes, catRes, centreRes, invRes]) => {
         if (!isMounted) return;
@@ -179,17 +231,25 @@ export default function VoucherFormModal({
           defaultPurchaseLedgerId: invData.defaultPurchaseLedgerId || null,
         });
 
+        setShowAllAccountGroups(false);
+
         if (initialVoucher) {
-          // Edit mode
+          // Edit mode (Draft vouchers)
           setVoucherTypeId(initialVoucher.voucherType?._id || initialVoucher.voucherType || '');
           setVoucherNumber(initialVoucher.voucherNumber || '');
-          setDate(initialVoucher.date ? new Date(initialVoucher.date).toISOString().split('T')[0] : '');
+          setDate(formatDateInputValue(initialVoucher.date));
           setReferenceNumber(initialVoucher.referenceNumber || '');
-          setReferenceDate(
-            initialVoucher.referenceDate ? new Date(initialVoucher.referenceDate).toISOString().split('T')[0] : ''
-          );
+          setReferenceDate(formatDateInputValue(initialVoucher.referenceDate));
           setNarration(initialVoucher.narration || '');
           setBranchId(initialVoucher.branch?._id || initialVoucher.branch || '');
+          setGstSupplyType(
+            initialVoucher.gstSupplyType ||
+              (initialVoucher.isInterstate === true
+                ? 'inter'
+                : initialVoucher.isInterstate === false
+                ? 'intra'
+                : 'auto')
+          );
 
           setPartyLedgerId(
             typeof initialVoucher.party === 'object'
@@ -223,31 +283,41 @@ export default function VoucherFormModal({
                 narration: item.narration || '',
               }))
             );
-            setShowInventorySection(true);
+            setShowInventorySection(INVENTORY_MODULE_ENABLED);
           }
 
           if (Array.isArray(initialVoucher.entries) && initialVoucher.entries.length > 0) {
             setEntries(
-              initialVoucher.entries.map((e, idx) => ({
-                id: String(idx + 1),
-                type: e.type,
-                ledger: typeof e.ledger === 'object' ? e.ledger?._id : e.ledger,
-                debit: e.type === 'Dr' ? String(e.amount) : '',
-                credit: e.type === 'Cr' ? String(e.amount) : '',
-                narration: e.narration || '',
-                costCentreAllocations: Array.isArray(e.costCentreAllocations)
-                  ? e.costCentreAllocations.map((a, aIdx) => ({
-                      id: a._id || String(aIdx + 1),
-                      costCategory: typeof a.costCategory === 'object' ? a.costCategory?._id : a.costCategory,
-                      costCentre: typeof a.costCentre === 'object' ? a.costCentre?._id : a.costCentre,
-                      amount: a.amount !== undefined ? String(a.amount) : '',
-                      percentage: a.percentage !== undefined ? String(a.percentage) : '',
-                      narration: a.narration || '',
-                    }))
-                  : [],
-                isAllocationsExpanded:
-                  Array.isArray(e.costCentreAllocations) && e.costCentreAllocations.length > 0,
-              }))
+              initialVoucher.entries.map((e, idx) => {
+                const resolvedLedgerId = typeof e.ledger === 'object' ? e.ledger?._id || '' : e.ledger || '';
+                const explicitGroupId = typeof e.group === 'object' ? e.group?._id || '' : e.group || '';
+                const populatedLedgerGroupId =
+                  typeof e.ledger?.group === 'object' ? e.ledger.group?._id || '' : e.ledger?.group || '';
+                const resolvedGroupId =
+                  explicitGroupId || populatedLedgerGroupId || findLedgerGroupId(resolvedLedgerId, lList);
+
+                return {
+                  id: String(idx + 1),
+                  type: e.type,
+                  group: resolvedGroupId ? String(resolvedGroupId) : '',
+                  ledger: resolvedLedgerId ? String(resolvedLedgerId) : '',
+                  debit: e.type === 'Dr' ? String(e.amount) : '',
+                  credit: e.type === 'Cr' ? String(e.amount) : '',
+                  narration: e.narration || '',
+                  costCentreAllocations: Array.isArray(e.costCentreAllocations)
+                    ? e.costCentreAllocations.map((a, aIdx) => ({
+                        id: a._id || String(aIdx + 1),
+                        costCategory: typeof a.costCategory === 'object' ? a.costCategory?._id : a.costCategory,
+                        costCentre: typeof a.costCentre === 'object' ? a.costCentre?._id : a.costCentre,
+                        amount: a.amount !== undefined ? String(a.amount) : '',
+                        percentage: a.percentage !== undefined ? String(a.percentage) : '',
+                        narration: a.narration || '',
+                      }))
+                    : [],
+                  isAllocationsExpanded:
+                    Array.isArray(e.costCentreAllocations) && e.costCentreAllocations.length > 0,
+                };
+              })
             );
           }
         } else {
@@ -256,11 +326,12 @@ export default function VoucherFormModal({
           if (defaultType) {
             setVoucherTypeId(defaultType._id);
           }
-          const today = new Date().toISOString().split('T')[0];
+          const today = formatDateInputValue(new Date());
           setDate(today);
           setReferenceNumber('');
           setReferenceDate('');
           setNarration('');
+          setGstSupplyType('auto');
           let initialBranchId = '';
           if (selectedBranch?._id) {
             initialBranchId = selectedBranch._id;
@@ -274,8 +345,8 @@ export default function VoucherFormModal({
           setInventoryItems([]);
           setIsAccountingManuallyEdited(false);
           setEntries([
-            { id: '1', type: 'Dr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
-            { id: '2', type: 'Cr', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
+            { id: '1', type: 'Dr', group: '', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
+            { id: '2', type: 'Cr', group: '', ledger: '', debit: '', credit: '', narration: '', costCentreAllocations: [], isAllocationsExpanded: true },
           ]);
         }
       })
@@ -828,101 +899,36 @@ export default function VoucherFormModal({
   };
 
   // Ancestry-aware group map
-  const groupMap = useMemo(() => {
-    const map = new Map();
-    accountingGroups.forEach((g) => {
-      map.set(g._id, g);
-    });
-    return map;
-  }, [accountingGroups]);
+  const groupMap = useMemo(() => buildGroupMap(accountingGroups), [accountingGroups]);
 
   // Check if ledger is Cash or Bank
   const isCashOrBankLedger = useCallback(
-    (ledger) => {
-      if (!ledger) return false;
-      if (ledger.isSystem && (ledger.name || '').trim().toLowerCase() === 'cash') {
-        return true;
-      }
-      if (ledger.bankingDetails?.accountNumber && ledger.bankingDetails.accountNumber.trim().length > 0) {
-        return true;
-      }
-
-      const groupId = typeof ledger.group === 'object' ? ledger.group?._id : ledger.group;
-      let currId = groupId;
-      const visited = new Set();
-      while (currId && groupMap.has(currId) && !visited.has(currId)) {
-        visited.add(currId);
-        const grp = groupMap.get(currId);
-        const name = (grp.name || '').trim().toLowerCase();
-        if (
-          name === 'cash-in-hand' ||
-          name === 'cash in hand' ||
-          name === 'bank accounts' ||
-          name === 'bank account' ||
-          name === 'bank od a/c' ||
-          name === 'bank od' ||
-          name === 'bank occ a/c' ||
-          name === 'bank occ'
-        ) {
-          return true;
-        }
-        currId = grp.parent ? (typeof grp.parent === 'object' ? grp.parent._id : grp.parent) : null;
-      }
-
-      if (typeof ledger.group === 'object' && ledger.group) {
-        const gName = (ledger.group.name || '').trim().toLowerCase();
-        const pName = (ledger.group.parent?.name || '').trim().toLowerCase();
-        if (
-          gName === 'cash-in-hand' ||
-          gName === 'cash in hand' ||
-          gName === 'bank accounts' ||
-          gName === 'bank account' ||
-          gName === 'bank od a/c' ||
-          gName === 'bank od' ||
-          gName === 'bank occ a/c' ||
-          gName === 'bank occ' ||
-          pName === 'cash-in-hand' ||
-          pName === 'cash in hand' ||
-          pName === 'bank accounts' ||
-          pName === 'bank account' ||
-          pName === 'bank od a/c' ||
-          pName === 'bank od' ||
-          pName === 'bank occ a/c' ||
-          pName === 'bank occ'
-        ) {
-          return true;
-        }
-      }
-
-      return false;
-    },
+    (ledger) => isCashOrBankLedgerDoc(ledger, groupMap),
     [groupMap]
   );
 
   // Validate ledger compatibility for a specific row type & voucher category
   const isLedgerAllowedForRow = useCallback(
     (ledgerId, rowType, category) => {
-      if (!ledgerId) return true;
-      if (!category) return true;
-      const cat = category.toLowerCase();
-      if (!['payment', 'receipt', 'contra'].includes(cat)) return true;
-
-      const ledgerDoc = ledgers.find((l) => l._id === ledgerId);
+      if (!ledgerId || !category) return true;
+      const ledgerDoc = ledgers.find((l) => String(l._id) === String(ledgerId));
       if (!ledgerDoc) return true;
-
-      const isCashOrBank = isCashOrBankLedger(ledgerDoc);
-      if (cat === 'payment') {
-        return rowType === 'Dr' ? !isCashOrBank : isCashOrBank;
-      }
-      if (cat === 'receipt') {
-        return rowType === 'Dr' ? isCashOrBank : !isCashOrBank;
-      }
-      if (cat === 'contra') {
-        return isCashOrBank;
-      }
-      return true;
+      return isLedgerAllowedForVoucherSide(ledgerDoc, rowType, category, groupMap, {
+        showAllGroups: showAllAccountGroups,
+      });
     },
-    [ledgers, isCashOrBankLedger]
+    [ledgers, groupMap, showAllAccountGroups]
+  );
+
+  // Validate group compatibility for a specific row type & voucher category
+  const isGroupAllowedForRow = useCallback(
+    (groupId, rowType, category) => {
+      if (!groupId || !category) return true;
+      const grpDoc = groupMap.get(String(groupId));
+      if (!grpDoc) return true;
+      return isGroupRelevantForVoucherSide(grpDoc, rowType, category, groupMap, 0, showAllAccountGroups);
+    },
+    [groupMap, showAllAccountGroups]
   );
 
   // Keyboard shortcuts listener (F4 - F9)
@@ -932,17 +938,22 @@ export default function VoucherFormModal({
       if (matched) {
         setVoucherTypeId(matched._id);
         setIsManualNumberOverride(false);
+        setShowAllAccountGroups(false);
         fetchNextNumber(matched._id, date);
         setEntries((prev) =>
           prev.map((row) => {
-            if (!row.ledger) return row;
-            const allowed = isLedgerAllowedForRow(row.ledger, row.type, categoryName);
-            return allowed ? row : { ...row, ledger: '' };
+            const allowedLedger = row.ledger ? isLedgerAllowedForRow(row.ledger, row.type, categoryName) : true;
+            const allowedGroup = row.group ? isGroupAllowedForRow(row.group, row.type, categoryName) : true;
+            return {
+              ...row,
+              group: allowedGroup ? row.group : '',
+              ledger: allowedLedger && allowedGroup ? row.ledger : '',
+            };
           })
         );
       }
     },
-    [voucherTypes, date, fetchNextNumber, isLedgerAllowedForRow]
+    [voucherTypes, date, fetchNextNumber, isLedgerAllowedForRow, isGroupAllowedForRow]
   );
 
   useEffect(() => {
@@ -970,58 +981,82 @@ export default function VoucherFormModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, handleSelectShortcut]);
 
-  // Format ledger options for SearchableSelect
-  const ledgerOptions = useMemo(() => {
-    return ledgers.map((l) => {
-      const groupName = l.group?.name || 'Primary';
-      const codeStr = l.code ? ` [${l.code}]` : '';
-      return {
-        value: l._id,
-        label: `${l.name}${codeStr} (${groupName})`,
-        ledgerName: l.name,
-        groupName,
-      };
-    });
-  }, [ledgers]);
-
-  // Options filtered by voucher type and row type
-  const getOptionsForRow = useCallback(
-    (rowType, currentSelectedLedgerId) => {
-      const category = currentVoucherType?.category?.toLowerCase();
-      if (!category || !['payment', 'receipt', 'contra'].includes(category)) {
-        return ledgerOptions;
-      }
-
-      const filtered = ledgers.filter((l) => {
-        if (currentSelectedLedgerId && l._id === currentSelectedLedgerId) {
-          return true;
+  // Opposite-side ledger IDs for duplicate / self-cancelling prevention
+  const getOppositeSideLedgerIds = useCallback(
+    (rowId, rowType) => {
+      const ids = new Set();
+      entries.forEach((r) => {
+        if (r.id !== rowId && r.type !== rowType && r.ledger) {
+          ids.add(String(r.ledger));
         }
-
-        const isCashOrBank = isCashOrBankLedger(l);
-        if (category === 'payment') {
-          return rowType === 'Dr' ? !isCashOrBank : isCashOrBank;
-        }
-        if (category === 'receipt') {
-          return rowType === 'Dr' ? isCashOrBank : !isCashOrBank;
-        }
-        if (category === 'contra') {
-          return isCashOrBank;
-        }
-        return true;
       });
+      return ids;
+    },
+    [entries]
+  );
 
-      return filtered.map((l) => {
-        const groupName = l.group?.name || 'Primary';
-        const codeStr = l.code ? ' [' + l.code + ']' : '';
-        return {
-          value: l._id,
-          label: l.name + codeStr + ' (' + groupName + ')',
-          ledgerName: l.name,
-          groupName,
-        };
+  // Hierarchical group options filtered by voucher category & Dr/Cr side
+  const getGroupOptionsForRow = useCallback(
+    (row) => {
+      const category = currentVoucherType?.category || '';
+      const oppositeSideLedgerIds = getOppositeSideLedgerIds(row.id, row.type);
+      return buildHierarchicalGroupOptions(accountingGroups, ledgers, {
+        rowType: row.type,
+        category,
+        showAllGroups: showAllAccountGroups,
+        currentGroupId: row.group || '',
+        currentSelectedLedgerId: row.ledger || '',
+        oppositeSideLedgerIds,
       });
     },
-    [currentVoucherType, ledgerOptions, ledgers, isCashOrBankLedger]
+    [accountingGroups, ledgers, currentVoucherType, showAllAccountGroups, getOppositeSideLedgerIds]
+  );
+
+  // Per-row ledger eligibility predicate (respects voucher category, Dr/Cr side, and duplicates)
+  const getLedgerFilterForRow = useCallback(
+    (row) => {
+      const category = currentVoucherType?.category || '';
+      const oppositeSideLedgerIds = getOppositeSideLedgerIds(row.id, row.type);
+      return (ledgerDoc) =>
+        isLedgerAllowedForVoucherSide(ledgerDoc, row.type, category, groupMap, {
+          showAllGroups: showAllAccountGroups,
+          currentSelectedLedgerId: row.ledger || '',
+          oppositeSideLedgerIds,
+        });
+    },
+    [currentVoucherType, groupMap, showAllAccountGroups, getOppositeSideLedgerIds]
+  );
+
+  // Dynamic placeholder for group SearchableSelect
+  const getGroupPlaceholderForRow = useCallback(
+    (rowType) => {
+      const category = currentVoucherType?.category?.toLowerCase();
+      if (category === 'payment') {
+        return rowType === 'Dr'
+          ? 'Step 1: Expense / Party Group...'
+          : 'Step 1: Cash / Bank Group...';
+      }
+      if (category === 'receipt') {
+        return rowType === 'Dr'
+          ? 'Step 1: Cash / Bank Group...'
+          : 'Step 1: Income / Debtor Group...';
+      }
+      if (category === 'contra') {
+        return 'Step 1: Cash / Bank Group...';
+      }
+      if (category === 'sales') {
+        return rowType === 'Dr'
+          ? 'Step 1: Customer / Asset Group...'
+          : 'Step 1: Sales / Tax Group...';
+      }
+      if (category === 'purchase') {
+        return rowType === 'Dr'
+          ? 'Step 1: Purchase / Expense Group...'
+          : 'Step 1: Vendor / Payment Group...';
+      }
+      return 'Step 1: Select Group...';
+    },
+    [currentVoucherType]
   );
 
   // Dynamic placeholder for ledger SearchableSelect
@@ -1030,18 +1065,23 @@ export default function VoucherFormModal({
       const category = currentVoucherType?.category?.toLowerCase();
       if (category === 'payment') {
         return rowType === 'Dr'
-          ? 'Search & Select Expense / Party / Account...'
-          : 'Search & Select Cash or Bank Account...';
+          ? 'Step 2: Select Expense / Party Ledger...'
+          : 'Step 2: Select Cash or Bank Account...';
       }
       if (category === 'receipt') {
         return rowType === 'Dr'
-          ? 'Search & Select Cash or Bank Account...'
-          : 'Search & Select Income / Party / Account...';
+          ? 'Step 2: Select Cash or Bank Account...'
+          : 'Step 2: Select Income / Party Ledger...';
       }
       if (category === 'contra') {
-        return 'Search & Select Cash or Bank Account...';
+        return 'Step 2: Select Cash or Bank Account...';
       }
-      return 'Search & Select Ledger Account...';
+      if (category === 'sales') {
+        return rowType === 'Dr'
+          ? 'Step 2: Select Customer / Debit Ledger...'
+          : 'Step 2: Select Sales / Tax Ledger...';
+      }
+      return 'Step 2: Select Ledger Account...';
     },
     [currentVoucherType]
   );
@@ -1207,22 +1247,29 @@ export default function VoucherFormModal({
     return matchedRow ? ledgers.find((l) => String(l._id) === String(matchedRow.ledger)) || null : null;
   }, [entries, isPurchase, ledgers, isCashOrBankLedger, isTaxLedger]);
 
+  const selectedBranchDoc = useMemo(
+    () => branches.find((b) => String(b._id) === String(branchId)) || null,
+    [branches, branchId]
+  );
+
   const companyState = useMemo(() => {
     return (
       selectedCompany?.state ||
       selectedCompany?.mailingDetails?.state ||
       selectedCompany?.address?.state ||
+      selectedBranchDoc?.state ||
       ''
     ).trim();
-  }, [selectedCompany]);
+  }, [selectedCompany, selectedBranchDoc]);
 
   const companyGstin = useMemo(() => {
     return (
       selectedCompany?.gstin ||
       selectedCompany?.taxDetails?.gstin ||
+      selectedBranchDoc?.gstin ||
       ''
     ).trim();
-  }, [selectedCompany]);
+  }, [selectedCompany, selectedBranchDoc]);
 
   const partyState = useMemo(() => {
     return (
@@ -1377,6 +1424,7 @@ export default function VoucherFormModal({
           newRows.push({
             id: String(Date.now() + 1),
             type: taxSide,
+            group: findLedgerGroupId(cgstLedger._id, ledgers),
             ledger: cgstLedger._id,
             debit: taxSide === 'Dr' ? totalCgst.toFixed(2) : '',
             credit: taxSide === 'Cr' ? totalCgst.toFixed(2) : '',
@@ -1389,6 +1437,7 @@ export default function VoucherFormModal({
           newRows.push({
             id: String(Date.now() + 2),
             type: taxSide,
+            group: findLedgerGroupId(sgstLedger._id, ledgers),
             ledger: sgstLedger._id,
             debit: taxSide === 'Dr' ? totalSgst.toFixed(2) : '',
             credit: taxSide === 'Cr' ? totalSgst.toFixed(2) : '',
@@ -1402,6 +1451,7 @@ export default function VoucherFormModal({
           newRows.push({
             id: String(Date.now() + 3),
             type: taxSide,
+            group: findLedgerGroupId(igstLedger._id, ledgers),
             ledger: igstLedger._id,
             debit: taxSide === 'Dr' ? totalIgst.toFixed(2) : '',
             credit: taxSide === 'Cr' ? totalIgst.toFixed(2) : '',
@@ -1413,7 +1463,12 @@ export default function VoucherFormModal({
       }
 
       // Update or create party row with Gross Total
-      const partyRowIdx = newRows.findIndex((r) => r.type === partySide);
+      const partyRowIdx =
+        (partyLedgerDoc?._id
+          ? newRows.findIndex((r) => r.type === partySide && String(r.ledger) === String(partyLedgerDoc._id))
+          : -1) >= 0
+          ? newRows.findIndex((r) => r.type === partySide && String(r.ledger) === String(partyLedgerDoc._id))
+          : newRows.findIndex((r) => r.type === partySide);
       if (partyRowIdx >= 0) {
         newRows[partyRowIdx] = {
           ...newRows[partyRowIdx],
@@ -1424,6 +1479,7 @@ export default function VoucherFormModal({
         newRows.push({
           id: String(Date.now() + 4),
           type: partySide,
+          group: '',
           ledger: '',
           debit: partySide === 'Dr' ? grossTotal.toFixed(2) : '',
           credit: partySide === 'Cr' ? grossTotal.toFixed(2) : '',
@@ -1450,14 +1506,19 @@ export default function VoucherFormModal({
   const handleVoucherTypeChange = (newTypeId) => {
     setVoucherTypeId(newTypeId);
     setIsManualNumberOverride(false);
+    setShowAllAccountGroups(false);
     const newType = voucherTypes.find((vt) => vt._id === newTypeId);
     const category = newType?.category;
     if (category) {
       setEntries((prev) =>
         prev.map((row) => {
-          if (!row.ledger) return row;
-          const allowed = isLedgerAllowedForRow(row.ledger, row.type, category);
-          return allowed ? row : { ...row, ledger: '' };
+          const allowedLedger = row.ledger ? isLedgerAllowedForRow(row.ledger, row.type, category) : true;
+          const allowedGroup = row.group ? isGroupAllowedForRow(row.group, row.type, category) : true;
+          return {
+            ...row,
+            group: allowedGroup ? row.group : '',
+            ledger: allowedLedger && allowedGroup ? row.ledger : '',
+          };
         })
       );
     }
@@ -1477,10 +1538,12 @@ export default function VoucherFormModal({
       prev.map((row) => {
         if (row.id !== id) return row;
         const currentAmount = row.type === 'Dr' ? row.debit : row.credit;
-        const keepLedger = isLedgerAllowedForRow(row.ledger, newType, category);
+        const keepGroup = isGroupAllowedForRow(row.group, newType, category);
+        const keepLedger = keepGroup && isLedgerAllowedForRow(row.ledger, newType, category);
         return {
           ...row,
           type: newType,
+          group: keepGroup ? row.group : '',
           ledger: keepLedger ? row.ledger : '',
           debit: newType === 'Dr' ? currentAmount : '',
           credit: newType === 'Cr' ? currentAmount : '',
@@ -1489,9 +1552,37 @@ export default function VoucherFormModal({
     );
   };
 
+  const handleRowGroupChange = (id, groupId) => {
+    setEntries((prev) =>
+      prev.map((row) => {
+        if (row.id !== id) return row;
+        if (!groupId) {
+          return { ...row, group: '', ledger: '' };
+        }
+        const currentLedgerGroupId = row.ledger ? findLedgerGroupId(row.ledger, ledgers) : '';
+        const keepLedger =
+          Boolean(row.ledger && currentLedgerGroupId) &&
+          isLedgerInGroupOrSubgroup(currentLedgerGroupId, groupId, accountingGroups);
+        return {
+          ...row,
+          group: groupId,
+          ledger: keepLedger ? row.ledger : '',
+        };
+      })
+    );
+  };
+
   const handleRowLedgerChange = (id, ledgerId) => {
     setEntries((prev) =>
-      prev.map((row) => (row.id === id ? { ...row, ledger: ledgerId } : row))
+      prev.map((row) => {
+        if (row.id !== id) return row;
+        const resolvedGroup = row.group || (ledgerId ? findLedgerGroupId(ledgerId, ledgers) : '');
+        return {
+          ...row,
+          group: resolvedGroup,
+          ledger: ledgerId,
+        };
+      })
     );
 
     // Concurrently fetch latest ledger details so mailingDetails, state and tax details are never stale
@@ -1543,6 +1634,7 @@ export default function VoucherFormModal({
         {
           id: String(Date.now() + Math.random()),
           type: balancing.type,
+          group: '',
           ledger: '',
           debit: balancing.debit,
           credit: balancing.credit,
@@ -1721,7 +1813,12 @@ export default function VoucherFormModal({
   const handleSubmit = async (targetStatus, overrideParam = null) => {
     setError(null);
 
-    if (isConsolidated && !branchId) {
+    if (initialVoucher && initialVoucher.status !== 'draft') {
+      setError('Only draft vouchers can be edited. Posted or cancelled vouchers cannot be modified through the draft-edit workflow.');
+      return;
+    }
+
+    if (isConsolidated && !branchId && (branches.length > 0 || authorizedBranches.length > 0)) {
       setError('Voucher creation is not allowed in consolidated view. Please select an operational branch.');
       return;
     }
@@ -1747,8 +1844,10 @@ export default function VoucherFormModal({
       }
     }
 
-    const validInventoryItems = inventoryItems.filter((i) => i.stockItem);
-    if (isTradeVoucher && targetStatus === 'posted') {
+    const validInventoryItems = INVENTORY_MODULE_ENABLED
+      ? inventoryItems.filter((i) => i.stockItem)
+      : [];
+    if (INVENTORY_MODULE_ENABLED && isTradeVoucher && targetStatus === 'posted') {
       if (validInventoryItems.length === 0) {
         setError('Section A: Please add at least one stock item in Inventory Details for this trade voucher.');
         return;
@@ -1759,22 +1858,24 @@ export default function VoucherFormModal({
       }
     }
 
-    for (let idx = 0; idx < validInventoryItems.length; idx++) {
-      const itm = validInventoryItems[idx];
-      const rowNum = idx + 1;
-      const q = parseFloat(itm.quantity) || 0;
-      if (q <= 0) {
-        setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Quantity must be greater than zero.`);
-        return;
-      }
-      const r = parseFloat(itm.rate) || 0;
-      if (r < 0) {
-        setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Rate cannot be negative.`);
-        return;
-      }
-      if (!itm.warehouse) {
-        setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Warehouse / Godown selection is required.`);
-        return;
+    if (INVENTORY_MODULE_ENABLED) {
+      for (let idx = 0; idx < validInventoryItems.length; idx++) {
+        const itm = validInventoryItems[idx];
+        const rowNum = idx + 1;
+        const q = parseFloat(itm.quantity) || 0;
+        if (q <= 0) {
+          setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Quantity must be greater than zero.`);
+          return;
+        }
+        const r = parseFloat(itm.rate) || 0;
+        if (r < 0) {
+          setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Rate cannot be negative.`);
+          return;
+        }
+        if (!itm.warehouse) {
+          setError(`Section A, Row #${rowNum} ("${itm.itemName || 'Item'}"): Warehouse / Godown selection is required.`);
+          return;
+        }
       }
     }
 
@@ -1800,6 +1901,7 @@ export default function VoucherFormModal({
 
       return {
         ledger: r.ledger,
+        group: r.group || (r.ledger ? findLedgerGroupId(r.ledger, ledgers) : '') || null,
         type: r.type,
         amount: Math.round(amountVal * 100) / 100,
         narration: r.narration || '',
@@ -1814,9 +1916,30 @@ export default function VoucherFormModal({
         return;
       }
 
+      const category = currentVoucherType?.category?.toLowerCase();
+      if (category === 'contra') {
+        const drLedgerIds = new Set(cleanedEntries.filter((e) => e.type === 'Dr' && e.ledger).map((e) => String(e.ledger)));
+        const duplicateContra = cleanedEntries.find((e) => e.type === 'Cr' && e.ledger && drLedgerIds.has(String(e.ledger)));
+        if (duplicateContra) {
+          const dupDoc = ledgers.find((l) => String(l._id) === String(duplicateContra.ledger));
+          setError(
+            `Contra voucher cannot debit and credit the same Cash/Bank account ("${dupDoc?.name || 'Ledger'}"). Please select distinct accounts.`
+          );
+          return;
+        }
+      }
+
       for (const item of cleanedEntries) {
         if (!item.ledger) {
           setError('Row #' + item.rowNumber + ': Please select a ledger account.');
+          return;
+        }
+        const selectedLedgerGroupId = findLedgerGroupId(item.ledger, ledgers);
+        if (item.group && selectedLedgerGroupId && !isLedgerInGroupOrSubgroup(selectedLedgerGroupId, item.group, accountingGroups)) {
+          const ledgerDoc = ledgers.find((l) => String(l._id) === String(item.ledger));
+          setError(
+            `Row #${item.rowNumber}: Ledger "${ledgerDoc?.name || 'Selected ledger'}" does not belong to the chosen account group.`
+          );
           return;
         }
         if (item.amount <= 0 && !currentVoucherType?.allowZeroValuedTransactions) {
@@ -1825,7 +1948,6 @@ export default function VoucherFormModal({
         }
 
         // Voucher-type specific ledger selection validation
-        const category = currentVoucherType?.category?.toLowerCase();
         if (category && ['payment', 'receipt', 'contra'].includes(category)) {
           const ledgerDoc = ledgers.find((l) => l._id === item.ledger);
           if (ledgerDoc) {
@@ -1921,6 +2043,19 @@ export default function VoucherFormModal({
 
     setSubmitting(true);
     try {
+      const inferredPartyEntry = entries.find((r) => {
+        if (!r.ledger) return false;
+        const doc = ledgers.find((l) => String(l._id) === String(r.ledger));
+        if (!doc || isCashOrBankLedger(doc) || isTaxLedger(doc)) return false;
+        const grpName = (doc.group?.name || '').toLowerCase();
+        return (
+          doc.accountType === 'Vendor' ||
+          doc.accountType === 'Customer' ||
+          grpName.includes('creditor') ||
+          grpName.includes('debtor')
+        );
+      });
+
       const payload = {
         voucherType: voucherTypeId,
         voucherNumber: voucherNumber.trim(),
@@ -1931,28 +2066,39 @@ export default function VoucherFormModal({
         branch: branchId || null,
         narration: narration.trim(),
         status: targetStatus,
-        party: partyLedgerId || null,
-        isInterstate: gstSupplyType === 'inter',
-        inventoryItems: validInventoryItems.map((i) => ({
-          stockItem: i.stockItem,
-          itemCode: i.itemCode || '',
-          itemName: i.itemName || '',
-          itemCategory: i.itemCategory || null,
-          warehouse: i.warehouse || null,
-          quantity: Number(i.quantity || 0),
-          uom: i.uom || 'PCS',
-          rate: Number(i.rate || 0),
-          discount: Number(i.discount || 0),
-          discountType: i.discountType || 'percent',
-          taxableAmount: Number(i.taxableAmount || 0),
-          gstRate: Number(i.gstRate || 0),
-          gstAmount: Number(i.gstAmount || 0),
-          cgstAmount: Number(i.cgstAmount || 0),
-          sgstAmount: Number(i.sgstAmount || 0),
-          igstAmount: Number(i.igstAmount || 0),
-          totalAmount: Number(i.totalAmount || 0),
-          narration: i.narration || '',
-        })),
+        party:
+          partyLedgerId ||
+          (isGstApplicableVoucher ? partyLedgerDoc?._id : null) ||
+          inferredPartyEntry?.ledger ||
+          null,
+        isInterstate: effectiveSupplyType === 'inter',
+        gstSupplyType,
+        ...(INVENTORY_MODULE_ENABLED
+          ? {
+              inventoryItems: validInventoryItems.map((i) => ({
+                stockItem: i.stockItem,
+                itemCode: i.itemCode || '',
+                itemName: i.itemName || '',
+                itemCategory: i.itemCategory || null,
+                warehouse: i.warehouse || null,
+                quantity: Number(i.quantity || 0),
+                uom: i.uom || 'PCS',
+                rate: Number(i.rate || 0),
+                discount: Number(i.discount || 0),
+                discountType: i.discountType || 'percent',
+                taxableAmount: Number(i.taxableAmount || 0),
+                gstRate: Number(i.gstRate || 0),
+                gstAmount: Number(i.gstAmount || 0),
+                cgstAmount: Number(i.cgstAmount || 0),
+                sgstAmount: Number(i.sgstAmount || 0),
+                igstAmount: Number(i.igstAmount || 0),
+                totalAmount: Number(i.totalAmount || 0),
+                narration: i.narration || '',
+              })),
+            }
+          : !initialVoucher
+          ? { inventoryItems: [] }
+          : {}),
         entries: cleanedEntries.filter((e) => e.ledger),
       };
 
@@ -1963,13 +2109,18 @@ export default function VoucherFormModal({
         result = await createVoucher(companyId, payload);
       }
 
+      const savedVoucher = result.data?.voucher || result.voucher;
       const warnings = result.data?.budgetWarnings || result.budgetWarnings || result.data?.voucher?.budgetWarnings || [];
       const clWarnings = result.data?.creditLimitWarnings || result.creditLimitWarnings || result.data?.voucher?.creditLimitWarnings || [];
       if (clWarnings.length > 0) {
         setCreditLimitWarnings(clWarnings);
       }
+      notify.success(
+        `Voucher ${savedVoucher?.voucherNumber ? `"${savedVoucher.voucherNumber}" ` : ''}${initialVoucher ? 'updated' : 'created'} successfully.`,
+        { title: initialVoucher ? 'Voucher Updated' : 'Voucher Created' }
+      );
       if (onSuccess) {
-        onSuccess(result.data?.voucher || result.voucher, warnings);
+        onSuccess(savedVoucher, warnings);
       }
       onClose();
     } catch (err) {
@@ -2008,7 +2159,7 @@ export default function VoucherFormModal({
             </div>
             <div>
               <div style={{ fontSize: '1.15rem', fontWeight: 700, color: '#0f172a', lineHeight: 1.2 }}>
-                {initialVoucher ? `Edit Voucher (${initialVoucher.voucherNumber})` : 'Voucher Entry'}
+                {initialVoucher ? `Edit Draft Voucher (${initialVoucher.voucherNumber})` : 'Voucher Entry'}
               </div>
               <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px' }}>
                 {selectedCompany?.name || 'Company'} • Standard Double-Entry Accounting
@@ -2467,8 +2618,8 @@ export default function VoucherFormModal({
               </div>
             )}
 
-            {/* Party / Supplier / Customer */}
-            {(isTradeVoucher || inventoryMasters.parties?.length > 0) && (
+            {/* Party / Supplier / Customer (Inventory integration mode only) */}
+            {INVENTORY_MODULE_ENABLED && (isTradeVoucher || inventoryMasters.parties?.length > 0) && (
               <div>
                 <label className="voucher-field-label">
                   Party / Supplier / Customer {isTradeVoucher && <span style={{ color: '#ef4444' }}>*</span>}
@@ -2512,29 +2663,32 @@ export default function VoucherFormModal({
             )}
 
             {/* GST Supply Jurisdiction */}
-            <div>
-              <label className="voucher-field-label">GST Supply Jurisdiction</label>
-              <select
-                className="voucher-input-styled"
-                value={gstSupplyType}
-                onChange={(e) => {
-                  const supply = e.target.value;
-                  setGstSupplyType(supply);
-                  if (!isAccountingManuallyEdited && inventoryItems.some((i) => i.stockItem)) {
-                    syncInventoryToAccounting(partyLedgerId, supply);
-                  }
-                }}
-                disabled={submitting}
-              >
-                <option value="intra">Intra-State (CGST + SGST)</option>
-                <option value="inter">Inter-State (IGST)</option>
-              </select>
-            </div>
+            {(INVENTORY_MODULE_ENABLED || isGstApplicableVoucher) && (
+              <div>
+                <label className="voucher-field-label">GST Supply Jurisdiction</label>
+                <select
+                  className="voucher-input-styled"
+                  value={gstSupplyType}
+                  onChange={(e) => {
+                    const supply = e.target.value;
+                    setGstSupplyType(supply);
+                    if (INVENTORY_MODULE_ENABLED && !isAccountingManuallyEdited && inventoryItems.some((i) => i.stockItem)) {
+                      syncInventoryToAccounting(partyLedgerId, supply);
+                    }
+                  }}
+                  disabled={submitting}
+                >
+                  <option value="auto">Auto-detect from Party</option>
+                  <option value="intra">Intra-State (CGST + SGST)</option>
+                  <option value="inter">Inter-State (IGST)</option>
+                </select>
+              </div>
+            )}
           </div>
         </div>
 
         {/* Section A: Inventory Details */}
-        {(isTradeVoucher || showInventorySection || inventoryItems.length > 0) && (
+        {INVENTORY_MODULE_ENABLED && (isTradeVoucher || showInventorySection || inventoryItems.length > 0) && (
           <div className="voucher-card-section" style={{ borderLeft: '4px solid #0f766e' }}>
             <div className="voucher-card-title-bar">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
@@ -3007,41 +3161,86 @@ export default function VoucherFormModal({
               </div>
               <div>
                 <div className="voucher-card-title" style={{ color: '#1e293b', fontSize: '1rem' }}>
-                  Section B: Accounting Details
+                  {INVENTORY_MODULE_ENABLED ? 'Section B: Accounting Details' : 'Accounting Details'}
                 </div>
                 <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                   Double-entry Dr / Cr ledger accounts, amounts, cost centres and narrations
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleAddRow}
-              style={{
-                padding: '0.4rem 0.85rem',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-              }}
-            >
-              <Plus size={15} />
-              <span>Add Ledger Row</span>
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+              {currentVoucherType?.category && (
+                ['payment', 'receipt', 'contra'].includes(currentVoucherType.category.toLowerCase()) ? (
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      padding: '0.25rem 0.6rem',
+                      borderRadius: '999px',
+                      backgroundColor: '#eff6ff',
+                      color: '#1d4ed8',
+                      border: '1px solid #bfdbfe',
+                    }}
+                  >
+                    {currentVoucherType.category} Cash/Bank Rules Active
+                  </span>
+                ) : (
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      color: '#475569',
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      padding: '0.28rem 0.6rem',
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                      userSelect: 'none',
+                    }}
+                    title="Filter groups automatically for this voucher type, or check to display all Chart of Accounts groups"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={showAllAccountGroups}
+                      onChange={(e) => setShowAllAccountGroups(e.target.checked)}
+                      style={{ accentColor: '#2563eb' }}
+                    />
+                    <span>Show All Groups</span>
+                  </label>
+                )
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleAddRow}
+                style={{
+                  padding: '0.4rem 0.85rem',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                }}
+              >
+                <Plus size={15} />
+                <span>Add Ledger Row</span>
+              </button>
+            </div>
           </div>
 
           <div className="voucher-entries-table-wrapper">
             <table className="voucher-entries-table">
               <thead>
                 <tr>
-                  <th style={{ width: '45px', textAlign: 'center' }}>#</th>
-                  <th style={{ width: '105px' }}>By / To</th>
-                  <th>Ledger Account <span style={{ color: '#ef4444' }}>*</span></th>
-                  <th style={{ width: '200px', textAlign: 'right' }}>Debit Amount (₹)</th>
-                  <th style={{ width: '200px', textAlign: 'right' }}>Credit Amount (₹)</th>
-                  <th style={{ width: '50px', textAlign: 'center' }}></th>
+                  <th style={{ width: '42px', textAlign: 'center' }}>#</th>
+                  <th style={{ width: '100px' }}>By / To</th>
+                  <th>Account Group → Ledger Account <span style={{ color: '#ef4444' }}>*</span></th>
+                  <th style={{ width: '175px', textAlign: 'right' }}>Debit Amount (₹)</th>
+                  <th style={{ width: '175px', textAlign: 'right' }}>Credit Amount (₹)</th>
+                  <th style={{ width: '44px', textAlign: 'center' }}></th>
                 </tr>
               </thead>
               <tbody>
@@ -3101,14 +3300,97 @@ export default function VoucherFormModal({
                           </select>
                         </td>
 
-                        {/* Ledger Account Selection */}
-                        <td>
-                          <SearchableSelect
-                            options={getOptionsForRow(row.type, row.ledger)}
-                            value={row.ledger}
-                            onChange={(val) => handleRowLedgerChange(row.id, val)}
-                            placeholder={getPlaceholderForRow(row.type)}
-                          />
+                        {/* Cascading Group -> Ledger Selection */}
+                        <td style={{ minWidth: '410px' }}>
+                          {(() => {
+                            const rowGroupOptions = getGroupOptionsForRow(row);
+                            const rowLedgerFilter = getLedgerFilterForRow(row);
+                            const selectedGroupOption = rowGroupOptions.find(
+                              (opt) => String(opt.value) === String(row.group || '')
+                            );
+                            const selectedGroupBreadcrumb =
+                              selectedGroupOption?.breadcrumb ||
+                              (row.group ? getGroupBreadcrumb(row.group, groupMap) : '');
+                            const hasEmptyEligibleGroup =
+                              Boolean(row.group) &&
+                              selectedGroupOption &&
+                              selectedGroupOption.eligibleCount === 0;
+
+                            return (
+                              <>
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'minmax(175px, 44%) minmax(210px, 56%)',
+                                    gap: '0.5rem',
+                                    alignItems: 'start',
+                                  }}
+                                >
+                                  <AccountGroupSelect
+                                    id={`voucher-row-${idx}-group`}
+                                    name={`entries[${idx}].group`}
+                                    groups={accountingGroups}
+                                    ledgers={ledgers}
+                                    groupOptionsOverride={rowGroupOptions}
+                                    value={row.group || ''}
+                                    onChange={(val) => handleRowGroupChange(row.id, val)}
+                                    placeholder={getGroupPlaceholderForRow(row.type)}
+                                    searchPlaceholder="Search group or subgroup..."
+                                    noResultsText="No eligible groups found"
+                                    minMenuWidth="260px"
+                                  />
+                                  <LedgerSelect
+                                    id={`voucher-row-${idx}-ledger`}
+                                    name={`entries[${idx}].ledger`}
+                                    ledgers={ledgers}
+                                    groups={accountingGroups}
+                                    selectedGroupId={row.group || ''}
+                                    value={row.ledger || ''}
+                                    onChange={(val) => handleRowLedgerChange(row.id, val)}
+                                    filterLedgerFn={rowLedgerFilter}
+                                    placeholder={getPlaceholderForRow(row.type)}
+                                    disabledPlaceholder="Select Account Group first"
+                                    noLedgersText="No eligible ledgers available in this group"
+                                    searchPlaceholder="Search ledger name or code..."
+                                    minMenuWidth="280px"
+                                  />
+                                </div>
+
+                                {(selectedGroupBreadcrumb || hasEmptyEligibleGroup) && (
+                                  <div
+                                    style={{
+                                      marginTop: '0.3rem',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '0.5rem',
+                                      flexWrap: 'wrap',
+                                      fontSize: '0.71rem',
+                                    }}
+                                  >
+                                    {selectedGroupBreadcrumb && (
+                                      <span style={{ color: '#64748b' }}>
+                                        Group: <strong style={{ color: '#475569' }}>{selectedGroupBreadcrumb}</strong>
+                                      </span>
+                                    )}
+                                    {hasEmptyEligibleGroup && (
+                                      <span
+                                        style={{
+                                          color: '#b45309',
+                                          backgroundColor: '#fffbeb',
+                                          border: '1px solid #fde68a',
+                                          padding: '0.1rem 0.4rem',
+                                          borderRadius: '4px',
+                                          fontWeight: 500,
+                                        }}
+                                      >
+                                        No eligible ledgers in this group for {row.type} entry — pick another group or subgroup.
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })()}
 
                           {/* Dynamic GST Details & Tax Breakdown */}
                           {rowGstInfo && (
@@ -3288,25 +3570,6 @@ export default function VoucherFormModal({
                               placeholder={isDr ? '0.00' : '—'}
                               className="voucher-amount-input debit"
                             />
-                            {isDr && row.isAutoBalanced && parseAmount(row.debit) > 0 && (
-                              <span
-                                title="Auto-balanced amount"
-                                style={{
-                                  position: 'absolute',
-                                  right: '6px',
-                                  fontSize: '0.65rem',
-                                  padding: '1px 4px',
-                                  borderRadius: '3px',
-                                  background: '#ecfdf5',
-                                  color: '#047857',
-                                  border: '1px solid #a7f3d0',
-                                  fontWeight: 600,
-                                  pointerEvents: 'none',
-                                }}
-                              >
-                                ✨ Auto
-                              </span>
-                            )}
                           </div>
                         </td>
 
@@ -3321,25 +3584,6 @@ export default function VoucherFormModal({
                               placeholder={!isDr ? '0.00' : '—'}
                               className="voucher-amount-input credit"
                             />
-                            {!isDr && row.isAutoBalanced && parseAmount(row.credit) > 0 && (
-                              <span
-                                title="Auto-balanced amount"
-                                style={{
-                                  position: 'absolute',
-                                  right: '6px',
-                                  fontSize: '0.65rem',
-                                  padding: '1px 4px',
-                                  borderRadius: '3px',
-                                  background: '#ecfdf5',
-                                  color: '#047857',
-                                  border: '1px solid #a7f3d0',
-                                  fontWeight: 600,
-                                  pointerEvents: 'none',
-                                }}
-                              >
-                                ✨ Auto
-                              </span>
-                            )}
                           </div>
                         </td>
 
@@ -4073,6 +4317,33 @@ export default function VoucherFormModal({
               </div>
             </div>
           </div>
+
+          {(totalDebit > 0 || totalCredit > 0) && (
+            <div
+              data-testid="voucher-amount-in-words"
+              style={{
+                marginTop: '0.75rem',
+                paddingTop: '0.65rem',
+                borderTop: '1px dashed #cbd5e1',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.5rem',
+                fontSize: '0.82rem',
+                color: '#334155',
+              }}
+            >
+              <span>
+                <strong>Amount in Words:</strong>{' '}
+                <span style={{ fontStyle: 'italic', color: '#0f172a', fontWeight: 500 }}>
+                  {numberToWords(isBalanced ? totalDebit : totalDebit > 0 ? totalDebit : totalCredit, {
+                    decimalWord: selectedCompany?.wordRepresentingAmountAfterDecimal || 'Paise',
+                  })}
+                </span>
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Section 4: Narration */}
@@ -4228,46 +4499,26 @@ export default function VoucherFormModal({
           </button>
 
 {initialVoucher ? (
-            <>
-              {initialVoucher.status === 'draft' && (
-                <button
-                  type="button"
-                  onClick={() => handleSubmit('draft')}
-                  disabled={submitting}
-                  className="btn btn-secondary"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.45rem',
-                    padding: '0.6rem 1.25rem',
-                    fontWeight: 600,
-                  }}
-                >
-                  <Save size={16} />
-                  <span>{submitting ? 'Saving...' : 'Save Draft Changes'}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => handleSubmit(initialVoucher.status === 'draft' ? 'posted' : initialVoucher.status)}
-                disabled={submitting || !isBalanced}
-                className="btn btn-primary"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.45rem',
-                  padding: '0.6rem 1.5rem',
-                  fontWeight: 700,
-                  opacity: !isBalanced ? 0.6 : 1,
-                  cursor: !isBalanced ? 'not-allowed' : 'pointer',
-                  background: '#2563eb',
-                }}
-                title={!isBalanced ? 'Voucher must be balanced (Debit = Credit) to save changes' : 'Save Changes'}
-              >
-                <Save size={16} />
-                <span>{submitting ? 'Saving Changes...' : 'Save Changes'}</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => handleSubmit('draft')}
+              disabled={submitting || initialVoucher.status !== 'draft'}
+              className="btn btn-primary"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                padding: '0.6rem 1.45rem',
+                fontWeight: 700,
+                background: '#2563eb',
+                opacity: initialVoucher.status !== 'draft' ? 0.6 : 1,
+                cursor: initialVoucher.status !== 'draft' ? 'not-allowed' : 'pointer',
+              }}
+              title="Save updated draft without posting"
+            >
+              <Save size={16} />
+              <span>{submitting ? 'Saving Draft...' : 'Save Draft Changes'}</span>
+            </button>
           ) : (
             <>
               <button

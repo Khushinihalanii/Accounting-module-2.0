@@ -1,6 +1,7 @@
 import { apiRequest } from './client.js';
 
 export const branchGroupsApi = {
+  getNextCode: (companyId) => apiRequest(`/companies/${companyId}/branch-groups/next-code`),
   listByCompany: (companyId, params = {}) => {
     const qs = new URLSearchParams(params).toString();
     return apiRequest(`/companies/${companyId}/branch-groups${qs ? `?${qs}` : ''}`);

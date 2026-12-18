@@ -9,6 +9,8 @@ import { outstandingApi } from '../../api/outstanding.js';
 import { formatINR } from '../../utils/currency.js';
 import VendorBillModal from './VendorBillModal.jsx';
 import VendorBillDisplayModal from './VendorBillDisplayModal.jsx';
+import AdvanceTdsCalculatorModal from '../../components/accounting/AdvanceTdsCalculatorModal.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   ArrowUpRight,
   Plus,
@@ -27,6 +29,7 @@ import {
   Edit2,
   Trash2,
   Send,
+  Calculator,
 } from 'lucide-react';
 
 export default function AccountsPayablePage() {
@@ -60,10 +63,14 @@ export default function AccountsPayablePage() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  useSyncNotification(error, 'error', 'Accounts Payable Error');
+  useSyncNotification(successMsg, 'success');
+
   // Modal States
   const [formOpen, setFormOpen] = useState(false);
   const [editingBill, setEditingBill] = useState(null);
   const [viewingBill, setViewingBill] = useState(null);
+  const [isAdvanceTdsOpen, setIsAdvanceTdsOpen] = useState(false);
 
   const companyId = selectedCompany?._id;
 
@@ -83,7 +90,7 @@ export default function AccountsPayablePage() {
     try {
       const res = await vendorBillsApi.list(companyId, {
         search: searchTerm.trim(),
-        branch: selectedBranch,
+        ...(/^[a-fA-F0-9]{24}$/.test(selectedBranch) ? { branch: selectedBranch } : {}),
         status: selectedStatus,
         tab: activeTab === 'AGING' ? 'ALL' : activeTab,
         fromDate: dateRange.start,
@@ -318,6 +325,16 @@ export default function AccountsPayablePage() {
           >
             <Landmark size={15} />
             <span>Bank Payment</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.55rem 1rem', fontSize: '0.85rem', fontWeight: 600, background: '#4f46e5', borderColor: '#4f46e5' }}
+            onClick={() => setIsAdvanceTdsOpen(true)}
+          >
+            <Calculator size={15} />
+            <span>TDS Advance Payment</span>
           </button>
 
           <button
@@ -667,6 +684,14 @@ export default function AccountsPayablePage() {
         onCancelBill={handleCancelBill}
         canPost={canUpdate}
         canCancel={canDelete}
+      />
+      <AdvanceTdsCalculatorModal
+        isOpen={isAdvanceTdsOpen}
+        onClose={() => setIsAdvanceTdsOpen(false)}
+        companyId={companyId}
+        branchId={activeBranchContext?._id || null}
+        onTransactionSuccess={() => loadBillsAndSummary()}
+        onAdvanceLinked={() => loadBillsAndSummary()}
       />
     </div>
   );

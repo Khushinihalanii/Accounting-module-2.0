@@ -163,17 +163,12 @@ export async function getDayBook(companyId, query = {}) {
     company: new mongoose.Types.ObjectId(companyId),
   };
 
-  const effectiveBranch = branchId || branch;
-  if (effectiveBranch === 'legacy' || effectiveBranch === 'unassigned') {
-    filter.branch = null;
-  } else {
-    const branchFilter = await resolveReportBranchFilter(companyId, query);
-    if (branchFilter.isFiltered) {
-      if (branchFilter.branchIds.length === 1) {
-        filter.branch = branchFilter.branchIds[0];
-      } else {
-        filter.branch = { $in: branchFilter.branchIds };
-      }
+  const branchFilter = await resolveReportBranchFilter(companyId, query);
+  if (branchFilter.isFiltered) {
+    if (branchFilter.branchIds.length === 1) {
+      filter.branch = branchFilter.branchIds[0];
+    } else {
+      filter.branch = { $in: branchFilter.branchIds };
     }
   }
 

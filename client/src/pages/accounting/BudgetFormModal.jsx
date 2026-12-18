@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import { budgetsApi } from '../../api/budgets.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
 import { costCentresApi } from '../../api/costCentres.js';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Plus,
   Trash2,
@@ -42,6 +44,7 @@ export default function BudgetFormModal({
   // Form State
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
+  const [codeLoading, setCodeLoading] = useState(false);
   const [financialYear, setFinancialYear] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -64,6 +67,8 @@ export default function BudgetFormModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+
+  useSyncNotification(error, 'error', 'Budget Validation');
 
   // Load master data for dropdown targets
   useEffect(() => {
@@ -149,7 +154,7 @@ export default function BudgetFormModal({
           })
         );
       }
-    } else {
+    } else if (isOpen) {
       // Default new budget state
       setName('');
       setCode('');
@@ -170,8 +175,18 @@ export default function BudgetFormModal({
           periodBreakdown: [],
         },
       ]);
+      if (companyId) {
+        setCodeLoading(true);
+        budgetsApi
+          .getNextCode(companyId)
+          .then((res) => {
+            if (res?.nextCode) setCode(res.nextCode);
+          })
+          .catch(() => {})
+          .finally(() => setCodeLoading(false));
+      }
     }
-  }, [initialBudget, defaultFYInfo, isOpen]);
+  }, [initialBudget, defaultFYInfo, isOpen, companyId]);
 
   // Automatically update start and end dates when financial year is typed
   const handleFinancialYearChange = (val) => {
@@ -355,7 +370,6 @@ export default function BudgetFormModal({
 
     const payload = {
       name: name.trim(),
-      code: code.trim(),
       financialYear: financialYear.trim(),
       startDate,
       endDate,
@@ -364,6 +378,7 @@ export default function BudgetFormModal({
       description: description.trim(),
       status,
       allocations: formattedAllocations,
+      ...(isEditing ? {} : { autoGenerateCode: true }),
     };
 
     try {
@@ -484,17 +499,14 @@ export default function BudgetFormModal({
               />
             </div>
 
-            <div>
-              <label className="form-label">Budget Code</label>
-              <input
-                type="text"
-                value={code}
-                onChange={(e) => setCode(e.target.value.toUpperCase())}
-                placeholder="e.g. BUD-2026-OP"
-                className="form-input"
-                style={{ textTransform: 'uppercase' }}
-              />
-            </div>
+            <AutoCodeField
+              label="Budget Code"
+              value={code}
+              loading={codeLoading}
+              isEditing={isEditing}
+              required={!isEditing}
+              hint="Auto-generated budget code (e.g. BDG-001)"
+            />
 
             <div>
               <label className="form-label required">Financial Year</label>

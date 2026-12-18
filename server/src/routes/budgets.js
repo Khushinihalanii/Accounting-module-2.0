@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  getNextCode,
   listBudgets,
   getBudget,
   createBudget,
@@ -31,6 +32,12 @@ router.post(
 );
 
 // Budget Master CRUD
+router.get(
+  '/next-code',
+  requirePermission('budgets.read', 'accounting_groups.read'),
+  getNextCode
+);
+
 router.get(
   '/',
   requirePermission('budgets.read', 'accounting_groups.read'),

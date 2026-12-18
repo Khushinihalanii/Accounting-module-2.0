@@ -6,6 +6,7 @@ import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { branchesApi } from '../../api/branches.js';
 import AccountMasterModal from './AccountMasterModal.jsx';
 import AccountDisplayModal from './AccountDisplayModal.jsx';
+import LedgerFormModal from './LedgerFormModal.jsx';
 import {
   BookOpen,
   Plus,
@@ -73,6 +74,7 @@ export default function AccountsMasterPage() {
 
   // Modals
   const [formModalOpen, setFormModalOpen] = useState(false);
+  const [ledgerModalOpen, setLedgerModalOpen] = useState(false);
   const [displayModalOpen, setDisplayModalOpen] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState(null);
 
@@ -269,7 +271,7 @@ export default function AccountsMasterPage() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-secondary"
@@ -282,25 +284,44 @@ export default function AccountsMasterPage() {
           </button>
 
           {canCreate && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setSelectedAccount(null);
-                setFormModalOpen(true);
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                backgroundColor: '#2563eb',
-                borderColor: '#2563eb',
-                fontWeight: 600,
-              }}
-            >
-              <Plus size={16} />
-              Create New Account
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setSelectedAccount(null);
+                  setFormModalOpen(true);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  backgroundColor: '#2563eb',
+                  borderColor: '#2563eb',
+                  fontWeight: 600,
+                }}
+              >
+                <Plus size={16} />
+                Create New Account
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setLedgerModalOpen(true)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  backgroundColor: '#2563eb',
+                  borderColor: '#2563eb',
+                  fontWeight: 600,
+                }}
+              >
+                <Plus size={16} />
+                Create Ledger
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -751,7 +772,6 @@ export default function AccountsMasterPage() {
               ) : (
                 paginatedLedgers.map((acc) => {
                   const typeBadge = getAccountTypeBadgeStyle(acc.accountType || 'General Ledger');
-                  const isSystem = Boolean(acc.isSystem);
                   const isActive = acc.isActive !== false;
 
                   return (
@@ -775,20 +795,6 @@ export default function AccountsMasterPage() {
                           <span style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a' }}>
                             {acc.name}
                           </span>
-                          {isSystem && (
-                            <span
-                              style={{
-                                fontSize: '0.65rem',
-                                backgroundColor: '#eff6ff',
-                                color: '#2563eb',
-                                padding: '1px 6px',
-                                borderRadius: 4,
-                                fontWeight: 700,
-                              }}
-                            >
-                              System
-                            </span>
-                          )}
                         </div>
                         {acc.alias && (
                           <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>
@@ -853,12 +859,12 @@ export default function AccountsMasterPage() {
                         <button
                           type="button"
                           onClick={() => handleToggleStatus(acc)}
-                          disabled={!canUpdate || isSystem}
-                          title={canUpdate && !isSystem ? 'Click to toggle status' : undefined}
+                          disabled={!canUpdate}
+                          title={canUpdate ? 'Click to toggle status' : undefined}
                           style={{
                             background: 'none',
                             border: 'none',
-                            cursor: canUpdate && !isSystem ? 'pointer' : 'default',
+                            cursor: canUpdate ? 'pointer' : 'default',
                             padding: 0,
                           }}
                         >
@@ -929,7 +935,7 @@ export default function AccountsMasterPage() {
                           )}
 
                           {/* Delete */}
-                          {canDelete && !isSystem && (
+                          {canDelete && (
                             <button
                               type="button"
                               onClick={() => {
@@ -1044,6 +1050,17 @@ export default function AccountsMasterPage() {
           existingGroups={groups}
           existingBranches={branches}
           onSuccess={fetchAccounts}
+        />
+      )}
+
+      {ledgerModalOpen && (
+        <LedgerFormModal
+          isOpen={ledgerModalOpen}
+          onClose={() => setLedgerModalOpen(false)}
+          companyId={companyId}
+          existingBranches={branches}
+          initialBranchId={branchFilter && branchFilter !== 'none' ? branchFilter : ''}
+          onSaved={fetchAccounts}
         />
       )}
 

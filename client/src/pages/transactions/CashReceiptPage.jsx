@@ -16,6 +16,8 @@ import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
 import BillAllocationSection from '../../components/common/BillAllocationSection.jsx';
+import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 import {
   Wallet,
   Receipt,
@@ -110,7 +112,16 @@ export default function CashReceiptPage() {
   const [ledgers, setLedgers] = useState([]);
   const [loadingInit, setLoadingInit] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
+  const handleSaveRef = useRef(null);
   const [message, setMessage] = useState(null); // { type: 'success' | 'error', text: '' }
+
+  // Auto-dismiss inline banner after 4s so repeat actions stay clean
+  useEffect(() => {
+    if (!message || message.type !== 'success') return undefined;
+    const timer = setTimeout(() => setMessage(null), 4000);
+    return () => clearTimeout(timer);
+  }, [message]);
 
   // Header / General Info Form State
   const [voucherTypeId, setVoucherTypeId] = useState('');
@@ -343,7 +354,7 @@ export default function CashReceiptPage() {
       const next = [...prev];
       const match = ledgers.find(
         (l) => (l.code && l.code.toLowerCase() === codeTyped.trim().toLowerCase()) ||
-               (l.alias && l.alias.toLowerCase() === codeTyped.trim().toLowerCase())
+          (l.alias && l.alias.toLowerCase() === codeTyped.trim().toLowerCase())
       );
       next[index] = {
         ...next[index],
@@ -377,7 +388,7 @@ export default function CashReceiptPage() {
   // Delete Row
   const handleDeleteRow = (index) => {
     if (rows.length <= 2) {
-      alert('A double-entry voucher must have at least 2 rows (one Debit, one Credit).');
+      setMessage({ type: 'error', text: 'A double-entry voucher must have at least 2 rows (one Debit, one Credit).' });
       return;
     }
     setRows((prev) => prev.filter((_, i) => i !== index));
@@ -401,22 +412,32 @@ export default function CashReceiptPage() {
   };
 
   // Clear entire form
-  const handleResetForm = () => {
+  const handleResetForm = ({ preserveMessage = false } = {}) => {
     setLoadedVoucherId(null);
     setLoadedVoucherStatus(null);
+    setIsManualNumberOverride(false);
+    setBillAllocationData(null);
     setRefNo('');
     setRefDate('');
     setReference('Direct Cash Receipt');
     setDocValue('');
     setNarration('');
-    setMessage(null);
+    if (!preserveMessage) {
+      setMessage(null);
+    }
     handleClearEntries();
     fetchNextNumber();
   };
 
+  // Consistent Exit navigation to Accounts Receivable Overview (matching BankReceiptPage & CreditNotePage)
+  const handleExit = useCallback(() => {
+    if (submitLockRef.current) return;
+    navigate('/transaction/accounts-receivable');
+  }, [navigate]);
+
   // Save / Post Voucher
   const handleSave = async (status = 'posted') => {
-    if (!selectedCompany?._id) return;
+    if (!selectedCompany?._id || submitLockRef.current || submitting) return;
     setMessage(null);
 
     // Validations
@@ -454,6 +475,7 @@ export default function CashReceiptPage() {
     }
 
     try {
+      submitLockRef.current = true;
       setSubmitting(true);
 
       const processedEntries = rows.map((r) => ({
@@ -485,31 +507,67 @@ export default function CashReceiptPage() {
         narration: narration.trim() || `Cash Receipt Voucher #${voucherNumber.trim()} for ${reference}`,
       };
 
-      let resultVoucher;
-      if (loadedVoucherId) {
-        const updateRes = await updateVoucher(selectedCompany._id, loadedVoucherId, payload);
-        resultVoucher = updateRes?.voucher || updateRes?.data?.voucher || updateRes?.data || updateRes;
-        setMessage({
-          type: 'success',
-          text: `Cash Receipt Voucher #${voucherNumber} updated successfully!`,
-        });
-      } else {
-        const createRes = await createVoucher(selectedCompany._id, payload);
-        resultVoucher = createRes?.voucher || createRes?.data?.voucher || createRes?.data || createRes;
-        setMessage({
-          type: 'success',
-          text: `Cash Receipt Voucher #${voucherNumber} posted successfully! [Total: ₹${totalDebit.toFixed(2)}]`,
-        });
-        // Prepare next voucher
-        handleResetForm();
+      const isUpdatingExisting = Boolean(loadedVoucherId);
+      const apiRes = isUpdatingExisting
+        ? await updateVoucher(selectedCompany._id, loadedVoucherId, payload)
+        : await createVoucher(selectedCompany._id, payload);
+
+      if (apiRes?.success === false) {
+        throw new Error(apiRes?.error?.message || 'Failed to save Cash Receipt voucher.');
+      }
+
+      const resultVoucher = apiRes?.voucher || apiRes?.data?.voucher || apiRes?.data || apiRes;
+      if (!resultVoucher || (!resultVoucher._id && apiRes?.success !== true)) {
+        throw new Error('Unexpected server response while saving Cash Receipt voucher.');
+      }
+
+      const successText = isUpdatingExisting
+        ? status === 'draft'
+          ? 'Cash Receipt draft updated successfully.'
+          : 'Cash Receipt updated and posted successfully.'
+        : status === 'draft'
+          ? 'Cash Receipt saved as draft.'
+          : 'Cash Receipt created and posted successfully.';
+
+      notify.success(successText, { duration: 4000 });
+      setMessage({
+        type: 'success',
+        text: successText,
+      });
+
+      if (!isUpdatingExisting) {
+        // Prepare next receipt while preserving the newly displayed success feedback
+        handleResetForm({ preserveMessage: true });
       }
     } catch (err) {
       console.error('Error saving Cash Receipt:', err);
       setMessage({ type: 'error', text: err.message || 'Failed to save Cash Receipt voucher' });
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
+
+  useEffect(() => {
+    handleSaveRef.current = handleSave;
+  });
+
+  // Keyboard shortcut listener (F6 = Save & Post, Esc = Close open modal)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'F6') {
+        e.preventDefault();
+        handleSaveRef.current?.('posted');
+      }
+      if (e.key === 'Escape') {
+        if (viewModalOpen) setViewModalOpen(false);
+        if (printModalOpen) setPrintModalOpen(false);
+        if (ledgerModalRowIndex !== null) setLedgerModalRowIndex(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [viewModalOpen, printModalOpen, ledgerModalRowIndex]);
 
   // Open View Existing Vouchers Modal
   const handleOpenViewModal = async () => {
@@ -532,7 +590,7 @@ export default function CashReceiptPage() {
       setExistingVouchers(filtered.length > 0 ? filtered : vList);
     } catch (err) {
       console.error('Error loading existing vouchers:', err);
-      alert('Could not load existing vouchers: ' + err.message);
+      setMessage({ type: 'error', text: 'Could not load existing vouchers: ' + err.message });
     } finally {
       setLoadingExisting(false);
     }
@@ -579,7 +637,7 @@ export default function CashReceiptPage() {
         text: `Loaded Cash Receipt Voucher #${data.voucherNumber} (${data.status.toUpperCase()})`,
       });
     } catch (err) {
-      alert('Error loading voucher: ' + err.message);
+      setMessage({ type: 'error', text: 'Error loading voucher: ' + err.message });
     } finally {
       setSubmitting(false);
     }
@@ -587,7 +645,7 @@ export default function CashReceiptPage() {
 
   // Delete / Cancel loaded voucher
   const handleDeleteLoadedVoucher = async () => {
-    if (!loadedVoucherId) return;
+    if (!loadedVoucherId || submitLockRef.current || submitting) return;
     const confirmMsg =
       loadedVoucherStatus === 'draft'
         ? `Delete draft voucher #${voucherNumber} permanently?`
@@ -595,6 +653,7 @@ export default function CashReceiptPage() {
     if (!window.confirm(confirmMsg)) return;
 
     try {
+      submitLockRef.current = true;
       setSubmitting(true);
       if (loadedVoucherStatus === 'draft') {
         await deleteDraftVoucher(selectedCompany._id, loadedVoucherId);
@@ -603,11 +662,14 @@ export default function CashReceiptPage() {
         if (!reason) return;
         await cancelVoucher(selectedCompany._id, loadedVoucherId, reason);
       }
-      alert(`Voucher #${voucherNumber} successfully cancelled/deleted.`);
-      handleResetForm();
+      const deletedMsg = `Voucher #${voucherNumber} successfully ${loadedVoucherStatus === 'draft' ? 'deleted' : 'cancelled'}.`;
+      notify.success(deletedMsg, { duration: 4000 });
+      setMessage({ type: 'success', text: deletedMsg });
+      handleResetForm({ preserveMessage: true });
     } catch (err) {
-      alert('Error deleting voucher: ' + err.message);
+      setMessage({ type: 'error', text: 'Error deleting voucher: ' + err.message });
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -615,7 +677,7 @@ export default function CashReceiptPage() {
   // Open Print Modal
   const handleOpenPrintModal = () => {
     if (totalDebit <= 0) {
-      alert('Cannot print an empty voucher. Please enter amounts.');
+      setMessage({ type: 'error', text: 'Cannot print an empty voucher. Please enter amounts.' });
       return;
     }
     const currentVoucherData = {
@@ -701,11 +763,11 @@ export default function CashReceiptPage() {
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => navigate('/transaction/accounts-receivable')}
+            onClick={handleExit}
             style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.83rem', padding: '0.5rem 0.85rem' }}
           >
             <ArrowRight size={14} style={{ transform: 'rotate(180deg)' }} />
-            <span>AR Dashboard</span>
+            <span>Exit to AR</span>
           </button>
         </div>
       </div>
@@ -1394,7 +1456,7 @@ export default function CashReceiptPage() {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => navigate('/transaction/accounts-receivable')}
+              onClick={handleExit}
               style={{
                 display: 'flex',
                 alignItems: 'center',

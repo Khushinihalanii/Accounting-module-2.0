@@ -2,97 +2,20 @@ import mongoose from 'mongoose';
 import Customer from '../models/Customer.js';
 import Ledger from '../models/Ledger.js';
 import Branch from '../models/Branch.js';
-import MasterSequence from '../models/MasterSequence.js';
 import { getPartyOutstanding } from './outstandingService.js';
+import {
+  getNextCustomerCode,
+  allocateNextCustomerCode,
+  syncPartyToLinkedLedger,
+} from './partySyncService.js';
+
+export { getNextCustomerCode, allocateNextCustomerCode };
 
 // Regex constants for statutory and format validation
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_REGEX = /^[0-9+\-\s()]{7,20}$/;
-
-/**
- * Scan existing customers in the company to find the highest sequential number.
- */
-async function getHighestExistingCustomerNumber(companyId) {
-  const prefix = 'CUST';
-  const regex = new RegExp(`^${prefix}-(\\d+)$`, 'i');
-
-  const customers = await Customer.find(
-    { companyId, customerCode: { $regex: regex } },
-    { customerCode: 1 }
-  ).lean();
-
-  let maxNum = 0;
-  for (const c of customers) {
-    const match = c.customerCode?.match(regex);
-    if (match) {
-      const num = parseInt(match[1], 10);
-      if (!isNaN(num) && num > maxNum) maxNum = num;
-    }
-  }
-  return maxNum;
-}
-
-/**
- * Preview the next available sequential Customer Code without incrementing the persistent sequence.
- * Format: CUST-0001, CUST-0002, etc.
- */
-export async function getNextCustomerCode(companyId) {
-  const prefix = 'CUST';
-  const [seqDoc, maxExisting] = await Promise.all([
-    MasterSequence.findOne({ companyId, entityType: 'Customer' }).lean(),
-    getHighestExistingCustomerNumber(companyId),
-  ]);
-
-  const currentMax = Math.max(seqDoc?.currentSequence || 0, maxExisting);
-  const nextNum = currentMax + 1;
-  return `${prefix}-${String(nextNum).padStart(4, '0')}`;
-}
-
-/**
- * Atomically allocate and lock the next sequential Customer Code for creation.
- * Guaranteed uniqueness, safe against concurrency, and guarantees deleted/inactive
- * customer codes are NEVER reused.
- */
-export async function allocateNextCustomerCode(companyId) {
-  const prefix = 'CUST';
-  const maxExisting = await getHighestExistingCustomerNumber(companyId);
-
-  // 1. Ensure sequence record exists initialized to at least maxExisting
-  await MasterSequence.updateOne(
-    { companyId, entityType: 'Customer' },
-    {
-      $setOnInsert: {
-        prefix,
-        currentSequence: maxExisting,
-      },
-    },
-    { upsert: true }
-  );
-
-  // 2. Atomically increment the sequence counter
-  const updatedSeq = await MasterSequence.findOneAndUpdate(
-    { companyId, entityType: 'Customer' },
-    {
-      $set: { prefix },
-      $inc: { currentSequence: 1 },
-    },
-    { new: true, upsert: true }
-  );
-
-  // 3. If counter was behind highest existing record in DB, advance it safely
-  let finalNum = updatedSeq.currentSequence;
-  if (finalNum <= maxExisting) {
-    finalNum = maxExisting + 1;
-    await MasterSequence.updateOne(
-      { companyId, entityType: 'Customer' },
-      { $set: { currentSequence: finalNum } }
-    );
-  }
-
-  return `${prefix}-${String(finalNum).padStart(4, '0')}`;
-}
 
 /**
  * Validate customer input data strictly against ERP accounting rules.
@@ -560,6 +483,8 @@ export async function updateCustomer(companyId, customerId, data, userId = null)
 
   await Customer.updateOne({ _id: customerId, companyId }, { $set: updateFields }, { runValidators: true });
 
+  const updatedCustomer = await getCustomerById(companyId, customerId);
+  await syncPartyToLinkedLedger(companyId, updatedCustomer, 'Customer');
   return await getCustomerById(companyId, customerId);
 }
 
@@ -575,7 +500,9 @@ export async function toggleCustomerStatus(companyId, customerId, userId = null)
     { $set: { status: newStatus, updatedBy: userId } }
   );
 
-  return await getCustomerById(companyId, customerId);
+  const updatedCustomer = await getCustomerById(companyId, customerId);
+  await syncPartyToLinkedLedger(companyId, updatedCustomer, 'Customer');
+  return updatedCustomer;
 }
 
 /**
