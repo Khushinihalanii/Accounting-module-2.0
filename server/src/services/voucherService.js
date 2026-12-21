@@ -2123,6 +2123,12 @@ export async function correctPostedVoucher(companyId, voucherId, correctionData 
       correctionData.isInterstate !== undefined
         ? correctionData.isInterstate
         : existing.isInterstate,
+    allocationMethod:
+      correctionData.allocationMethod !== undefined
+        ? correctionData.allocationMethod
+        : existing.allocationMethod,
+    isAdvance:
+      correctionData.isAdvance !== undefined ? correctionData.isAdvance : existing.isAdvance,
     narration: `${narrationValidation.value}${
       narrationValidation.value ? ' ' : ''
     }[Corrected from ${existing.voucherNumber}: ${reason}]`.slice(0, 1000),

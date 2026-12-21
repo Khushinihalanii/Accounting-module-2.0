@@ -7,6 +7,7 @@ import {
   getNextVoucherNumber,
   createVoucher,
   updateVoucher,
+  correctPostedVoucher,
   cancelVoucher,
   deleteDraftVoucher,
   listVouchers,
@@ -46,6 +47,7 @@ import {
   Layers,
   Lock,
   Unlock,
+  Edit2,
 } from 'lucide-react';
 import {
   applySmartAutoBalance,
@@ -116,6 +118,9 @@ export default function CashReceiptPage() {
   const handleSaveRef = useRef(null);
   const [message, setMessage] = useState(null); // { type: 'success' | 'error', text: '' }
 
+  // Sync toast notifications with inline status banner
+  useSyncNotification(message?.text || '', message?.type || 'info');
+
   // Auto-dismiss inline banner after 4s so repeat actions stay clean
   useEffect(() => {
     if (!message || message.type !== 'success') return undefined;
@@ -138,7 +143,33 @@ export default function CashReceiptPage() {
   // Loaded existing voucher state (when viewing/editing)
   const [loadedVoucherId, setLoadedVoucherId] = useState(null);
   const [loadedVoucherStatus, setLoadedVoucherStatus] = useState(null);
+  const [loadedMode, setLoadedMode] = useState('create'); // 'create' | 'view' | 'edit'
+  const [loadedVoucherMeta, setLoadedVoucherMeta] = useState(null);
+  const [correctionReason, setCorrectionReason] = useState('');
   const [billAllocationData, setBillAllocationData] = useState(null);
+
+  const canUpdate = isSuperAdmin || hasPermission('vouchers.update');
+  const canCreate = isSuperAdmin || hasPermission('vouchers.create');
+  const canPost = isSuperAdmin || hasPermission('vouchers.post') || canCreate;
+  const canCancel = isSuperAdmin || hasPermission('vouchers.cancel');
+  const canReverse = isSuperAdmin || hasPermission('vouchers.reverse');
+  const canDelete = isSuperAdmin || hasPermission('vouchers.delete');
+  const canCorrectPosted = canUpdate && (canCancel || canReverse) && canPost;
+
+  const isViewingExisting = Boolean(loadedVoucherId && loadedMode === 'view');
+  const isEditingExisting = Boolean(loadedVoucherId && loadedMode === 'edit');
+  const isPostedLoaded = loadedVoucherStatus === 'posted';
+  const isCancelledLoaded = loadedVoucherStatus === 'cancelled';
+  const hasActiveBillAllocations = Boolean(
+    (loadedVoucherMeta?.billAllocations?.length > 0) ||
+      (loadedVoucherMeta?.advanceAdjustments?.length > 0)
+  );
+  const isPostedCorrectionBlocked = Boolean(
+    isEditingExisting && isPostedLoaded && (!canCorrectPosted || hasActiveBillAllocations)
+  );
+  const isFormReadOnly = Boolean(
+    isViewingExisting || isCancelledLoaded || isPostedCorrectionBlocked
+  );
 
   // Accounting Rows: Array of { id, type: 'Dr'|'Cr', ledgerId, accountCode, accountHead, debit, credit }
   const [rows, setRows] = useState([
@@ -192,6 +223,8 @@ export default function CashReceiptPage() {
   const [existingVouchers, setExistingVouchers] = useState([]);
   const [loadingExisting, setLoadingExisting] = useState(false);
   const [viewSearchQuery, setViewSearchQuery] = useState('');
+  const [viewModalError, setViewModalError] = useState(null);
+  const [loadingVoucherAction, setLoadingVoucherAction] = useState(null);
 
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [voucherToPrint, setVoucherToPrint] = useState(null);
@@ -234,8 +267,8 @@ export default function CashReceiptPage() {
         vTypes.find((vt) => vt.category === 'Receipt') ||
         vTypes[0];
 
-      if (defaultVt && !voucherTypeId) {
-        setVoucherTypeId(defaultVt._id);
+      if (defaultVt) {
+        setVoucherTypeId((prev) => prev || defaultVt._id);
       }
 
       const rawLedg = ledgRes?.data !== undefined ? ledgRes.data : ledgRes;
@@ -269,7 +302,7 @@ export default function CashReceiptPage() {
     } finally {
       setLoadingInit(false);
     }
-  }, [selectedCompany, voucherTypeId]);
+  }, [selectedCompany]);
 
   useEffect(() => {
     loadMasters();
@@ -415,6 +448,9 @@ export default function CashReceiptPage() {
   const handleResetForm = ({ preserveMessage = false } = {}) => {
     setLoadedVoucherId(null);
     setLoadedVoucherStatus(null);
+    setLoadedMode('create');
+    setLoadedVoucherMeta(null);
+    setCorrectionReason('');
     setIsManualNumberOverride(false);
     setBillAllocationData(null);
     setRefNo('');
@@ -435,10 +471,65 @@ export default function CashReceiptPage() {
     navigate('/transaction/accounts-receivable');
   }, [navigate]);
 
-  // Save / Post Voucher
+  // Save / Post / Correct Voucher
   const handleSave = async (status = 'posted') => {
     if (!selectedCompany?._id || submitLockRef.current || submitting) return;
     setMessage(null);
+
+    if (isViewingExisting) {
+      setMessage({
+        type: 'error',
+        text: 'Voucher is currently open in Read-Only View mode. Click Edit Voucher to modify.',
+      });
+      return;
+    }
+
+    if (isCancelledLoaded) {
+      setMessage({
+        type: 'error',
+        text: 'Cancelled vouchers cannot be edited or reposted.',
+      });
+      return;
+    }
+
+    if (isEditingExisting && !canUpdate) {
+      setMessage({
+        type: 'error',
+        text: 'You do not have permission to edit vouchers.',
+      });
+      return;
+    }
+
+    if (isEditingExisting && isPostedLoaded) {
+      if (status !== 'posted') {
+        setMessage({
+          type: 'error',
+          text: 'Posted vouchers cannot be reverted to draft. Use Reversal & Repost correction.',
+        });
+        return;
+      }
+      if (!canCorrectPosted) {
+        setMessage({
+          type: 'error',
+          text: 'You lack required update, cancel/reverse, or post permissions to correct a posted voucher.',
+        });
+        return;
+      }
+      if (hasActiveBillAllocations) {
+        setMessage({
+          type: 'error',
+          text: 'This posted voucher has active bill-to-bill allocations or advance adjustments. Revert allocations before correcting.',
+        });
+        return;
+      }
+      if (!correctionReason.trim() || correctionReason.trim().length < 3) {
+        setMessage({
+          type: 'error',
+          text: 'Please provide a Correction / Reversal Reason (minimum 3 characters) for posted voucher audit history.',
+        });
+        return;
+      }
+    }
 
     // Validations
     if (!voucherTypeId) {
@@ -486,7 +577,7 @@ export default function CashReceiptPage() {
       }));
 
       // Find primary party (credit ledger representing customer/payer)
-      const partyRow = rows.find((r) => r.type === 'Cr');
+      const primaryPartyRow = rows.find((r) => r.type === 'Cr');
 
       const payload = {
         voucherType: voucherTypeId,
@@ -500,17 +591,35 @@ export default function CashReceiptPage() {
         docValue: docValue ? parseFloat(docValue) || 0 : totalDebit,
         status,
         entries: processedEntries,
-        party: partyRow?.ledgerId || null,
+        party: primaryPartyRow?.ledgerId || null,
         allocationMethod: billAllocationData?.allocationMethod || 'None',
         billAllocations: billAllocationData?.billAllocations || [],
         advanceAdjustments: billAllocationData?.advanceAdjustments || [],
         narration: narration.trim() || `Cash Receipt Voucher #${voucherNumber.trim()} for ${reference}`,
       };
 
-      const isUpdatingExisting = Boolean(loadedVoucherId);
-      const apiRes = isUpdatingExisting
-        ? await updateVoucher(selectedCompany._id, loadedVoucherId, payload)
-        : await createVoucher(selectedCompany._id, payload);
+      const isCorrectingPosted = Boolean(isEditingExisting && isPostedLoaded);
+      const isUpdatingDraft = Boolean(isEditingExisting && !isPostedLoaded);
+
+      let apiRes;
+      if (isCorrectingPosted) {
+        apiRes = await correctPostedVoucher(selectedCompany._id, loadedVoucherId, {
+          date: payload.date,
+          referenceNumber: payload.referenceNumber,
+          referenceDate: payload.referenceDate,
+          referenceType: payload.referenceType,
+          docValue: payload.docValue,
+          party: payload.party,
+          allocationMethod: payload.allocationMethod,
+          narration: payload.narration,
+          entries: payload.entries,
+          correctionReason: correctionReason.trim(),
+        });
+      } else if (isUpdatingDraft) {
+        apiRes = await updateVoucher(selectedCompany._id, loadedVoucherId, payload);
+      } else {
+        apiRes = await createVoucher(selectedCompany._id, payload);
+      }
 
       if (apiRes?.success === false) {
         throw new Error(apiRes?.error?.message || 'Failed to save Cash Receipt voucher.');
@@ -521,13 +630,15 @@ export default function CashReceiptPage() {
         throw new Error('Unexpected server response while saving Cash Receipt voucher.');
       }
 
-      const successText = isUpdatingExisting
-        ? status === 'draft'
-          ? 'Cash Receipt draft updated successfully.'
-          : 'Cash Receipt updated and posted successfully.'
-        : status === 'draft'
-          ? 'Cash Receipt saved as draft.'
-          : 'Cash Receipt created and posted successfully.';
+      const successText = isCorrectingPosted
+        ? `Posted Cash Receipt #${voucherNumber} reversed and replaced by #${resultVoucher.voucherNumber || ''}.`
+        : isUpdatingDraft
+          ? status === 'draft'
+            ? 'Cash Receipt draft updated successfully.'
+            : 'Cash Receipt draft updated and posted successfully.'
+          : status === 'draft'
+            ? 'Cash Receipt saved as draft.'
+            : 'Cash Receipt created and posted successfully.';
 
       notify.success(successText, { duration: 4000 });
       setMessage({
@@ -535,13 +646,34 @@ export default function CashReceiptPage() {
         text: successText,
       });
 
-      if (!isUpdatingExisting) {
+      if (isCorrectingPosted) {
+        setLoadedVoucherId(resultVoucher._id);
+        setLoadedVoucherStatus(resultVoucher.status || 'posted');
+        setLoadedMode('view');
+        setLoadedVoucherMeta({
+          voucherType: resultVoucher.voucherType || loadedVoucherMeta?.voucherType,
+          branch: resultVoucher.branch || loadedVoucherMeta?.branch,
+          billAllocations: resultVoucher.billAllocations || [],
+          advanceAdjustments: resultVoucher.advanceAdjustments || [],
+        });
+        setVoucherNumber(resultVoucher.voucherNumber || voucherNumber);
+        setNarration(resultVoucher.narration || narration);
+        setCorrectionReason('');
+      } else if (isUpdatingDraft) {
+        const nextStatus = resultVoucher.status || status;
+        setLoadedVoucherStatus(nextStatus);
+        if (nextStatus === 'posted') {
+          setLoadedMode('view');
+        }
+      } else {
         // Prepare next receipt while preserving the newly displayed success feedback
         handleResetForm({ preserveMessage: true });
       }
     } catch (err) {
       console.error('Error saving Cash Receipt:', err);
-      setMessage({ type: 'error', text: err.message || 'Failed to save Cash Receipt voucher' });
+      const errMsg = err?.message || 'Failed to save Cash Receipt voucher';
+      notify.error(errMsg);
+      setMessage({ type: 'error', text: errMsg });
     } finally {
       submitLockRef.current = false;
       setSubmitting(false);
@@ -573,6 +705,7 @@ export default function CashReceiptPage() {
   const handleOpenViewModal = async () => {
     if (!selectedCompany?._id) return;
     try {
+      setViewModalError(null);
       setViewModalOpen(true);
       setLoadingExisting(true);
       const res = await listVouchers(selectedCompany._id, {
@@ -590,55 +723,159 @@ export default function CashReceiptPage() {
       setExistingVouchers(filtered.length > 0 ? filtered : vList);
     } catch (err) {
       console.error('Error loading existing vouchers:', err);
-      setMessage({ type: 'error', text: 'Could not load existing vouchers: ' + err.message });
+      const errMsg = 'Could not load existing vouchers: ' + (err?.message || 'Unknown error');
+      setViewModalError(errMsg);
+      notify.error(errMsg);
+      setMessage({ type: 'error', text: errMsg });
     } finally {
       setLoadingExisting(false);
     }
   };
 
-  // Load selected existing voucher into form
-  const handleSelectExistingVoucher = async (v) => {
-    try {
-      setSubmitting(true);
-      const res = await getVoucher(selectedCompany._id, v._id);
-      const data = res?.voucher || res?.data?.voucher || res?.data || res;
+  // Populate Cash Receipt form cleanly for View ('view') or Edit ('edit') using actual voucher _id
+  const hydrateCashReceiptForm = useCallback(
+    (data, mode = 'view', fallbackSummary = null) => {
+      const normalizedStatus = String(
+        data?.status || fallbackSummary?.status || 'draft'
+      ).toLowerCase();
 
       setLoadedVoucherId(data._id);
-      setLoadedVoucherStatus(data.status);
-      setVoucherTypeId(data.voucherType?._id || data.voucherType);
-      setVoucherNumber(data.voucherNumber || '');
-      setVoucherDate(data.date ? new Date(data.date).toISOString().split('T')[0] : '');
+      setLoadedVoucherStatus(normalizedStatus);
+      setLoadedMode(mode);
+      setLoadedVoucherMeta({
+        voucherType: data.voucherType || fallbackSummary?.voucherType || null,
+        branch: data.branch || fallbackSummary?.branch || null,
+        billAllocations: Array.isArray(data.billAllocations) ? data.billAllocations : [],
+        advanceAdjustments: Array.isArray(data.advanceAdjustments) ? data.advanceAdjustments : [],
+      });
+      setCorrectionReason('');
+
+      const vtId =
+        typeof data.voucherType === 'object' ? data.voucherType?._id : data.voucherType;
+      if (vtId) setVoucherTypeId(vtId);
+
+      setVoucherNumber(data.voucherNumber || fallbackSummary?.voucherNumber || '');
+      setIsManualNumberOverride(true);
+      if (data.date) {
+        setVoucherDate(new Date(data.date).toISOString().split('T')[0]);
+      }
       setRefNo(data.referenceNumber || '');
       setRefDate(data.referenceDate ? new Date(data.referenceDate).toISOString().split('T')[0] : '');
       setReference(data.referenceType || 'Direct Cash Receipt');
-      setDocValue(data.docValue !== undefined ? String(data.docValue) : String(data.totalDebit || ''));
+      setDocValue(
+        data.docValue !== undefined && data.docValue !== null && data.docValue !== ''
+          ? String(data.docValue)
+          : data.totalDebit
+            ? String(data.totalDebit)
+            : ''
+      );
       setNarration(data.narration || '');
-      if (data.branch) {
-        setBranchId(typeof data.branch === 'object' ? data.branch._id : data.branch);
-      }
+      setBranchId(
+        data.branch ? (typeof data.branch === 'object' ? data.branch._id : data.branch) : ''
+      );
 
-      // Populate rows
       if (Array.isArray(data.entries) && data.entries.length > 0) {
-        const mappedRows = data.entries.map((e, idx) => ({
-          id: idx + 1,
-          type: e.type,
-          ledgerId: e.ledger?._id || e.ledger,
-          accountCode: e.ledger?.code || '',
-          accountHead: e.ledger?.name || 'Ledger Account',
-          debit: e.type === 'Dr' ? String(e.amount) : '',
-          credit: e.type === 'Cr' ? String(e.amount) : '',
-        }));
+        const mappedRows = data.entries.map((e, idx) => {
+          const ledgerObj = e.ledger && typeof e.ledger === 'object' ? e.ledger : null;
+          const ledgerId = ledgerObj?._id || e.ledger || '';
+          const matchedLedger = ledgers.find(
+            (l) => String(l._id || l.id) === String(ledgerId)
+          );
+          return {
+            id: idx + 1,
+            type: e.type,
+            ledgerId,
+            accountCode:
+              ledgerObj?.code ||
+              matchedLedger?.code ||
+              ledgerObj?.alias ||
+              matchedLedger?.alias ||
+              '',
+            accountHead: ledgerObj?.name || matchedLedger?.name || 'Ledger Account',
+            debit: e.type === 'Dr' ? String(e.amount ?? '') : '',
+            credit: e.type === 'Cr' ? String(e.amount ?? '') : '',
+            isManual: true,
+            isAutoBalanced: false,
+          };
+        });
         setRows(mappedRows);
       }
 
-      setViewModalOpen(false);
-      setMessage({
-        type: 'success',
-        text: `Loaded Cash Receipt Voucher #${data.voucherNumber} (${data.status.toUpperCase()})`,
+      setBillAllocationData({
+        allocationMethod: data.allocationMethod || 'None',
+        billAllocations: Array.isArray(data.billAllocations) ? data.billAllocations : [],
+        advanceAdjustments: Array.isArray(data.advanceAdjustments) ? data.advanceAdjustments : [],
       });
+
+      return normalizedStatus;
+    },
+    [ledgers]
+  );
+
+  // Load or Edit selected existing voucher into form via GET /vouchers/:id
+  const handleLoadVoucher = async (v, mode = 'view') => {
+    if (!selectedCompany?._id || !v?._id) {
+      const errMsg = 'Invalid voucher record selected (missing internal ID).';
+      setViewModalError(errMsg);
+      notify.error(errMsg);
+      return;
+    }
+
+    if (mode === 'edit') {
+      if (!canUpdate) {
+        const errMsg = 'You do not have permission to edit Cash Receipt vouchers.';
+        setViewModalError(errMsg);
+        notify.error(errMsg);
+        return;
+      }
+      if (String(v.status || '').toLowerCase() === 'cancelled') {
+        const errMsg = 'Cancelled vouchers cannot be edited.';
+        setViewModalError(errMsg);
+        notify.error(errMsg);
+        return;
+      }
+    }
+
+    try {
+      setViewModalError(null);
+      setLoadingVoucherAction({ id: v._id, mode });
+      setSubmitting(true);
+
+      const res = await getVoucher(selectedCompany._id, v._id);
+      if (res?.success === false) {
+        throw new Error(res?.error?.message || 'Failed to fetch voucher details.');
+      }
+
+      const data = res?.voucher || res?.data?.voucher || res?.data || res;
+      if (!data || !data._id) {
+        throw new Error('Voucher details could not be resolved from server response.');
+      }
+
+      const normalizedStatus = String(data.status || v.status || 'draft').toLowerCase();
+      if (mode === 'edit' && normalizedStatus === 'cancelled') {
+        throw new Error('Cancelled vouchers cannot be edited.');
+      }
+
+      hydrateCashReceiptForm(data, mode, v);
+      setViewModalOpen(false);
+
+      const actionLabel =
+        mode === 'edit'
+          ? normalizedStatus === 'posted'
+            ? 'Opened Posted Cash Receipt for Reversal & Correction'
+            : 'Opened Cash Receipt Draft for Editing'
+          : 'Loaded Cash Receipt Details';
+      const feedbackMsg = `${actionLabel}: #${data.voucherNumber || v.voucherNumber} (${normalizedStatus.toUpperCase()})`;
+      notify.success(feedbackMsg, { duration: 4000 });
+      setMessage({ type: 'success', text: feedbackMsg });
     } catch (err) {
-      setMessage({ type: 'error', text: 'Error loading voucher: ' + err.message });
+      const errMsg = err?.message || 'Error loading voucher details.';
+      console.error('Error loading Cash Receipt voucher:', err);
+      setViewModalError(errMsg);
+      notify.error(errMsg);
+      setMessage({ type: 'error', text: errMsg });
     } finally {
+      setLoadingVoucherAction(null);
       setSubmitting(false);
     }
   };
@@ -742,14 +979,40 @@ export default function CashReceiptPage() {
                   style={{
                     fontSize: '0.75rem',
                     fontWeight: 600,
-                    padding: '0.15rem 0.5rem',
+                    padding: '0.15rem 0.55rem',
                     borderRadius: '999px',
-                    backgroundColor: loadedVoucherStatus === 'posted' ? '#ecfdf5' : '#fffbeb',
-                    color: loadedVoucherStatus === 'posted' ? '#047857' : '#b45309',
-                    border: `1px solid ${loadedVoucherStatus === 'posted' ? '#a7f3d0' : '#fde68a'}`,
+                    backgroundColor:
+                      loadedMode === 'view'
+                        ? '#eff6ff'
+                        : loadedVoucherStatus === 'posted'
+                          ? '#ecfdf5'
+                          : loadedVoucherStatus === 'cancelled'
+                            ? '#fef2f2'
+                            : '#fffbeb',
+                    color:
+                      loadedMode === 'view'
+                        ? '#1d4ed8'
+                        : loadedVoucherStatus === 'posted'
+                          ? '#047857'
+                          : loadedVoucherStatus === 'cancelled'
+                            ? '#b91c1c'
+                            : '#b45309',
+                    border: `1px solid ${
+                      loadedMode === 'view'
+                        ? '#bfdbfe'
+                        : loadedVoucherStatus === 'posted'
+                          ? '#a7f3d0'
+                          : loadedVoucherStatus === 'cancelled'
+                            ? '#fecaca'
+                            : '#fde68a'
+                    }`,
                   }}
                 >
-                  EDITING {loadedVoucherStatus?.toUpperCase()}
+                  {loadedMode === 'view'
+                    ? `LOADED (${loadedVoucherStatus?.toUpperCase()})`
+                    : loadedVoucherStatus === 'posted'
+                      ? 'CORRECTING POSTED (REVERSE & REPOST)'
+                      : `EDITING ${loadedVoucherStatus?.toUpperCase()}`}
                 </span>
               )}
             </div>
@@ -799,6 +1062,102 @@ export default function CashReceiptPage() {
           >
             <X size={14} />
           </button>
+        </div>
+      )}
+
+      {/* Loaded Voucher Mode / Posted Voucher Control Banner */}
+      {loadedVoucherId && (
+        <div
+          style={{
+            padding: '0.75rem 1rem',
+            borderRadius: '8px',
+            fontSize: '0.83rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            backgroundColor:
+              isViewingExisting
+                ? '#eff6ff'
+                : isCancelledLoaded
+                  ? '#fef2f2'
+                  : isPostedLoaded
+                    ? '#fffbeb'
+                    : '#f0fdf4',
+            border: `1px solid ${
+              isViewingExisting
+                ? '#bfdbfe'
+                : isCancelledLoaded
+                  ? '#fecaca'
+                  : isPostedLoaded
+                    ? '#fde68a'
+                    : '#bbf7d0'
+            }`,
+            color:
+              isViewingExisting
+                ? '#1e40af'
+                : isCancelledLoaded
+                  ? '#991b1b'
+                  : isPostedLoaded
+                    ? '#92400e'
+                    : '#166534',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1 }}>
+            <ShieldCheck size={16} style={{ flexShrink: 0 }} />
+            <span>
+              {isViewingExisting ? (
+                <>
+                  Viewing saved Cash Receipt <strong>#{voucherNumber}</strong> in read-only inspection mode.
+                </>
+              ) : isCancelledLoaded ? (
+                <>
+                  Cash Receipt <strong>#{voucherNumber}</strong> is <strong>CANCELLED</strong> and locked against modification.
+                </>
+              ) : isPostedLoaded ? (
+                !canCorrectPosted ? (
+                  <>
+                    Posted Cash Receipt <strong>#{voucherNumber}</strong> cannot be directly overwritten. You lack update, cancel/reverse, and post permissions to run Reversal &amp; Repost correction.
+                  </>
+                ) : hasActiveBillAllocations ? (
+                  <>
+                    Posted Cash Receipt <strong>#{voucherNumber}</strong> has active bill-to-bill allocations or advance adjustments. Revert allocations before correcting.
+                  </>
+                ) : (
+                  <>
+                    <strong>Posted Voucher Security Active:</strong> Original posted entries for <strong>#{voucherNumber}</strong> are never overwritten. Saving creates an audited reversal and posts a replacement Cash Receipt voucher.
+                  </>
+                )
+              ) : (
+                <>
+                  Editing Draft Cash Receipt <strong>#{voucherNumber}</strong>. Voucher Type, Number, and Branch remain locked.
+                </>
+              )}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            {isViewingExisting && !isCancelledLoaded && canUpdate && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setLoadedMode('edit')}
+                style={{ fontSize: '0.78rem', padding: '0.35rem 0.75rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
+              >
+                <Edit2 size={13} />
+                <span>{isPostedLoaded ? 'Correct Posted Voucher' : 'Edit Draft'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => handleResetForm()}
+              style={{ fontSize: '0.78rem', padding: '0.35rem 0.75rem' }}
+            >
+              New Cash Receipt
+            </button>
+          </div>
         </div>
       )}
 
@@ -856,8 +1215,20 @@ export default function CashReceiptPage() {
                 className="form-select"
                 value={voucherTypeId}
                 onChange={(e) => setVoucherTypeId(e.target.value)}
-                style={{ height: '36px', fontSize: '0.85rem', width: '100%' }}
+                disabled={Boolean(loadedVoucherId)}
+                style={{
+                  height: '36px',
+                  fontSize: '0.85rem',
+                  width: '100%',
+                  backgroundColor: loadedVoucherId ? '#f8fafc' : '#ffffff',
+                }}
               >
+                {voucherTypeId && !voucherTypes.some((vt) => vt._id === voucherTypeId) && (
+                  <option value={voucherTypeId}>
+                    {loadedVoucherMeta?.voucherType?.name || 'Receipt'} (
+                    {loadedVoucherMeta?.voucherType?.category || 'Receipt'})
+                  </option>
+                )}
                 {voucherTypes.map((vt) => (
                   <option key={vt._id} value={vt._id}>
                     {vt.name} ({vt.category})
@@ -909,10 +1280,11 @@ export default function CashReceiptPage() {
                   className="form-input"
                   value={voucherNumber}
                   onChange={(e) => {
+                    if (loadedVoucherId) return;
                     setVoucherNumber(e.target.value);
                     setIsManualNumberOverride(true);
                   }}
-                  readOnly={!isManualNumberOverride && !loadedVoucherId}
+                  readOnly={Boolean(loadedVoucherId) || !isManualNumberOverride}
                   placeholder="Auto-generated #"
                   style={{
                     height: '36px',
@@ -920,7 +1292,7 @@ export default function CashReceiptPage() {
                     fontWeight: 600,
                     color: '#0f172a',
                     flex: 1,
-                    backgroundColor: !isManualNumberOverride && !loadedVoucherId ? '#f8fafc' : '#ffffff',
+                    backgroundColor: loadedVoucherId || !isManualNumberOverride ? '#f8fafc' : '#ffffff',
                   }}
                 />
                 <button
@@ -954,6 +1326,7 @@ export default function CashReceiptPage() {
                 className="form-input"
                 value={voucherDate}
                 onChange={(e) => setVoucherDate(e.target.value)}
+                disabled={isFormReadOnly}
                 style={{ height: '36px', fontSize: '0.85rem', width: '100%' }}
               />
             </div>
@@ -968,7 +1341,13 @@ export default function CashReceiptPage() {
                   className="form-select"
                   value={branchId}
                   onChange={(e) => setBranchId(e.target.value)}
-                  style={{ height: '36px', fontSize: '0.85rem', width: '100%' }}
+                  disabled={Boolean(loadedVoucherId)}
+                  style={{
+                    height: '36px',
+                    fontSize: '0.85rem',
+                    width: '100%',
+                    backgroundColor: loadedVoucherId ? '#f8fafc' : '#ffffff',
+                  }}
                 >
                   <option value="">Default Branch ({selectedBranch?.name || 'Primary'})</option>
                   {authorizedBranches.map((b) => (
@@ -1004,6 +1383,7 @@ export default function CashReceiptPage() {
                 placeholder="e.g. INV-2026-0042"
                 value={refNo}
                 onChange={(e) => setRefNo(e.target.value)}
+                disabled={isFormReadOnly}
                 style={{ height: '34px', fontSize: '0.83rem', width: '100%' }}
               />
             </div>
@@ -1018,6 +1398,7 @@ export default function CashReceiptPage() {
                 className="form-input"
                 value={refDate}
                 onChange={(e) => setRefDate(e.target.value)}
+                disabled={isFormReadOnly}
                 style={{ height: '34px', fontSize: '0.83rem', width: '100%' }}
               />
             </div>
@@ -1031,8 +1412,12 @@ export default function CashReceiptPage() {
                 className="form-select"
                 value={reference}
                 onChange={(e) => setReference(e.target.value)}
+                disabled={isFormReadOnly}
                 style={{ height: '34px', fontSize: '0.83rem', width: '100%' }}
               >
+                {reference && !REFERENCE_PURPOSES.includes(reference) && (
+                  <option value={reference}>{reference}</option>
+                )}
                 {REFERENCE_PURPOSES.map((p) => (
                   <option key={p} value={p}>
                     {p}
@@ -1054,6 +1439,7 @@ export default function CashReceiptPage() {
                 placeholder="0.00"
                 value={docValue}
                 onChange={(e) => setDocValue(e.target.value)}
+                disabled={isFormReadOnly}
                 style={{ height: '34px', fontSize: '0.83rem', width: '100%', fontWeight: 600 }}
               />
             </div>
@@ -1070,28 +1456,30 @@ export default function CashReceiptPage() {
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleClearEntries}
-                style={{ fontSize: '0.78rem', padding: '0.35rem 0.65rem' }}
-                title="Reset table rows"
-              >
-                <RotateCcw size={12} style={{ marginRight: '0.3rem' }} />
-                <span>Clear Entries</span>
-              </button>
+            {!isFormReadOnly && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleClearEntries}
+                  style={{ fontSize: '0.78rem', padding: '0.35rem 0.65rem' }}
+                  title="Reset table rows"
+                >
+                  <RotateCcw size={12} style={{ marginRight: '0.3rem' }} />
+                  <span>Clear Entries</span>
+                </button>
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleAddRow}
-                style={{ fontSize: '0.78rem', padding: '0.35rem 0.75rem', backgroundColor: '#059669' }}
-              >
-                <Plus size={13} style={{ marginRight: '0.3rem' }} />
-                <span>Add Row</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleAddRow}
+                  style={{ fontSize: '0.78rem', padding: '0.35rem 0.75rem', backgroundColor: '#059669' }}
+                >
+                  <Plus size={13} style={{ marginRight: '0.3rem' }} />
+                  <span>Add Row</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Table */}
@@ -1121,6 +1509,7 @@ export default function CashReceiptPage() {
                       <select
                         className="form-select"
                         value={row.type}
+                        disabled={isFormReadOnly}
                         onChange={(e) => handleTypeChange(idx, e.target.value)}
                         style={{
                           height: '32px',
@@ -1143,6 +1532,7 @@ export default function CashReceiptPage() {
                         className="form-input"
                         placeholder="Code..."
                         value={row.accountCode}
+                        disabled={isFormReadOnly}
                         onChange={(e) => handleCodeChange(idx, e.target.value)}
                         style={{ height: '32px', fontSize: '0.83rem', fontFamily: 'monospace' }}
                       />
@@ -1153,6 +1543,7 @@ export default function CashReceiptPage() {
                       <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
                         <div
                           onClick={() => {
+                            if (isFormReadOnly) return;
                             setLedgerModalRowIndex(idx);
                             setLedgerSearchTerm('');
                           }}
@@ -1165,8 +1556,8 @@ export default function CashReceiptPage() {
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            backgroundColor: '#ffffff',
-                            cursor: 'pointer',
+                            backgroundColor: isFormReadOnly ? '#f8fafc' : '#ffffff',
+                            cursor: isFormReadOnly ? 'default' : 'pointer',
                             fontSize: '0.83rem',
                             color: row.accountHead ? '#0f172a' : '#94a3b8',
                           }}
@@ -1174,7 +1565,7 @@ export default function CashReceiptPage() {
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: row.accountHead ? 600 : 400 }}>
                             {row.accountHead || 'Click to select Ledger Head...'}
                           </span>
-                          <Search size={13} style={{ color: '#94a3b8', flexShrink: 0 }} />
+                          {!isFormReadOnly && <Search size={13} style={{ color: '#94a3b8', flexShrink: 0 }} />}
                         </div>
                       </div>
                     </td>
@@ -1187,7 +1578,7 @@ export default function CashReceiptPage() {
                           step="any"
                           min="0"
                           placeholder="0.00"
-                          disabled={row.type !== 'Dr'}
+                          disabled={isFormReadOnly || row.type !== 'Dr'}
                           value={row.debit}
                           onChange={(e) => handleAmountChange(idx, 'debit', e.target.value)}
                           style={{
@@ -1231,7 +1622,7 @@ export default function CashReceiptPage() {
                           step="any"
                           min="0"
                           placeholder="0.00"
-                          disabled={row.type !== 'Cr'}
+                          disabled={isFormReadOnly || row.type !== 'Cr'}
                           value={row.credit}
                           onChange={(e) => handleAmountChange(idx, 'credit', e.target.value)}
                           style={{
@@ -1272,13 +1663,19 @@ export default function CashReceiptPage() {
                       <button
                         type="button"
                         onClick={() => handleDeleteRow(idx)}
-                        disabled={rows.length <= 2}
-                        title={rows.length <= 2 ? 'Minimum 2 rows required' : 'Delete row'}
+                        disabled={isFormReadOnly || rows.length <= 2}
+                        title={
+                          isFormReadOnly
+                            ? 'Read-only mode'
+                            : rows.length <= 2
+                              ? 'Minimum 2 rows required'
+                              : 'Delete row'
+                        }
                         style={{
                           border: 'none',
                           background: 'none',
-                          cursor: rows.length <= 2 ? 'not-allowed' : 'pointer',
-                          color: rows.length <= 2 ? '#cbd5e1' : '#ef4444',
+                          cursor: isFormReadOnly || rows.length <= 2 ? 'not-allowed' : 'pointer',
+                          color: isFormReadOnly || rows.length <= 2 ? '#cbd5e1' : '#ef4444',
                         }}
                       >
                         <Trash2 size={15} />
@@ -1355,22 +1752,26 @@ export default function CashReceiptPage() {
         {/* Bill Allocation & Advance Settlement Section */}
         <div style={{ padding: '0 1.25rem 1.25rem', backgroundColor: '#ffffff' }}>
           <BillAllocationSection
+            key={`${loadedVoucherId || 'new'}-${loadedMode}`}
             party={selectedParty}
             onPartySelect={handlePartySelectFromAllocation}
             ledgers={ledgers}
             partyType="Customer"
             voucherAmount={partyAllocationAmount}
             voucherDate={voucherDate}
+            initialData={billAllocationData}
             onChange={setBillAllocationData}
-            readOnly={Boolean(loadedVoucherId && loadedVoucherStatus === 'posted')}
+            readOnly={Boolean(isFormReadOnly || (loadedVoucherId && loadedVoucherStatus === 'posted'))}
           />
         </div>
 
         {/* C. Narration Section */}
-        <div style={{ borderTop: '1px solid #e2e8f0', padding: '1.25rem', backgroundColor: '#fafafa' }}>
+        <div style={{ borderTop: '1px solid #e2e8f0', padding: '1.25rem', backgroundColor: '#fafafa', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <NarrationField
             value={narration}
             onChange={(val) => setNarration(val)}
+            readOnly={isFormReadOnly}
+            disabled={isFormReadOnly}
             placeholder={`Being cash received from customer towards ${reference}...`}
             quickTemplates={[
               'Being cash received on account against pending invoices.',
@@ -1378,6 +1779,33 @@ export default function CashReceiptPage() {
               'Being advance cash collection received against sales order.',
             ]}
           />
+
+          {isEditingExisting && isPostedLoaded && canCorrectPosted && !hasActiveBillAllocations && (
+            <div
+              style={{
+                padding: '0.85rem 1rem',
+                borderRadius: '8px',
+                backgroundColor: '#fffbeb',
+                border: '1px solid #fde68a',
+              }}
+            >
+              <label
+                className="form-label required"
+                style={{ fontSize: '0.8rem', fontWeight: 700, color: '#92400e', marginBottom: '0.35rem', display: 'block' }}
+              >
+                Correction / Reversal Reason (Required for Posted Voucher Audit Trail)
+              </label>
+              <input
+                type="text"
+                className="form-input"
+                maxLength={500}
+                value={correctionReason}
+                onChange={(e) => setCorrectionReason(e.target.value)}
+                placeholder="e.g. Corrected customer ledger or cash amount after receipt verification"
+                style={{ height: '36px', fontSize: '0.85rem', width: '100%', backgroundColor: '#ffffff' }}
+              />
+            </div>
+          )}
         </div>
 
         {/* D. Footer Actions Bar */}
@@ -1394,25 +1822,27 @@ export default function CashReceiptPage() {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            {/* Delete button (when viewing/editing an existing voucher) */}
-            {loadedVoucherId && (
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={handleDeleteLoadedVoucher}
-                disabled={submitting}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.85rem',
-                  padding: '0.55rem 0.9rem',
-                }}
-              >
-                <Trash2 size={14} />
-                <span>Delete Voucher</span>
-              </button>
-            )}
+            {/* Delete / Cancel button (only when authorized for loaded draft/posted voucher) */}
+            {loadedVoucherId &&
+              ((loadedVoucherStatus === 'draft' && canDelete) ||
+                (loadedVoucherStatus === 'posted' && canCancel)) && (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={handleDeleteLoadedVoucher}
+                  disabled={submitting}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.4rem',
+                    fontSize: '0.85rem',
+                    padding: '0.55rem 0.9rem',
+                  }}
+                >
+                  <Trash2 size={14} />
+                  <span>{loadedVoucherStatus === 'posted' ? 'Cancel Voucher' : 'Delete Draft'}</span>
+                </button>
+              )}
 
             {/* Clear Form button */}
             <button
@@ -1469,40 +1899,52 @@ export default function CashReceiptPage() {
               <span>Exit</span>
             </button>
 
-            {/* Save as Draft option */}
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => handleSave('draft')}
-              disabled={submitting || totalDebit <= 0}
-              style={{
-                fontSize: '0.85rem',
-                padding: '0.55rem 0.95rem',
-              }}
-            >
-              Save as Draft
-            </button>
+            {/* Save as Draft option (for new vouchers or editing existing drafts) */}
+            {!isViewingExisting && !isCancelledLoaded && (!isEditingExisting || !isPostedLoaded) && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleSave('draft')}
+                disabled={submitting || totalDebit <= 0}
+                style={{
+                  fontSize: '0.85rem',
+                  padding: '0.55rem 0.95rem',
+                }}
+              >
+                {isEditingExisting ? 'Update Draft' : 'Save as Draft'}
+              </button>
+            )}
 
-            {/* Primary Save / Post button */}
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => handleSave('posted')}
-              disabled={submitting || !isBalanced}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.45rem',
-                fontSize: '0.85rem',
-                padding: '0.55rem 1.25rem',
-                fontWeight: 600,
-                backgroundColor: isBalanced ? '#059669' : '#94a3b8',
-                cursor: isBalanced ? 'pointer' : 'not-allowed',
-              }}
-            >
-              <Save size={15} />
-              <span>{submitting ? 'Saving...' : loadedVoucherId ? 'Update & Post' : 'Save & Post (F6)'}</span>
-            </button>
+            {/* Primary Save / Post / Correct button */}
+            {!isViewingExisting && !isCancelledLoaded && !isPostedCorrectionBlocked && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleSave('posted')}
+                disabled={submitting || !isBalanced}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  fontSize: '0.85rem',
+                  padding: '0.55rem 1.25rem',
+                  fontWeight: 600,
+                  backgroundColor: isBalanced ? '#059669' : '#94a3b8',
+                  cursor: isBalanced ? 'pointer' : 'not-allowed',
+                }}
+              >
+                <Save size={15} />
+                <span>
+                  {submitting
+                    ? 'Saving...'
+                    : isEditingExisting && isPostedLoaded
+                      ? 'Reverse & Post Correction'
+                      : isEditingExisting
+                        ? 'Update & Post'
+                        : 'Save & Post (F6)'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1706,8 +2148,8 @@ export default function CashReceiptPage() {
               </button>
             </div>
 
-            {/* Filter Search */}
-            <div style={{ padding: '0.75rem 1.25rem', borderBottom: '1px solid #e2e8f0', backgroundColor: '#ffffff' }}>
+            {/* Filter Search + Modal Error Banner */}
+            <div style={{ padding: '0.75rem 1.25rem', borderBottom: '1px solid #e2e8f0', backgroundColor: '#ffffff', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
               <div style={{ position: 'relative' }}>
                 <Search size={15} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
                 <input
@@ -1719,6 +2161,35 @@ export default function CashReceiptPage() {
                   style={{ paddingLeft: '2.25rem', height: '36px', fontSize: '0.85rem', width: '100%' }}
                 />
               </div>
+
+              {viewModalError && (
+                <div
+                  style={{
+                    padding: '0.6rem 0.85rem',
+                    borderRadius: '6px',
+                    backgroundColor: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#b91c1c',
+                    fontSize: '0.8rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                    <span>{viewModalError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setViewModalError(null)}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit' }}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* List Table */}
@@ -1789,14 +2260,89 @@ export default function CashReceiptPage() {
                             </span>
                           </td>
                           <td style={{ padding: '0.65rem 0.85rem', textAlign: 'center' }}>
-                            <button
-                              type="button"
-                              className="btn btn-primary"
-                              onClick={() => handleSelectExistingVoucher(v)}
-                              style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem' }}
+                            <div
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '0.4rem',
+                              }}
                             >
-                              Load
-                            </button>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                disabled={Boolean(loadingVoucherAction)}
+                                title="Load Cash Receipt details into form"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleLoadVoucher(v, 'view');
+                                }}
+                                style={{
+                                  fontSize: '0.75rem',
+                                  padding: '0.25rem 0.6rem',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.3rem',
+                                  cursor: loadingVoucherAction ? 'wait' : 'pointer',
+                                }}
+                              >
+                                <Eye size={13} />
+                                <span>
+                                  {loadingVoucherAction?.id === v._id &&
+                                  loadingVoucherAction?.mode === 'view'
+                                    ? 'Loading...'
+                                    : 'Load'}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={
+                                  Boolean(loadingVoucherAction) ||
+                                  v.status === 'cancelled' ||
+                                  !canUpdate
+                                }
+                                title={
+                                  !canUpdate
+                                    ? 'You do not have permission to edit vouchers'
+                                    : v.status === 'cancelled'
+                                      ? 'Cancelled vouchers cannot be edited'
+                                      : v.status === 'posted'
+                                        ? 'Correct posted Cash Receipt (Reverse & Repost)'
+                                        : 'Edit draft Cash Receipt'
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleLoadVoucher(v, 'edit');
+                                }}
+                                style={{
+                                  fontSize: '0.75rem',
+                                  padding: '0.25rem 0.6rem',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.3rem',
+                                  borderColor: '#f59e0b',
+                                  color: v.status === 'cancelled' || !canUpdate ? '#94a3b8' : '#b45309',
+                                  backgroundColor:
+                                    v.status === 'cancelled' || !canUpdate ? '#f8fafc' : '#fffbeb',
+                                  cursor:
+                                    loadingVoucherAction
+                                      ? 'wait'
+                                      : v.status === 'cancelled' || !canUpdate
+                                        ? 'not-allowed'
+                                        : 'pointer',
+                                }}
+                              >
+                                <Edit2 size={13} />
+                                <span>
+                                  {loadingVoucherAction?.id === v._id &&
+                                  loadingVoucherAction?.mode === 'edit'
+                                    ? 'Opening...'
+                                    : 'Edit'}
+                                </span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
