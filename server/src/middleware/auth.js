@@ -406,29 +406,66 @@ export function requireCompanyAccess(paramKey = 'companyId', options = {}) {
   };
 }
 
+function normalizeCandidateCompanyId(val) {
+  if (val === undefined || val === null) return '';
+  const str = String(val).trim();
+  if (!str || str === 'undefined' || str === 'null') return '';
+  return str;
+}
+
 async function _checkCompanyAccess(req, res, next, paramKey, options = {}) {
   if (!req.user) {
     return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
   }
 
-  const rawCompanyId =
-    req.params[paramKey] ||
-    req.params.companyId ||
-    req.params.id ||
-    req.body?.companyId ||
-    req.body?.company ||
-    req.headers['x-company-id'];
+  const routeParamId = normalizeCandidateCompanyId(
+    req.params?.[paramKey] ||
+      req.params?.companyId ||
+      (paramKey === 'id' ? req.params?.id : '')
+  );
+  const queryCompanyId = normalizeCandidateCompanyId(
+    req.query?.companyId || req.query?.company
+  );
+  const bodyCompanyId = normalizeCandidateCompanyId(
+    req.body?.companyId || req.body?.company
+  );
+  const headerCompanyId = normalizeCandidateCompanyId(req.headers['x-company-id']);
 
-  if (!rawCompanyId || rawCompanyId === 'undefined' || rawCompanyId === 'null') {
+  const rawCompanyId =
+    routeParamId || queryCompanyId || bodyCompanyId || headerCompanyId;
+
+  if (!rawCompanyId) {
     return errorResponse(res, 'Company ID is required for this operation.', 'BAD_REQUEST', 400);
   }
 
-  const companyId = rawCompanyId.toString();
+  const suppliedIds = [
+    routeParamId,
+    queryCompanyId,
+    bodyCompanyId,
+    headerCompanyId,
+  ].filter(Boolean);
 
-  // Validate ObjectId format to prevent unhandled CastErrors on _id
-  if (!mongoose.Types.ObjectId.isValid(companyId)) {
-    return errorResponse(res, `Invalid company ID format: "${companyId}". Expected a 24-character hexadecimal string.`, 'INVALID_ID', 400);
+  for (const id of suppliedIds) {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(
+        res,
+        `Invalid company ID format: "${id}". Expected a 24-character hexadecimal string.`,
+        'INVALID_ID',
+        400
+      );
+    }
   }
+
+  if (new Set(suppliedIds).size > 1) {
+    return errorResponse(
+      res,
+      'Access denied. Cross-company parameter mismatch is not allowed.',
+      'FORBIDDEN',
+      403
+    );
+  }
+
+  const companyId = rawCompanyId;
 
   if (req.isSuperAdmin) {
     if (!options?.allowSuperAdmin) {
@@ -443,6 +480,10 @@ async function _checkCompanyAccess(req, res, next, paramKey, options = {}) {
     if (!targetCompany) {
       return errorResponse(res, 'Selected company was not found.', 'NOT_FOUND', 404);
     }
+    req.companyId = companyId;
+    if (paramKey === 'companyId' && !req.params.companyId) {
+      req.params.companyId = companyId;
+    }
     return next();
   }
 
@@ -456,6 +497,10 @@ async function _checkCompanyAccess(req, res, next, paramKey, options = {}) {
     );
   }
 
+  req.companyId = companyId;
+  if (paramKey === 'companyId' && !req.params.companyId) {
+    req.params.companyId = companyId;
+  }
   next();
 }
 

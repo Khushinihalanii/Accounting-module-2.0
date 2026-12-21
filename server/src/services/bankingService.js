@@ -780,15 +780,18 @@ export async function unmatchTransaction(companyId, data, userId = null) {
 
   // If this reconciliation was linked to a statement entry, unmatch that statement entry too
   if (recon.matchedStatementEntry) {
-    await BankStatementEntry.findByIdAndUpdate(recon.matchedStatementEntry, {
-      status: 'unmatched',
-      matchedVoucher: null,
-      matchedEntryId: null,
-      matchedBankReconciliation: null,
-      matchedAt: null,
-      matchedBy: null,
-      matchType: '',
-    });
+    await BankStatementEntry.findOneAndUpdate(
+      { _id: recon.matchedStatementEntry, company: compId },
+      {
+        status: 'unmatched',
+        matchedVoucher: null,
+        matchedEntryId: null,
+        matchedBankReconciliation: null,
+        matchedAt: null,
+        matchedBy: null,
+        matchType: '',
+      }
+    );
   }
 
   recon.status = 'unreconciled';
@@ -2205,10 +2208,22 @@ export async function getCashOrBankBook(companyId, type = 'bank', query = {}) {
   // Find candidate ledgers
   let candidateLedgers = [];
   if (ledgerId && ledgerId !== 'all') {
+    if (!mongoose.Types.ObjectId.isValid(ledgerId)) {
+      const err = new Error('Invalid cash or bank ledger ID format.');
+      err.code = 'INVALID_LEDGER_ID';
+      err.statusCode = 400;
+      throw err;
+    }
     const l = await Ledger.findOne({ _id: new mongoose.Types.ObjectId(ledgerId), company: compId })
       .populate('group', 'name nature')
       .lean();
-    if (l) candidateLedgers = [l];
+    if (!l) {
+      const err = new Error('Cash or bank ledger not found for this company.');
+      err.code = 'LEDGER_NOT_FOUND';
+      err.statusCode = 404;
+      throw err;
+    }
+    candidateLedgers = [l];
   } else {
     const accountsData = await getBankAccounts(compId, { includeInactive: false });
     candidateLedgers = type === 'bank' ? accountsData.bankAccounts : accountsData.cashAccounts;

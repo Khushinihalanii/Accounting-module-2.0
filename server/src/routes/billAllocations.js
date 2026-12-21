@@ -13,13 +13,7 @@ const router = Router({ mergeParams: true });
 
 router.use(authenticate);
 
-router.use((req, res, next) => {
-  const companyId = req.params.companyId || req.headers['x-company-id'] || req.body.companyId;
-  if (companyId) {
-    return requireCompanyAccess('companyId')(req, res, next);
-  }
-  next();
-});
+router.use(requireCompanyAccess('companyId'));
 
 // Preview next auto-generated Allocation Document Number
 router.get(

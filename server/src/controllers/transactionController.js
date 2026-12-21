@@ -8,15 +8,11 @@ import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function createTransaction(req, res, next) {
   try {
-    const { company, branch, date, type, status, referenceNumber, description } = req.body;
+    const { branch, date, type, status, referenceNumber, description } = req.body;
+    const company = req.companyId || req.body?.company;
 
     if (!company) {
       return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
-    }
-
-    const companyDoc = await Company.findById(company);
-    if (!companyDoc) {
-      return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
     }
 
     if (!req.isSuperAdmin) {
@@ -24,6 +20,11 @@ export async function createTransaction(req, res, next) {
       if (!assigned.includes(company.toString())) {
         return errorResponse(res, 'Access denied.', 'FORBIDDEN', 403);
       }
+    }
+
+    const companyDoc = await Company.findById(company);
+    if (!companyDoc) {
+      return errorResponse(res, 'Company not found.', 'NOT_FOUND', 404);
     }
 
     const rawBranch = branch || req.headers['x-branch-id'] || '';
@@ -54,7 +55,8 @@ export async function createTransaction(req, res, next) {
 
 export async function listTransactions(req, res, next) {
   try {
-    const { company, branch, branchId, status, limit = 50 } = req.query;
+    const { branch, branchId, status, limit = 50 } = req.query;
+    const company = req.companyId || req.query.company || req.query.companyId;
 
     if (!company) {
       return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);

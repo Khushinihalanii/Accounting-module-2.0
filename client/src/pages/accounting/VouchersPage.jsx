@@ -129,23 +129,24 @@ export default function VouchersPage() {
     setFormModalOpen(true);
   };
 
-    const handleOpenEdit = async (v) => {
-    if (v?.status !== 'draft') {
-      notify.error('Only draft vouchers can be edited. Posted or cancelled vouchers cannot be edited.');
+  const handleOpenEdit = async (v) => {
+    if (!v?._id || !selectedCompany?._id) return;
+    if (v?.status === 'cancelled') {
+      notify.error('Cancelled vouchers are archived for audit compliance and cannot be edited.');
       return;
     }
     try {
       const res = await getVoucher(selectedCompany._id, v._id);
       const fresh = res.data?.voucher || res.voucher || v;
-      if (fresh.status !== 'draft') {
-        notify.error('Only draft vouchers can be edited.');
+      if (fresh.status === 'cancelled') {
+        notify.error('Cancelled vouchers are archived for audit compliance and cannot be edited.');
         return;
       }
       setEditingVoucher(fresh);
-    } catch {
-      setEditingVoucher(v);
+      setFormModalOpen(true);
+    } catch (err) {
+      notify.error(err.response?.data?.error?.message || err.message || 'Failed to load voucher details for editing');
     }
-    setFormModalOpen(true);
   };
 
   const handleOpenDisplay = async (v) => {
@@ -670,8 +671,8 @@ export default function VouchersPage() {
                             <Eye size={16} />
                           </button>
 
-                          {/* Edit Draft Voucher */}
-                          {isDraft && canUpdate && (
+                          {/* Edit Voucher (Draft or Posted correction via reversal/repost) */}
+                          {!isCancelled && canUpdate && (
                             <button
                               type="button"
                               onClick={() => handleOpenEdit(v)}
@@ -683,7 +684,8 @@ export default function VouchersPage() {
                                 padding: '0.22rem',
                                 borderRadius: '4px',
                               }}
-                              title="Edit Draft Voucher"
+                              title="Edit Voucher"
+                              aria-label="Edit Voucher"
                             >
                               <Edit2 size={16} />
                             </button>
@@ -751,7 +753,7 @@ export default function VouchersPage() {
           onSuccess={(savedVoucher, warnings) => {
             fetchVouchers();
             if (warnings && warnings.length > 0) {
-              setSuccessMessage(
+              notify.warning(
                 `Voucher ${savedVoucher?.voucherNumber || ''} posted successfully. Notice: ${warnings.length} budget limit(s) were exceeded.`
               );
             }

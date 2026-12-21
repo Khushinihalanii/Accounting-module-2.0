@@ -98,6 +98,9 @@ export function AuthProvider({ children }) {
       ...(requestedContext ? { roleContext: requestedContext } : {}),
     });
     setConnectionError(null);
+    // Clear previous session's tenant selections so a new user never sends stale X-Company-Id / X-Branch-Id headers
+    localStorage.removeItem('fids_active_company_id');
+    localStorage.removeItem('fids_active_branch_id');
     localStorage.setItem('fids_token', data.token);
     if (data.user?.activeRoleContext) {
       localStorage.setItem('fids_active_role_context', data.user.activeRoleContext);

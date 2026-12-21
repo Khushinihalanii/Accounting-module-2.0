@@ -33,6 +33,7 @@ const auditLogSchema = new mongoose.Schema(
         'VOUCHER_UPDATED',
         'VOUCHER_POSTED',
         'VOUCHER_CANCELLED',
+        'VOUCHER_CORRECTED',
         'VOUCHER_DELETED',
         'TDS_ADVANCE_CREATED',
         'TDS_ADVANCE_POSTED',

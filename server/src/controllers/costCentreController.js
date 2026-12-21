@@ -5,6 +5,7 @@ import Voucher from '../models/Voucher.js';
 import VoucherType from '../models/VoucherType.js';
 import Ledger from '../models/Ledger.js';
 import Company from '../models/Company.js';
+import Branch from '../models/Branch.js';
 import AuditLog from '../models/AuditLog.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import {
@@ -18,17 +19,31 @@ import {
 
 function resolveCompanyId(req) {
   return (
+    req.companyId ||
     req.params.companyId ||
     req.query.companyId ||
-    req.body.company ||
+    req.body?.company ||
+    req.body?.companyId ||
     req.headers['x-company-id']
   );
+}
+
+async function validateCompanyBranch(companyId, branchId) {
+  if (!branchId) return null;
+  if (!mongoose.Types.ObjectId.isValid(branchId)) {
+    return { valid: false, message: 'Invalid branch ID format.' };
+  }
+  const branchDoc = await Branch.findOne({ _id: branchId, company: companyId }).select('_id').lean();
+  if (!branchDoc) {
+    return { valid: false, message: 'Selected branch does not exist for this company.' };
+  }
+  return { valid: true, branchId: branchDoc._id };
 }
 
 /**
  * Check if setting prospectiveParentId as parent of centreId would create a cycle
  */
-async function wouldCreateCircularHierarchy(centreId, prospectiveParentId) {
+async function wouldCreateCircularHierarchy(centreId, prospectiveParentId, companyId) {
   if (!prospectiveParentId) return false;
   if (centreId.toString() === prospectiveParentId.toString()) return true;
 
@@ -41,7 +56,8 @@ async function wouldCreateCircularHierarchy(centreId, prospectiveParentId) {
     }
     visited.add(currentId.toString());
 
-    const parentDoc = await CostCentre.findById(currentId).select('parent');
+    const parentQuery = companyId ? { _id: currentId, company: companyId } : { _id: currentId };
+    const parentDoc = await CostCentre.findOne(parentQuery).select('parent');
     if (!parentDoc || !parentDoc.parent) {
       break;
     }
@@ -159,8 +175,12 @@ export async function listCostCentres(req, res, next) {
  */
 export async function getCostCentre(req, res, next) {
   try {
+    const companyId = resolveCompanyId(req);
     const { id } = req.params;
-    const centre = await CostCentre.findById(id)
+    if (!companyId || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Cost centre not found.', 'NOT_FOUND', 404);
+    }
+    const centre = await CostCentre.findOne({ _id: id, company: companyId })
       .populate('category', 'name code status')
       .populate('branch', 'name code city')
       .populate('parent', 'name code status')
@@ -171,7 +191,10 @@ export async function getCostCentre(req, res, next) {
       return errorResponse(res, 'Cost centre not found.', 'NOT_FOUND', 404);
     }
 
-    const childCount = await CostCentre.countDocuments({ parent: centre._id });
+    const childCount = await CostCentre.countDocuments({
+      parent: centre._id,
+      company: companyId,
+    });
     const obj = centre.toObject();
     obj.childCount = childCount;
 
@@ -234,7 +257,14 @@ export async function createCostCentre(req, res, next) {
       return errorResponse(res, 'Selected cost category does not exist for this company.', 'INVALID_CATEGORY', 400);
     }
 
-    const resolvedBranchId = branch || branchId || null;
+    let resolvedBranchId = branch || branchId || null;
+    if (resolvedBranchId) {
+      const branchCheck = await validateCompanyBranch(companyId, resolvedBranchId);
+      if (!branchCheck.valid) {
+        return errorResponse(res, branchCheck.message, 'INVALID_BRANCH', 400);
+      }
+      resolvedBranchId = branchCheck.branchId;
+    }
     const normalizedName = name.trim();
     const shouldAutoGenerate = Boolean(autoGenerateCode) || !code || !code.trim();
 
@@ -356,8 +386,12 @@ export async function createCostCentre(req, res, next) {
  */
 export async function updateCostCentre(req, res, next) {
   try {
+    const companyId = resolveCompanyId(req);
     const { id } = req.params;
-    const centre = await CostCentre.findById(id);
+    if (!companyId || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Cost centre not found.', 'NOT_FOUND', 404);
+    }
+    const centre = await CostCentre.findOne({ _id: id, company: companyId });
 
     if (!centre) {
       return errorResponse(res, 'Cost centre not found.', 'NOT_FOUND', 404);
@@ -369,7 +403,16 @@ export async function updateCostCentre(req, res, next) {
     assertCodeImmutable(centre.code, code, 'Cost Centre');
 
     if (branch !== undefined || branchId !== undefined) {
-      centre.branch = branch || branchId || null;
+      const requestedBranch = branch || branchId || null;
+      if (requestedBranch) {
+        const branchCheck = await validateCompanyBranch(companyId, requestedBranch);
+        if (!branchCheck.valid) {
+          return errorResponse(res, branchCheck.message, 'INVALID_BRANCH', 400);
+        }
+        centre.branch = branchCheck.branchId;
+      } else {
+        centre.branch = null;
+      }
     }
 
     // Category update validation
@@ -420,7 +463,11 @@ export async function updateCostCentre(req, res, next) {
           return errorResponse(res, 'Selected parent cost centre does not exist for this company.', 'INVALID_PARENT', 400);
         }
 
-        const isCircular = await wouldCreateCircularHierarchy(centre._id, parentDoc._id);
+        const isCircular = await wouldCreateCircularHierarchy(
+          centre._id,
+          parentDoc._id,
+          centre.company
+        );
         if (isCircular) {
           return errorResponse(
             res,
@@ -476,6 +523,7 @@ export async function updateCostCentre(req, res, next) {
  */
 export async function updateCostCentreStatus(req, res, next) {
   try {
+    const companyId = resolveCompanyId(req);
     const { id } = req.params;
     const { status } = req.body;
 
@@ -483,7 +531,11 @@ export async function updateCostCentreStatus(req, res, next) {
       return errorResponse(res, "Status must be 'active' or 'inactive'.", 'VALIDATION_ERROR', 400);
     }
 
-    const centre = await CostCentre.findById(id);
+    if (!companyId || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Cost centre not found.', 'NOT_FOUND', 404);
+    }
+
+    const centre = await CostCentre.findOne({ _id: id, company: companyId });
     if (!centre) {
       return errorResponse(res, 'Cost centre not found.', 'NOT_FOUND', 404);
     }
@@ -507,16 +559,28 @@ export async function updateCostCentreStatus(req, res, next) {
  */
 export async function deleteCostCentre(req, res, next) {
   try {
+    const companyId = resolveCompanyId(req);
     const { id } = req.params;
-    const centre = await CostCentre.findById(id);
+    if (!companyId || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Cost centre not found.', 'NOT_FOUND', 404);
+    }
+    const centre = await CostCentre.findOne({ _id: id, company: companyId });
 
     if (!centre) {
       return errorResponse(res, 'Cost centre not found.', 'NOT_FOUND', 404);
     }
 
     // Dependency check: count child cost centres under this centre
-    const children = await CostCentre.find({ parent: centre._id }).select('name code').limit(5);
-    const count = await CostCentre.countDocuments({ parent: centre._id });
+    const children = await CostCentre.find({
+      parent: centre._id,
+      company: companyId,
+    })
+      .select('name code')
+      .limit(5);
+    const count = await CostCentre.countDocuments({
+      parent: centre._id,
+      company: companyId,
+    });
 
     if (count > 0) {
       const childNames = children.map((c) => `${c.name} (${c.code})`).join(', ');
@@ -533,7 +597,7 @@ export async function deleteCostCentre(req, res, next) {
       );
     }
 
-    await CostCentre.findByIdAndDelete(centre._id);
+    await CostCentre.deleteOne({ _id: centre._id, company: companyId });
 
     await AuditLog.create({
       action: 'COST_CENTRE_DELETED',

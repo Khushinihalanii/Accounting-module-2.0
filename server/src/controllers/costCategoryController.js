@@ -18,9 +18,11 @@ export { getCostAllocationsReport } from './costCentreController.js';
 
 function resolveCompanyId(req) {
   return (
+    req.companyId ||
     req.params.companyId ||
     req.query.companyId ||
-    req.body.company ||
+    req.body?.company ||
+    req.body?.companyId ||
     req.headers['x-company-id']
   );
 }
@@ -172,8 +174,12 @@ export async function getCostCategoryStats(req, res, next) {
  */
 export async function getCostCategory(req, res, next) {
   try {
+    const companyId = resolveCompanyId(req);
     const { id } = req.params;
-    const category = await CostCategory.findById(id)
+    if (!companyId || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
+    }
+    const category = await CostCategory.findOne({ _id: id, company: companyId })
       .populate('createdBy', 'name email')
       .populate('updatedBy', 'name email');
 
@@ -181,7 +187,10 @@ export async function getCostCategory(req, res, next) {
       return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
     }
 
-    const costCentresCount = await CostCentre.countDocuments({ category: category._id });
+    const costCentresCount = await CostCentre.countDocuments({
+      category: category._id,
+      company: companyId,
+    });
     const obj = category.toObject();
     obj.costCentresCount = costCentresCount;
 
@@ -329,8 +338,12 @@ export async function createCostCategory(req, res, next) {
  */
 export async function updateCostCategory(req, res, next) {
   try {
+    const companyId = resolveCompanyId(req);
     const { id } = req.params;
-    const category = await CostCategory.findById(id);
+    if (!companyId || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
+    }
+    const category = await CostCategory.findOne({ _id: id, company: companyId });
 
     if (!category) {
       return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
@@ -397,6 +410,7 @@ export async function updateCostCategory(req, res, next) {
  */
 export async function updateCostCategoryStatus(req, res, next) {
   try {
+    const companyId = resolveCompanyId(req);
     const { id } = req.params;
     const { status } = req.body;
 
@@ -404,7 +418,11 @@ export async function updateCostCategoryStatus(req, res, next) {
       return errorResponse(res, "Status must be 'active' or 'inactive'.", 'VALIDATION_ERROR', 400);
     }
 
-    const category = await CostCategory.findById(id);
+    if (!companyId || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
+    }
+
+    const category = await CostCategory.findOne({ _id: id, company: companyId });
     if (!category) {
       return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
     }
@@ -428,18 +446,28 @@ export async function updateCostCategoryStatus(req, res, next) {
  */
 export async function deleteCostCategory(req, res, next) {
   try {
+    const companyId = resolveCompanyId(req);
     const { id } = req.params;
-    const category = await CostCategory.findById(id);
+    if (!companyId || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
+    }
+    const category = await CostCategory.findOne({ _id: id, company: companyId });
 
     if (!category) {
       return errorResponse(res, 'Cost category not found.', 'NOT_FOUND', 404);
     }
 
     // Dependency check: count cost centres belonging to this category
-    const associatedCentres = await CostCentre.find({ category: category._id })
+    const associatedCentres = await CostCentre.find({
+      category: category._id,
+      company: companyId,
+    })
       .select('name code')
       .limit(5);
-    const count = await CostCentre.countDocuments({ category: category._id });
+    const count = await CostCentre.countDocuments({
+      category: category._id,
+      company: companyId,
+    });
 
     if (count > 0) {
       const centreNames = associatedCentres.map((c) => `${c.name} (${c.code})`).join(', ');
@@ -456,7 +484,7 @@ export async function deleteCostCategory(req, res, next) {
       );
     }
 
-    await CostCategory.findByIdAndDelete(category._id);
+    await CostCategory.deleteOne({ _id: category._id, company: companyId });
 
     await AuditLog.create({
       action: 'COST_CATEGORY_DELETED',

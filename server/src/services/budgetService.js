@@ -825,7 +825,7 @@ export async function calculateActualAmount(companyId, allocation, startDate, en
   // 1. Ledger-wise
   if (allocationType === 'ledger' && ledger) {
     const ledgerId = ledger._id || ledger;
-    const ledgerDoc = await Ledger.findById(ledgerId).populate('group', 'nature');
+    const ledgerDoc = await Ledger.findOne({ _id: ledgerId, company: companyObjectId }).populate('group', 'nature');
     const nature = ledgerDoc?.group?.nature || 'Expenses';
 
     const agg = await Voucher.aggregate([
@@ -868,7 +868,7 @@ export async function calculateActualAmount(companyId, allocation, startDate, en
   // 2. Group-wise
   if (allocationType === 'group' && group) {
     const groupId = group._id || group;
-    const groupDoc = await AccountingGroup.findById(groupId).select('nature');
+    const groupDoc = await AccountingGroup.findOne({ _id: groupId, company: companyObjectId }).select('nature');
     const nature = groupDoc?.nature || 'Expenses';
 
     const descendantGroupIds = await getAllDescendantGroupIds(companyId, groupId);
@@ -1298,7 +1298,9 @@ export async function calculatePostedExpenseForLedger({
     voucherMatch._id = { $ne: new mongoose.Types.ObjectId(excludeVoucherId) };
   }
 
-  const ledgerDoc = await Ledger.findById(ledgerObjectId).populate('group', 'nature').lean();
+  const ledgerDoc = await Ledger.findOne({ _id: ledgerObjectId, company: companyObjectId })
+    .populate('group', 'nature')
+    .lean();
   const nature = ledgerDoc?.group?.nature || 'Expenses';
 
   const agg = await Voucher.aggregate([

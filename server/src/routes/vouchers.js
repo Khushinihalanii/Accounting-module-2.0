@@ -8,6 +8,7 @@ import {
   updateVoucher,
   postVoucher,
   cancelVoucher,
+  correctPostedVoucher,
   deleteDraftVoucher,
   deleteVoucher,
 } from '../controllers/voucherController.js';
@@ -79,6 +80,14 @@ router.post(
   '/:id/cancel',
   requirePermission('vouchers.cancel'),
   cancelVoucher
+);
+
+router.post(
+  '/:id/correct',
+  requirePermission('vouchers.update'),
+  requirePermission('vouchers.cancel', 'vouchers.reverse'),
+  requirePermission('vouchers.create', 'vouchers.post'),
+  correctPostedVoucher
 );
 
 router.delete(

@@ -6,6 +6,7 @@ import {
   updateVoucher as serviceUpdateVoucher,
   postVoucher as servicePostVoucher,
   cancelVoucher as serviceCancelVoucher,
+  correctPostedVoucher as serviceCorrectPostedVoucher,
   deleteDraftVoucher as serviceDeleteDraftVoucher,
   deleteVoucher as serviceDeleteVoucher,
 } from '../services/voucherService.js';
@@ -540,6 +541,71 @@ export async function cancelVoucher(req, res, next) {
     const { reason } = req.body;
     const voucher = await serviceCancelVoucher(companyId, id, reason, req.user._id);
     return successResponse(res, { voucher, message: 'Voucher successfully cancelled.' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function correctPostedVoucher(req, res, next) {
+  try {
+    const { companyId, id } = req.params;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return errorResponse(res, 'Invalid voucher ID format.', 'INVALID_ID', 400);
+    }
+    const existing = await Voucher.findOne({ _id: id, company: companyId });
+    if (!existing) {
+      return errorResponse(res, 'Voucher not found.', 'NOT_FOUND', 404);
+    }
+
+    assertDocumentBranchAccess(req, existing, 'correct vouchers for');
+
+    const sanitizedBody = { ...req.body };
+    if (sanitizedBody.party !== undefined) {
+      let nextParty =
+        sanitizedBody.party && typeof sanitizedBody.party === 'object' && sanitizedBody.party._id
+          ? sanitizedBody.party._id
+          : sanitizedBody.party;
+      if (nextParty === '' || nextParty === 'undefined' || nextParty === 'null') {
+        nextParty = null;
+      } else if (nextParty && !mongoose.Types.ObjectId.isValid(nextParty.toString())) {
+        return errorResponse(res, 'Invalid party ID format.', 'INVALID_ID', 400);
+      }
+      sanitizedBody.party = nextParty ? nextParty.toString() : null;
+    }
+    if (sanitizedBody.bankAccount !== undefined) {
+      let nextBank =
+        sanitizedBody.bankAccount &&
+        typeof sanitizedBody.bankAccount === 'object' &&
+        sanitizedBody.bankAccount._id
+          ? sanitizedBody.bankAccount._id
+          : sanitizedBody.bankAccount;
+      if (nextBank === '' || nextBank === 'undefined' || nextBank === 'null') {
+        nextBank = null;
+      } else if (nextBank && !mongoose.Types.ObjectId.isValid(nextBank.toString())) {
+        return errorResponse(res, 'Invalid bank account ID format.', 'INVALID_ID', 400);
+      }
+      sanitizedBody.bankAccount = nextBank ? nextBank.toString() : null;
+    }
+    if (Array.isArray(sanitizedBody.entries)) {
+      sanitizedBody.entries = sanitizedBody.entries.map((ent) => {
+        const ledId = ent.ledger && typeof ent.ledger === 'object' ? ent.ledger._id : ent.ledger;
+        return { ...ent, ledger: ledId ? ledId.toString() : ledId };
+      });
+    }
+
+    const result = await serviceCorrectPostedVoucher(companyId, id, sanitizedBody, req.user._id);
+    return successResponse(
+      res,
+      {
+        originalVoucherId: result.originalVoucherId,
+        originalVoucherNumber: result.originalVoucherNumber,
+        voucher: result.voucher,
+        budgetWarnings: result.budgetWarnings,
+        creditLimitWarnings: result.creditLimitWarnings,
+        message: `Voucher ${result.originalVoucherNumber} reversed and replaced by ${result.voucher?.voucherNumber || ''}.`,
+      },
+      200
+    );
   } catch (err) {
     next(err);
   }

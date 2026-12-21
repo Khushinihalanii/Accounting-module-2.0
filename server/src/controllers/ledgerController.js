@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
+import Branch from '../models/Branch.js';
 import {
   seedCompanyPredefinedLedgers,
   seedCompanyGstLedgers,
@@ -26,6 +27,59 @@ import {
   unlinkPartyFromDeletedLedger,
 } from '../services/partySyncService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+
+async function validateCompanyBranchRef(companyId, branchId) {
+  if (!branchId) return null;
+  if (!mongoose.Types.ObjectId.isValid(branchId)) {
+    const err = new Error('Invalid branch ID format.');
+    err.statusCode = 400;
+    err.code = 'INVALID_BRANCH';
+    throw err;
+  }
+  const branchDoc = await Branch.findOne({ _id: branchId, company: companyId }).select('_id').lean();
+  if (!branchDoc) {
+    const err = new Error('Selected branch does not exist for this company.');
+    err.statusCode = 400;
+    err.code = 'INVALID_BRANCH';
+    throw err;
+  }
+  return branchDoc._id;
+}
+
+async function validateCompanyGroupMapping(companyId, groupMapping) {
+  if (!groupMapping || typeof groupMapping !== 'object') {
+    return {
+      creditGroup: null,
+      debitGroup: null,
+      consolidationDebitGroup: null,
+      consolidationCreditGroup: null,
+    };
+  }
+  const keys = ['creditGroup', 'debitGroup', 'consolidationDebitGroup', 'consolidationCreditGroup'];
+  const result = {};
+  for (const key of keys) {
+    const val = groupMapping[key];
+    if (!val) {
+      result[key] = null;
+      continue;
+    }
+    if (!mongoose.Types.ObjectId.isValid(val)) {
+      const err = new Error(`Invalid group ID format for ${key}.`);
+      err.statusCode = 400;
+      err.code = 'INVALID_GROUP';
+      throw err;
+    }
+    const groupDoc = await AccountingGroup.findOne({ _id: val, company: companyId }).select('_id').lean();
+    if (!groupDoc) {
+      const err = new Error(`Selected ${key} does not belong to this company.`);
+      err.statusCode = 400;
+      err.code = 'INVALID_GROUP';
+      throw err;
+    }
+    result[key] = groupDoc._id;
+  }
+  return result;
+}
 
 /**
  * List all ledgers for a company with search, group filter, nature filter, and pagination
@@ -317,6 +371,9 @@ export async function createLedger(req, res, next) {
       gstin: taxDetails?.gstin,
     });
 
+    const validatedBranchId = await validateCompanyBranchRef(companyId, branch);
+    const validatedGroupMapping = await validateCompanyGroupMapping(companyId, groupMapping);
+
     const ledger = await Ledger.create({
       company: companyId,
       name: name.trim(),
@@ -325,14 +382,9 @@ export async function createLedger(req, res, next) {
       accountType: ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(accountType)
         ? accountType
         : 'General Ledger',
-      branch: branch && mongoose.Types.ObjectId.isValid(branch) ? branch : null,
+      branch: validatedBranchId,
       paymentTerms: (paymentTerms || '').trim(),
-      groupMapping: {
-        creditGroup: groupMapping?.creditGroup && mongoose.Types.ObjectId.isValid(groupMapping.creditGroup) ? groupMapping.creditGroup : null,
-        debitGroup: groupMapping?.debitGroup && mongoose.Types.ObjectId.isValid(groupMapping.debitGroup) ? groupMapping.debitGroup : null,
-        consolidationDebitGroup: groupMapping?.consolidationDebitGroup && mongoose.Types.ObjectId.isValid(groupMapping.consolidationDebitGroup) ? groupMapping.consolidationDebitGroup : null,
-        consolidationCreditGroup: groupMapping?.consolidationCreditGroup && mongoose.Types.ObjectId.isValid(groupMapping.consolidationCreditGroup) ? groupMapping.consolidationCreditGroup : null,
-      },
+      groupMapping: validatedGroupMapping,
       group: groupDoc._id,
       openingBalance: numBalance,
       openingBalanceType,
@@ -644,16 +696,11 @@ export async function updateLedger(req, res, next) {
     }
 
     if (typeof branch !== 'undefined') {
-      ledger.branch = branch && mongoose.Types.ObjectId.isValid(branch) ? branch : null;
+      ledger.branch = await validateCompanyBranchRef(companyId, branch);
     }
 
     if (groupMapping) {
-      ledger.groupMapping = {
-        creditGroup: groupMapping.creditGroup && mongoose.Types.ObjectId.isValid(groupMapping.creditGroup) ? groupMapping.creditGroup : null,
-        debitGroup: groupMapping.debitGroup && mongoose.Types.ObjectId.isValid(groupMapping.debitGroup) ? groupMapping.debitGroup : null,
-        consolidationDebitGroup: groupMapping.consolidationDebitGroup && mongoose.Types.ObjectId.isValid(groupMapping.consolidationDebitGroup) ? groupMapping.consolidationDebitGroup : null,
-        consolidationCreditGroup: groupMapping.consolidationCreditGroup && mongoose.Types.ObjectId.isValid(groupMapping.consolidationCreditGroup) ? groupMapping.consolidationCreditGroup : null,
-      };
+      ledger.groupMapping = await validateCompanyGroupMapping(companyId, groupMapping);
     }
 
     // Group alteration
@@ -827,7 +874,7 @@ export async function deleteLedger(req, res, next) {
     // Validate safe deletion (checks system status and transaction references)
     const ledger = await validateLedgerDeletion(companyId, id);
 
-    await Ledger.deleteOne({ _id: id });
+    await Ledger.deleteOne({ _id: id, company: companyId });
     await unlinkPartyFromDeletedLedger(companyId, id, req.user?._id || null);
 
     return successResponse(res, { deletedId: id, name: ledger.name });

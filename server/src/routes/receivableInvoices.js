@@ -16,14 +16,7 @@ const router = Router({ mergeParams: true });
 
 router.use(authenticate);
 
-router.use((req, res, next) => {
-  const companyId = req.params.companyId || req.headers['x-company-id'] || req.body?.companyId || req.query?.companyId;
-  if (companyId) {
-    req.params.companyId = companyId;
-    return requireCompanyAccess('companyId')(req, res, next);
-  }
-  next();
-});
+router.use(requireCompanyAccess('companyId'));
 
 router.get(
   '/next-number',

@@ -9,6 +9,8 @@ import Transaction from '../models/Transaction.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import CostCategory from '../models/CostCategory.js';
 import CostCentre from '../models/CostCentre.js';
+import TdsConfiguration from '../models/TdsConfiguration.js';
+import ServiceOrderRecord from '../models/ServiceOrderRecord.js';
 import { isDescendantOrSelf } from './accountingGroupService.js';
 import { checkVoucherBudgetImpact } from './budgetService.js';
 import {
@@ -24,6 +26,71 @@ import {
   applyAdvanceAdjustmentsOnPost,
   revertAdvanceAdjustments,
 } from './billAllocationService.js';
+
+async function validateVoucherAuxiliaryReferences(companyId, payload = {}) {
+  const ledgerFields = [
+    ['bankAccount', 'Bank account ledger'],
+    ['party', 'Party ledger'],
+    ['tdsLedger', 'TDS ledger'],
+  ];
+
+  for (const [field, label] of ledgerFields) {
+    const val = payload[field];
+    if (!val) continue;
+    const rawId = val?._id || val;
+    if (!mongoose.Types.ObjectId.isValid(rawId)) {
+      const err = new Error(`${label} has an invalid ID format.`);
+      err.code = 'INVALID_REFERENCE';
+      err.statusCode = 400;
+      throw err;
+    }
+    const found = await Ledger.findOne({ _id: rawId, company: companyId }).select('_id').lean();
+    if (!found) {
+      const err = new Error(`${label} does not belong to this company.`);
+      err.code = 'CROSS_COMPANY_REFERENCE';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  if (payload.tdsConfiguration) {
+    const tdsCfgId = payload.tdsConfiguration?._id || payload.tdsConfiguration;
+    if (!mongoose.Types.ObjectId.isValid(tdsCfgId)) {
+      const err = new Error('TDS configuration has an invalid ID format.');
+      err.code = 'INVALID_REFERENCE';
+      err.statusCode = 400;
+      throw err;
+    }
+    const foundCfg = await TdsConfiguration.findOne({ _id: tdsCfgId, company: companyId })
+      .select('_id')
+      .lean();
+    if (!foundCfg) {
+      const err = new Error('TDS configuration does not belong to this company.');
+      err.code = 'CROSS_COMPANY_REFERENCE';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  if (payload.serviceOrderRecord) {
+    const sorId = payload.serviceOrderRecord?._id || payload.serviceOrderRecord;
+    if (!mongoose.Types.ObjectId.isValid(sorId)) {
+      const err = new Error('Service Order Record has an invalid ID format.');
+      err.code = 'INVALID_REFERENCE';
+      err.statusCode = 400;
+      throw err;
+    }
+    const foundSor = await ServiceOrderRecord.findOne({ _id: sorId, company: companyId })
+      .select('_id')
+      .lean();
+    if (!foundSor) {
+      const err = new Error('Service Order Record does not belong to this company.');
+      err.code = 'CROSS_COMPANY_REFERENCE';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+}
 
 /**
  * Determine the date boundary based on the restart periodicity and company's financial year.
@@ -780,6 +847,8 @@ export async function createVoucher(companyId, data, userId = null) {
     throw err;
   }
 
+  await validateVoucherAuxiliaryReferences(companyId, data);
+
   if (!voucherTypeId) {
     const err = new Error('Voucher type is required.');
     err.code = 'VALIDATION_ERROR';
@@ -1276,6 +1345,8 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
     throw err;
   }
 
+  await validateVoucherAuxiliaryReferences(companyId, updateData);
+
   if (voucher.status === 'posted' && updateData.status === 'draft') {
     const err = new Error('Posted vouchers cannot be reverted to draft.');
     err.code = 'CANNOT_REVERT_POSTED_TO_DRAFT';
@@ -1527,7 +1598,12 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
       : 'journal';
 
     await Transaction.findOneAndUpdate(
-      { company: companyId, referenceNumber: oldVoucherNumber },
+      {
+        company: companyId,
+        branch: voucher.branch || null,
+        voucherType: voucherType._id,
+        referenceNumber: oldVoucherNumber,
+      },
       {
         company: companyId,
         branch: voucher.branch,
@@ -1832,13 +1908,370 @@ export async function cancelVoucher(companyId, voucherId, reason, userId = null)
     console.error('Failed to revert advance adjustments on voucher cancel:', adjErr);
   }
 
-  // Update underlying Transaction if present
+  // Update underlying Transaction if present (scoped by branch & voucherType for multi-branch numbering)
   await Transaction.updateMany(
-    { company: companyId, referenceNumber: voucher.voucherNumber },
+    {
+      company: companyId,
+      branch: voucher.branch || null,
+      voucherType: voucher.voucherType,
+      referenceNumber: voucher.voucherNumber,
+    },
     { $set: { status: 'cancelled' } }
   );
 
   return voucher;
+}
+
+/**
+ * Correct a posted voucher through the audit-safe Reversal & Repost workflow.
+ * Preserves the original voucher (marked cancelled with reason & editHistory) and creates a balanced replacement posted voucher.
+ */
+export async function correctPostedVoucher(companyId, voucherId, correctionData = {}, userId = null) {
+  const reason = String(correctionData.correctionReason || correctionData.reason || '').trim();
+  if (!reason) {
+    const err = new Error('A correction reason is required to reverse and repost a posted voucher.');
+    err.code = 'CORRECTION_REASON_REQUIRED';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const existing = await Voucher.findOne({ _id: voucherId, company: companyId });
+  if (!existing) {
+    const err = new Error('Voucher not found.');
+    err.code = 'VOUCHER_NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  if (existing.status !== 'posted') {
+    const err = new Error('Only posted vouchers can be corrected via reversal and reposting.');
+    err.code = 'INVALID_VOUCHER_STATUS';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Dependency guards: prevent unsafe reversal of reconciled or downstream-linked vouchers
+  const BankReconciliation = mongoose.models.BankReconciliation;
+  if (BankReconciliation) {
+    const hasReconciled = await BankReconciliation.exists({
+      company: companyId,
+      voucher: existing._id,
+      status: 'reconciled',
+    });
+    if (hasReconciled) {
+      const err = new Error(
+        'Cannot reverse and correct this posted voucher because bank entries have already been reconciled. Unmatch bank reconciliation first.'
+      );
+      err.code = 'BANK_RECONCILED';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  const ReceivableInvoice = mongoose.models.ReceivableInvoice;
+  if (ReceivableInvoice) {
+    const linkedInvoice = await ReceivableInvoice.exists({
+      company: companyId,
+      voucher: existing._id,
+      status: { $ne: 'cancelled' },
+    });
+    if (linkedInvoice) {
+      const err = new Error(
+        'This posted voucher is linked to an active Receivable Invoice. Edit or cancel the source Receivable Invoice instead.'
+      );
+      err.code = 'LINKED_RECEIVABLE_INVOICE';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  const VendorBill = mongoose.models.VendorBill;
+  if (VendorBill) {
+    const linkedBill = await VendorBill.exists({
+      company: companyId,
+      voucher: existing._id,
+      status: { $ne: 'cancelled' },
+    });
+    if (linkedBill) {
+      const err = new Error(
+        'This posted voucher is linked to an active Vendor Bill. Edit or cancel the source Vendor Bill instead.'
+      );
+      err.code = 'LINKED_VENDOR_BILL';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  if (existing.linkedInventoryVoucher) {
+    const err = new Error(
+      'This posted voucher is linked to an Inventory Voucher. Reverse or unlink the Inventory Voucher first.'
+    );
+    err.code = 'LINKED_INVENTORY_VOUCHER';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const VoucherLink = mongoose.models.VoucherLink;
+  if (VoucherLink) {
+    const activeLink = await VoucherLink.exists({
+      company: companyId,
+      accountingVoucher: existing._id,
+      status: { $ne: 'reversed' },
+    });
+    if (activeLink) {
+      const err = new Error(
+        'This posted voucher has an active Voucher Link. Reverse the voucher link before correcting.'
+      );
+      err.code = 'ACTIVE_VOUCHER_LINK';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  const ManualBillAllocation = mongoose.models.ManualBillAllocation;
+  if (
+    (Array.isArray(existing.billAllocations) && existing.billAllocations.length > 0) ||
+    (Array.isArray(existing.advanceAdjustments) && existing.advanceAdjustments.length > 0) ||
+    (ManualBillAllocation &&
+      (await ManualBillAllocation.exists({
+        company: companyId,
+        status: 'active',
+        $or: [
+          { billVoucher: existing._id },
+          { advanceVoucher: existing._id },
+          { 'allocations.voucherId': existing._id },
+        ],
+      })))
+  ) {
+    const err = new Error(
+      'This posted voucher has active bill-to-bill allocations or advance adjustments. Revert allocations before correcting.'
+    );
+    err.code = 'BILL_ALLOCATION_EXISTS';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const voucherType = await VoucherType.findOne({
+    _id: existing.voucherType,
+    company: companyId,
+  });
+  if (!voucherType) {
+    const err = new Error('Voucher type not found.');
+    err.code = 'VOUCHER_TYPE_NOT_FOUND';
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const nextDate = correctionData.date ? new Date(correctionData.date) : existing.date;
+  if (isNaN(nextDate.getTime())) {
+    const err = new Error('Invalid voucher date provided.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const nextNarration =
+    correctionData.narration !== undefined ? correctionData.narration : existing.narration;
+  const narrationValidation = validateNarration(nextNarration);
+  if (!narrationValidation.isValid) {
+    const err = new Error(narrationValidation.error);
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const candidateEntries = Array.isArray(correctionData.entries)
+    ? correctionData.entries
+    : existing.entries;
+
+  const replacementInput = {
+    voucherType: existing.voucherType,
+    date: nextDate,
+    branch: existing.branch || null,
+    referenceNumber:
+      correctionData.referenceNumber !== undefined
+        ? correctionData.referenceNumber
+        : existing.referenceNumber,
+    referenceDate:
+      correctionData.referenceDate !== undefined
+        ? correctionData.referenceDate
+        : existing.referenceDate,
+    dueDate: correctionData.dueDate !== undefined ? correctionData.dueDate : existing.dueDate,
+    referenceType:
+      correctionData.referenceType !== undefined
+        ? correctionData.referenceType
+        : existing.referenceType,
+    docValue: correctionData.docValue !== undefined ? correctionData.docValue : existing.docValue,
+    instrumentNumber:
+      correctionData.instrumentNumber !== undefined
+        ? correctionData.instrumentNumber
+        : existing.instrumentNumber,
+    instrumentDate:
+      correctionData.instrumentDate !== undefined
+        ? correctionData.instrumentDate
+        : existing.instrumentDate,
+    payFavour:
+      correctionData.payFavour !== undefined ? correctionData.payFavour : existing.payFavour,
+    bankAccount:
+      correctionData.bankAccount !== undefined ? correctionData.bankAccount : existing.bankAccount,
+    party: correctionData.party !== undefined ? correctionData.party : existing.party,
+    gstSupplyType:
+      correctionData.gstSupplyType !== undefined
+        ? correctionData.gstSupplyType
+        : existing.gstSupplyType,
+    isInterstate:
+      correctionData.isInterstate !== undefined
+        ? correctionData.isInterstate
+        : existing.isInterstate,
+    narration: `${narrationValidation.value}${
+      narrationValidation.value ? ' ' : ''
+    }[Corrected from ${existing.voucherNumber}: ${reason}]`.slice(0, 1000),
+    entries: candidateEntries,
+    status: 'posted',
+    overrideCreditLimit: Boolean(correctionData.overrideCreditLimit),
+    overrideReason: correctionData.overrideReason || '',
+  };
+
+  // Pre-validate references & double-entry integrity BEFORE modifying the original posted voucher
+  await validateVoucherAuxiliaryReferences(companyId, replacementInput);
+  const { processedEntries, totalDebit, totalCredit } = await processAndValidateEntries(
+    companyId,
+    candidateEntries,
+    false,
+    voucherType.allowZeroValuedTransactions,
+    voucherType
+  );
+
+  // Snapshot original posted voucher & transaction state for safe rollback on failure
+  const previousSnapshot = {
+    voucherType: existing.voucherType,
+    voucherNumber: existing.voucherNumber,
+    date: existing.date,
+    branch: existing.branch,
+    referenceNumber: existing.referenceNumber,
+    referenceDate: existing.referenceDate,
+    status: existing.status,
+    totalDebit: existing.totalDebit,
+    totalCredit: existing.totalCredit,
+    narration: existing.narration,
+    entries: (existing.entries || []).map((e) => ({
+      ledger: e.ledger,
+      type: e.type,
+      amount: e.amount,
+      narration: e.narration,
+      costCentreAllocations: e.costCentreAllocations,
+    })),
+  };
+
+  // Step 1: Reverse/cancel original posted voucher cleanly
+  await cancelVoucher(companyId, existing._id, `Reversed for correction: ${reason}`, userId);
+
+  let replacementVoucher;
+  try {
+    // Step 2: Create replacement posted voucher with fresh sequential voucher number
+    replacementVoucher = await createVoucher(companyId, replacementInput, userId);
+  } catch (createErr) {
+    // Compensating rollback: restore original posted voucher & Transaction if repost fails
+    await Voucher.updateOne(
+      { _id: existing._id, company: companyId },
+      {
+        $set: {
+          status: 'posted',
+          cancelledAt: null,
+          cancelledBy: null,
+          cancellationReason: '',
+          updatedBy: existing.updatedBy,
+        },
+      }
+    );
+    await Transaction.updateMany(
+      {
+        company: companyId,
+        branch: existing.branch || null,
+        voucherType: existing.voucherType,
+        referenceNumber: existing.voucherNumber,
+      },
+      { $set: { status: 'posted' } }
+    );
+    throw createErr;
+  }
+
+  // Record editHistory link on the original voucher and AuditLog
+  const updatedSnapshot = {
+    voucherType: replacementVoucher.voucherType?._id || replacementVoucher.voucherType,
+    voucherNumber: replacementVoucher.voucherNumber,
+    date: replacementVoucher.date,
+    branch: replacementVoucher.branch?._id || replacementVoucher.branch || null,
+    referenceNumber: replacementVoucher.referenceNumber,
+    referenceDate: replacementVoucher.referenceDate,
+    status: replacementVoucher.status,
+    totalDebit,
+    totalCredit,
+    narration: replacementVoucher.narration,
+    entries: processedEntries.map((e) => ({
+      ledger: e.ledger,
+      type: e.type,
+      amount: e.amount,
+      narration: e.narration,
+      costCentreAllocations: e.costCentreAllocations,
+    })),
+  };
+
+  await Voucher.updateOne(
+    { _id: existing._id, company: companyId },
+    {
+      $set: {
+        cancellationReason: `Reversed and replaced by ${replacementVoucher.voucherNumber}: ${reason}`.slice(0, 500),
+      },
+      $push: {
+        editHistory: {
+          editedBy: userId,
+          editedAt: new Date(),
+          voucherNumber: replacementVoucher.voucherNumber,
+          date: nextDate,
+          totalDebit,
+          totalCredit,
+          narration: replacementVoucher.narration,
+          entries: processedEntries,
+          changeSummary: `Posted voucher ${existing.voucherNumber} reversed and replaced by ${replacementVoucher.voucherNumber} (${reason})`,
+          previousSnapshot,
+          updatedSnapshot,
+        },
+      },
+    }
+  );
+
+  if (userId) {
+    try {
+      await AuditLog.create({
+        company: companyId,
+        performedBy: userId,
+        action: 'VOUCHER_CORRECTED',
+        targetType: 'VOUCHER',
+        targetId: existing._id,
+        targetName: existing.voucherNumber,
+        details: {
+          originalVoucherId: existing._id,
+          originalVoucherNumber: existing.voucherNumber,
+          replacementVoucherId: replacementVoucher._id,
+          replacementVoucherNumber: replacementVoucher.voucherNumber,
+          correctionReason: reason,
+          totalDebit,
+          totalCredit,
+        },
+      });
+    } catch (auditErr) {
+      console.warn('Failed to record AuditLog on voucher correction:', auditErr.message);
+    }
+  }
+
+  return {
+    originalVoucherId: existing._id,
+    originalVoucherNumber: existing.voucherNumber,
+    voucher: replacementVoucher,
+    budgetWarnings: replacementVoucher.budgetWarnings || [],
+    creditLimitWarnings: replacementVoucher.creditLimitWarnings || [],
+  };
 }
 
 /**
@@ -1872,6 +2305,8 @@ export async function deleteVoucher(companyId, voucherId, userId = null, isCompa
   if (voucher.status === 'posted') {
     await Transaction.deleteOne({
       company: companyId,
+      branch: voucher.branch || null,
+      voucherType: voucher.voucherType,
       referenceNumber: voucherNumber,
     });
   }
@@ -1891,7 +2326,7 @@ export async function deleteVoucher(companyId, voucherId, userId = null, isCompa
         details: {
           voucherNumber,
           status,
-          deletedBySuperAdmin: isSuperAdmin,
+          deletedByCompanyAdmin: Boolean(isCompanyAdmin),
         },
       });
     } catch (auditErr) {

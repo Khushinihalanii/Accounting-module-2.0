@@ -15,7 +15,8 @@ import {
   buildHierarchicalGroupOptions,
   getGroupBreadcrumb,
 } from '../../utils/voucherLedgerFiltering.js';
-import { getNextVoucherNumber, createVoucher, updateVoucher } from '../../api/vouchers.js';
+import { getNextVoucherNumber, createVoucher, updateVoucher, correctPostedVoucher } from '../../api/vouchers.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers, getLedger } from '../../api/ledgers.js';
 import { normalizeIndianState, determineGstSupplyType } from '../../utils/gstUtils.js';
@@ -109,6 +110,7 @@ export default function VoucherFormModal({
   const [creditLimitWarnings, setCreditLimitWarnings] = useState([]);
   const [creditLimitBlock, setCreditLimitBlock] = useState(null);
   const [overrideReasonInput, setOverrideReasonInput] = useState('');
+  const [correctionReason, setCorrectionReason] = useState('');
   const [checkingBudget, setCheckingBudget] = useState(false);
   const [budgetCheckResult, setBudgetCheckResult] = useState(null);
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
@@ -126,6 +128,21 @@ export default function VoucherFormModal({
     isConsolidated,
     authorizedBranches = [],
   } = useBranch() || {};
+  const { hasPermission, isSuperAdmin } = useAuth() || {};
+
+  const isPostedEdit = initialVoucher?.status === 'posted';
+  const isDraftEdit = initialVoucher?.status === 'draft';
+  const canReverseOrCancel = Boolean(
+    isSuperAdmin ||
+      (typeof hasPermission === 'function' &&
+        (hasPermission('vouchers.cancel') || hasPermission('vouchers.reverse')))
+  );
+  const canCreateOrPost = Boolean(
+    isSuperAdmin ||
+      (typeof hasPermission === 'function' &&
+        (hasPermission('vouchers.create') || hasPermission('vouchers.post')))
+  );
+  const canCorrectPosted = Boolean(isPostedEdit && canReverseOrCancel && canCreateOrPost);
 
   // Form fields
   const [voucherTypeId, setVoucherTypeId] = useState('');
@@ -208,6 +225,21 @@ export default function VoucherFormModal({
         if (!isMounted) return;
         const vtList = (vtRes.data?.voucherTypes || vtRes.voucherTypes || []).filter((v) => v.isActive);
         const lList = (lRes.data?.ledgers || lRes.ledgers || []).filter((l) => l.isActive);
+        if (initialVoucher?.voucherType && typeof initialVoucher.voucherType === 'object' && initialVoucher.voucherType._id) {
+          if (!vtList.some((vt) => String(vt._id) === String(initialVoucher.voucherType._id))) {
+            vtList.unshift(initialVoucher.voucherType);
+          }
+        }
+        if (Array.isArray(initialVoucher?.entries)) {
+          for (const ent of initialVoucher.entries) {
+            if (ent?.ledger && typeof ent.ledger === 'object' && ent.ledger._id) {
+              if (!lList.some((l) => String(l._id) === String(ent.ledger._id))) {
+                lList.push(ent.ledger);
+              }
+            }
+          }
+        }
+        setCorrectionReason('');
         const gList = gRes.data?.groups || gRes.groups || [];
         const bList = bRes.branches || bRes.data?.branches || [];
         const catList = catRes.categories || catRes.data?.categories || [];
@@ -1813,9 +1845,26 @@ export default function VoucherFormModal({
   const handleSubmit = async (targetStatus, overrideParam = null) => {
     setError(null);
 
-    if (initialVoucher && initialVoucher.status !== 'draft') {
-      setError('Only draft vouchers can be edited. Posted or cancelled vouchers cannot be modified through the draft-edit workflow.');
+    if (initialVoucher && initialVoucher.status === 'cancelled') {
+      setError('Cancelled vouchers are archived for audit compliance and cannot be edited.');
       return;
+    }
+
+    if (initialVoucher && initialVoucher.status === 'posted') {
+      if (targetStatus !== 'posted') {
+        setError('Posted vouchers cannot be reverted to draft.');
+        return;
+      }
+      if (!canCorrectPosted) {
+        setError(
+          'Posted vouchers cannot be overwritten directly. Reversing and reposting requires Cancel/Reverse and Create/Post voucher permissions.'
+        );
+        return;
+      }
+      if (!correctionReason.trim()) {
+        setError('Please enter a Correction / Reversal Reason before saving changes to a posted voucher.');
+        return;
+      }
     }
 
     if (isConsolidated && !branchId && (branches.length > 0 || authorizedBranches.length > 0)) {
@@ -2103,7 +2152,15 @@ export default function VoucherFormModal({
       };
 
       let result;
-      if (initialVoucher) {
+      if (initialVoucher && initialVoucher.status === 'posted') {
+        result = await correctPostedVoucher(companyId, initialVoucher._id, {
+          ...payload,
+          correctionReason: correctionReason.trim(),
+          ...(overrideParam?.override
+            ? { overrideCreditLimit: true, overrideReason: overrideParam.reason }
+            : {}),
+        });
+      } else if (initialVoucher) {
         result = await updateVoucher(companyId, initialVoucher._id, payload);
       } else {
         result = await createVoucher(companyId, payload);
@@ -2116,8 +2173,10 @@ export default function VoucherFormModal({
         setCreditLimitWarnings(clWarnings);
       }
       notify.success(
-        `Voucher ${savedVoucher?.voucherNumber ? `"${savedVoucher.voucherNumber}" ` : ''}${initialVoucher ? 'updated' : 'created'} successfully.`,
-        { title: initialVoucher ? 'Voucher Updated' : 'Voucher Created' }
+        isPostedEdit
+          ? `Voucher "${initialVoucher.voucherNumber}" reversed and replaced by "${savedVoucher?.voucherNumber || ''}" successfully.`
+          : `Voucher ${savedVoucher?.voucherNumber ? `"${savedVoucher.voucherNumber}" ` : ''}${initialVoucher ? 'updated' : 'created'} successfully.`,
+        { title: isPostedEdit ? 'Posted Voucher Corrected' : initialVoucher ? 'Voucher Updated' : 'Voucher Created' }
       );
       if (onSuccess) {
         onSuccess(savedVoucher, warnings);
@@ -2159,7 +2218,11 @@ export default function VoucherFormModal({
             </div>
             <div>
               <div style={{ fontSize: '1.15rem', fontWeight: 700, color: '#0f172a', lineHeight: 1.2 }}>
-                {initialVoucher ? `Edit Draft Voucher (${initialVoucher.voucherNumber})` : 'Voucher Entry'}
+                {initialVoucher
+                  ? isPostedEdit
+                    ? `Edit Posted Voucher (${initialVoucher.voucherNumber})`
+                    : `Edit Draft Voucher (${initialVoucher.voucherNumber})`
+                  : 'Voucher Entry'}
               </div>
               <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px' }}>
                 {selectedCompany?.name || 'Company'} • Standard Double-Entry Accounting
@@ -2233,6 +2296,60 @@ export default function VoucherFormModal({
 
       {/* Independently Scrollable Modal Body */}
       <div className="voucher-modal-scrollable-body">
+        {isPostedEdit && (
+          <div
+            style={{
+              padding: '0.95rem 1.15rem',
+              background: canCorrectPosted ? '#fffbeb' : '#fef2f2',
+              border: `1px solid ${canCorrectPosted ? '#fde68a' : '#fecaca'}`,
+              borderRadius: '8px',
+              marginBottom: '1rem',
+              color: canCorrectPosted ? '#92400e' : '#991b1b',
+              fontSize: '0.84rem',
+            }}
+          >
+            <div style={{ fontWeight: 700, marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <AlertCircle size={17} />
+              <span>
+                Posted Voucher Accounting Control — Reversal &amp; Repost Workflow
+              </span>
+            </div>
+            {canCorrectPosted ? (
+              <>
+                <p style={{ margin: '0 0 0.65rem 0', lineHeight: 1.45 }}>
+                  Posted vouchers cannot be overwritten directly to preserve double-entry audit logs. Submitting changes below will safely reverse/cancel{' '}
+                  <strong>{initialVoucher.voucherNumber}</strong> and post a balanced replacement voucher under the same company, branch, and voucher type.
+                </p>
+                <div>
+                  <label
+                    style={{
+                      display: 'block',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      marginBottom: '0.3rem',
+                      color: '#78350f',
+                    }}
+                  >
+                    Correction / Reversal Reason <span style={{ color: '#dc2626' }}>*</span>
+                  </label>
+                  <input
+                    type="text"
+                    className="voucher-input-styled"
+                    value={correctionReason}
+                    onChange={(e) => setCorrectionReason(e.target.value)}
+                    placeholder="e.g. Incorrect expense ledger / revised invoice amount"
+                    disabled={submitting}
+                    style={{ background: '#ffffff' }}
+                  />
+                </div>
+              </>
+            ) : (
+              <p style={{ margin: 0, lineHeight: 1.45 }}>
+                Posted vouchers are locked and cannot be edited directly under ERP accounting rules. Your current role does not have permission to reverse/cancel and repost posted vouchers (requires Cancel/Reverse and Create/Post voucher permissions).
+              </p>
+            )}
+          </div>
+        )}
         {/* Error Alert Message */}
         {/* Credit Limit Exceeded Blocking / Override Prompt */}
         {creditLimitBlock && (
@@ -2479,7 +2596,8 @@ export default function VoucherFormModal({
                 onChange={(e) => {
                   handleVoucherTypeChange(e.target.value);
                 }}
-                disabled={submitting}
+                disabled={submitting || Boolean(initialVoucher)}
+                title={initialVoucher ? 'Voucher Type is locked while editing an existing voucher' : undefined}
               >
                 {voucherTypes.map((vt) => (
                   <option key={vt._id} value={vt._id}>
@@ -2495,59 +2613,61 @@ export default function VoucherFormModal({
                 <label className="voucher-field-label">
                   Voucher Number <span style={{ color: '#ef4444' }}>*</span>
                 </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!isManualNumberOverride) {
-                        setIsManualNumberOverride(true);
-                      } else {
+                {!initialVoucher && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isManualNumberOverride) {
+                          setIsManualNumberOverride(true);
+                        } else {
+                          setIsManualNumberOverride(false);
+                          if (voucherTypeId && date) fetchNextNumber(voucherTypeId, date, branchId);
+                        }
+                      }}
+                      title={isManualNumberOverride ? 'Revert to automatic sequential numbering' : 'Override voucher number manually'}
+                      style={{
+                        border: 'none',
+                        background: isManualNumberOverride ? '#fef3c7' : '#e0f2fe',
+                        color: isManualNumberOverride ? '#b45309' : '#0369a1',
+                        fontSize: '0.7rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '3px',
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                      }}
+                    >
+                      {isManualNumberOverride ? <Unlock size={11} /> : <Lock size={11} />}
+                      <span>{isManualNumberOverride ? 'Manual' : 'Locked'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         setIsManualNumberOverride(false);
                         if (voucherTypeId && date) fetchNextNumber(voucherTypeId, date, branchId);
-                      }
-                    }}
-                    title={isManualNumberOverride ? 'Revert to automatic sequential numbering' : 'Override voucher number manually'}
-                    style={{
-                      border: 'none',
-                      background: isManualNumberOverride ? '#fef3c7' : '#e0f2fe',
-                      color: isManualNumberOverride ? '#b45309' : '#0369a1',
-                      fontSize: '0.7rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '3px',
-                      padding: '2px 6px',
-                      borderRadius: '4px',
-                    }}
-                  >
-                    {isManualNumberOverride ? <Unlock size={11} /> : <Lock size={11} />}
-                    <span>{isManualNumberOverride ? 'Manual' : 'Locked'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsManualNumberOverride(false);
-                      if (voucherTypeId && date) fetchNextNumber(voucherTypeId, date, branchId);
-                    }}
-                    style={{
-                      border: 'none',
-                      background: 'transparent',
-                      color: '#2563eb',
-                      fontSize: '0.72rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '3px',
-                      padding: 0,
-                    }}
-                    title="Recalculate next sequential number"
-                  >
-                    <RefreshCw size={11} />
-                    <span>Auto</span>
-                  </button>
-                </div>
+                      }}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#2563eb',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '3px',
+                        padding: 0,
+                      }}
+                      title="Recalculate next sequential number"
+                    >
+                      <RefreshCw size={11} />
+                      <span>Auto</span>
+                    </button>
+                  </div>
+                )}
               </div>
               <input
                 type="text"
@@ -2557,13 +2677,13 @@ export default function VoucherFormModal({
                   setVoucherNumber(e.target.value);
                   setIsManualNumberOverride(true);
                 }}
-                readOnly={!isManualNumberOverride && !initialVoucher}
+                readOnly={Boolean(initialVoucher) || !isManualNumberOverride}
                 placeholder={isConsolidated && !branchId ? 'Select branch first' : 'Auto-generated'}
                 disabled={submitting}
                 style={{
                   fontWeight: 600,
                   color: '#0f172a',
-                  backgroundColor: !isManualNumberOverride && !initialVoucher ? '#f8fafc' : '#ffffff',
+                  backgroundColor: Boolean(initialVoucher) || !isManualNumberOverride ? '#f8fafc' : '#ffffff',
                 }}
               />
             </div>
@@ -2605,7 +2725,8 @@ export default function VoucherFormModal({
                   className="voucher-input-styled"
                   value={branchId}
                   onChange={handleBranchChange}
-                  disabled={submitting}
+                  disabled={submitting || Boolean(initialVoucher)}
+                  title={initialVoucher ? 'Operational Branch is preserved while editing an existing voucher' : undefined}
                   style={isConsolidated && !branchId ? { borderColor: '#f59e0b', backgroundColor: '#fffbeb' } : {}}
                 >
                   <option value="">{isConsolidated ? '-- Select Operational Branch --' : 'Main Branch / Head Office'}</option>
@@ -4499,26 +4620,60 @@ export default function VoucherFormModal({
           </button>
 
 {initialVoucher ? (
-            <button
-              type="button"
-              onClick={() => handleSubmit('draft')}
-              disabled={submitting || initialVoucher.status !== 'draft'}
-              className="btn btn-primary"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.45rem',
-                padding: '0.6rem 1.45rem',
-                fontWeight: 700,
-                background: '#2563eb',
-                opacity: initialVoucher.status !== 'draft' ? 0.6 : 1,
-                cursor: initialVoucher.status !== 'draft' ? 'not-allowed' : 'pointer',
-              }}
-              title="Save updated draft without posting"
-            >
-              <Save size={16} />
-              <span>{submitting ? 'Saving Draft...' : 'Save Draft Changes'}</span>
-            </button>
+            isPostedEdit ? (
+              <button
+                type="button"
+                onClick={() => handleSubmit('posted')}
+                disabled={submitting || !canCorrectPosted || !isBalanced || !correctionReason.trim()}
+                className="btn btn-primary"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  padding: '0.6rem 1.45rem',
+                  fontWeight: 700,
+                  background: '#2563eb',
+                  opacity: submitting || !canCorrectPosted || !isBalanced || !correctionReason.trim() ? 0.6 : 1,
+                  cursor:
+                    submitting || !canCorrectPosted || !isBalanced || !correctionReason.trim()
+                      ? 'not-allowed'
+                      : 'pointer',
+                }}
+                title={
+                  !canCorrectPosted
+                    ? 'Requires Cancel/Reverse and Create/Post voucher permissions'
+                    : !correctionReason.trim()
+                    ? 'Enter a correction reason above'
+                    : !isBalanced
+                    ? 'Voucher must be balanced (Debit = Credit)'
+                    : 'Reverse original posted voucher and post corrected replacement'
+                }
+              >
+                <Send size={16} />
+                <span>{submitting ? 'Processing Correction...' : 'Reverse & Post Correction'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleSubmit('draft')}
+                disabled={submitting || !isDraftEdit}
+                className="btn btn-primary"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  padding: '0.6rem 1.45rem',
+                  fontWeight: 700,
+                  background: '#2563eb',
+                  opacity: !isDraftEdit ? 0.6 : 1,
+                  cursor: !isDraftEdit ? 'not-allowed' : 'pointer',
+                }}
+                title="Save updated draft without posting"
+              >
+                <Save size={16} />
+                <span>{submitting ? 'Saving Draft...' : 'Save Draft Changes'}</span>
+              </button>
+            )
           ) : (
             <>
               <button

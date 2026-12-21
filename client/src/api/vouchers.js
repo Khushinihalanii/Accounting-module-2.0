@@ -210,6 +210,32 @@ export async function updateVoucher(companyIdOrId, idOrData, maybeData) {
   });
 }
 
+export async function correctPostedVoucher(companyIdOrId, idOrData, maybeData) {
+  let companyId = companyIdOrId;
+  let id = idOrData;
+  let data = maybeData;
+
+  if (!maybeData) {
+    id = companyIdOrId;
+    data = idOrData;
+    companyId = data?.companyId || data?.company?._id || data?.company || getActiveCompanyId();
+  } else if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    companyId = data?.companyId || data?.company?._id || data?.company || getActiveCompanyId();
+  }
+
+  if (!companyId || companyId === 'undefined' || companyId === 'null') {
+    throw new Error('Active Company ID is required to correct a posted voucher.');
+  }
+  if (!id || id === 'undefined' || id === 'null') {
+    throw new Error('A valid Voucher ID is required to correct a posted voucher.');
+  }
+
+  return apiRequest(`/companies/${companyId}/vouchers/${id}/correct`, {
+    method: 'POST',
+    body: data,
+  });
+}
+
 export async function postVoucher(companyIdOrId, maybeId) {
   let companyId = companyIdOrId;
   let id = maybeId;
