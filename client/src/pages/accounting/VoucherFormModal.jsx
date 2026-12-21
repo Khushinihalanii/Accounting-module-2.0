@@ -106,6 +106,8 @@ export default function VoucherFormModal({
   const [costCentres, setCostCentres] = useState([]);
   const [loadingData, setLoadingData] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = React.useRef(false);
+  const correctionKeyRef = React.useRef(null);
   const [budgetWarnings, setBudgetWarnings] = useState([]);
   const [creditLimitWarnings, setCreditLimitWarnings] = useState([]);
   const [creditLimitBlock, setCreditLimitBlock] = useState(null);
@@ -190,6 +192,7 @@ export default function VoucherFormModal({
   useEffect(() => {
     if (!isOpen || !companyId) return;
 
+    correctionKeyRef.current = null;
     let isMounted = true;
     setLoadingData(true);
     setError(null);
@@ -1843,6 +1846,7 @@ export default function VoucherFormModal({
   };
 
   const handleSubmit = async (targetStatus, overrideParam = null) => {
+    if (submitLockRef.current || submitting) return;
     setError(null);
 
     if (initialVoucher && initialVoucher.status === 'cancelled') {
@@ -2090,6 +2094,7 @@ export default function VoucherFormModal({
       }
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       const inferredPartyEntry = entries.find((r) => {
@@ -2153,9 +2158,16 @@ export default function VoucherFormModal({
 
       let result;
       if (initialVoucher && initialVoucher.status === 'posted') {
+        if (!correctionKeyRef.current) {
+          correctionKeyRef.current =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? `corr-${initialVoucher._id}-${crypto.randomUUID()}`
+              : `corr-${initialVoucher._id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        }
         result = await correctPostedVoucher(companyId, initialVoucher._id, {
           ...payload,
           correctionReason: correctionReason.trim(),
+          idempotencyKey: correctionKeyRef.current,
           ...(overrideParam?.override
             ? { overrideCreditLimit: true, overrideReason: overrideParam.reason }
             : {}),
@@ -2190,6 +2202,7 @@ export default function VoucherFormModal({
       }
       setError(err.response?.data?.error?.message || err.message || 'Failed to save voucher');
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };

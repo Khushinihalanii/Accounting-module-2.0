@@ -1871,32 +1871,40 @@ export async function cancelVoucher(companyId, voucherId, reason, userId = null)
     throw err;
   }
 
-  const voucher = await Voucher.findOne({
-    _id: voucherId,
-    company: companyId,
-  });
+  // Atomic conditional state claim prevents concurrent double-cancellation / double-correction races
+  const voucher = await Voucher.findOneAndUpdate(
+    {
+      _id: voucherId,
+      company: companyId,
+      status: { $ne: 'cancelled' },
+    },
+    {
+      $set: {
+        status: 'cancelled',
+        cancelledAt: new Date(),
+        cancelledBy: userId,
+        cancellationReason: reason.trim(),
+        updatedBy: userId,
+      },
+    },
+    { new: true }
+  );
 
   if (!voucher) {
-    const err = new Error('Voucher not found.');
-    err.code = 'VOUCHER_NOT_FOUND';
-    err.statusCode = 404;
-    throw err;
-  }
-
-  if (voucher.status === 'cancelled') {
+    const existing = await Voucher.findOne({ _id: voucherId, company: companyId })
+      .select('status')
+      .lean();
+    if (!existing) {
+      const err = new Error('Voucher not found.');
+      err.code = 'VOUCHER_NOT_FOUND';
+      err.statusCode = 404;
+      throw err;
+    }
     const err = new Error('Voucher is already cancelled.');
     err.code = 'ALREADY_CANCELLED';
     err.statusCode = 400;
     throw err;
   }
-
-  voucher.status = 'cancelled';
-  voucher.cancelledAt = new Date();
-  voucher.cancelledBy = userId;
-  voucher.cancellationReason = reason.trim();
-  voucher.updatedBy = userId;
-
-  await voucher.save();
 
   // Revert any posted inventory movements
   await revertInventoryMovements(voucher._id);
@@ -2134,9 +2142,30 @@ export async function correctPostedVoucher(companyId, voucherId, correctionData 
     }[Corrected from ${existing.voucherNumber}: ${reason}]`.slice(0, 1000),
     entries: candidateEntries,
     status: 'posted',
+    idempotencyKey: correctionData.idempotencyKey
+      ? String(correctionData.idempotencyKey).trim()
+      : '',
     overrideCreditLimit: Boolean(correctionData.overrideCreditLimit),
     overrideReason: correctionData.overrideReason || '',
   };
+
+  // Pre-check duplicate correction idempotency key before reversing the original voucher
+  if (replacementInput.idempotencyKey) {
+    const dupCorrection = await Voucher.findOne({
+      company: companyId,
+      idempotencyKey: replacementInput.idempotencyKey,
+    })
+      .select('voucherNumber')
+      .lean();
+    if (dupCorrection) {
+      const err = new Error(
+        `Duplicate posted voucher correction request detected (Replacement #${dupCorrection.voucherNumber}).`
+      );
+      err.code = 'DUPLICATE_SUBMISSION';
+      err.statusCode = 409;
+      throw err;
+    }
+  }
 
   // Pre-validate references & double-entry integrity BEFORE modifying the original posted voucher
   await validateVoucherAuxiliaryReferences(companyId, replacementInput);

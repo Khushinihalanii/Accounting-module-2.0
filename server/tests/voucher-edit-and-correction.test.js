@@ -626,4 +626,74 @@ describe('Accounting Vouchers Edit & Posted Correction Workflow', () => {
     assert.equal(getRep.body.data.voucher.totalDebit, 7200);
     assert.equal(getRep.body.data.voucher.referenceNumber, 'INV-A-100-REV');
   });
+
+  test('8. Route param validation, concurrent duplicate correction prevention, and exact ledger integrity', async () => {
+    // Invalid voucherId returns 400 INVALID_ID
+    const badVoucherId = await request(app)
+      .post(`/api/companies/${companyA._id}/vouchers/invalid-voucher-id/correct`)
+      .set('Authorization', `Bearer ${fullAcctAToken}`)
+      .send({ correctionReason: 'Bad voucher id test' });
+    assert.equal(badVoucherId.statusCode, 400);
+    assert.equal(badVoucherId.body.error.code, 'INVALID_ID');
+
+    // Invalid / unauthorized companyId is rejected cleanly
+    const badCompanyId = await request(app)
+      .post(`/api/companies/invalid-company-id/vouchers/${postedVoucherAId}/correct`)
+      .set('Authorization', `Bearer ${fullAcctAToken}`)
+      .send({ correctionReason: 'Bad company id test' });
+    assert.ok([400, 403, 404].includes(badCompanyId.statusCode));
+
+    // Create a fresh posted voucher and fire two concurrent /correct requests at once
+    const freshRes = await request(app)
+      .post(`/api/companies/${companyA._id}/vouchers`)
+      .set('Authorization', `Bearer ${fullAcctAToken}`)
+      .send({
+        voucherType: vtPaymentA._id,
+        date: '2026-04-15',
+        branch: branchA1._id,
+        narration: 'Concurrent correction guard test',
+        status: 'posted',
+        entries: [
+          { ledger: rentLedgerA._id, type: 'Dr', amount: 1100 },
+          { ledger: cashLedgerA._id, type: 'Cr', amount: 1100 },
+        ],
+      });
+    assert.equal(freshRes.statusCode, 201);
+    const freshId = freshRes.body.data.voucher._id;
+
+    const payload = {
+      correctionReason: 'Concurrent correction test ₹1,250',
+      idempotencyKey: `conc-corr-${ts}`,
+      date: '2026-04-15',
+      narration: 'Concurrent correction replacement',
+      entries: [
+        { ledger: rentLedgerA._id, type: 'Dr', amount: 1250 },
+        { ledger: cashLedgerA._id, type: 'Cr', amount: 1250 },
+      ],
+    };
+
+    const [res1, res2] = await Promise.all([
+      request(app)
+        .post(`/api/companies/${companyA._id}/vouchers/${freshId}/correct`)
+        .set('Authorization', `Bearer ${fullAcctAToken}`)
+        .send(payload),
+      request(app)
+        .post(`/api/companies/${companyA._id}/vouchers/${freshId}/correct`)
+        .set('Authorization', `Bearer ${fullAcctAToken}`)
+        .send(payload),
+    ]);
+
+    const statuses = [res1.statusCode, res2.statusCode].sort();
+    assert.equal(statuses[0], 200);
+    assert.ok([400, 409].includes(statuses[1]));
+
+    // Original cancelled and only 1 replacement posted -> Rent totalDebit = 7200 + 1250 = 8450
+    const origFresh = await Voucher.findById(freshId).lean();
+    assert.equal(origFresh.status, 'cancelled');
+    assert.equal(origFresh.editHistory.length, 1);
+
+    const movements = await getLedgerVoucherMovements(companyA._id);
+    const rentMove = movements.get(rentLedgerA._id.toString());
+    assert.equal(rentMove.totalDebit, 8450);
+  });
 });
