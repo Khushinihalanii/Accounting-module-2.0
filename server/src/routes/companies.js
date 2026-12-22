@@ -25,7 +25,7 @@ import {
 } from '../controllers/branchGroupController.js';
 import { authenticate, requirePermission, requireSuperAdmin, requireOperationalUser, requireCompanyAccess, requireBranchAccess } from '../middleware/auth.js';
 import { env } from '../config/env.js';
-import { BREEDER_MODULE_IDS } from '../config/modulesRegistry.js';
+import { BREEDER_MODULE_IDS, HATCHERY_READ_PERMISSIONS } from '../config/modulesRegistry.js';
 import { successResponse } from '../utils/response.js';
 
 const BREEDER_READ_PERMISSIONS = BREEDER_MODULE_IDS.map((m) => `${m}.read`);
@@ -68,7 +68,7 @@ router.post('/check-duplicates', requirePermission('companies.create', 'companie
 router.post('/email-otp/send', requirePermission('companies.create'), otpSendLimiter, sendEmailOtp);
 router.post('/email-otp/verify', requirePermission('companies.create'), otpVerifyLimiter, verifyEmailOtp);
 
-router.get('/', requirePermission('companies.read', 'companies.create', 'branches.manage', ...BREEDER_READ_PERMISSIONS), listCompanies);
+router.get('/', requirePermission('companies.read', 'companies.create', 'branches.manage', ...BREEDER_READ_PERMISSIONS, ...HATCHERY_READ_PERMISSIONS), listCompanies);
 router.post('/', requirePermission('companies.create'), createCompany);
 router.get('/:id', requirePermission('companies.read', 'branches.manage'), getCompany);
 router.patch('/:id', requireSuperAdmin, updateCompany);
@@ -87,7 +87,7 @@ router.get(
 router.get(
   '/:companyId/branches',
   requireOperationalUser,
-  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read', ...BREEDER_READ_PERMISSIONS),
+  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read', ...BREEDER_READ_PERMISSIONS, ...HATCHERY_READ_PERMISSIONS),
   listBranches
 );
 router.post('/:companyId/branches', requireOperationalUser, requirePermission('branches.manage'), createBranch);

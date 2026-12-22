@@ -4,7 +4,7 @@ import User from '../models/User.js';
 import Branch from '../models/Branch.js';
 import Company from '../models/Company.js';
 import { getOrCreateGlobalSettings } from '../models/SystemSettings.js';
-import { isModuleEnabledForCompany, BREEDER_MODULE_IDS } from '../config/modulesRegistry.js';
+import { isModuleEnabledForCompany, BREEDER_MODULE_IDS, HATCHERY_MODULE_IDS } from '../config/modulesRegistry.js';
 import {
   aggregateUserAuthorization,
   getRequestedCompanyId,
@@ -14,6 +14,7 @@ import {
   isUserDocBreederSupervisor,
   resolveBreederApplicationRole,
   isBreederPermission,
+  isHatcheryPermission,
   isRoleDocCompanyAdmin,
 } from '../utils/tenantScope.js';
 import { CANONICAL_SUPER_ADMIN_EMAIL } from '../services/bootstrapService.js';
@@ -216,8 +217,9 @@ export function requireModuleAccess(moduleId) {
       return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
     }
     const isSuperAdminAllowed =
-      ['system_settings', 'groups', 'companies', 'crm', 'breeder'].includes(moduleId) ||
-      BREEDER_MODULE_IDS.includes(moduleId);
+      ['system_settings', 'groups', 'companies', 'crm', 'breeder', 'hatchery'].includes(moduleId) ||
+      BREEDER_MODULE_IDS.includes(moduleId) ||
+      HATCHERY_MODULE_IDS.includes(moduleId);
     if (req.isSuperAdmin && !isSuperAdminAllowed) {
       return errorResponse(
         res,
@@ -294,6 +296,44 @@ export function requireBreederAccess(req, res, next) {
     return errorResponse(
       res,
       'Forbidden. You do not have Breeder Module permissions in your active role context.',
+      'FORBIDDEN',
+      403
+    );
+  }
+
+  next();
+}
+
+/**
+ * Enforces integrated Hatchery Module RBAC:
+ * - Super Admin, Company Admin, and authorized ERP/Hatchery roles with hatchery* permissions are allowed.
+ * - Rejects Breeder-only `supervisor` active role context and users lacking Hatchery permissions.
+ */
+export function requireHatcheryAccess(req, res, next) {
+  if (!req.user) {
+    return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
+  }
+  if (req.user.status !== 'active') {
+    return errorResponse(res, 'User account is disabled. Access denied.', 'ACCOUNT_DISABLED', 403);
+  }
+
+  if (req.activeRoleContext === 'supervisor') {
+    return errorResponse(
+      res,
+      'Forbidden. Switch out of Breeder Supervisor role context to access the Hatchery Module.',
+      'FORBIDDEN',
+      403
+    );
+  }
+
+  const revokedSet = req.revokedPermissions instanceof Set ? req.revokedPermissions : new Set();
+  const userPerms = Array.isArray(req.userPermissions) ? req.userPermissions : [];
+  const hasHatcheryPerm = userPerms.some((p) => isHatcheryPermission(p) && !revokedSet.has(p));
+
+  if (!hasHatcheryPerm) {
+    return errorResponse(
+      res,
+      'Forbidden. You do not have Hatchery Module permissions in your active role context.',
       'FORBIDDEN',
       403
     );
