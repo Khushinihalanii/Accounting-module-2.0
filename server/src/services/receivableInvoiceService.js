@@ -6,10 +6,12 @@ import Ledger from '../models/Ledger.js';
 import Voucher from '../models/Voucher.js';
 import Transaction from '../models/Transaction.js';
 import AccountingGroup from '../models/AccountingGroup.js';
+import AuditLog from '../models/AuditLog.js';
 import { processAndValidateEntries } from './voucherService.js';
 import { checkCreditLimit, recordCreditLimitOverride, getOutstandingReport } from './outstandingService.js';
 import { checkVoucherBudgetImpact } from './budgetService.js';
 import { validateNarration } from '../utils/narrationValidator.js';
+import { escapeRegex } from '../utils/regex.js';
 import {
   round2,
   resolveSupplyType,
@@ -1033,7 +1035,7 @@ export async function cancelReceivableInvoice(companyId, invoiceId, reason, user
 /**
  * Delete a Draft Receivable Invoice. Posted or cancelled invoices cannot be deleted by regular users.
  */
-export async function deleteReceivableInvoice(companyId, invoiceId, isSuperAdmin = false) {
+export async function deleteReceivableInvoice(companyId, invoiceId, isSuperAdmin = false, userId = null) {
   const invoice = await ReceivableInvoice.findOne({ _id: invoiceId, company: companyId });
   if (!invoice) {
     const err = new Error('Receivable invoice not found.');
@@ -1059,6 +1061,20 @@ export async function deleteReceivableInvoice(companyId, invoiceId, isSuperAdmin
     }
     await ReceivableInvoice.deleteOne({ _id: invoice._id, company: companyId }, session ? { session } : {});
   });
+
+  try {
+    await AuditLog.create({
+      company: companyId,
+      performedBy: userId || null,
+      action: 'RECEIVABLE_INVOICE_DELETED',
+      targetType: 'ReceivableInvoice',
+      targetId: invoice._id,
+      targetName: invoice.invoiceNumber,
+      details: { status: invoice.status, totalAmount: invoice.totalAmount },
+    });
+  } catch (auditErr) {
+    console.warn('Failed to record AuditLog on receivable invoice delete:', auditErr.message);
+  }
 
   return { deleted: true, invoiceId: invoice._id, invoiceNumber: invoice.invoiceNumber };
 }
@@ -1147,8 +1163,9 @@ export async function listReceivableInvoices(companyId, query = {}, branchContex
       filter.invoiceDate.$lte = end;
     }
   }
-  if (search && String(search).trim()) {
-    const rx = new RegExp(String(search).trim(), 'i');
+  const safeSearch = escapeRegex(search);
+  if (safeSearch) {
+    const rx = new RegExp(safeSearch, 'i');
     andConditions.push({
       $or: [
         { invoiceNumber: rx },

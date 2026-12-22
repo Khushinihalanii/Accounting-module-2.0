@@ -30,4 +30,6 @@ Thumbs.db
 # Local scratch & debug scripts
 scratch/
 server/backups/
+server/uploads/
+
 

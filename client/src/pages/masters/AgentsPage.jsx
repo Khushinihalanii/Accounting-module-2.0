@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Users,
   Plus,
@@ -174,13 +175,13 @@ export default function AgentsPage() {
 
     const rows = agents.map((a) => [
       a.agentCode || '',
-      `"${(a.agentName || '').replace(/"/g, '""')}"`,
+      a.agentName || '',
       a.agentType || '',
-      `"${(a.contactPerson || '').replace(/"/g, '""')}"`,
+      a.contactPerson || '',
       a.mobile || '',
       a.alternateMobile || '',
       a.email || '',
-      `"${(a.address || '').replace(/"/g, '""')}"`,
+      a.address || '',
       a.city || '',
       a.state || '',
       a.pincode || '',
@@ -189,26 +190,16 @@ export default function AgentsPage() {
       a.commissionType || '',
       a.commissionRate || 0,
       a.fixedCommissionAmount || 0,
-      `"${(a.commissionBasis || '').replace(/"/g, '""')}"`,
+      a.commissionBasis || '',
       a.tdsApplicable ? 'Yes' : 'No',
       a.tdsSection || '',
       a.tdsRate || '',
       a.tdsThreshold || '',
-      `"${(a.paymentTerms || '').replace(/"/g, '""')}"`,
+      a.paymentTerms || '',
       a.status || '',
     ]);
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Agents_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(`Agents_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   return (

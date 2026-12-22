@@ -8,6 +8,7 @@ import Company from '../models/Company.js';
 import Branch from '../models/Branch.js';
 import AuditLog from '../models/AuditLog.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { resolveReportBranchFilter } from '../services/branchFilterResolver.js';
 import {
   MASTER_CODE_CONFIG,
   previewNextCode,
@@ -636,10 +637,28 @@ export async function getCostAllocationsReport(req, res, next) {
       search = '',
     } = req.query;
 
+    const branchFilterRes = await resolveReportBranchFilter(companyId, {
+      ...req.query,
+      _authReq: req,
+    });
+    if (branchFilterRes.isFiltered && branchFilterRes.branchIds.length === 0) {
+      return successResponse(res, {
+        allocations: [],
+        summary: {
+          totalAmount: 0,
+          voucherCount: 0,
+          allocationCount: 0,
+          byCentre: [],
+          byCategory: [],
+        },
+      });
+    }
+
     const query = {
       company: companyId,
       status: 'posted',
       'entries.costCentreAllocations.0': { $exists: true },
+      ...(branchFilterRes.isFiltered ? { branch: { $in: branchFilterRes.branchIds } } : {}),
     };
 
     if (fromDate || toDate) {
@@ -825,22 +844,30 @@ export async function getBidirectionalCostReport(req, res, next) {
     const {
       fromDate,
       toDate,
-      branchId,
       categoryId,
       centreId,
       ledgerId,
       search = '',
     } = req.query;
 
+    const branchFilterRes = await resolveReportBranchFilter(companyId, {
+      ...req.query,
+      _authReq: req,
+    });
+    if (branchFilterRes.isFiltered && branchFilterRes.branchIds.length === 0) {
+      return successResponse(res, {
+        byPerson: [],
+        byHead: [],
+        summary: { totalAmount: 0, voucherCount: 0, personCount: 0, headCount: 0 },
+      });
+    }
+
     const query = {
       company: companyId,
       status: 'posted',
       'entries.costCentreAllocations.0': { $exists: true },
+      ...(branchFilterRes.isFiltered ? { branch: { $in: branchFilterRes.branchIds } } : {}),
     };
-
-    if (branchId && branchId !== 'all' && mongoose.Types.ObjectId.isValid(branchId)) {
-      query.branch = new mongoose.Types.ObjectId(branchId);
-    }
 
     if (fromDate || toDate) {
       query.date = {};

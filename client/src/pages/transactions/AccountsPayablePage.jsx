@@ -7,6 +7,7 @@ import { listBranches } from '../../api/branches.js';
 import { vendorBillsApi } from '../../api/vendorBills.js';
 import { outstandingApi } from '../../api/outstanding.js';
 import { formatINR } from '../../utils/currency.js';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import VendorBillModal from './VendorBillModal.jsx';
 import VendorBillDisplayModal from './VendorBillDisplayModal.jsx';
 import AdvanceTdsCalculatorModal from '../../components/accounting/AdvanceTdsCalculatorModal.jsx';
@@ -168,7 +169,7 @@ export default function AccountsPayablePage() {
       b.vendorInvoiceNumber || '',
       new Date(b.billDate).toISOString().slice(0, 10),
       new Date(b.dueDate).toISOString().slice(0, 10),
-      `"${(b.vendorName || '').replace(/"/g, '""')}"`,
+      b.vendorName || '',
       b.vendorGstin || '',
       b.taxableTotal || 0,
       b.gstTotal || 0,
@@ -178,14 +179,7 @@ export default function AccountsPayablePage() {
       b.balanceDue || 0,
       b.paymentStatus || b.status,
     ]);
-    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `vendor_bills_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsvBlob(`vendor_bills_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   const metrics = useMemo(

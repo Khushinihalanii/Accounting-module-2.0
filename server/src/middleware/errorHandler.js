@@ -18,11 +18,10 @@ export function errorHandler(err, req, res, next) {
     return errorResponse(res, message, 'VALIDATION_ERROR', 400, details);
   }
 
-  // Handle Mongoose CastError (invalid ObjectId or format)
+  // Handle Mongoose CastError (invalid ObjectId or format) without reflecting untrusted input verbatim
   if (err.name === 'CastError') {
     const fieldName = err.path === '_id' ? (err.model?.modelName ? `${err.model.modelName} ID` : 'ID') : err.path;
-    const valueStr = err.value !== undefined && typeof err.value !== 'object' ? ` (received: "${err.value}")` : '';
-    return errorResponse(res, `Invalid format for field '${fieldName}'${valueStr}. Expected a valid 24-character hexadecimal ID.`, 'INVALID_ID', 400);
+    return errorResponse(res, `Invalid format for field '${fieldName}'. Expected a valid 24-character hexadecimal ID.`, 'INVALID_ID', 400);
   }
 
   // Handle MongoDB Duplicate Key Error (E11000)
@@ -54,12 +53,12 @@ export function errorHandler(err, req, res, next) {
   // Custom App Error
   const statusCode = err.statusCode || 500;
   const errorCode = err.code || 'INTERNAL_SERVER_ERROR';
-  const message = env.nodeEnv === 'production' && statusCode === 500
+  const message = env.nodeEnv === 'production' && statusCode >= 500
     ? 'An unexpected internal server error occurred.'
     : err.message || 'Internal server error';
 
   if (statusCode >= 500) {
-    console.error(`[Unhandled Error] ${req.method} ${req.originalUrl}:`, err);
+    console.error(`[Unhandled Error] ${req.method} ${req.originalUrl}:`, err?.message || err);
   }
 
   return errorResponse(res, message, errorCode, statusCode);

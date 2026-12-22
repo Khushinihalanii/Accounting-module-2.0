@@ -1,5 +1,6 @@
 import net from 'node:net';
 import tls from 'node:tls';
+import crypto from 'node:crypto';
 
 const SMTP_TIMEOUT_MS = 12000;
 
@@ -138,19 +139,26 @@ function sendCommand(socket, reader, cmd, expectedCodes) {
 }
 
 function extractEmailAddress(addr) {
-  const match = /<([^>]+)>/.exec(String(addr || ''));
-  return (match ? match[1] : String(addr || '')).trim();
+  const cleaned = String(addr || '').replace(/[\r\n\0]+/g, '').trim();
+  const match = /<([^>]+)>/.exec(cleaned);
+  return (match ? match[1] : cleaned).replace(/[\r\n\0<>]+/g, '').trim();
+}
+
+function sanitizeHeaderValue(val) {
+  return String(val || '').replace(/[\r\n\0]+/g, ' ').trim();
 }
 
 function formatMimeMessage({ from, to, subject, text, html }) {
-  const boundary = `fids_boundary_${Date.now()}_${Math.random().toString(16).slice(2)}`;
-  const sanitizedSubject = String(subject || '').replace(/[\r\n]+/g, ' ').trim();
+  const boundary = `fids_boundary_${crypto.randomBytes(12).toString('hex')}`;
+  const sanitizedFrom = sanitizeHeaderValue(from);
+  const sanitizedTo = sanitizeHeaderValue(to);
+  const sanitizedSubject = sanitizeHeaderValue(subject);
   const safeText = String(text || '').replace(/\r?\n\./g, '\r\n..');
   const safeHtml = String(html || '').replace(/\r?\n\./g, '\r\n..');
 
   return [
-    `From: ${from}`,
-    `To: ${to}`,
+    `From: ${sanitizedFrom}`,
+    `To: ${sanitizedTo}`,
     `Subject: ${sanitizedSubject}`,
     `Date: ${new Date().toUTCString()}`,
     'MIME-Version: 1.0',
@@ -214,7 +222,10 @@ export async function sendEmail({ to, subject, text, html }) {
 
     const ehloResp = await sendCommand(socket, reader, 'EHLO fids-erp.local', [250]);
 
-    if (!cfg.secure && ehloResp.message.toUpperCase().includes('STARTTLS')) {
+    if (!cfg.secure) {
+      if (!ehloResp.message.toUpperCase().includes('STARTTLS')) {
+        throw new Error('SMTP server does not support STARTTLS; refusing cleartext SMTP authentication.');
+      }
       await sendCommand(socket, reader, 'STARTTLS', [220]);
       const upgraded = tls.connect({ socket, servername: cfg.host });
       upgraded.setTimeout(SMTP_TIMEOUT_MS, () => {

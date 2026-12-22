@@ -3,6 +3,8 @@ import BranchGroup from '../models/BranchGroup.js';
 import Branch from '../models/Branch.js';
 import Company from '../models/Company.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { escapeRegex } from '../utils/regex.js';
+import { sanitizeScalarFilter } from '../utils/dto.js';
 import {
   MASTER_CODE_CONFIG,
   previewNextCode,
@@ -16,6 +18,9 @@ export async function getNextBranchGroupCode(req, res, next) {
     const { companyId } = req.params;
     if (!mongoose.Types.ObjectId.isValid(companyId)) {
       return errorResponse(res, 'Invalid company ID.', 'VALIDATION_ERROR', 400);
+    }
+    if (!checkCompanyAccess(req, companyId)) {
+      return errorResponse(res, 'Cross-company access denied.', 'FORBIDDEN', 403);
     }
     const result = await previewNextCode({
       companyId,
@@ -56,13 +61,14 @@ export async function listBranchGroups(req, res, next) {
     }
 
     const filter = { company: companyId };
-    if (status && status !== 'all') {
-      filter.status = status;
+    const statusFilter = sanitizeScalarFilter(status);
+    if (statusFilter && statusFilter !== 'all') {
+      filter.status = statusFilter;
     }
 
-    if (search && search.trim()) {
-      const s = search.trim();
-      const regex = new RegExp(s, 'i');
+    const safeSearch = escapeRegex(search);
+    if (safeSearch) {
+      const regex = new RegExp(safeSearch, 'i');
       filter.$or = [{ name: regex }, { code: regex }, { description: regex }];
     }
 
@@ -107,9 +113,10 @@ export async function createBranchGroup(req, res, next) {
     }
 
     // Check for duplicate group name within the same company
+    const escapedName = escapeRegex(name, 200);
     const existing = await BranchGroup.findOne({
       company: companyId,
-      name: { $regex: new RegExp(`^${name.trim()}$`, 'i') },
+      name: { $regex: new RegExp(`^${escapedName}$`, 'i') },
     });
     if (existing) {
       return errorResponse(
@@ -258,7 +265,7 @@ export async function updateBranchGroup(req, res, next) {
       if (trimmed.toLowerCase() !== group.name.toLowerCase()) {
         const existing = await BranchGroup.findOne({
           company: group.company,
-          name: { $regex: new RegExp(`^${trimmed}$`, 'i') },
+          name: { $regex: new RegExp(`^${escapeRegex(trimmed, 200)}$`, 'i') },
           _id: { $ne: group._id },
         });
         if (existing) {

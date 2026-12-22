@@ -60,6 +60,9 @@ import breederRoutes from './routes/breeder.js';
 import receivableInvoiceRoutes from './routes/receivableInvoices.js';
 import vendorBillRoutes from './routes/vendorBills.js';
 import systemSettingsRoutes from './routes/systemSettings.js';
+import fpoRoutes from './routes/fpos.js';
+import fpoBranchMappingRoutes from './routes/fpoBranchMappings.js';
+import villageRoutes from './routes/villages.js';
 
 const app = express();
 
@@ -116,6 +119,29 @@ app.use(
 app.use(express.json({ limit: '3mb' }));
 app.use(express.urlencoded({ extended: true, limit: '3mb' }));
 app.use(cookieParser(env.sessionSecret));
+
+// Strip MongoDB operator keys ($...) and prototype-pollution keys from untrusted request payloads
+function stripUnsafeKeys(target) {
+  if (!target || typeof target !== 'object') return;
+  if (Array.isArray(target)) {
+    for (const item of target) stripUnsafeKeys(item);
+    return;
+  }
+  for (const key of Object.keys(target)) {
+    if (key.startsWith('$') || key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      delete target[key];
+      continue;
+    }
+    stripUnsafeKeys(target[key]);
+  }
+}
+
+app.use((req, _res, next) => {
+  stripUnsafeKeys(req.body);
+  stripUnsafeKeys(req.query);
+  stripUnsafeKeys(req.params);
+  next();
+});
 
 // Basic global rate limiter
 const apiLimiter = rateLimit({
@@ -250,10 +276,14 @@ app.use('/api/receivable-invoices', receivableInvoiceRoutes);
 app.use('/api/companies/:companyId/vendor-bills', vendorBillRoutes);
 app.use('/api/vendor-bills', vendorBillRoutes);
 app.use('/api/system-settings', systemSettingsRoutes);
+app.use('/api/fpos', fpoRoutes);
+app.use('/api/fpo-branch-mappings', fpoBranchMappingRoutes);
+app.use('/api/villages', villageRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {
-  return errorResponse(res, `Route not found: ${req.method} ${req.originalUrl}`, 'NOT_FOUND', 404);
+  const pathOnly = String(req.originalUrl || '').split('?')[0].slice(0, 120);
+  return errorResponse(res, `Route not found: ${req.method} ${pathOnly}`, 'NOT_FOUND', 404);
 });
 
 // Centralized error handler

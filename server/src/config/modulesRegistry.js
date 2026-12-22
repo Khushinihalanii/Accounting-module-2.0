@@ -403,6 +403,43 @@ export const ERP_MODULES = [
       { key: 'print', actionType: 'print', name: 'Print Breeder Reports', description: 'Print daily/weekly flock performance reports' },
     ],
   },
+  {
+    id: 'fpo',
+    name: 'FPO Management',
+    description: 'Manage FPO profiles, statutory registrations, independent addresses, and active status',
+    category: 'FPO Management',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View FPO Profiles', description: 'View FPO Master list and full profile details' },
+      { key: 'create', actionType: 'create', name: 'Create FPO Profiles', description: 'Create new FPO Master records and upload FPO logos' },
+      { key: 'update', actionType: 'edit', name: 'Edit FPO Profiles', description: 'Update FPO Master profile details and branding' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate FPOs', description: 'Toggle FPO Active / Inactive status safely' },
+    ],
+  },
+  {
+    id: 'fpo_branch_mapping',
+    name: 'FPO Branch Mapping',
+    description: 'Map ERP branches to FPO profiles, manage Primary Branch rules, and track mapping history',
+    category: 'FPO Management',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View FPO Branch Mappings', description: 'View active/inactive FPO branch mappings and history' },
+      { key: 'create', actionType: 'create', name: 'Create FPO Branch Mappings', description: 'Map active branches to active FPO profiles' },
+      { key: 'update', actionType: 'edit', name: 'Edit Mappings & Set Primary', description: 'Update effective dates and switch Primary Branch' },
+      { key: 'disable', actionType: 'delete', name: 'Disable FPO Branch Mappings', description: 'Soft-deactivate mappings while preserving history' },
+    ],
+  },
+  {
+    id: 'village',
+    name: 'Village Mapping',
+    description: 'Manage FPO Village Master, geographical hierarchy, FPO/Branch mapping history, and migration readiness',
+    category: 'FPO Management',
+    superAdminOnly: true,
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Villages', description: 'View Village Master records and mapping history' },
+      { key: 'create', actionType: 'create', name: 'Create Villages', description: 'Create new Village Master entries and import from Excel/CSV' },
+      { key: 'update', actionType: 'edit', name: 'Edit & Reassign Villages', description: 'Update Village details and reassign FPO/Branch mappings' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Villages', description: 'Soft-deactivate or reactivate Village Master records' },
+    ],
+  },
 ];
 
 /**
@@ -467,7 +504,7 @@ export function expandEffectivePermissions(permissions = [], { legacyAliasExpand
  * Sensitive administrative modules excluded from custom role permission selection.
  * These modules cannot be granted via custom roles to prevent unauthorized administrative escalation.
  */
-export const CUSTOM_ROLE_EXCLUDED_MODULES = ['system_settings', 'groups', 'crm'];
+export const CUSTOM_ROLE_EXCLUDED_MODULES = ['system_settings', 'groups', 'crm', 'village'];
 
 export const PLANNED_MODULE_IDS = [
   'inventory_management',
@@ -480,7 +517,7 @@ export const PLANNED_MODULE_IDS = [
   'crm',
 ];
 
-export const SUPER_ADMIN_ONLY_MODULES = ['system_settings', 'groups', 'crm'];
+export const SUPER_ADMIN_ONLY_MODULES = ['system_settings', 'groups', 'crm', 'village'];
 
 export const SUPER_ADMIN_ONLY_PERMISSIONS = [
   'companies.create',
@@ -555,6 +592,21 @@ export const SUPER_ADMIN_PLATFORM_PERMISSIONS = [
   'system_settings.read',
   'system_settings.update',
   'system_settings.manage',
+  'fpo.read',
+  'fpo.create',
+  'fpo.update',
+  'fpo.disable',
+  'fpo.manage',
+  'fpo_branch_mapping.read',
+  'fpo_branch_mapping.create',
+  'fpo_branch_mapping.update',
+  'fpo_branch_mapping.disable',
+  'fpo_branch_mapping.manage',
+  'village.read',
+  'village.create',
+  'village.update',
+  'village.disable',
+  'village.manage',
   ...BREEDER_ALL_PERMISSIONS,
 ];
 
@@ -764,6 +816,9 @@ export function isModuleEnabledForCompany(moduleId, company = null, systemSettin
         company.enabledModules.includes('breeder') ||
         company.enabledModules.includes(moduleId)
       );
+    }
+    if (moduleId === 'fpo' || moduleId === 'fpo_branch_mapping') {
+      return true;
     }
     return company.enabledModules.includes(moduleId);
   }
@@ -1850,6 +1905,64 @@ export const ERP_MODULE_TREE = [
               op('view', 'breeder_reports.read', 'View Breeder Reports'),
               op('export', 'breeder_reports.export', 'Export Breeder Reports'),
               op('print', 'breeder_reports.print', 'Print Breeder Reports'),
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'fpo_management',
+    name: 'FPO Management',
+    description: 'Farmer Producer Organization profiles, statutory masters, and branding controls',
+    category: 'FPO Management',
+    comingSoon: false,
+    submodules: [
+      {
+        id: 'fpo_master',
+        name: 'FPO Master',
+        features: [
+          {
+            id: 'fpo_profile_master',
+            name: 'FPO Profile & Statutory Registration',
+            operations: [
+              op('view', 'fpo.read', 'View FPO Master & Profiles'),
+              op('create', 'fpo.create', 'Create FPO Profiles'),
+              op('edit', 'fpo.update', 'Edit FPO Profiles'),
+              op('delete', 'fpo.disable', 'Activate / Deactivate FPOs'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'fpo_branch_mapping',
+        name: 'FPO Branch Mapping',
+        features: [
+          {
+            id: 'fpo_branch_mapping_feature',
+            name: 'Branch Linkage, Primary Branch & Mapping History',
+            operations: [
+              op('view', 'fpo_branch_mapping.read', 'View FPO Branch Mappings & History'),
+              op('create', 'fpo_branch_mapping.create', 'Create FPO Branch Mappings'),
+              op('edit', 'fpo_branch_mapping.update', 'Update Mappings & Set Primary Branch'),
+              op('delete', 'fpo_branch_mapping.disable', 'Disable FPO Branch Mappings'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'village_mapping',
+        name: 'Village Mapping',
+        superAdminOnly: true,
+        features: [
+          {
+            id: 'village_master_feature',
+            name: 'Village Master, Mapping History & Excel Migration',
+            operations: [
+              op('view', 'village.read', 'View Villages & Mapping History (Super Admin)'),
+              op('create', 'village.create', 'Create & Import Villages (Super Admin)'),
+              op('edit', 'village.update', 'Edit & Reassign Villages (Super Admin)'),
+              op('delete', 'village.disable', 'Activate / Deactivate Villages (Super Admin)'),
             ],
           },
         ],

@@ -1288,6 +1288,25 @@ export async function createVoucher(companyId, data, userId = null) {
     } catch (e) {}
   }
 
+  try {
+    await AuditLog.create({
+      company: companyId,
+      performedBy: userId || null,
+      action: 'VOUCHER_CREATED',
+      targetType: 'VOUCHER',
+      targetId: voucher._id,
+      targetName: finalVoucherNumber,
+      details: {
+        voucherNumber: finalVoucherNumber,
+        status: voucher.status,
+        totalDebit,
+        totalCredit,
+      },
+    });
+  } catch (auditErr) {
+    console.warn('Failed to record AuditLog on voucher create:', auditErr.message);
+  }
+
   const savedDoc = await Voucher.findById(voucher._id)
     .populate('branch', 'name code city state')
     .populate('voucherType')
@@ -1446,7 +1465,7 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
     totalCredit,
     narration: updateData.narration !== undefined ? updateData.narration.trim() : voucher.narration,
     entries: processedEntries,
-    changeSummary: `Voucher updated by Super Admin at ${new Date().toISOString()}`,
+    changeSummary: `Voucher updated at ${new Date().toISOString()}`,
     previousSnapshot,
     updatedSnapshot,
   });
@@ -1839,6 +1858,25 @@ export async function postVoucher(companyId, voucherId, userId = null, overrideD
     budgetWarnings = budgetCheck.warnings || [];
   } catch (e) {}
 
+  try {
+    await AuditLog.create({
+      company: companyId,
+      performedBy: userId || null,
+      action: 'VOUCHER_POSTED',
+      targetType: 'VOUCHER',
+      targetId: voucher._id,
+      targetName: voucherNumber,
+      details: {
+        voucherNumber,
+        status: 'posted',
+        totalDebit: voucher.totalDebit,
+        totalCredit: voucher.totalCredit,
+      },
+    });
+  } catch (auditErr) {
+    console.warn('Failed to record AuditLog on voucher post:', auditErr.message);
+  }
+
   const savedPostDoc = await Voucher.findById(voucher._id)
     .populate('branch', 'name code city state')
     .populate('voucherType')
@@ -1926,6 +1964,24 @@ export async function cancelVoucher(companyId, voucherId, reason, userId = null)
     },
     { $set: { status: 'cancelled' } }
   );
+
+  try {
+    await AuditLog.create({
+      company: companyId,
+      performedBy: userId || null,
+      action: 'VOUCHER_CANCELLED',
+      targetType: 'VOUCHER',
+      targetId: voucher._id,
+      targetName: voucher.voucherNumber,
+      reason: reason.trim(),
+      details: {
+        voucherNumber: voucher.voucherNumber,
+        status: 'cancelled',
+      },
+    });
+  } catch (auditErr) {
+    console.warn('Failed to record AuditLog on voucher cancel:', auditErr.message);
+  }
 
   return voucher;
 }

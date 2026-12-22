@@ -156,7 +156,7 @@ export async function remove(req, res, next) {
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     const existing = await getVendorBillById(companyId, req.params.id);
     assertDocumentBranchAccess(req, existing, 'delete vendor bills for');
-    const result = await deleteVendorBill(companyId, req.params.id, Boolean(req.isSuperAdmin));
+    const result = await deleteVendorBill(companyId, req.params.id, Boolean(req.isSuperAdmin), req.user?._id || null);
     return successResponse(res, result, 'Vendor bill deleted successfully');
   } catch (err) {
     next(err);

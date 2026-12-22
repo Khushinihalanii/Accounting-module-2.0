@@ -5,6 +5,54 @@ import Branch from '../models/Branch.js';
 import MasterSequence from '../models/MasterSequence.js';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import User from '../models/User.js';
+import { escapeRegex } from '../utils/regex.js';
+import { pickAllowedFields, sanitizeScalarFilter, safeSortField } from '../utils/dto.js';
+
+const CONTRACTOR_WRITABLE_FIELDS = [
+  'branchId',
+  'contractorName',
+  'legalName',
+  'contractorType',
+  'contactPerson',
+  'mobile',
+  'alternateMobile',
+  'email',
+  'website',
+  'addressLine1',
+  'addressLine2',
+  'city',
+  'district',
+  'state',
+  'stateCode',
+  'pinCode',
+  'country',
+  'bankName',
+  'accountHolderName',
+  'accountNumber',
+  'ifscCode',
+  'branchName',
+  'gstRegistrationType',
+  'gstin',
+  'pan',
+  'tdsApplicable',
+  'tdsSection',
+  'tdsConfigurationId',
+  'contractorClassification',
+  'tdsRate',
+  'lowerDeductionCertificate',
+  'labourLicenseNo',
+  'pfEsicRegistration',
+  'linkedLedgerId',
+  'openingBalance',
+  'openingBalanceType',
+  'creditLimit',
+  'creditPeriod',
+  'paymentTerms',
+  'status',
+  'remarks',
+];
+
+const CONTRACTOR_SORT_FIELDS = ['createdAt', 'updatedAt', 'contractorName', 'contractorCode', 'status', 'openingBalance'];
 
 // Regex constants for statutory and format validation
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -332,8 +380,10 @@ export async function createContractor(companyId, data, userId = null) {
   // Contractor Code is always auto-assigned from the atomic sequence counter and permanently locked
   const assignedCode = await allocateNextContractorCode(companyId);
 
+  const safeInput = pickAllowedFields(data, CONTRACTOR_WRITABLE_FIELDS);
+
   const payload = {
-    ...data,
+    ...safeInput,
     companyId,
     contractorCode: assignedCode,
     contractorName: data.contractorName.trim(),
@@ -377,34 +427,37 @@ export async function createContractor(companyId, data, userId = null) {
 export async function listContractors(companyId, query = {}) {
   const filter = { companyId };
 
-  if (query.status && query.status !== 'all' && query.status !== 'All') {
-    filter.status = query.status;
+  const statusFilter = sanitizeScalarFilter(query.status);
+  if (statusFilter && statusFilter !== 'all' && statusFilter !== 'All') {
+    filter.status = statusFilter;
   }
 
-  if (query.contractorType && query.contractorType !== 'all' && query.contractorType !== 'All') {
-    filter.contractorType = query.contractorType;
+  const contractorTypeFilter = sanitizeScalarFilter(query.contractorType);
+  if (contractorTypeFilter && contractorTypeFilter !== 'all' && contractorTypeFilter !== 'All') {
+    filter.contractorType = contractorTypeFilter;
   }
 
-  if (query.branchId && query.branchId !== 'all') {
-    filter.branchId = query.branchId;
+  const branchFilter = sanitizeScalarFilter(query.branchId);
+  if (branchFilter && branchFilter !== 'all' && mongoose.Types.ObjectId.isValid(branchFilter)) {
+    filter.branchId = branchFilter;
   }
 
   if (query.tdsApplicable !== undefined && query.tdsApplicable !== 'all' && query.tdsApplicable !== 'All') {
     filter.tdsApplicable = query.tdsApplicable === 'true' || query.tdsApplicable === true;
   }
 
-  if (query.search && query.search.trim()) {
-    const s = query.search.trim();
+  const safeSearch = escapeRegex(query.search);
+  if (safeSearch) {
     filter.$or = [
-      { contractorName: { $regex: s, $options: 'i' } },
-      { legalName: { $regex: s, $options: 'i' } },
-      { contractorCode: { $regex: s, $options: 'i' } },
-      { contactPerson: { $regex: s, $options: 'i' } },
-      { mobile: { $regex: s, $options: 'i' } },
-      { email: { $regex: s, $options: 'i' } },
-      { pan: { $regex: s, $options: 'i' } },
-      { gstin: { $regex: s, $options: 'i' } },
-      { city: { $regex: s, $options: 'i' } },
+      { contractorName: { $regex: safeSearch, $options: 'i' } },
+      { legalName: { $regex: safeSearch, $options: 'i' } },
+      { contractorCode: { $regex: safeSearch, $options: 'i' } },
+      { contactPerson: { $regex: safeSearch, $options: 'i' } },
+      { mobile: { $regex: safeSearch, $options: 'i' } },
+      { email: { $regex: safeSearch, $options: 'i' } },
+      { pan: { $regex: safeSearch, $options: 'i' } },
+      { gstin: { $regex: safeSearch, $options: 'i' } },
+      { city: { $regex: safeSearch, $options: 'i' } },
     ];
   }
 
@@ -412,7 +465,7 @@ export async function listContractors(companyId, query = {}) {
   const limit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 50));
   const skip = (page - 1) * limit;
 
-  const sortField = query.sortField || 'createdAt';
+  const sortField = safeSortField(query.sortField, CONTRACTOR_SORT_FIELDS, 'createdAt');
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
   const sort = { [sortField]: sortOrder };
 
@@ -518,13 +571,7 @@ export async function updateContractor(companyId, id, data, userId = null) {
 
   await validateContractorData(companyId, data, id);
 
-  const updateFields = { ...data };
-
-  // Permanent locks & safety guards
-  delete updateFields._id;
-  delete updateFields.companyId;
-  delete updateFields.contractorCode; // Locked permanently
-  delete updateFields.createdAt;
+  const updateFields = pickAllowedFields(data, CONTRACTOR_WRITABLE_FIELDS);
 
   if (updateFields.contractorName) {
     updateFields.contractorName = updateFields.contractorName.trim();
@@ -538,11 +585,11 @@ export async function updateContractor(companyId, id, data, userId = null) {
   if (updateFields.pan !== undefined) {
     updateFields.pan = updateFields.pan.trim().toUpperCase();
   }
-  if (updateFields.address) {
-    updateFields.addressLine1 = updateFields.address;
+  if (typeof data.address === 'string' && data.address && !updateFields.addressLine1) {
+    updateFields.addressLine1 = data.address;
   }
-  if (updateFields.bankBranch) {
-    updateFields.branchName = updateFields.bankBranch;
+  if (typeof data.bankBranch === 'string' && data.bankBranch && !updateFields.branchName) {
+    updateFields.branchName = data.bankBranch;
   }
 
   updateFields.updatedBy = userId;

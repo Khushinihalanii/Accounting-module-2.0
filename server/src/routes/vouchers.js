@@ -54,7 +54,9 @@ router.post(
   '/',
   requirePermission('vouchers.create'),
   (req, res, next) =>
-    req.body?.status === 'posted' ? requirePermission('vouchers.post')(req, res, next) : next(),
+    String(req.body?.status || '').trim().toLowerCase() === 'posted'
+      ? requirePermission('vouchers.post')(req, res, next)
+      : next(),
   createVoucher
 );
 

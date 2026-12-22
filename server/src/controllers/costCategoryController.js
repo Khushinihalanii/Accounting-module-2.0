@@ -5,6 +5,8 @@ import Voucher from '../models/Voucher.js';
 import Company from '../models/Company.js';
 import AuditLog from '../models/AuditLog.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { escapeRegex } from '../utils/regex.js';
+import { sanitizeScalarFilter } from '../utils/dto.js';
 import {
   MASTER_CODE_CONFIG,
   previewNextCode,
@@ -40,16 +42,17 @@ export async function listCostCategories(req, res, next) {
     const { search, status } = req.query;
     const filter = { company: companyId };
 
-    if (status && ['active', 'inactive'].includes(status.toLowerCase())) {
-      filter.status = status.toLowerCase();
+    const statusFilter = sanitizeScalarFilter(status);
+    if (statusFilter && ['active', 'inactive'].includes(statusFilter.toLowerCase())) {
+      filter.status = statusFilter.toLowerCase();
     }
 
-    if (search && search.trim()) {
-      const q = search.trim();
+    const safeSearch = escapeRegex(search);
+    if (safeSearch) {
       filter.$or = [
-        { name: { $regex: q, $options: 'i' } },
-        { code: { $regex: q, $options: 'i' } },
-        { description: { $regex: q, $options: 'i' } },
+        { name: { $regex: safeSearch, $options: 'i' } },
+        { code: { $regex: safeSearch, $options: 'i' } },
+        { description: { $regex: safeSearch, $options: 'i' } },
       ];
     }
 

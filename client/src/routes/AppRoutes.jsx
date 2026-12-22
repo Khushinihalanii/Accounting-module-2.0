@@ -75,6 +75,9 @@ import BreederEggGradingPage from '../pages/breeder/BreederEggGradingPage.jsx';
 import BreederVaccinationPage from '../pages/breeder/BreederVaccinationPage.jsx';
 import BreederDispatchPage from '../pages/breeder/BreederDispatchPage.jsx';
 import BreederReportsPage from '../pages/breeder/BreederReportsPage.jsx';
+import FpoMasterPage from '../pages/fpo/FpoMasterPage.jsx';
+import FpoBranchMappingPage from '../pages/fpo/FpoBranchMappingPage.jsx';
+import VillageMasterPage from '../pages/fpo/VillageMasterPage.jsx';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
@@ -968,6 +971,34 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="roles.read" allowSuperAdmin>
               <RolesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="fpo-management"
+          element={<Navigate to="/fpo-management/fpo-master" replace />}
+        />
+        <Route
+          path="fpo-management/fpo-master"
+          element={
+            <ProtectedRoute permission="fpo.read" allowSuperAdmin>
+              <FpoMasterPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="fpo-management/branch-mapping"
+          element={
+            <ProtectedRoute permission="fpo_branch_mapping.read" allowSuperAdmin>
+              <FpoBranchMappingPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="fpo-management/villages"
+          element={
+            <ProtectedRoute permission="village.read" superAdminOnly>
+              <VillageMasterPage />
             </ProtectedRoute>
           }
         />

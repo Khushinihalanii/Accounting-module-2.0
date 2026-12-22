@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 import VoucherType, { VOUCHER_CATEGORIES } from '../models/VoucherType.js';
+import AuditLog from '../models/AuditLog.js';
+import { getClientIp } from '../utils/tenantScope.js';
 import {
   seedCompanyPredefinedVoucherTypes,
   validateVoucherTypeDeletion,
@@ -385,6 +387,21 @@ export async function deleteVoucherType(req, res, next) {
 
     const voucherType = await validateVoucherTypeDeletion(companyId, id);
     await VoucherType.deleteOne({ _id: voucherType._id });
+
+    try {
+      await AuditLog.create({
+        company: companyId,
+        performedBy: req.user?._id || null,
+        action: 'VOUCHER_TYPE_DELETED',
+        targetType: 'VoucherType',
+        targetId: voucherType._id,
+        targetName: voucherType.name,
+        ipAddress: getClientIp(req),
+        details: { category: voucherType.category, code: voucherType.code },
+      });
+    } catch (auditErr) {
+      console.warn('Failed to record AuditLog on voucher type delete:', auditErr.message);
+    }
 
     return successResponse(res, {
       message: `Voucher type "${voucherType.name}" deleted successfully.`,

@@ -312,7 +312,9 @@ export async function bootstrapSuperAdmin({ name, email, password, setupKey }) {
     throw new Error('SUPER_ADMIN_SETUP_KEY is not configured on the server.');
   }
 
-  if (setupKey !== env.superAdminSetupKey) {
+  const suppliedDigest = crypto.createHash('sha256').update(String(setupKey || '')).digest();
+  const expectedDigest = crypto.createHash('sha256').update(String(env.superAdminSetupKey)).digest();
+  if (!crypto.timingSafeEqual(suppliedDigest, expectedDigest)) {
     throw new Error('Invalid super admin setup key.');
   }
 

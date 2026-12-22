@@ -59,13 +59,16 @@ export function isRoleDocSupervisor(roleDoc) {
   const key = String(roleDoc.key || '').trim().toLowerCase();
   const code = String(roleDoc.code || '').trim().toUpperCase();
   const name = String(roleDoc.name || '').trim();
-  return (
+  if (
     key === 'supervisor' ||
     key.startsWith('supervisor_') ||
     key.endsWith('_supervisor') ||
     code === 'SUPERVISOR' ||
-    /\bsupervisor\b/i.test(name)
-  );
+    /^supervisor$/i.test(name)
+  ) {
+    return true;
+  }
+  return /\bsupervisor\b/i.test(name) && Array.isArray(roleDoc.permissions) && roleDoc.permissions.some(isBreederPermission);
 }
 
 export function isBreederPermission(perm) {
@@ -625,12 +628,7 @@ export function buildAvailableRoleContexts({ user, company = null, systemSetting
 }
 
 export function getClientIp(req) {
-  return (
-    req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ||
-    req.ip ||
-    req.socket?.remoteAddress ||
-    ''
-  );
+  return req.ip || req.socket?.remoteAddress || '';
 }
 
 export function buildNavigationModuleAccess({

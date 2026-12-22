@@ -1,9 +1,10 @@
 import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import '../models/Role.js';
 import '../models/Branch.js';
 import AuditLog from '../models/AuditLog.js';
-import { generateToken } from '../utils/token.js';
+import { generateToken, verifyToken } from '../utils/token.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { verifyDbReady, classifyDbError, getDbReadinessInfo } from '../config/db.js';
 import {
@@ -38,6 +39,29 @@ function getAuthCookieOptions() {
     secure: isProd,
     sameSite: isProd ? 'none' : 'lax',
   };
+}
+
+const DUMMY_BCRYPT_HASH = '$2a$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW';
+const MAX_FAILED_LOGIN_ATTEMPTS = 10;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+
+async function recordAuthAudit(req, { action, targetId = null, targetName = '', company = null, performedBy = null, reason = '', details = {} }) {
+  try {
+    await AuditLog.create({
+      action,
+      targetType: 'Auth',
+      targetId,
+      targetName,
+      company,
+      performedBy,
+      reason: String(reason || '').slice(0, 500),
+      ipAddress: getClientIp(req),
+      userAgent: String(req?.headers?.['user-agent'] || '').slice(0, 300),
+      details,
+    });
+  } catch (err) {
+    console.warn(`[AuditLog Warning] Failed to record ${action}:`, err.message);
+  }
 }
 
 function maskEmail(str) {
@@ -100,12 +124,24 @@ export async function setupSuperAdmin(req, res, next) {
       );
     }
 
-    if (typeof password !== 'string' || password.length < 8) {
+    if (typeof password !== 'string' || !password.trim() || password.length < 8) {
       return errorResponse(res, 'Password must be at least 8 characters long.', 'VALIDATION_ERROR', 400);
+    }
+    if (Buffer.byteLength(password, 'utf8') > 72) {
+      return errorResponse(res, 'Password cannot exceed 72 bytes.', 'VALIDATION_ERROR', 400);
     }
 
     const user = await bootstrapSuperAdmin({ name, email, password, setupKey });
+    await user.populate('roles');
     const token = generateToken(user);
+
+    await recordAuthAudit(req, {
+      action: 'SETUP_SUPER_ADMIN',
+      targetId: user._id,
+      targetName: user.email,
+      performedBy: user._id,
+      reason: 'Initial canonical Super Admin setup',
+    });
 
     res.cookie('fids_token', token, {
       ...getAuthCookieOptions(),
@@ -174,24 +210,80 @@ export async function login(req, res, next) {
     const maskedEmail = maskEmail(trimmedInput);
 
     if (!user) {
+      // Equalize bcrypt verification timing when user does not exist
+      await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
       console.warn(`[Auth] Login rejected: User not found for '${maskedEmail}' [DB: ${dbName} @ ${dbHost}]`);
+      await recordAuthAudit(req, {
+        action: 'LOGIN_FAILED',
+        targetName: maskedEmail,
+        reason: 'User not found',
+      });
       return errorResponse(res, 'Invalid email or password.', 'INVALID_CREDENTIALS', 401);
+    }
+
+    if (user.lockoutUntil && new Date(user.lockoutUntil) > new Date()) {
+      const waitMins = Math.max(1, Math.ceil((new Date(user.lockoutUntil).getTime() - Date.now()) / 60000));
+      await recordAuthAudit(req, {
+        action: 'LOGIN_FAILED',
+        targetId: user._id,
+        targetName: maskedEmail,
+        performedBy: user._id,
+        reason: 'Account temporarily locked due to repeated failed attempts',
+      });
+      return errorResponse(
+        res,
+        `Account temporarily locked due to multiple failed login attempts. Try again in ${waitMins} minute(s).`,
+        'ACCOUNT_LOCKED',
+        429
+      );
     }
 
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
+      const nextFailures = Number(user.failedLoginAttempts || 0) + 1;
+      const shouldLock = nextFailures >= MAX_FAILED_LOGIN_ATTEMPTS;
+      await User.updateOne(
+        { _id: user._id },
+        {
+          $set: {
+            failedLoginAttempts: shouldLock ? 0 : nextFailures,
+            ...(shouldLock ? { lockoutUntil: new Date(Date.now() + LOGIN_LOCKOUT_MS) } : {}),
+          },
+        }
+      );
       console.warn(`[Auth] Login rejected: Password mismatch for user '${maskedEmail}' [ID: ${user._id}, DB: ${dbName} @ ${dbHost}]`);
+      await recordAuthAudit(req, {
+        action: 'LOGIN_FAILED',
+        targetId: user._id,
+        targetName: maskedEmail,
+        performedBy: user._id,
+        reason: shouldLock ? 'Password mismatch (account locked)' : 'Password mismatch',
+      });
       return errorResponse(res, 'Invalid email or password.', 'INVALID_CREDENTIALS', 401);
     }
 
     if (user.status !== 'active') {
       console.warn(`[Auth] Login rejected: Account disabled for user '${maskedEmail}' [ID: ${user._id}, DB: ${dbName}]`);
+      await recordAuthAudit(req, {
+        action: 'LOGIN_FAILED',
+        targetId: user._id,
+        targetName: maskedEmail,
+        performedBy: user._id,
+        reason: 'Account disabled',
+      });
       return errorResponse(res, 'Your account has been disabled. Please contact the administrator.', 'ACCOUNT_DISABLED', 403);
     }
 
     const isSuperAdmin = (user.roles || []).some((r) => r.key === 'super_admin' && r.status !== 'inactive');
     if (isSuperAdmin && user.email !== CANONICAL_SUPER_ADMIN_EMAIL) {
       console.warn(`[Auth] Login rejected: Non-canonical Super Admin account '${maskedEmail}' blocked [ID: ${user._id}, DB: ${dbName}]`);
+      await recordAuthAudit(req, {
+        action: 'LOGIN_FAILED',
+        targetId: user._id,
+        targetName: maskedEmail,
+        performedBy: user._id,
+        reason: 'Non-canonical Super Admin account blocked',
+      });
       return errorResponse(res, 'Invalid email or password.', 'INVALID_CREDENTIALS', 401);
     }
     const assignedCompanyIds = resolveAssignedCompanyIds(user);
@@ -215,13 +307,24 @@ export async function login(req, res, next) {
       }
     }
 
-    // Update last login timestamp without invoking full document save hooks
+    // Reset failed login counter & update last login timestamp atomically
     const now = new Date();
-    await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: now } });
+    await User.updateOne(
+      { _id: user._id },
+      { $set: { lastLoginAt: now, failedLoginAttempts: 0, lockoutUntil: null } }
+    );
     user.lastLoginAt = now;
 
     const token = generateToken(user);
     console.log(`[Auth] Login successful: '${maskedEmail}' [ID: ${user._id}, SuperAdmin: ${isSuperAdmin}, DB: ${dbName} @ ${dbHost}]`);
+    await recordAuthAudit(req, {
+      action: 'LOGIN_SUCCESS',
+      targetId: user._id,
+      targetName: maskedEmail,
+      company: activeAssignedCompanies[0]?._id || assignedCompanyIds[0] || null,
+      performedBy: user._id,
+      details: { isSuperAdmin },
+    });
 
     res.cookie('fids_token', token, {
       ...getAuthCookieOptions(),
@@ -312,7 +415,39 @@ export async function login(req, res, next) {
 }
 
 export async function logout(req, res) {
-  res.clearCookie('fids_token', getAuthCookieOptions());
+  try {
+    let token = null;
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string') {
+      const bearerMatch = authHeader.trim().match(/^Bearer\s+(\S+)$/i);
+      if (bearerMatch) token = bearerMatch[1];
+    } else if (req.cookies && req.cookies.fids_token) {
+      token = req.cookies.fids_token;
+    }
+
+    if (token) {
+      try {
+        const decoded = verifyToken(token);
+        if (decoded?.id && mongoose.Types.ObjectId.isValid(decoded.id)) {
+          await User.updateOne(
+            { _id: decoded.id },
+            { $inc: { tokenVersion: 1 } }
+          );
+          await recordAuthAudit(req, {
+            action: 'LOGOUT',
+            targetId: decoded.id,
+            targetName: maskEmail(decoded.email || ''),
+            performedBy: decoded.id,
+            reason: 'User signed out and token invalidated',
+          });
+        }
+      } catch {
+        // Ignore invalid/expired token on logout while still clearing client cookie
+      }
+    }
+  } finally {
+    res.clearCookie('fids_token', getAuthCookieOptions());
+  }
   return successResponse(res, { message: 'Logged out successfully.' });
 }
 
@@ -403,16 +538,19 @@ export async function changePassword(req, res, next) {
     const settings = await getOrCreateGlobalSettings();
     const minPwdLen = settings?.security?.enforcePasswordMinLength || 8;
 
-    if (!currentPassword || !newPassword) {
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
       return errorResponse(res, 'Current password and new password are required.', 'VALIDATION_ERROR', 400);
     }
-    if (typeof newPassword !== 'string' || newPassword.length < minPwdLen) {
+    if (!newPassword.trim() || newPassword.length < minPwdLen) {
       return errorResponse(
         res,
         `New password must be at least ${minPwdLen} characters long.`,
         'VALIDATION_ERROR',
         400
       );
+    }
+    if (Buffer.byteLength(newPassword, 'utf8') > 72) {
+      return errorResponse(res, 'New password cannot exceed 72 bytes.', 'VALIDATION_ERROR', 400);
     }
 
     const user = await User.findById(req.user._id)
@@ -427,6 +565,14 @@ export async function changePassword(req, res, next) {
 
     const matchesCurrent = await user.comparePassword(currentPassword);
     if (!matchesCurrent) {
+      await recordAuthAudit(req, {
+        action: 'PASSWORD_CHANGE_FAILED',
+        targetId: user._id,
+        targetName: maskEmail(user.email),
+        company: resolveAssignedCompanyIds(user)[0] || null,
+        performedBy: user._id,
+        reason: 'Incorrect current password provided',
+      });
       return errorResponse(res, 'Current password is incorrect.', 'INVALID_CREDENTIALS', 401);
     }
 
@@ -460,9 +606,7 @@ export async function changePassword(req, res, next) {
 
     const newToken = generateToken(user);
     res.cookie('fids_token', newToken, {
-      httpOnly: true,
-      secure: env.nodeEnv === 'production',
-      sameSite: 'lax',
+      ...getAuthCookieOptions(),
       maxAge: 24 * 60 * 60 * 1000,
     });
 

@@ -28,7 +28,7 @@ router.get(
 );
 
 // RBAC Audit Trail (must precede /:id route)
-router.get('/audit-logs', requirePermission('roles.read', 'users.read'), listAuditLogs);
+router.get('/audit-logs', requirePermission('roles.read'), listAuditLogs);
 
 // Role catalog & statistics
 router.get('/templates', requirePermission('roles.read', 'roles.create'), getRoleTemplates);
@@ -39,7 +39,7 @@ router.post('/', requirePermission('roles.create'), createRole);
 router.get('/:id', requirePermission('roles.read'), getRole);
 router.get('/:id/history', requirePermission('roles.read'), getRoleHistory);
 router.patch('/:id', requirePermission('roles.update'), updateRole);
-router.delete('/:id', requirePermission('roles.delete', 'roles.update'), deleteRole);
+router.delete('/:id', requirePermission('roles.delete'), deleteRole);
 
 // Role duplication & status toggle
 router.post('/:id/duplicate', requirePermission('roles.create'), duplicateRole);

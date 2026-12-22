@@ -9,6 +9,8 @@ import BankStatement from '../models/BankStatement.js';
 import BankStatementEntry from '../models/BankStatementEntry.js';
 import { formatLedgerParticulars } from './ledgerReportService.js';
 import { isCashOrBankLedger } from './voucherService.js';
+import { escapeRegex } from '../utils/regex.js';
+import { sanitizeScalarFilter } from '../utils/dto.js';
 
 /**
  * Determine if a ledger is a Bank Account (vs Cash or General)
@@ -114,8 +116,9 @@ export async function getBankAccounts(companyId, query = {}) {
   const filter = { company: compId };
   if (!includeInactive) filter.isActive = true;
 
-  if (search && search.trim()) {
-    const sRegex = new RegExp(search.trim(), 'i');
+  const safeSearch = escapeRegex(search);
+  if (safeSearch) {
+    const sRegex = new RegExp(safeSearch, 'i');
     filter.$or = [
       { name: sRegex },
       { code: sRegex },
@@ -283,7 +286,7 @@ export async function createBankAccount(companyId, data, userId = null) {
   // Check duplicate ledger name within company
   const existingName = await Ledger.findOne({
     company: compId,
-    name: new RegExp(`^${name.trim()}$`, 'i'),
+    name: new RegExp(`^${escapeRegex(name, 200)}$`, 'i'),
   }).lean();
 
   if (existingName) {
@@ -1509,11 +1512,12 @@ export async function getBankStatements(companyId, query = {}) {
   const { bankLedgerId, search, limit = 50, page = 1 } = query;
 
   const filter = { company: compId };
-  if (bankLedgerId) {
+  if (bankLedgerId && mongoose.Types.ObjectId.isValid(bankLedgerId)) {
     filter.bankLedger = new mongoose.Types.ObjectId(bankLedgerId);
   }
-  if (search && search.trim()) {
-    const sRegex = new RegExp(search.trim(), 'i');
+  const safeSearch = escapeRegex(search);
+  if (safeSearch) {
+    const sRegex = new RegExp(safeSearch, 'i');
     filter.$or = [{ fileName: sRegex }, { notes: sRegex }];
   }
 
@@ -1574,14 +1578,15 @@ export async function getBankStatementEntries(companyId, query = {}) {
 
   const filter = { company: compId };
 
-  if (statementId) {
+  if (statementId && mongoose.Types.ObjectId.isValid(statementId)) {
     filter.statement = new mongoose.Types.ObjectId(statementId);
   }
-  if (bankLedgerId) {
+  if (bankLedgerId && mongoose.Types.ObjectId.isValid(bankLedgerId)) {
     filter.bankLedger = new mongoose.Types.ObjectId(bankLedgerId);
   }
-  if (status && status !== 'all') {
-    filter.status = status;
+  const statusFilter = sanitizeScalarFilter(status);
+  if (statusFilter && statusFilter !== 'all') {
+    filter.status = statusFilter;
   }
   if (fromDate || toDate) {
     filter.date = {};
@@ -1596,8 +1601,9 @@ export async function getBankStatementEntries(companyId, query = {}) {
       filter.date.$lte = tDate;
     }
   }
-  if (search && search.trim()) {
-    const sRegex = new RegExp(search.trim(), 'i');
+  const safeSearch = escapeRegex(search);
+  if (safeSearch) {
+    const sRegex = new RegExp(safeSearch, 'i');
     const searchConditions = [
       { narration: sRegex },
       { referenceNumber: sRegex },

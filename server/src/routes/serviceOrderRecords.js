@@ -9,13 +9,14 @@ import {
   calculateTaxes,
   getNextNumber,
 } from '../controllers/serviceOrderRecordController.js';
-import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireCompanyAccess, requireBranchAccess } from '../middleware/auth.js';
 
 const router = Router({ mergeParams: true });
 
 router.use(authenticate);
 
 router.use(requireCompanyAccess('companyId'));
+router.use(requireBranchAccess({ required: false, allowConsolidated: true }));
 
 // Tax calculation helper endpoint
 router.post(
@@ -62,14 +63,14 @@ router.put(
 // Approve SOR
 router.post(
   '/:id/approve',
-  requirePermission('vouchers.update'),
+  requirePermission('vouchers.approve'),
   approve
 );
 
 // Cancel SOR
 router.post(
   '/:id/cancel',
-  requirePermission('vouchers.update', 'vouchers.delete'),
+  requirePermission('vouchers.cancel', 'vouchers.reverse'),
   cancel
 );
 

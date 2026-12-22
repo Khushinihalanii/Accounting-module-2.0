@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   UserCheck,
   Plus,
@@ -184,33 +185,23 @@ export default function EmployeesPage() {
 
     const rows = employees.map((e) => [
       e.employeeCode || '',
-      `"${(e.fullName || '').replace(/"/g, '""')}"`,
-      `"${(e.department || '').replace(/"/g, '""')}"`,
-      `"${(e.designation || '').replace(/"/g, '""')}"`,
+      e.fullName || '',
+      e.department || '',
+      e.designation || '',
       e.employmentType || '',
       e.employmentStatus || '',
       e.joiningDate ? new Date(e.joiningDate).toISOString().slice(0, 10) : '',
       e.officialEmail || '',
       e.mobile || '',
-      `"${(e.branchId?.name || 'All Branches').replace(/"/g, '""')}"`,
+      e.branchId?.name || 'All Branches',
       e.workLocation || '',
-      `"${(e.city || '').replace(/"/g, '""')}"`,
-      `"${(typeof e.state === 'object' ? e.state?.name || e.state?.code || '' : e.state || '').replace(/"/g, '""')}"`,
+      e.city || '',
+      typeof e.state === 'object' ? e.state?.name || e.state?.code || '' : e.state || '',
       e.maskedPan || (e.pan ? `${e.pan.slice(0, 2)}••••••${e.pan.slice(8)}` : ''),
       e.financialProfileStatus || 'Pending',
     ]);
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Employees_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(`Employees_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   const getStatusBadge = (status) => {

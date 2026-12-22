@@ -212,26 +212,29 @@ export async function listCompanies(req, res, next) {
       query._id = { $in: assigned };
     }
 
-    if (status) {
+    if (typeof status === 'string' && ['active', 'inactive', 'archived'].includes(status)) {
       query.status = status;
     }
 
-    if (search) {
+    if (typeof search === 'string' && search.trim()) {
+      const safeSearch = search.trim().slice(0, 100).replace(/[/\-\\^$*+?.()|[\]{}]/g, '\\$&');
       query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { mailingName: { $regex: search, $options: 'i' } },
-        { city: { $regex: search, $options: 'i' } },
-        { state: { $regex: search, $options: 'i' } },
+        { name: { $regex: safeSearch, $options: 'i' } },
+        { mailingName: { $regex: safeSearch, $options: 'i' } },
+        { city: { $regex: safeSearch, $options: 'i' } },
+        { state: { $regex: safeSearch, $options: 'i' } },
       ];
     }
 
-    const skip = (parseInt(page, 10) - 1) * parseInt(limit, 10);
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+    const skip = (pageNum - 1) * limitNum;
     const [companies, total] = await Promise.all([
       Company.find(query)
         .populate('group', 'name')
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(parseInt(limit, 10)),
+        .limit(limitNum),
       Company.countDocuments(query),
     ]);
 
@@ -786,6 +789,11 @@ export async function createCompany(req, res, next) {
     compObj.branchCount = req.isSuperAdmin ? null : 0;
     compObj.lastEntryDate = null;
     compObj.companyAdminCount = initialAdminUser ? 1 : 0;
+
+    if (temporaryPassword) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Pragma', 'no-cache');
+    }
 
     return successResponse(
       res,
@@ -1391,6 +1399,11 @@ export async function provisionCompanyAdmin(req, res, next) {
         'DUPLICATE_RECORD',
         409
       );
+    }
+
+    if (result.temporaryPassword) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Pragma', 'no-cache');
     }
 
     return successResponse(

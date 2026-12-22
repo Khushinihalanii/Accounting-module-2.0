@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { budgetsApi } from '../../api/budgets.js';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
@@ -312,32 +313,24 @@ export default function BudgetVsActualPage({ embedded = false }) {
     ];
 
     const rows = reportItems.map((item) => [
-      `"${item.budgetName || ''}"`,
-      `"${item.financialYear || ''}"`,
-      `"${item.allocationType || ''}"`,
-      `"${item.entityName || ''}"`,
-      `"${item.entityCode || ''}"`,
+      item.budgetName || '',
+      item.financialYear || '',
+      item.allocationType || '',
+      item.entityName || '',
+      item.entityCode || '',
       item.budgetAmount || 0,
       item.actualAmount || 0,
       item.variance || 0,
       item.remainingAmount || 0,
       item.overBudgetAmount || 0,
       item.utilizationPercentage || 0,
-      `"${item.status || ''}"`,
+      item.status || '',
     ]);
 
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute(
-      'download',
-      `Budget_Vs_Actual_${selectedCompany?.name || 'Report'}_${new Date().toISOString().split('T')[0]}.csv`
+    downloadCsvBlob(
+      `Budget_Vs_Actual_${selectedCompany?.name || 'Report'}_${new Date().toISOString().split('T')[0]}.csv`,
+      buildCsvText(headers, rows)
     );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   };
 
   // Helpers for Status Pill

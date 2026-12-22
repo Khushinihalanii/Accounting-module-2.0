@@ -96,6 +96,14 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    failedLoginAttempts: {
+      type: Number,
+      default: 0,
+    },
+    lockoutUntil: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -110,16 +118,11 @@ userSchema.index({ assignedBranches: 1 });
 // Hash password before saving
 userSchema.pre('save', async function (next) {
   if (!this.isModified('passwordHash')) return next();
-  // Prevent double-hashing if already a valid bcrypt hash
-  if (
-    typeof this.passwordHash === 'string' &&
-    (this.passwordHash.startsWith('$2a$') || this.passwordHash.startsWith('$2b$')) &&
-    this.passwordHash.length === 60
-  ) {
+  if (this.$locals?.skipPasswordHash === true) {
     return next();
   }
   try {
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     this.passwordHash = await bcrypt.hash(this.passwordHash, salt);
     next();
   } catch (error) {

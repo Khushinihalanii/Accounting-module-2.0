@@ -19,7 +19,7 @@ import { successResponse, errorResponse } from '../utils/response.js';
  * Validates and builds the server-verified report branch authorization scope
  * before executing any financial statement or analytical report query.
  */
-async function buildScopedReportQuery(req, companyId) {
+export async function buildScopedReportQuery(req, companyId) {
   const rawBranchParam = extractRawBranchParam(req);
   const resolved = await resolveAuthorizedBranchReadFilter(req, companyId, rawBranchParam, {
     strictConsolidatedPermission: true,

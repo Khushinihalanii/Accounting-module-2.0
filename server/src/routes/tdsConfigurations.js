@@ -122,19 +122,19 @@ router.get(
 // Create, Update, Delete
 router.post(
   '/',
-  requirePermission('ledgers.read', 'accounting_groups.read', 'companies.read'),
+  requirePermission('tds_configuration.create'),
   createRule
 );
 
 router.put(
   '/:id',
-  requirePermission('ledgers.read', 'accounting_groups.read', 'companies.read'),
+  requirePermission('tds_configuration.update'),
   updateRule
 );
 
 router.delete(
   '/:id',
-  requirePermission('ledgers.read', 'accounting_groups.read', 'companies.read'),
+  requirePermission('tds_configuration.delete'),
   deleteRule
 );
 

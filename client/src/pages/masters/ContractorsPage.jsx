@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Briefcase,
   Plus,
@@ -164,30 +165,26 @@ export default function ContractorsPage() {
     ];
 
     const rows = contractors.map((c) => [
-      `"${c.contractorCode || ''}"`,
-      `"${(c.contractorName || '').replace(/"/g, '""')}"`,
-      `"${c.contractorType || ''}"`,
-      `"${(c.contactPerson || '').replace(/"/g, '""')}"`,
-      `"${c.mobile || ''}"`,
-      `"${c.email || ''}"`,
-      `"${c.gstin || ''}"`,
-      `"${c.pan || ''}"`,
-      `"${c.tdsApplicable ? 'Yes' : 'No'}"`,
-      `"${c.tdsSection || ''}"`,
-      `"${c.tdsRate || 0}"`,
-      `"${c.openingBalance || 0}"`,
-      `"${c.openingBalanceType || 'Cr'}"`,
-      `"${c.status || 'Active'}"`,
+      c.contractorCode || '',
+      c.contractorName || '',
+      c.contractorType || '',
+      c.contactPerson || '',
+      c.mobile || '',
+      c.email || '',
+      c.gstin || '',
+      c.pan || '',
+      c.tdsApplicable ? 'Yes' : 'No',
+      c.tdsSection || '',
+      c.tdsRate || 0,
+      c.openingBalance || 0,
+      c.openingBalanceType || 'Cr',
+      c.status || 'Active',
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Contractors_${selectedCompany?.code || 'Export'}_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(
+      `Contractors_${selectedCompany?.code || 'Export'}_${new Date().toISOString().slice(0, 10)}.csv`,
+      buildCsvText(headers, rows)
+    );
   };
 
   return (

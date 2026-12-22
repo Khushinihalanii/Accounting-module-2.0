@@ -1,11 +1,12 @@
 import express from 'express';
-import { authenticate, requireCompanyAccess, requirePermission } from '../middleware/auth.js';
+import { authenticate, requireCompanyAccess, requireBranchAccess, requirePermission } from '../middleware/auth.js';
 import * as controller from '../controllers/bankingController.js';
 
 const router = express.Router({ mergeParams: true });
 
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
+router.use(requireBranchAccess({ required: false, allowConsolidated: true }));
 
 // 1. Bank Accounts Master
 router.get(
@@ -35,13 +36,13 @@ router.get(
 
 router.post(
   '/reconciliation/reconcile',
-  requirePermission('banking.reconcile', 'banking.manage', 'vouchers.update'),
+  requirePermission('banking.reconcile', 'banking.manage'),
   controller.reconcileTransactions
 );
 
 router.post(
   '/reconciliation/unmatch',
-  requirePermission('banking.unmatch', 'banking.manage', 'vouchers.update'),
+  requirePermission('banking.unmatch', 'banking.manage'),
   controller.unmatchTransaction
 );
 
@@ -90,13 +91,13 @@ router.get(
 
 router.post(
   '/statements/manual-match',
-  requirePermission('banking.reconcile', 'banking.manage', 'vouchers.update'),
+  requirePermission('banking.reconcile', 'banking.manage'),
   controller.manualMatchStatementEntry
 );
 
 router.post(
   '/statements/entries/:entryId/unmatch',
-  requirePermission('banking.unmatch', 'banking.manage', 'vouchers.update'),
+  requirePermission('banking.unmatch', 'banking.manage'),
   controller.unmatchStatementEntry
 );
 

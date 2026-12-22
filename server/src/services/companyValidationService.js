@@ -339,12 +339,15 @@ export function validatePhoneAndMobile({
 export function validateOptionalWebsite(rawWebsite) {
   const trimmed = String(rawWebsite ?? '').trim();
   if (!trimmed) return { valid: true, value: '' };
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+    return { valid: false, message: 'Website must use http:// or https://.' };
+  }
   try {
-    const url = new URL(trimmed.startsWith('http://') || trimmed.startsWith('https://') ? trimmed : `https://${trimmed}`);
-    if (!url.hostname || !url.hostname.includes('.')) {
+    const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || !url.hostname.includes('.')) {
       return { valid: false, message: 'Website must be a valid domain URL (e.g. https://www.company.com).' };
     }
-    return { valid: true, value: trimmed };
+    return { valid: true, value: url.href };
   } catch {
     return { valid: false, message: 'Website must be a valid URL (e.g. https://www.company.com).' };
   }

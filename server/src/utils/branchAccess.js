@@ -44,7 +44,7 @@ export function getUserBranchAuthContext(req) {
   const canAccessAllBranches =
     isSuperAdmin ||
     req?.canAccessAllBranches === true ||
-    req?.isBreederSupervisor === true ||
+    (req?.isBreederSupervisor === true && req?.activeRoleContext === 'supervisor') ||
     req?.user?.allBranchesAccess === true ||
     (req?.user?.allBranchesAccess !== false &&
       (hasEffectivePermission(req, 'branches.manage') ||

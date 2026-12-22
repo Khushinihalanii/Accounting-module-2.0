@@ -9,12 +9,13 @@ import {
   postVoucher,
   listPostingsHistory,
 } from '../controllers/interestController.js';
-import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireCompanyAccess, requireBranchAccess } from '../middleware/auth.js';
 
 const router = Router({ mergeParams: true });
 
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
+router.use(requireBranchAccess({ required: false, allowConsolidated: true }));
 
 // 1. Calculate Interest on Overdue Bills & Generate Report
 router.get(
@@ -26,7 +27,7 @@ router.get(
 // 2. Post Accounting Voucher for Reviewed Interest Items
 router.post(
   '/post-voucher',
-  requirePermission('interest_calculation.post', 'vouchers.create'),
+  requirePermission('interest_calculation.post'),
   postVoucher
 );
 

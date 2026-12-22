@@ -41,6 +41,7 @@ export async function getDailyLogOpeningCounts(req, res, next) {
       shedId: req.query.shedId,
       flockId: req.query.flockId,
       logDate: req.query.logDate,
+      branchId: req.branchId || null,
     });
     return successResponse(res, data);
   } catch (err) {

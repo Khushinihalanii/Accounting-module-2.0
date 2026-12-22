@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   BadgePercent,
   Plus,
@@ -158,7 +159,7 @@ export default function GstConfigurationsPage() {
 
     const rows = configs.map((c) => [
       c.taxCode || '',
-      `"${(c.taxName || '').replace(/"/g, '""')}"`,
+      c.taxName || '',
       c.gstRate ?? 0,
       c.cgstRate ?? 0,
       c.sgstRate ?? 0,
@@ -167,23 +168,13 @@ export default function GstConfigurationsPage() {
       c.applicableFor || 'Both',
       c.hsnSacCode || '',
       c.isRcmApplicable ? 'Yes' : 'No',
-      `"${(c.outputCgstLedgerId?.name || '').replace(/"/g, '""')}"`,
-      `"${(c.outputSgstLedgerId?.name || '').replace(/"/g, '""')}"`,
-      `"${(c.outputIgstLedgerId?.name || '').replace(/"/g, '""')}"`,
+      c.outputCgstLedgerId?.name || '',
+      c.outputSgstLedgerId?.name || '',
+      c.outputIgstLedgerId?.name || '',
       c.status || 'Active',
     ]);
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `GST_Tax_Configurations_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(`GST_Tax_Configurations_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   return (

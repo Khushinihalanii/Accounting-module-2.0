@@ -44,19 +44,19 @@ router.get(
 // CRUD
 router.post(
   '/',
-  requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read'),
+  requirePermission('service_charges_others.create'),
   createCharge
 );
 
 router.put(
   '/:id',
-  requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read'),
+  requirePermission('service_charges_others.update'),
   updateCharge
 );
 
 router.delete(
   '/:id',
-  requirePermission('companies.read', 'ledgers.read', 'accounting_groups.read'),
+  requirePermission('service_charges_others.delete'),
   deleteCharge
 );
 

@@ -1,19 +1,48 @@
 import Group from '../models/Group.js';
 import Company from '../models/Company.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { resolveAssignedCompanyIds } from '../utils/tenantScope.js';
+
+function escapeRegex(str) {
+  return str.replace(/[/\-\\^$*+?.()|[\]{}]/g, '\\$&');
+}
+
+function sanitizeGroupForActor(groupDoc, isSuperAdmin, assignedSet) {
+  if (isSuperAdmin || !groupDoc) return groupDoc;
+  const obj = typeof groupDoc.toObject === 'function' ? groupDoc.toObject() : { ...groupDoc };
+  if (Array.isArray(obj.members)) {
+    obj.members = obj.members.filter((m) => {
+      const mId = m && typeof m === 'object' ? String(m._id || m) : String(m);
+      return assignedSet.has(mId);
+    });
+  }
+  return obj;
+}
 
 export async function listGroups(req, res, next) {
   try {
     const { search, status } = req.query;
     const query = {};
+    const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
+    const assignedSet = new Set(assignedCompanyIds);
 
-    if (status) query.status = status;
-    if (search) {
+    if (!req.isSuperAdmin) {
+      if (assignedCompanyIds.length === 0) {
+        return successResponse(res, { groups: [] });
+      }
+      query.members = { $in: assignedCompanyIds };
+    }
+
+    if (typeof status === 'string' && ['active', 'inactive'].includes(status)) {
+      query.status = status;
+    }
+    if (typeof search === 'string' && search.trim()) {
+      const safeRegex = escapeRegex(search.trim().slice(0, 100));
       query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { mailingName: { $regex: search, $options: 'i' } },
-        { state: { $regex: search, $options: 'i' } },
-        { city: { $regex: search, $options: 'i' } },
+        { name: { $regex: safeRegex, $options: 'i' } },
+        { mailingName: { $regex: safeRegex, $options: 'i' } },
+        { state: { $regex: safeRegex, $options: 'i' } },
+        { city: { $regex: safeRegex, $options: 'i' } },
       ];
     }
 
@@ -21,7 +50,11 @@ export async function listGroups(req, res, next) {
       .populate('members', 'name mailingName city state status currencyCode currencySymbol financialYearFrom')
       .sort({ name: 1 });
 
-    return successResponse(res, { groups });
+    const scopedGroups = req.isSuperAdmin
+      ? groups
+      : groups.map((g) => sanitizeGroupForActor(g, false, assignedSet));
+
+    return successResponse(res, { groups: scopedGroups });
   } catch (err) {
     next(err);
   }
@@ -107,6 +140,17 @@ export async function getGroup(req, res, next) {
 
     if (!group) {
       return errorResponse(res, 'Group company not found.', 'NOT_FOUND', 404);
+    }
+
+    if (!req.isSuperAdmin) {
+      const assignedSet = new Set(resolveAssignedCompanyIds(req.user));
+      const hasMemberAccess = (group.members || []).some((m) =>
+        assignedSet.has(m && typeof m === 'object' ? String(m._id || m) : String(m))
+      );
+      if (!hasMemberAccess) {
+        return errorResponse(res, 'Cross-company group access denied.', 'FORBIDDEN', 403);
+      }
+      return successResponse(res, { group: sanitizeGroupForActor(group, false, assignedSet) });
     }
 
     return successResponse(res, { group });

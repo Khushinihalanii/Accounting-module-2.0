@@ -24,15 +24,27 @@ function sanitizeImageOrUrl(val, fallback = '') {
   if (!val || typeof val !== 'string') return '';
   const trimmed = val.trim();
   if (!trimmed) return '';
+  if (trimmed.length > 2 * 1024 * 1024) {
+    throw Object.assign(new Error('Branding image exceeds maximum allowed size (1.5 MB).'), {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+    });
+  }
+  if (/[\r\n\0"<>]/.test(trimmed)) {
+    throw Object.assign(new Error('Invalid characters in logo URL or image data URI.'), {
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+    });
+  }
   if (
     trimmed.startsWith('https://') ||
     trimmed.startsWith('http://') ||
-    trimmed.startsWith('/') ||
-    /^data:image\/(png|jpeg|jpg|webp|svg\+xml|gif|x-icon);base64,/i.test(trimmed)
+    (trimmed.startsWith('/') && !trimmed.startsWith('//')) ||
+    /^data:image\/(?:png|jpeg|jpg|webp|gif|x-icon);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
   ) {
     return trimmed;
   }
-  throw Object.assign(new Error('Invalid logo URL or image data URI.'), {
+  throw Object.assign(new Error('Invalid logo URL or image data URI. Allowed formats: PNG, JPG, WEBP, GIF, ICO, or HTTPS URL.'), {
     statusCode: 400,
     code: 'VALIDATION_ERROR',
   });

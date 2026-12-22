@@ -149,7 +149,7 @@ export async function remove(req, res, next) {
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     const existing = await getReceivableInvoiceById(companyId, req.params.id);
     assertDocumentBranchAccess(req, existing, 'delete invoices for');
-    const result = await deleteReceivableInvoice(companyId, req.params.id, Boolean(req.isSuperAdmin));
+    const result = await deleteReceivableInvoice(companyId, req.params.id, Boolean(req.isSuperAdmin), req.user?._id || null);
     return successResponse(res, result, 'Receivable invoice deleted successfully');
   } catch (err) {
     next(err);

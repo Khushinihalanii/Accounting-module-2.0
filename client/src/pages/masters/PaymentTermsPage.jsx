@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Clock,
   Plus,
@@ -158,7 +159,7 @@ export default function PaymentTermsPage() {
 
     const rows = paymentTerms.map((t) => [
       t.termCode || '',
-      `"${(t.termName || '').replace(/"/g, '""')}"`,
+      t.termName || '',
       t.creditPeriodDays ?? 0,
       t.paymentDueDays ?? 0,
       t.gracePeriodDays ?? 0,
@@ -168,21 +169,11 @@ export default function PaymentTermsPage() {
       t.overdueInterestType || 'None',
       t.applicableFor || 'Both',
       t.isDefault ? 'Yes' : 'No',
-      `"${(t.branchId?.name || 'All Branches').replace(/"/g, '""')}"`,
+      t.branchId?.name || 'All Branches',
       t.status || 'Active',
     ]);
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Payment_Terms_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(`Payment_Terms_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   const defaultTerm = paymentTerms.find((t) => t.isDefault);

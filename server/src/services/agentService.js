@@ -6,6 +6,47 @@ import CostCentre from '../models/CostCentre.js';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import MasterSequence from '../models/MasterSequence.js';
 import User from '../models/User.js';
+import { escapeRegex } from '../utils/regex.js';
+import { pickAllowedFields, sanitizeScalarFilter, safeSortField } from '../utils/dto.js';
+
+const AGENT_WRITABLE_FIELDS = [
+  'branchId',
+  'agentName',
+  'agentType',
+  'contactPerson',
+  'mobile',
+  'alternateMobile',
+  'email',
+  'address',
+  'addressLine2',
+  'city',
+  'state',
+  'stateCode',
+  'pinCode',
+  'country',
+  'pan',
+  'gstin',
+  'commissionType',
+  'commissionRate',
+  'fixedCommissionAmount',
+  'commissionBasis',
+  'tdsApplicable',
+  'tdsSection',
+  'tdsRate',
+  'tdsThreshold',
+  'tdsConfigurationId',
+  'effectiveFrom',
+  'effectiveTo',
+  'commissionExpenseLedgerId',
+  'agentPayableLedgerId',
+  'tdsPayableLedgerId',
+  'costCentreId',
+  'paymentTerms',
+  'status',
+  'remarks',
+];
+
+const AGENT_SORT_FIELDS = ['createdAt', 'updatedAt', 'agentName', 'agentCode', 'status', 'commissionRate'];
 
 // Regex constants
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -337,8 +378,10 @@ export async function createAgent(companyId, data, userId = null) {
 
   const assignedCode = await allocateNextAgentCode(companyId);
 
+  const safeInput = pickAllowedFields(data, AGENT_WRITABLE_FIELDS);
+
   const payload = {
-    ...data,
+    ...safeInput,
     companyId,
     agentCode: assignedCode,
     agentName: data.agentName.trim(),
@@ -384,37 +427,41 @@ export async function createAgent(companyId, data, userId = null) {
 export async function listAgents(companyId, query = {}) {
   const filter = { companyId };
 
-  if (query.status && query.status !== 'all' && query.status !== 'All') {
-    filter.status = query.status;
+  const statusFilter = sanitizeScalarFilter(query.status);
+  if (statusFilter && statusFilter !== 'all' && statusFilter !== 'All') {
+    filter.status = statusFilter;
   }
 
-  if (query.agentType && query.agentType !== 'all' && query.agentType !== 'All') {
-    filter.agentType = query.agentType;
+  const agentTypeFilter = sanitizeScalarFilter(query.agentType);
+  if (agentTypeFilter && agentTypeFilter !== 'all' && agentTypeFilter !== 'All') {
+    filter.agentType = agentTypeFilter;
   }
 
-  if (query.commissionType && query.commissionType !== 'all' && query.commissionType !== 'All') {
-    filter.commissionType = query.commissionType;
+  const commissionTypeFilter = sanitizeScalarFilter(query.commissionType);
+  if (commissionTypeFilter && commissionTypeFilter !== 'all' && commissionTypeFilter !== 'All') {
+    filter.commissionType = commissionTypeFilter;
   }
 
   if (query.tdsApplicable !== undefined && query.tdsApplicable !== 'all' && query.tdsApplicable !== 'All') {
     filter.tdsApplicable = query.tdsApplicable === 'true' || query.tdsApplicable === true;
   }
 
-  if (query.branchId && query.branchId !== 'all') {
-    filter.branchId = query.branchId;
+  const branchFilter = sanitizeScalarFilter(query.branchId);
+  if (branchFilter && branchFilter !== 'all' && mongoose.Types.ObjectId.isValid(branchFilter)) {
+    filter.branchId = branchFilter;
   }
 
-  if (query.search && query.search.trim()) {
-    const s = query.search.trim();
+  const safeSearch = escapeRegex(query.search);
+  if (safeSearch) {
     filter.$or = [
-      { agentName: { $regex: s, $options: 'i' } },
-      { agentCode: { $regex: s, $options: 'i' } },
-      { contactPerson: { $regex: s, $options: 'i' } },
-      { mobile: { $regex: s, $options: 'i' } },
-      { email: { $regex: s, $options: 'i' } },
-      { pan: { $regex: s, $options: 'i' } },
-      { gstin: { $regex: s, $options: 'i' } },
-      { city: { $regex: s, $options: 'i' } },
+      { agentName: { $regex: safeSearch, $options: 'i' } },
+      { agentCode: { $regex: safeSearch, $options: 'i' } },
+      { contactPerson: { $regex: safeSearch, $options: 'i' } },
+      { mobile: { $regex: safeSearch, $options: 'i' } },
+      { email: { $regex: safeSearch, $options: 'i' } },
+      { pan: { $regex: safeSearch, $options: 'i' } },
+      { gstin: { $regex: safeSearch, $options: 'i' } },
+      { city: { $regex: safeSearch, $options: 'i' } },
     ];
   }
 
@@ -422,7 +469,7 @@ export async function listAgents(companyId, query = {}) {
   const limit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 50));
   const skip = (page - 1) * limit;
 
-  const sortField = query.sortField || 'createdAt';
+  const sortField = safeSortField(query.sortField, AGENT_SORT_FIELDS, 'createdAt');
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
   const sort = { [sortField]: sortOrder };
 
@@ -526,13 +573,7 @@ export async function updateAgent(companyId, id, data, userId = null) {
 
   await validateAgentData(companyId, data, id);
 
-  const updateFields = { ...data };
-
-  // Permanent locks & safety guards
-  delete updateFields._id;
-  delete updateFields.companyId;
-  delete updateFields.agentCode; // Immutable
-  delete updateFields.createdAt;
+  const updateFields = pickAllowedFields(data, AGENT_WRITABLE_FIELDS);
 
   if (updateFields.agentName) {
     updateFields.agentName = updateFields.agentName.trim();

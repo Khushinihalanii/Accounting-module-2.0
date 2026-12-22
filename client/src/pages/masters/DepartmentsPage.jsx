@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Building,
   Plus,
@@ -149,26 +150,16 @@ export default function DepartmentsPage() {
 
     const rows = departments.map((d) => [
       d.departmentCode || '',
-      `"${(d.departmentName || '').replace(/"/g, '""')}"`,
-      `"${(d.departmentHead || '').replace(/"/g, '""')}"`,
-      `"${(d.parentDepartmentId?.departmentName || '').replace(/"/g, '""')}"`,
-      `"${(d.costCentreId?.name || '').replace(/"/g, '""')}"`,
-      `"${(d.branchId?.name || 'All Branches').replace(/"/g, '""')}"`,
+      d.departmentName || '',
+      d.departmentHead || '',
+      d.parentDepartmentId?.departmentName || '',
+      d.costCentreId?.name || '',
+      d.branchId?.name || 'All Branches',
       d.status || 'Active',
-      `"${(d.description || '').replace(/"/g, '""')}"`,
+      d.description || '',
     ]);
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Departments_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(`Departments_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   return (

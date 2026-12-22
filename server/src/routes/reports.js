@@ -18,6 +18,20 @@ const router = Router({ mergeParams: true });
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
 
+// Enforce explicit -reports.read negative override before allowing ledger/voucher report fallbacks
+router.use((req, res, next) => {
+  if (!req.isSuperAdmin && req.revokedPermissions instanceof Set && req.revokedPermissions.has('reports.read')) {
+    return res.status(403).json({
+      success: false,
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Forbidden. Financial report access has been explicitly revoked.',
+      },
+    });
+  }
+  next();
+});
+
 // Dashboard summary route - accessible by users with reports.read, ledgers.read, or companies.read
 router.get(
   '/dashboard-summary',

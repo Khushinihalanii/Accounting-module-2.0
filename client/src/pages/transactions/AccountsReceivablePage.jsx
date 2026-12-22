@@ -7,6 +7,7 @@ import { listBranches } from '../../api/branches.js';
 import { receivableInvoicesApi } from '../../api/receivableInvoices.js';
 import { outstandingApi } from '../../api/outstanding.js';
 import { formatINR } from '../../utils/currency.js';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import ReceivableInvoiceModal from './ReceivableInvoiceModal.jsx';
 import ReceivableInvoiceDisplayModal from './ReceivableInvoiceDisplayModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
@@ -255,7 +256,7 @@ export default function AccountsReceivablePage() {
       inv.invoiceNumber,
       new Date(inv.invoiceDate).toISOString().slice(0, 10),
       new Date(inv.dueDate).toISOString().slice(0, 10),
-      `"${(inv.customerName || '').replace(/"/g, '""')}"`,
+      inv.customerName || '',
       inv.customerGstin || '',
       inv.taxableTotal || 0,
       inv.gstTotal || 0,
@@ -264,14 +265,7 @@ export default function AccountsReceivablePage() {
       inv.balanceDue || 0,
       inv.paymentStatus || inv.status,
     ]);
-    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `receivable_invoices_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsvBlob(`receivable_invoices_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   const metrics = useMemo(

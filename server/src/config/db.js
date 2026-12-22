@@ -1,6 +1,6 @@
 import dns from 'node:dns';
 import mongoose from 'mongoose';
-import { execSync } from 'child_process';
+import { execFileSync } from 'node:child_process';
 import { env, getMongoTargetSummary } from './env.js';
 
 if (!process.env.RENDER && !process.env.VERCEL && process.env.NODE_ENV !== 'production') {
@@ -166,8 +166,11 @@ async function resolveSrvFallback(uri) {
       ]);
       hosts = (records || []).map((r) => `${String(r.name).replace(/\.$/, '')}:${r.port || 27017}`);
     } catch {
-      if (process.platform === 'win32') {
-        const out = execSync(`nslookup -type=SRV _mongodb._tcp.${host}`, { timeout: 4000 }).toString();
+      if (process.platform === 'win32' && /^[A-Za-z0-9.-]+$/.test(host)) {
+        const out = execFileSync('nslookup', ['-type=SRV', `_mongodb._tcp.${host}`], {
+          timeout: 4000,
+          shell: false,
+        }).toString();
         const lines = out.split(/\r?\n/);
         for (const line of lines) {
           const m = line.match(/svr hostname\s*=\s*([^\s]+)/i);
@@ -403,6 +406,7 @@ export async function connectDB(uri = getEffectiveUri()) {
   }
 
   const target = getMongoTargetSummary(normalizedUri);
+  const isLocalHost = ['127.0.0.1', 'localhost', '::1'].includes(String(target.host || '').toLowerCase());
   const connectOptions = {
     serverSelectionTimeoutMS: 8000,
     connectTimeoutMS: 8000,
@@ -410,7 +414,7 @@ export async function connectDB(uri = getEffectiveUri()) {
     heartbeatFrequencyMS: 10000,
     maxPoolSize: process.env.VERCEL ? 5 : 20,
     autoIndex: env.nodeEnv !== 'production',
-    ...(target.isAtlas ? { tls: true } : {}),
+    ...(target.isAtlas || (!isLocalHost && target.isTls) ? { tls: true } : {}),
   };
 
   connectionPromise = (async () => {
@@ -458,7 +462,7 @@ export async function connectDB(uri = getEffectiveUri()) {
           } catch (fallbackError) {
             const classifiedFallback = recordDbError(fallbackError);
             console.error(
-              `[Database] Connection status: ERROR (${classifiedFallback.category}) | Host: ${target.host} | Database: ${target.databaseName} | Error: ${fallbackError.message}`
+              `[Database] Connection status: ERROR (${classifiedFallback.category}) | Host: ${target.host} | Database: ${target.databaseName} | Error: ${maskMongoUri(fallbackError.message)}`
             );
           }
         }
@@ -466,7 +470,7 @@ export async function connectDB(uri = getEffectiveUri()) {
 
       dbState.lastPingAt = 0;
       console.error(
-        `[Database] Connection status: ERROR (${classified.category}) | Host: ${target.host} | Database: ${target.databaseName} | Error: ${error.message}`
+        `[Database] Connection status: ERROR (${classified.category}) | Host: ${target.host} | Database: ${target.databaseName} | Error: ${maskMongoUri(error.message)}`
       );
       throw error;
     }

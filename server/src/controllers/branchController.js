@@ -4,9 +4,13 @@ import BranchGroup from '../models/BranchGroup.js';
 import Company from '../models/Company.js';
 import Voucher from '../models/Voucher.js';
 import Transaction from '../models/Transaction.js';
+import AuditLog from '../models/AuditLog.js';
+import { getClientIp } from '../utils/tenantScope.js';
 import { GST_STATE_MAP, normalizeIndianState } from '../utils/gstUtils.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { getUserBranchAuthContext } from '../utils/branchAccess.js';
+import { escapeRegex } from '../utils/regex.js';
+import { sanitizeScalarFilter } from '../utils/dto.js';
 import {
   previewNextCode,
   allocateNextCode,
@@ -398,18 +402,20 @@ export async function listBranches(req, res, next) {
 
     const { status, search } = req.query;
     const query = { company: companyId };
-    if (status) query.status = status;
-    if (search) {
+    const statusFilter = sanitizeScalarFilter(status);
+    if (statusFilter) query.status = statusFilter;
+    const safeSearch = escapeRegex(search);
+    if (safeSearch) {
       query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { code: { $regex: search, $options: 'i' } },
-        { city: { $regex: search, $options: 'i' } },
-        { district: { $regex: search, $options: 'i' } },
-        { officeAddress: { $regex: search, $options: 'i' } },
-        { fpoCode: { $regex: search, $options: 'i' } },
-        { fpoName: { $regex: search, $options: 'i' } },
-        { mobile: { $regex: search, $options: 'i' } },
-        { gstin: { $regex: search, $options: 'i' } },
+        { name: { $regex: safeSearch, $options: 'i' } },
+        { code: { $regex: safeSearch, $options: 'i' } },
+        { city: { $regex: safeSearch, $options: 'i' } },
+        { district: { $regex: safeSearch, $options: 'i' } },
+        { officeAddress: { $regex: safeSearch, $options: 'i' } },
+        { fpoCode: { $regex: safeSearch, $options: 'i' } },
+        { fpoName: { $regex: safeSearch, $options: 'i' } },
+        { mobile: { $regex: safeSearch, $options: 'i' } },
+        { gstin: { $regex: safeSearch, $options: 'i' } },
       ];
     }
 
@@ -593,7 +599,15 @@ export async function createBranch(req, res, next) {
       return errorResponse(res, fpoResolution.error, fpoResolution.code, fpoResolution.status);
     }
     const fpoCompany = fpoResolution.fpoCompany;
-    const targetCompanyId = fpoCompany._id;
+    if (fpoCompany && fpoCompany._id.toString() !== company._id.toString()) {
+      return errorResponse(
+        res,
+        'Cross-company FPO mismatch denied: FPO company must match the selected company route.',
+        'FORBIDDEN',
+        403
+      );
+    }
+    const targetCompanyId = company._id;
     const fpoSnapshot = extractFpoProfileSnapshot(fpoCompany);
 
     const profileValidation = validateBranchProfileInputs({
@@ -853,21 +867,14 @@ export async function updateBranch(req, res, next) {
     }
     const fpoCompany = fpoResolution.fpoCompany;
 
-    // Prevent moving branch across tenant companies if financial transactions already exist
+    // Prevent moving branch across tenant companies via FPO mismatch
     if (fpoCompany && fpoCompany._id.toString() !== branch.company.toString()) {
-      const [vCount, txCount] = await Promise.all([
-        Voucher.countDocuments({ branch: branch._id }),
-        Transaction.countDocuments({ branch: branch._id }),
-      ]);
-      if (vCount > 0 || txCount > 0) {
-        return errorResponse(
-          res,
-          'Cannot change FPO linkage after vouchers or transactions have been recorded for this branch.',
-          'FPO_LINK_LOCKED',
-          400
-        );
-      }
-      branch.company = fpoCompany._id;
+      return errorResponse(
+        res,
+        'Cross-company FPO transfer denied: FPO company must match the branch company.',
+        'FORBIDDEN',
+        403
+      );
     }
 
     const fpoSnapshot = extractFpoProfileSnapshot(fpoCompany);
@@ -1127,6 +1134,21 @@ export async function deleteBranch(req, res, next) {
 
         await Branch.findByIdAndDelete(branch._id);
 
+        try {
+          await AuditLog.create({
+            company: branch.company,
+            performedBy: req.user?._id || null,
+            action: 'BRANCH_DELETED',
+            targetType: 'Branch',
+            targetId: branch._id,
+            targetName: branch.name,
+            ipAddress: getClientIp(req),
+            details: { code: branch.code, unlinkedVouchers: voucherCount, unlinkedTransactions: transactionCount },
+          });
+        } catch (auditErr) {
+          console.warn('Failed to record AuditLog on branch delete:', auditErr.message);
+        }
+
         return successResponse(res, {
           message: `Branch '${branch.name}' (${branch.code}) has been deleted and unlinked from ${voucherCount} voucher(s) and ${transactionCount} transaction record(s).`,
           branchId: branch._id,
@@ -1152,6 +1174,21 @@ export async function deleteBranch(req, res, next) {
     }
 
     await Branch.findByIdAndDelete(branch._id);
+
+    try {
+      await AuditLog.create({
+        company: branch.company,
+        performedBy: req.user?._id || null,
+        action: 'BRANCH_DELETED',
+        targetType: 'Branch',
+        targetId: branch._id,
+        targetName: branch.name,
+        ipAddress: getClientIp(req),
+        details: { code: branch.code },
+      });
+    } catch (auditErr) {
+      console.warn('Failed to record AuditLog on branch delete:', auditErr.message);
+    }
 
     return successResponse(res, {
       message: `Branch '${branch.name}' (${branch.code}) has been successfully deleted.`,

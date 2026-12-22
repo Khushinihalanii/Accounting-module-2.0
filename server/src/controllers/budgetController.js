@@ -10,6 +10,7 @@ import {
   checkVoucherBudgetImpact as serviceCheckVoucherBudgetImpact,
 } from '../services/budgetService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { buildScopedReportQuery } from './reportController.js';
 
 export async function getNextCode(req, res, next) {
   try {
@@ -84,7 +85,8 @@ export async function deleteBudget(req, res, next) {
 export async function getBudgetVsActualReport(req, res, next) {
   try {
     const { companyId } = req.params;
-    const reportData = await serviceGetBudgetVsActualReport(companyId, req.query);
+    const scopedQuery = await buildScopedReportQuery(req, companyId);
+    const reportData = await serviceGetBudgetVsActualReport(companyId, scopedQuery);
     return successResponse(res, reportData);
   } catch (err) {
     next(err);

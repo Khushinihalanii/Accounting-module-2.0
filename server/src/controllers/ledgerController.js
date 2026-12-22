@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import Branch from '../models/Branch.js';
+import AuditLog from '../models/AuditLog.js';
+import { getClientIp } from '../utils/tenantScope.js';
 import {
   seedCompanyPredefinedLedgers,
   seedCompanyGstLedgers,
@@ -876,6 +878,21 @@ export async function deleteLedger(req, res, next) {
 
     await Ledger.deleteOne({ _id: id, company: companyId });
     await unlinkPartyFromDeletedLedger(companyId, id, req.user?._id || null);
+
+    try {
+      await AuditLog.create({
+        company: companyId,
+        performedBy: req.user?._id || null,
+        action: 'LEDGER_DELETED',
+        targetType: 'Ledger',
+        targetId: ledger._id || id,
+        targetName: ledger.name,
+        ipAddress: getClientIp(req),
+        details: { code: ledger.code, accountType: ledger.accountType },
+      });
+    } catch (auditErr) {
+      console.warn('Failed to record AuditLog on ledger delete:', auditErr.message);
+    }
 
     return successResponse(res, { deletedId: id, name: ledger.name });
   } catch (error) {

@@ -1,6 +1,9 @@
 import mongoose from 'mongoose';
 import PaymentTerm from '../models/PaymentTerm.js';
+import Branch from '../models/Branch.js';
 import MasterSequence from '../models/MasterSequence.js';
+import { escapeRegex } from '../utils/regex.js';
+import { sanitizeScalarFilter, assertScopedRefExists } from '../utils/dto.js';
 
 /**
  * Atomically allocates next payment term code (e.g. TERM-0001)
@@ -59,33 +62,45 @@ export async function listPaymentTerms(companyId, query = {}) {
   const cId = new mongoose.Types.ObjectId(companyId);
   const filter = { companyId: cId };
 
-  if (query.status && query.status !== 'All') {
-    filter.status = query.status;
+  const andConditions = [];
+  const statusFilter = sanitizeScalarFilter(query.status);
+  if (statusFilter && statusFilter !== 'All') {
+    filter.status = statusFilter;
   }
 
-  if (query.applicableFor && query.applicableFor !== 'All') {
-    filter.applicableFor = { $in: [query.applicableFor, 'Both'] };
+  const applicableFilter = sanitizeScalarFilter(query.applicableFor);
+  if (applicableFilter && applicableFilter !== 'All') {
+    filter.applicableFor = { $in: [applicableFilter, 'Both'] };
   }
 
-  if (query.branchId && query.branchId !== 'All') {
-    filter.$or = [
-      { branchId: new mongoose.Types.ObjectId(query.branchId) },
-      { branchId: null },
-    ];
+  const branchFilter = sanitizeScalarFilter(query.branchId);
+  if (branchFilter && branchFilter !== 'All' && mongoose.Types.ObjectId.isValid(branchFilter)) {
+    andConditions.push({
+      $or: [
+        { branchId: new mongoose.Types.ObjectId(branchFilter) },
+        { branchId: null },
+      ],
+    });
   }
 
-  if (query.search && query.search.trim()) {
-    const term = query.search.trim();
-    const regex = new RegExp(term, 'i');
-    filter.$or = [
-      { termName: regex },
-      { termCode: regex },
-      { description: regex },
-    ];
+  const safeSearch = escapeRegex(query.search);
+  if (safeSearch) {
+    const regex = new RegExp(safeSearch, 'i');
+    andConditions.push({
+      $or: [
+        { termName: regex },
+        { termCode: regex },
+        { description: regex },
+      ],
+    });
   }
 
-  const page = parseInt(query.page, 10) || 1;
-  const limit = parseInt(query.limit, 10) || 100;
+  if (andConditions.length > 0) {
+    filter.$and = andConditions;
+  }
+
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 100));
   const skip = (page - 1) * limit;
 
   const [terms, totalCount] = await Promise.all([
@@ -144,11 +159,13 @@ export async function createPaymentTerm(companyId, data, userId = null) {
   // Duplicate name check
   const duplicate = await PaymentTerm.findOne({
     companyId: cId,
-    termName: new RegExp(`^${data.termName.trim()}$`, 'i'),
+    termName: new RegExp(`^${escapeRegex(data.termName, 200)}$`, 'i'),
   });
   if (duplicate) {
     throw new Error(`A payment term with the name "${data.termName.trim()}" already exists.`);
   }
+
+  await assertScopedRefExists(Branch, data.branchId, { company: cId }, 'Branch');
 
   let code = data.termCode?.trim();
   if (!code) {
@@ -201,7 +218,7 @@ export async function updatePaymentTerm(companyId, id, updateData, userId = null
     const duplicate = await PaymentTerm.findOne({
       companyId: cId,
       _id: { $ne: id },
-      termName: new RegExp(`^${updateData.termName.trim()}$`, 'i'),
+      termName: new RegExp(`^${escapeRegex(updateData.termName, 200)}$`, 'i'),
     });
     if (duplicate) {
       throw new Error(`A payment term with the name "${updateData.termName.trim()}" already exists.`);
@@ -209,7 +226,10 @@ export async function updatePaymentTerm(companyId, id, updateData, userId = null
     term.termName = updateData.termName.trim();
   }
 
-  if (updateData.branchId !== undefined) term.branchId = updateData.branchId || null;
+  if (updateData.branchId !== undefined) {
+    await assertScopedRefExists(Branch, updateData.branchId, { company: cId }, 'Branch');
+    term.branchId = updateData.branchId || null;
+  }
   if (updateData.creditPeriodDays !== undefined) term.creditPeriodDays = Number(updateData.creditPeriodDays) || 0;
   if (updateData.paymentDueDays !== undefined) term.paymentDueDays = Number(updateData.paymentDueDays) || 0;
   if (updateData.cashDiscountPercentage !== undefined) term.cashDiscountPercentage = Number(updateData.cashDiscountPercentage) || 0;

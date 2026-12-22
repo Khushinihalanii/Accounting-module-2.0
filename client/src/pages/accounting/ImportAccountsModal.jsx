@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { previewImportLedgers, executeImportLedgers } from '../../api/ledgers.js';
 import * as XLSX from 'xlsx';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Upload,
   FileSpreadsheet,
@@ -176,14 +177,9 @@ export default function ImportAccountsModal({ isOpen, onClose, companyId, onImpo
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Ledger Accounts');
 
     if (format === 'csv') {
-      const csvOutput = XLSX.utils.sheet_to_csv(worksheet);
-      const blob = new Blob([csvOutput], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'FIDS_Ledger_Accounts_Template.csv';
-      link.click();
-      URL.revokeObjectURL(url);
+      const headers = Object.keys(templateData[0] || {});
+      const rows = templateData.map((r) => headers.map((h) => r[h]));
+      downloadCsvBlob('FIDS_Ledger_Accounts_Template.csv', buildCsvText(headers, rows));
     } else {
       XLSX.writeFile(workbook, 'FIDS_Ledger_Accounts_Template.xlsx');
     }
@@ -308,26 +304,19 @@ export default function ImportAccountsModal({ isOpen, onClose, companyId, onImpo
   // Download Error Report CSV
   const handleDownloadErrorReport = () => {
     if (!previewResult || !previewResult.rows) return;
-    const errorRows = previewResult.rows
+    const headers = ['Row Number', 'Ledger Name', 'Under Group', 'Status', 'Validation Errors', 'Warnings'];
+    const rows = previewResult.rows
       .filter((r) => r.status === 'ERROR' || r.status === 'CONFLICT')
-      .map((r) => ({
-        'Row Number': r.rowIndex,
-        'Ledger Name': r.parsedData?.name || '',
-        'Under Group': r.parsedData?.groupName || '',
-        'Status': r.status,
-        'Validation Errors': (r.errors || []).join('; '),
-        'Warnings': (r.warnings || []).join('; '),
-      }));
+      .map((r) => [
+        r.rowIndex,
+        r.parsedData?.name || '',
+        r.parsedData?.groupName || '',
+        r.status,
+        (r.errors || []).join('; '),
+        (r.warnings || []).join('; '),
+      ]);
 
-    const worksheet = XLSX.utils.json_to_sheet(errorRows);
-    const csvOutput = XLSX.utils.sheet_to_csv(worksheet);
-    const blob = new Blob([csvOutput], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Import_Errors_${fileName || 'accounts'}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadCsvBlob(`Import_Errors_${fileName || 'accounts'}.csv`, buildCsvText(headers, rows));
   };
 
   // Filtered rows for Preview Table

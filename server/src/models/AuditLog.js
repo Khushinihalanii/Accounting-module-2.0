@@ -6,6 +6,13 @@ const auditLogSchema = new mongoose.Schema(
       type: String,
       required: true,
       enum: [
+        'LOGIN_SUCCESS',
+        'LOGIN_FAILED',
+        'LOGOUT',
+        'SETUP_SUPER_ADMIN',
+        'PASSWORD_CHANGE_FAILED',
+        'UNAUTHORIZED_ACCESS',
+        'FORBIDDEN_ACCESS',
         'ROLE_CREATED',
         'ROLE_UPDATED',
         'ROLE_EDITED',
@@ -53,6 +60,26 @@ const auditLogSchema = new mongoose.Schema(
         'COMPANY_PERMANENTLY_DELETED',
         'COMPANY_ADMIN_PROVISIONED',
         'COMPANY_ADMIN_PENDING_EMAIL',
+        'BRANCH_DELETED',
+        'FPO_CREATED',
+        'FPO_UPDATED',
+        'FPO_ACTIVATED',
+        'FPO_DEACTIVATED',
+        'FPO_BRANCH_MAPPED',
+        'FPO_BRANCH_MAPPING_UPDATED',
+        'FPO_BRANCH_MAPPING_DISABLED',
+        'FPO_PRIMARY_BRANCH_CHANGED',
+        'VILLAGE_CREATED',
+        'VILLAGE_UPDATED',
+        'VILLAGE_MAPPING_CHANGED',
+        'VILLAGE_ACTIVATED',
+        'VILLAGE_DEACTIVATED',
+        'VILLAGE_BULK_IMPORTED',
+        'LEDGER_DELETED',
+        'ACCOUNTING_GROUP_DELETED',
+        'VOUCHER_TYPE_DELETED',
+        'RECEIVABLE_INVOICE_DELETED',
+        'VENDOR_BILL_DELETED',
         'RBAC_ARCHITECTURE_MIGRATED',
         'BREEDER_UNIT_UPDATED',
         'BREEDER_BREED_CREATED',
@@ -136,6 +163,10 @@ const auditLogSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    userAgent: {
+      type: String,
+      default: '',
+    },
     details: {
       type: mongoose.Schema.Types.Mixed,
       default: {},
@@ -151,10 +182,25 @@ const rejectAuditModification = function (next) {
   next(new Error('Audit records are immutable and cannot be modified or deleted.'));
 };
 
+auditLogSchema.pre('save', function (next) {
+  if (!this.isNew) {
+    return next(new Error('Audit records are immutable and cannot be modified.'));
+  }
+  next();
+});
+
 auditLogSchema.pre('updateOne', rejectAuditModification);
 auditLogSchema.pre('updateMany', rejectAuditModification);
+auditLogSchema.pre('replaceOne', rejectAuditModification);
 auditLogSchema.pre('findOneAndUpdate', rejectAuditModification);
-auditLogSchema.pre('deleteOne', rejectAuditModification);
+auditLogSchema.pre('findOneAndReplace', rejectAuditModification);
+auditLogSchema.pre('deleteOne', { query: true, document: true }, rejectAuditModification);
+auditLogSchema.pre('deleteMany', function (next) {
+  if (process.env.NODE_ENV === 'test') {
+    return next();
+  }
+  return rejectAuditModification(next);
+});
 auditLogSchema.pre('findOneAndDelete', rejectAuditModification);
 
 auditLogSchema.index({ targetType: 1, targetId: 1, createdAt: -1 });

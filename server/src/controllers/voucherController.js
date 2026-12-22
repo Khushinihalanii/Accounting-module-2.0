@@ -425,13 +425,14 @@ export async function updateVoucher(req, res, next) {
       );
     }
 
-    // Keep posting separate unless user has posting/super-admin permission
-    if (existing.status === 'draft' && req.body?.status === 'posted' && !req.isSuperAdmin) {
+    // Keep posting separate unless user has explicit posting/super-admin permission
+    if (existing.status === 'draft' && String(req.body?.status || '').trim().toLowerCase() === 'posted' && !req.isSuperAdmin) {
       const perms = Array.isArray(req.userPermissions) ? req.userPermissions : [];
-      if (!perms.includes('vouchers.post') && !perms.includes('vouchers.create')) {
+      const postRevoked = req.revokedPermissions instanceof Set && req.revokedPermissions.has('vouchers.post');
+      if (postRevoked || !perms.includes('vouchers.post')) {
         return errorResponse(
           res,
-          'Forbidden. Separate voucher posting authorization is required to post a draft.',
+          'Forbidden. Separate voucher posting authorization (vouchers.post) is required to post a draft.',
           'FORBIDDEN',
           403
         );
@@ -560,6 +561,28 @@ export async function correctPostedVoucher(req, res, next) {
     assertDocumentBranchAccess(req, existing, 'correct vouchers for');
 
     const sanitizedBody = { ...req.body };
+    if (sanitizedBody.branch !== undefined) {
+      let nextBranch =
+        sanitizedBody.branch && typeof sanitizedBody.branch === 'object' && sanitizedBody.branch._id
+          ? sanitizedBody.branch._id
+          : sanitizedBody.branch;
+      if (nextBranch === '' || nextBranch === 'undefined' || nextBranch === 'null') {
+        nextBranch = null;
+      } else if (nextBranch && !mongoose.Types.ObjectId.isValid(nextBranch.toString())) {
+        return errorResponse(res, 'Invalid branch ID format.', 'INVALID_ID', 400);
+      }
+      const existingBranchStr = existing.branch ? existing.branch.toString() : null;
+      const nextBranchStr = nextBranch ? nextBranch.toString() : null;
+      if (nextBranchStr !== existingBranchStr && !req.isSuperAdmin) {
+        return errorResponse(
+          res,
+          'Access denied. Posted voucher branch assignment cannot be altered during correction.',
+          'FORBIDDEN',
+          403
+        );
+      }
+      sanitizedBody.branch = existing.branch || null;
+    }
     if (sanitizedBody.party !== undefined) {
       let nextParty =
         sanitizedBody.party && typeof sanitizedBody.party === 'object' && sanitizedBody.party._id

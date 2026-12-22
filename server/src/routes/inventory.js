@@ -24,7 +24,7 @@ import {
   updateItemCategory,
   deleteItemCategory,
 } from '../controllers/inventoryController.js';
-import { authenticate, requireCompanyAccess, requirePermission } from '../middleware/auth.js';
+import { authenticate, requireCompanyAccess, requireBranchAccess, requirePermission } from '../middleware/auth.js';
 
 const router = Router({ mergeParams: true });
 
@@ -36,8 +36,8 @@ router.post('/calculate-entries', requirePermission('vouchers.create', 'vouchers
 router.get('/stock-summary', requirePermission('reports.read', 'ledgers.read'), getStockSummaryReport);
 
 // Warehouses (Unit-wise: UNITPREFIX-WH-001)
-router.get('/warehouses/next-code', requirePermission('ledgers.read', 'companies.read'), getWarehouseNextCode);
-router.get('/warehouses', requirePermission('ledgers.read', 'companies.read'), listWarehouses);
+router.get('/warehouses/next-code', requireBranchAccess({ required: false, allowConsolidated: true }), requirePermission('ledgers.read', 'companies.read'), getWarehouseNextCode);
+router.get('/warehouses', requireBranchAccess({ required: false, allowConsolidated: true }), requirePermission('ledgers.read', 'companies.read'), listWarehouses);
 router.post('/warehouses', requirePermission('ledgers.create', 'companies.create'), createWarehouse);
 router.put('/warehouses/:id', requirePermission('ledgers.update', 'companies.update'), updateWarehouse);
 router.patch('/warehouses/:id', requirePermission('ledgers.update', 'companies.update'), updateWarehouse);

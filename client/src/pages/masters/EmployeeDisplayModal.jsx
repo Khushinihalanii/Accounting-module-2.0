@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Modal from '../../components/common/Modal.jsx';
+import { safeImageSrc } from '../../utils/urlSanitizer.js';
 import {
   UserCheck,
   Building,
@@ -114,9 +115,9 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
                 border: '2px solid #bfdbfe',
               }}
             >
-              {employee.photoUrl ? (
+              {safeImageSrc(employee.photoUrl) ? (
                 <img
-                  src={employee.photoUrl}
+                  src={safeImageSrc(employee.photoUrl)}
                   alt={employee.fullName}
                   style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }}
                 />

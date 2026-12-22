@@ -23,11 +23,13 @@ import {
   resolveAssignedCompanyIds,
   getRequestedCompanyId,
   isUserDocSuperAdmin,
+  isRoleDocCompanyAdmin,
   getRoleTier,
   validateAndFilterPermissionsForActor,
   clipPermissionsForContext,
   getClientIp,
 } from '../utils/tenantScope.js';
+import { findDuplicateCompanyAdminConflict } from '../utils/rbacHelpers.js';
 
 async function runWithTransactionIfSupported(fn) {
   let session = null;
@@ -695,7 +697,7 @@ export async function createRole(req, res, next) {
       if (Array.isArray(assignedUserIds) && assignedUserIds.length > 0) {
         const updateResult = await User.updateMany(
           { _id: { $in: assignedUserIds } },
-          { $addToSet: { roles: role._id } },
+          { $addToSet: { roles: role._id }, $inc: { tokenVersion: 1 } },
           opts
         );
         assignedCount = updateResult.modifiedCount || 0;
@@ -812,7 +814,7 @@ export async function updateRole(req, res, next) {
       if (trimmedName.length > 100) {
         return errorResponse(res, 'Role name cannot exceed 100 characters.', 'VALIDATION_ERROR', 400);
       }
-      if (!req.isSuperAdmin && /^super[\s_-]*admin$/i.test(trimmedName)) {
+      if (!req.isSuperAdmin && /^(super|company)[\s_-]*admin$/i.test(trimmedName)) {
         return errorResponse(res, 'Reserved role name cannot be used.', 'FORBIDDEN', 403);
       }
 
@@ -936,6 +938,24 @@ export async function updateRole(req, res, next) {
     role.updatedBy = req.user._id;
 
     if (Array.isArray(assignedUserIds)) {
+      if (!req.isSuperAdmin) {
+        const rolePermCheck = validateAndFilterPermissionsForActor({
+          permissions: role.permissions || [],
+          isSuperAdmin: false,
+          userPermissions: req.userPermissions,
+          company: companyDoc,
+          systemSettings: settings,
+        });
+        if (!rolePermCheck.valid) {
+          return errorResponse(
+            res,
+            'Privilege escalation denied: You cannot manage user assignments for a role containing permissions you do not hold.',
+            'FORBIDDEN',
+            403
+          );
+        }
+      }
+
       if (role.key === 'super_admin') {
         const activeUsersCount = await User.countDocuments({
           _id: { $in: assignedUserIds },
@@ -943,6 +963,31 @@ export async function updateRole(req, res, next) {
         });
         if (activeUsersCount === 0) {
           return errorResponse(res, 'Cannot remove all active users from Super Admin role.', 'LAST_SUPER_ADMIN', 400);
+        }
+      }
+
+      if (isRoleDocCompanyAdmin(role) && role.company) {
+        const activeTargets = await User.find({
+          _id: { $in: assignedUserIds },
+          status: 'active',
+        })
+          .select('email')
+          .lean();
+        if (activeTargets.length > 1) {
+          return errorResponse(
+            res,
+            'Only one active Company Admin can be assigned per company.',
+            'DUPLICATE_COMPANY_ADMIN',
+            400
+          );
+        }
+        const dupMsg = await findDuplicateCompanyAdminConflict({
+          roleDocs: [role],
+          resolvedCompanies: [role.company.toString()],
+          excludeUserIds: assignedUserIds,
+        });
+        if (dupMsg) {
+          return errorResponse(res, dupMsg, 'DUPLICATE_COMPANY_ADMIN', 400);
         }
       }
 
@@ -1125,6 +1170,26 @@ export async function duplicateRole(req, res, next) {
     const newName = (name && name.trim()) || `Copy of ${sourceRole.name}`;
     if (newName.length > 100) {
       return errorResponse(res, 'Role name cannot exceed 100 characters.', 'VALIDATION_ERROR', 400);
+    }
+    if (!req.isSuperAdmin && /^(super|company)[\s_-]*admin$/i.test(newName)) {
+      return errorResponse(
+        res,
+        'Reserved system role name: Custom roles cannot be named Super Admin or Company Admin.',
+        'FORBIDDEN',
+        403
+      );
+    }
+    if (!req.isSuperAdmin && targetCompanyId) {
+      const maxRoles = settings?.security?.maxCustomRolesPerCompany || 50;
+      const existingCount = await Role.countDocuments({ company: targetCompanyId, isSystem: false });
+      if (existingCount >= maxRoles) {
+        return errorResponse(
+          res,
+          `Custom role limit (${maxRoles}) reached for this company.`,
+          'LIMIT_EXCEEDED',
+          400
+        );
+      }
     }
 
     const existing = await Role.findOne({
@@ -1339,6 +1404,17 @@ export async function deleteRole(req, res, next) {
       if (replacementRole.key === 'super_admin') {
         return errorResponse(res, 'Cannot reassign company users to the Super Admin role.', 'FORBIDDEN', 403);
       }
+      if (
+        !req.isSuperAdmin &&
+        (!replacementRole.company || replacementRole.isSystem || isRoleDocCompanyAdmin(replacementRole))
+      ) {
+        return errorResponse(
+          res,
+          'Privilege escalation denied: Only Super Admin can reassign users to system or global roles.',
+          'FORBIDDEN',
+          403
+        );
+      }
       if (role.company && replacementRole.company?.toString() !== role.company.toString()) {
         return errorResponse(
           res,
@@ -1346,6 +1422,27 @@ export async function deleteRole(req, res, next) {
           'FORBIDDEN',
           403
         );
+      }
+      if (!req.isSuperAdmin) {
+        const settings = await getOrCreateGlobalSettings();
+        const repCompanyDoc = replacementRole.company
+          ? await Company.findById(replacementRole.company).select('name enabledModules permissionCeilings').lean()
+          : null;
+        const repPermCheck = validateAndFilterPermissionsForActor({
+          permissions: replacementRole.permissions || [],
+          isSuperAdmin: false,
+          userPermissions: req.userPermissions,
+          company: repCompanyDoc,
+          systemSettings: settings,
+        });
+        if (!repPermCheck.valid) {
+          return errorResponse(
+            res,
+            'Privilege escalation denied: Replacement role contains permissions you do not hold.',
+            'FORBIDDEN',
+            403
+          );
+        }
       }
     }
 
@@ -1499,8 +1596,47 @@ export async function assignUsersToRole(req, res, next) {
 
     const assignedCompanyIds = resolveAssignedCompanyIds(req.user);
     if (!req.isSuperAdmin) {
-      if (role.company && !assignedCompanyIds.includes(role.company.toString())) {
+      if (!role.company || role.isSystem || isRoleDocCompanyAdmin(role)) {
+        return errorResponse(
+          res,
+          'Privilege escalation denied: Only Super Admin can assign users to global or system roles.',
+          'FORBIDDEN',
+          403
+        );
+      }
+      if (!assignedCompanyIds.includes(role.company.toString())) {
         return errorResponse(res, 'Cross-company role assignment denied.', 'FORBIDDEN', 403);
+      }
+      const settings = await getOrCreateGlobalSettings();
+      const roleCompanyDoc = await Company.findById(role.company)
+        .select('name enabledModules permissionCeilings')
+        .lean();
+      const permCheck = validateAndFilterPermissionsForActor({
+        permissions: role.permissions || [],
+        isSuperAdmin: false,
+        userPermissions: req.userPermissions,
+        company: roleCompanyDoc,
+        systemSettings: settings,
+      });
+      if (!permCheck.valid) {
+        return errorResponse(
+          res,
+          'Privilege escalation denied: You cannot assign users to a role containing permissions you do not hold.',
+          'FORBIDDEN',
+          403
+        );
+      }
+    }
+
+    if (isRoleDocCompanyAdmin(role) && role.company) {
+      const activeTargets = await User.find({ _id: { $in: userIds }, status: 'active' }).select('email').lean();
+      if (activeTargets.length > 1) {
+        return errorResponse(
+          res,
+          'Only one active Company Admin can be assigned per company.',
+          'DUPLICATE_COMPANY_ADMIN',
+          400
+        );
       }
     }
 
@@ -1668,19 +1804,20 @@ export async function listAuditLogs(req, res, next) {
       'USER_CREATED',
       'USER_UPDATED',
       'USER_STATUS_CHANGED',
+      'USER_PASSWORD_RESET',
     ];
 
-    if (action && rbacActions.includes(action)) {
+    if (typeof action === 'string' && rbacActions.includes(action)) {
       andConditions.push({ action });
     } else {
       andConditions.push({ action: { $in: rbacActions } });
     }
 
-    if (targetType) {
-      andConditions.push({ targetType });
+    if (typeof targetType === 'string' && targetType.trim()) {
+      andConditions.push({ targetType: targetType.trim() });
     }
 
-    if (search && search.trim()) {
+    if (typeof search === 'string' && search.trim()) {
       const reg = new RegExp(escapeRegex(search.trim()), 'i');
       andConditions.push({ $or: [{ targetName: reg }, { reason: reg }, { action: reg }] });
     }

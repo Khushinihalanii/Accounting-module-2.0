@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert';
+import mongoose from 'mongoose';
 import request from 'supertest';
 import app from '../src/app.js';
 import {
@@ -8,33 +9,55 @@ import {
   maskMongoUri,
   classifyDbError,
 } from '../src/config/db.js';
-import { env } from '../src/config/env.js';
 import Role from '../src/models/Role.js';
 import User from '../src/models/User.js';
 import { ensureDefaultRoles } from '../src/services/bootstrapService.js';
 
+const HEALTH_TEST_DB_NAME = 'fids_health_test';
+const HEALTH_TEST_PASSWORD = 'AdminPassword123!';
+
 function getTestDbUri() {
-  return process.env.MONGODB_URI_TEST || process.env.MONGODB_URI || env.mongodbUri;
+  const configured = process.env.MONGODB_URI_TEST || '';
+  const baseUri = configured || 'mongodb://127.0.0.1:27017';
+  let parsed;
+  try {
+    parsed = new URL(baseUri);
+  } catch {
+    throw new Error(`Invalid test MongoDB URI: ${maskMongoUri(baseUri)}`);
+  }
+
+  const isLocalHost = ['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname);
+  if (!isLocalHost || parsed.protocol === 'mongodb+srv:') {
+    throw new Error(
+      `Refusing to run health.test.js against non-local database host "${parsed.hostname}".`
+    );
+  }
+
+  parsed.pathname = `/${HEALTH_TEST_DB_NAME}`;
+  return parsed.toString();
 }
 
 before(async () => {
-  await connectDB(getTestDbUri());
+  const uri = getTestDbUri();
+  await connectDB(uri);
+  assert.strictEqual(mongoose.connection.name, HEALTH_TEST_DB_NAME);
+  await mongoose.connection.dropDatabase();
   await ensureDefaultRoles();
 
-  let sa = await User.findOne({ email: 'admin@fids.local' });
-  if (!sa) {
-    const saRole = await Role.findOne({ key: 'super_admin' });
-    await User.create({
-      name: 'Super Administrator',
-      email: 'admin@fids.local',
-      passwordHash: 'AdminPassword123!',
-      roles: [saRole._id],
-      status: 'active',
-    });
-  }
+  const saRole = await Role.findOne({ key: 'super_admin' });
+  await User.create({
+    name: 'Super Administrator',
+    email: 'admin@fids.local',
+    passwordHash: HEALTH_TEST_PASSWORD,
+    roles: [saRole._id],
+    status: 'active',
+  });
 });
 
 after(async () => {
+  if (mongoose.connection.readyState === 1 && mongoose.connection.name === HEALTH_TEST_DB_NAME) {
+    await mongoose.connection.dropDatabase().catch(() => {});
+  }
   await disconnectDB();
 });
 

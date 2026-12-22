@@ -5,13 +5,7 @@ import * as departmentController from '../controllers/departmentController.js';
 const router = express.Router({ mergeParams: true });
 
 router.use(authenticate);
-router.use((req, res, next) => {
-  const companyId = req.params.companyId || req.headers['x-company-id'] || req.body.companyId;
-  if (companyId) {
-    return requireCompanyAccess('companyId')(req, res, next);
-  }
-  next();
-});
+router.use(requireCompanyAccess('companyId'));
 
 router.get('/next-code', requirePermission('ledgers.read', 'companies.read'), departmentController.getNextDepartmentCode);
 router.get('/', requirePermission('ledgers.read', 'companies.read'), departmentController.listDepartments);

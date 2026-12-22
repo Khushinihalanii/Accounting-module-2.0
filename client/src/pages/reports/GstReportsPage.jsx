@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getGstReport } from '../../api/reports.js';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
@@ -154,14 +155,10 @@ export default function GstReportsPage() {
       ];
     }
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map((e) => e.join(',')).join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `GST_Report_${activeTab}_${data.period.fromDate}_${data.period.toDate}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(
+      `GST_Report_${activeTab}_${data.period.fromDate}_${data.period.toDate}.csv`,
+      buildCsvText([], rows)
+    );
   };
 
   return (

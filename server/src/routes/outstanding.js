@@ -62,7 +62,7 @@ router.get(
 // Credit Limit Override Audit Trail
 router.post(
   '/overrides',
-  requirePermission('credit_limits.override', 'credit_limits.manage', 'vouchers.create'),
+  requirePermission('credit_limits.override', 'credit_limits.manage'),
   controller.recordCreditLimitOverride
 );
 

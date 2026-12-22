@@ -1,5 +1,7 @@
 import AccountingGroup from '../models/AccountingGroup.js';
 import Company from '../models/Company.js';
+import AuditLog from '../models/AuditLog.js';
+import { getClientIp } from '../utils/tenantScope.js';
 import {
   seedCompanyPredefinedGroups,
   buildGroupTree,
@@ -701,6 +703,22 @@ export async function deleteAccountingGroup(req, res, next) {
     }
 
     await AccountingGroup.findByIdAndDelete(id);
+
+    try {
+      await AuditLog.create({
+        company: companyId,
+        performedBy: req.user?._id || null,
+        action: 'ACCOUNTING_GROUP_DELETED',
+        targetType: 'AccountingGroup',
+        targetId: validation.group._id || id,
+        targetName: validation.group.name,
+        ipAddress: getClientIp(req),
+        details: { code: validation.group.code, nature: validation.group.nature },
+      });
+    } catch (auditErr) {
+      console.warn('Failed to record AuditLog on accounting group delete:', auditErr.message);
+    }
+
     return successResponse(res, { message: `Accounting group "${validation.group.name}" deleted successfully.` });
   } catch (error) {
     next(error);

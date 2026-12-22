@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   CreditCard,
   Plus,
@@ -184,9 +185,9 @@ export default function EmployeeFinancialProfilesPage() {
       return [
         p.profileCode || '',
         emp.employeeCode || '',
-        `"${(emp.fullName || '').replace(/"/g, '""')}"`,
-        `"${(emp.department || '').replace(/"/g, '""')}"`,
-        `"${(emp.designation || '').replace(/"/g, '""')}"`,
+        emp.fullName || '',
+        emp.department || '',
+        emp.designation || '',
         p.salaryType || '',
         p.basicSalary || 0,
         p.hra || 0,
@@ -195,7 +196,7 @@ export default function EmployeeFinancialProfilesPage() {
         p.totalDeductions || 0,
         p.netSalary || 0,
         p.ctc || 0,
-        `"${(p.bankName || '').replace(/"/g, '""')}"`,
+        p.bankName || '',
         p.maskedAccountNumber || (p.accountNumber ? `•••• ${p.accountNumber.slice(-4)}` : ''),
         p.ifscCode || '',
         p.paymentMode || '',
@@ -203,17 +204,10 @@ export default function EmployeeFinancialProfilesPage() {
       ];
     });
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Employee_Financial_Profiles_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(
+      `Employee_Financial_Profiles_${new Date().toISOString().slice(0, 10)}.csv`,
+      buildCsvText(headers, rows)
+    );
   };
 
   const formatCurrency = (amt) => {

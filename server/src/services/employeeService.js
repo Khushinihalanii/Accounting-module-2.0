@@ -12,6 +12,27 @@ import {
   saveWithCodeRetry,
 } from './codeGeneratorService.js';
 
+function sanitizeEmployeePhotoUrl(rawUrl) {
+  if (rawUrl === undefined || rawUrl === null) return '';
+  const trimmed = String(rawUrl).trim();
+  if (!trimmed) return '';
+  if (trimmed.length > 2 * 1024 * 1024) {
+    const err = new Error('Employee photo exceeds the maximum allowed size (1.5 MB).');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (
+    /^https?:\/\//i.test(trimmed) ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//')) ||
+    /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  const err = new Error('Invalid employee photo URL or image format (PNG, JPG, WEBP, or HTTPS URL required).');
+  err.statusCode = 400;
+  throw err;
+}
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MOBILE_REGEX = /^[6-9]\d{9}$/;
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -114,7 +135,7 @@ export async function createEmployee(companyId, data, userId = null) {
         fullName: cleanName,
         officialEmail: data.officialEmail ? data.officialEmail.trim().toLowerCase() : '',
         mobile: data.mobile ? data.mobile.trim() : '',
-        photoUrl: data.photoUrl ? data.photoUrl.trim() : '',
+        photoUrl: sanitizeEmployeePhotoUrl(data.photoUrl),
         gender: data.gender || '',
         dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
         department: data.department ? data.department.trim() : 'General',
@@ -385,7 +406,7 @@ export async function updateEmployee(companyId, id, updateData, userId = null) {
   // Updatable fields (changing branch never mutates existing employeeCode)
   if (updateData.branchId !== undefined) employee.branchId = updateData.branchId || null;
   else if (updateData.branch !== undefined) employee.branchId = updateData.branch || null;
-  if (updateData.photoUrl !== undefined) employee.photoUrl = updateData.photoUrl ? updateData.photoUrl.trim() : '';
+  if (updateData.photoUrl !== undefined) employee.photoUrl = sanitizeEmployeePhotoUrl(updateData.photoUrl);
   if (updateData.gender !== undefined) employee.gender = updateData.gender || '';
   if (updateData.dateOfBirth !== undefined) employee.dateOfBirth = updateData.dateOfBirth ? new Date(updateData.dateOfBirth) : null;
   if (updateData.department !== undefined) employee.department = updateData.department ? updateData.department.trim() : 'General';

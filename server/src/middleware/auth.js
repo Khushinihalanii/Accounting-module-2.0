@@ -16,6 +16,7 @@ import {
   isBreederPermission,
   isRoleDocCompanyAdmin,
 } from '../utils/tenantScope.js';
+import { CANONICAL_SUPER_ADMIN_EMAIL } from '../services/bootstrapService.js';
 import { getUserBranchAuthContext } from '../utils/branchAccess.js';
 import { errorResponse } from '../utils/response.js';
 
@@ -25,10 +26,13 @@ export async function authenticate(req, res, next) {
   try {
     let token = null;
 
-    // Check Authorization header
+    // Check Authorization header (strict case-insensitive Bearer prefix, single token segment)
     const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.split(' ')[1];
+    if (typeof authHeader === 'string') {
+      const bearerMatch = authHeader.trim().match(/^Bearer\s+(\S+)$/i);
+      if (bearerMatch) {
+        token = bearerMatch[1];
+      }
     } else if (req.cookies && req.cookies.fids_token) {
       token = req.cookies.fids_token;
     }
@@ -51,8 +55,8 @@ export async function authenticate(req, res, next) {
       return errorResponse(res, 'User account has been disabled. Access denied.', 'ACCOUNT_DISABLED', 403);
     }
 
-    // Validate session tokenVersion & live role permission/status versions
-    if (decoded.tv !== undefined && Number(decoded.tv) !== Number(user.tokenVersion || 0)) {
+    // Validate session tokenVersion & live role permission/status versions (fail closed when claims omitted)
+    if (decoded.tv === undefined || Number(decoded.tv) !== Number(user.tokenVersion || 0)) {
       return errorResponse(
         res,
         'Session invalidated because your account or credentials changed. Please sign in again.',
@@ -61,21 +65,19 @@ export async function authenticate(req, res, next) {
       );
     }
 
-    if (decoded.rv !== undefined) {
-      const currentRv = computeRolesVersionSignature(user.roles);
-      if (currentRv !== decoded.rv) {
-        return errorResponse(
-          res,
-          'Session expired because your role permissions or status changed. Please sign in again.',
-          'SESSION_INVALIDATED',
-          401
-        );
-      }
+    const currentRv = computeRolesVersionSignature(user.roles);
+    if (decoded.rv === undefined || currentRv === null || currentRv !== decoded.rv) {
+      return errorResponse(
+        res,
+        'Session expired because your role permissions or status changed. Please sign in again.',
+        'SESSION_INVALIDATED',
+        401
+      );
     }
 
     // Force password change before permitting ERP access when flagged
     if (user.mustChangePassword) {
-      const pathOnly = (req.originalUrl || req.url || '').split('?')[0];
+      const pathOnly = (req.originalUrl || req.url || '').split('?')[0].replace(/\/+$/, '') || '/';
       if (!PASSWORD_CHANGE_EXEMPT_PATHS.includes(pathOnly)) {
         return errorResponse(
           res,
@@ -90,8 +92,22 @@ export async function authenticate(req, res, next) {
     const systemSettings = await getOrCreateGlobalSettings();
     const assignedCompanyIds = resolveAssignedCompanyIds(user);
     const requestedCompanyId = getRequestedCompanyId(req);
-    const activeCompanyId =
+    const isRequestedCompanyValid = Boolean(
       requestedCompanyId && mongoose.Types.ObjectId.isValid(requestedCompanyId)
+    );
+    const hasSuperRole = user.roles?.some((r) => r && r.key === 'super_admin' && r.status !== 'inactive');
+    if (hasSuperRole && String(user.email || '').trim().toLowerCase() !== CANONICAL_SUPER_ADMIN_EMAIL) {
+      return errorResponse(
+        res,
+        'Unauthorized Super Admin identity. Only the canonical Super Admin account is permitted.',
+        'UNAUTHORIZED',
+        403
+      );
+    }
+
+    // Never resolve activeCompanyPolicy from an unassigned company for non-Super-Admin users
+    const activeCompanyId =
+      isRequestedCompanyValid && (hasSuperRole || assignedCompanyIds.includes(requestedCompanyId))
         ? requestedCompanyId
         : assignedCompanyIds[0] || null;
 
@@ -423,16 +439,18 @@ async function _checkCompanyAccess(req, res, next, paramKey, options = {}) {
       req.params?.companyId ||
       (paramKey === 'id' ? req.params?.id : '')
   );
-  const queryCompanyId = normalizeCandidateCompanyId(
-    req.query?.companyId || req.query?.company
-  );
-  const bodyCompanyId = normalizeCandidateCompanyId(
-    req.body?.companyId || req.body?.company
-  );
+  const queryCompanyIds = [
+    normalizeCandidateCompanyId(req.query?.companyId),
+    normalizeCandidateCompanyId(req.query?.company),
+  ].filter(Boolean);
+  const bodyCompanyIds = [
+    normalizeCandidateCompanyId(req.body?.companyId),
+    normalizeCandidateCompanyId(req.body?.company),
+  ].filter(Boolean);
   const headerCompanyId = normalizeCandidateCompanyId(req.headers['x-company-id']);
 
   const rawCompanyId =
-    routeParamId || queryCompanyId || bodyCompanyId || headerCompanyId;
+    routeParamId || queryCompanyIds[0] || bodyCompanyIds[0] || headerCompanyId;
 
   if (!rawCompanyId) {
     return errorResponse(res, 'Company ID is required for this operation.', 'BAD_REQUEST', 400);
@@ -440,8 +458,8 @@ async function _checkCompanyAccess(req, res, next, paramKey, options = {}) {
 
   const suppliedIds = [
     routeParamId,
-    queryCompanyId,
-    bodyCompanyId,
+    ...queryCompanyIds,
+    ...bodyCompanyIds,
     headerCompanyId,
   ].filter(Boolean);
 

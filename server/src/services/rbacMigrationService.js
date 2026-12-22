@@ -27,14 +27,14 @@ export async function runRbacRedesignMigration({ backupDir = null } = {}) {
     const [companies, roles, users] = await Promise.all([
       Company.find({}).lean(),
       Role.find({}).lean(),
-      User.find({}).select('+passwordHash').lean(),
+      User.find({}).select('-passwordHash').lean(),
     ]);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const backupFile = path.join(backupDir, `rbac-pre-migration-${stamp}.json`);
     await fs.writeFile(
       backupFile,
       JSON.stringify({ timestamp: new Date().toISOString(), companies, roles, users }, null, 2),
-      'utf8'
+      { encoding: 'utf8', mode: 0o600 }
     );
     report.backupPath = backupFile;
   }

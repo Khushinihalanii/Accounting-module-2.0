@@ -4,6 +4,7 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { bankingApi } from '../../api/banking.js';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import { getVoucher } from '../../api/vouchers.js';
 import VoucherDisplayModal from '../accounting/VoucherDisplayModal.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
@@ -227,35 +228,25 @@ export default function BankBookPage() {
 
     const rows = bookData.entries.map((e) => [
       formatDisplayDate(e.voucherDate),
-      `"${(e.particulars || '').replace(/"/g, '""')}"`,
-      `"${(e.voucherType || '').replace(/"/g, '""')}"`,
-      `"${(e.voucherNumber || '').replace(/"/g, '""')}"`,
-      `"${(e.branch?.name || '').replace(/"/g, '""')}"`,
-      `"${(e.instrumentNumber || '').replace(/"/g, '""')}"`,
+      e.particulars || '',
+      e.voucherType || '',
+      e.voucherNumber || '',
+      e.branch?.name || '',
+      e.instrumentNumber || '',
       e.instrumentDate ? formatDisplayDate(e.instrumentDate) : '',
       e.debit || 0,
       e.credit || 0,
       e.runningBalance || 0,
-      `"${(e.narration || '').replace(/"/g, '""')}"`,
+      e.narration || '',
     ]);
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [`# Bank Book - ${selectedCompany?.name || 'Company'}`, `# Period: ${fromDate || 'All'} to ${toDate || 'All'}`]
-        .concat([headers.join(',')])
-        .concat(rows.map((r) => r.join(',')))
-        .join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute(
-      'download',
-      `Bank_Book_${(selectedCompany?.name || 'Company').replace(/\s+/g, '_')}_${fromDate || 'start'}_to_${toDate || 'end'}.csv`
+    downloadCsvBlob(
+      `Bank_Book_${(selectedCompany?.name || 'Company').replace(/\s+/g, '_')}_${fromDate || 'start'}_to_${toDate || 'end'}.csv`,
+      buildCsvText(headers, rows, [
+        `# Bank Book - ${selectedCompany?.name || 'Company'}`,
+        `# Period: ${fromDate || 'All'} to ${toDate || 'All'}`,
+      ])
     );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   };
 
   // Print Handler

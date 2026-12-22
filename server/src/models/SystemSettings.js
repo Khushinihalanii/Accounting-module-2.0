@@ -104,6 +104,19 @@ const systemSettingsSchema = new mongoose.Schema(
         default: () => ['companies', 'groups', 'system_settings'],
       },
     },
+    fpoConfig: {
+      registrationTypes: {
+        type: [
+          {
+            code: { type: String, trim: true, uppercase: true, required: true },
+            label: { type: String, trim: true, required: true },
+            idType: { type: String, enum: ['CIN', 'REG_NO'], default: 'REG_NO' },
+            active: { type: Boolean, default: true },
+          },
+        ],
+        default: undefined,
+      },
+    },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

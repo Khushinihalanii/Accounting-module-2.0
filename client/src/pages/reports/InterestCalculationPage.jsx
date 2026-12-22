@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { interestApi } from '../../api/interest.js';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
@@ -353,10 +354,10 @@ export default function InterestCalculationPage() {
     ];
 
     const rows = reportItems.map((i) => [
-      `"${i.party.name}"`,
-      `"${i.party.code || ''}"`,
-      `"${i.party.accountType || ''}"`,
-      `"${i.billReference}"`,
+      i.party.name,
+      i.party.code || '',
+      i.party.accountType || '',
+      i.billReference,
       i.billDate ? i.billDate.slice(0, 10) : '',
       i.dueDate ? i.dueDate.slice(0, 10) : '',
       i.outstandingPrincipal.toFixed(2),
@@ -370,17 +371,10 @@ export default function InterestCalculationPage() {
       i.status,
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute(
-      'download',
-      `interest_calculation_${selectedCompany?.name || 'report'}_${asOfDate}.csv`
+    downloadCsvBlob(
+      `interest_calculation_${selectedCompany?.name || 'report'}_${asOfDate}.csv`,
+      buildCsvText(headers, rows)
     );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   };
 
   // Print view

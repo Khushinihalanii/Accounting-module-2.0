@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { bankingApi } from '../../api/banking.js';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
@@ -148,14 +149,7 @@ export default function BankReconciliationReportPage() {
       ['Balance as per Bank Statement', summary.bankStatementBalanceCalculated],
     ];
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map((r) => r.join(',')).join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `BRS_Report_${asOfDate}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(`BRS_Report_${asOfDate}.csv`, buildCsvText([], rows));
   };
 
   return (

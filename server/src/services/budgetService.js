@@ -8,6 +8,7 @@ import CostCentre from '../models/CostCentre.js';
 import Voucher from '../models/Voucher.js';
 import AccountBranchMapping from '../models/AccountBranchMapping.js';
 import Branch from '../models/Branch.js';
+import { resolveReportBranchFilter } from './branchFilterResolver.js';
 import {
   MASTER_CODE_CONFIG,
   previewNextCode,
@@ -812,14 +813,19 @@ export async function getAllDescendantGroupIds(companyId, rootGroupId) {
 /**
  * Calculate actual transaction amount from POSTED vouchers for a given allocation target
  */
-export async function calculateActualAmount(companyId, allocation, startDate, endDate) {
+export async function calculateActualAmount(companyId, allocation, startDate, endDate, branchFilterRes = null) {
   const { allocationType, group, ledger, costCategory, costCentre } = allocation;
   const companyObjectId = new mongoose.Types.ObjectId(companyId);
+
+  if (branchFilterRes?.isFiltered && (!Array.isArray(branchFilterRes.branchIds) || branchFilterRes.branchIds.length === 0)) {
+    return 0;
+  }
 
   const voucherMatch = {
     company: companyObjectId,
     status: 'posted',
     date: { $gte: new Date(startDate), $lte: new Date(endDate) },
+    ...(branchFilterRes?.isFiltered ? { branch: { $in: branchFilterRes.branchIds } } : {}),
   };
 
   // 1. Ledger-wise
@@ -1033,6 +1039,8 @@ export async function getBudgetVsActualReport(companyId, query = {}) {
     search,
   } = query;
 
+  const branchFilterRes = await resolveReportBranchFilter(companyId, query);
+
   const budgetFilter = { company: new mongoose.Types.ObjectId(companyId) };
 
   if (budgetId && budgetId !== 'all') {
@@ -1152,8 +1160,8 @@ export async function getBudgetVsActualReport(companyId, query = {}) {
 
       budgetAmount = Math.round(budgetAmount * 100) / 100;
 
-      // Calculate actual from posted vouchers
-      const actualAmount = await calculateActualAmount(companyId, alloc, bStart, bEnd);
+      // Calculate actual from posted vouchers (respecting authorized branch scope)
+      const actualAmount = await calculateActualAmount(companyId, alloc, bStart, bEnd, branchFilterRes);
 
       const variance = Math.round((budgetAmount - actualAmount) * 100) / 100;
       const remainingAmount = Math.max(0, variance);

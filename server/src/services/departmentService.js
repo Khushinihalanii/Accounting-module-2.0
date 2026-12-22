@@ -1,6 +1,10 @@
 import mongoose from 'mongoose';
 import Department from '../models/Department.js';
+import Branch from '../models/Branch.js';
+import CostCentre from '../models/CostCentre.js';
 import MasterSequence from '../models/MasterSequence.js';
+import { escapeRegex } from '../utils/regex.js';
+import { sanitizeScalarFilter, assertScopedRefExists } from '../utils/dto.js';
 
 /**
  * Atomically allocates next department code (e.g. DEPT-0001)
@@ -59,21 +63,24 @@ export async function listDepartments(companyId, query = {}) {
   const cId = new mongoose.Types.ObjectId(companyId);
   const filter = { companyId: cId };
 
-  if (query.status && query.status !== 'All') {
-    filter.status = query.status;
+  const statusFilter = sanitizeScalarFilter(query.status);
+  if (statusFilter && statusFilter !== 'All') {
+    filter.status = statusFilter;
   }
 
-  if (query.branchId && query.branchId !== 'All') {
-    filter.branchId = new mongoose.Types.ObjectId(query.branchId);
+  const branchFilter = sanitizeScalarFilter(query.branchId);
+  if (branchFilter && branchFilter !== 'All' && mongoose.Types.ObjectId.isValid(branchFilter)) {
+    filter.branchId = new mongoose.Types.ObjectId(branchFilter);
   }
 
-  if (query.costCentreId && query.costCentreId !== 'All') {
-    filter.costCentreId = new mongoose.Types.ObjectId(query.costCentreId);
+  const ccFilter = sanitizeScalarFilter(query.costCentreId);
+  if (ccFilter && ccFilter !== 'All' && mongoose.Types.ObjectId.isValid(ccFilter)) {
+    filter.costCentreId = new mongoose.Types.ObjectId(ccFilter);
   }
 
-  if (query.search && query.search.trim()) {
-    const term = query.search.trim();
-    const regex = new RegExp(term, 'i');
+  const safeSearch = escapeRegex(query.search);
+  if (safeSearch) {
+    const regex = new RegExp(safeSearch, 'i');
     filter.$or = [
       { departmentName: regex },
       { departmentCode: regex },
@@ -82,8 +89,8 @@ export async function listDepartments(companyId, query = {}) {
     ];
   }
 
-  const page = parseInt(query.page, 10) || 1;
-  const limit = parseInt(query.limit, 10) || 100;
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 100));
   const skip = (page - 1) * limit;
 
   const [departments, totalCount] = await Promise.all([
@@ -146,11 +153,15 @@ export async function createDepartment(companyId, data, userId = null) {
   // Duplicate name check
   const duplicate = await Department.findOne({
     companyId: cId,
-    departmentName: new RegExp(`^${data.departmentName.trim()}$`, 'i'),
+    departmentName: new RegExp(`^${escapeRegex(data.departmentName, 200)}$`, 'i'),
   });
   if (duplicate) {
     throw new Error(`A department with the name "${data.departmentName.trim()}" already exists.`);
   }
+
+  await assertScopedRefExists(Branch, data.branchId, { company: cId }, 'Branch');
+  await assertScopedRefExists(Department, data.parentDepartmentId, { companyId: cId }, 'Parent Department');
+  await assertScopedRefExists(CostCentre, data.costCentreId, { company: cId }, 'Cost Centre');
 
   let code = data.departmentCode?.trim();
   if (!code) {
@@ -193,7 +204,7 @@ export async function updateDepartment(companyId, id, updateData, userId = null)
     const duplicate = await Department.findOne({
       companyId: cId,
       _id: { $ne: id },
-      departmentName: new RegExp(`^${updateData.departmentName.trim()}$`, 'i'),
+      departmentName: new RegExp(`^${escapeRegex(updateData.departmentName, 200)}$`, 'i'),
     });
     if (duplicate) {
       throw new Error(`A department with the name "${updateData.departmentName.trim()}" already exists.`);
@@ -201,10 +212,22 @@ export async function updateDepartment(companyId, id, updateData, userId = null)
     dept.departmentName = updateData.departmentName.trim();
   }
 
-  if (updateData.branchId !== undefined) dept.branchId = updateData.branchId || null;
+  if (updateData.branchId !== undefined) {
+    await assertScopedRefExists(Branch, updateData.branchId, { company: cId }, 'Branch');
+    dept.branchId = updateData.branchId || null;
+  }
   if (updateData.departmentHead !== undefined) dept.departmentHead = updateData.departmentHead?.trim() || '';
-  if (updateData.parentDepartmentId !== undefined) dept.parentDepartmentId = updateData.parentDepartmentId || null;
-  if (updateData.costCentreId !== undefined) dept.costCentreId = updateData.costCentreId || null;
+  if (updateData.parentDepartmentId !== undefined) {
+    if (updateData.parentDepartmentId && String(updateData.parentDepartmentId) === String(id)) {
+      throw new Error('A department cannot be its own parent.');
+    }
+    await assertScopedRefExists(Department, updateData.parentDepartmentId, { companyId: cId }, 'Parent Department');
+    dept.parentDepartmentId = updateData.parentDepartmentId || null;
+  }
+  if (updateData.costCentreId !== undefined) {
+    await assertScopedRefExists(CostCentre, updateData.costCentreId, { company: cId }, 'Cost Centre');
+    dept.costCentreId = updateData.costCentreId || null;
+  }
   if (updateData.status) dept.status = updateData.status;
   if (updateData.description !== undefined) dept.description = updateData.description?.trim() || '';
 

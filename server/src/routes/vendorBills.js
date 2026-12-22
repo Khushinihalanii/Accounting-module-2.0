@@ -46,6 +46,10 @@ router.get(
 router.post(
   '/',
   requirePermission('vouchers.create', 'transactions.create'),
+  (req, res, next) => {
+    const targetStatus = String(req.body?.status || 'posted').trim().toLowerCase();
+    return targetStatus === 'posted' ? requirePermission('vouchers.post')(req, res, next) : next();
+  },
   requireBranchAccess({ required: false, allowConsolidated: true }),
   create
 );
@@ -53,19 +57,23 @@ router.post(
 router.put(
   '/:id',
   requirePermission('vouchers.update', 'vouchers.create', 'transactions.create'),
+  (req, res, next) => {
+    const targetStatus = String(req.body?.status || '').trim().toLowerCase();
+    return targetStatus === 'posted' ? requirePermission('vouchers.post')(req, res, next) : next();
+  },
   requireBranchAccess({ required: false, allowConsolidated: true }),
   update
 );
 
 router.post(
   '/:id/post',
-  requirePermission('vouchers.create', 'vouchers.update'),
+  requirePermission('vouchers.post'),
   postBill
 );
 
 router.post(
   '/:id/cancel',
-  requirePermission('vouchers.delete', 'vouchers.update'),
+  requirePermission('vouchers.cancel', 'vouchers.reverse'),
   cancel
 );
 

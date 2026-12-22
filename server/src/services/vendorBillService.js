@@ -6,12 +6,14 @@ import Voucher from '../models/Voucher.js';
 import Transaction from '../models/Transaction.js';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import AccountingGroup from '../models/AccountingGroup.js';
+import AuditLog from '../models/AuditLog.js';
 import { processAndValidateEntries } from './voucherService.js';
 import { ensureTdsPayableLedger } from './tdsConfigurationService.js';
 import { calculateApplicableTds } from './tdsCalculationEngine.js';
 import { getOutstandingReport } from './outstandingService.js';
 import { checkVoucherBudgetImpact } from './budgetService.js';
 import { validateNarration } from '../utils/narrationValidator.js';
+import { escapeRegex } from '../utils/regex.js';
 import {
   round2,
   resolveSupplyType,
@@ -1235,7 +1237,7 @@ export async function cancelVendorBill(companyId, billId, reason, userId = null)
 /**
  * Delete a Draft Vendor Bill.
  */
-export async function deleteVendorBill(companyId, billId, isSuperAdmin = false) {
+export async function deleteVendorBill(companyId, billId, isSuperAdmin = false, userId = null) {
   const bill = await VendorBill.findOne({ _id: billId, company: companyId });
   if (!bill) {
     const err = new Error('Vendor bill not found.');
@@ -1261,6 +1263,20 @@ export async function deleteVendorBill(companyId, billId, isSuperAdmin = false) 
     }
     await VendorBill.deleteOne({ _id: bill._id, company: companyId }, session ? { session } : {});
   });
+
+  try {
+    await AuditLog.create({
+      company: companyId,
+      performedBy: userId || null,
+      action: 'VENDOR_BILL_DELETED',
+      targetType: 'VendorBill',
+      targetId: bill._id,
+      targetName: bill.billNumber,
+      details: { status: bill.status, netPayableAmount: bill.netPayableAmount },
+    });
+  } catch (auditErr) {
+    console.warn('Failed to record AuditLog on vendor bill delete:', auditErr.message);
+  }
 
   return { deleted: true, billId: bill._id, billNumber: bill.billNumber };
 }
@@ -1301,8 +1317,9 @@ export async function listVendorBills(companyId, query = {}) {
       filter.billDate.$lte = end;
     }
   }
-  if (search && String(search).trim()) {
-    const rx = new RegExp(String(search).trim(), 'i');
+  const safeSearch = escapeRegex(search);
+  if (safeSearch) {
+    const rx = new RegExp(safeSearch, 'i');
     filter.$or = [
       { billNumber: rx },
       { vendorInvoiceNumber: rx },

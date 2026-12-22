@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import crypto from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -61,13 +62,16 @@ export function validateEnv() {
     throw new Error('FATAL CONFIGURATION ERROR: TLS/SSL certificate validation cannot be disabled for MongoDB Atlas connections.');
   }
   if (process.env.NODE_ENV === 'production') {
+    if (process.env.JWT_SECRET.trim().length < 32) {
+      throw new Error('FATAL CONFIGURATION ERROR: JWT_SECRET must be at least 32 characters in production.');
+    }
     if (!process.env.CLIENT_ORIGIN && !process.env.CORS_ALLOWED_ORIGINS) {
       console.warn(
         '[Config Warning] CLIENT_ORIGIN is not set in production. Cross-origin browser requests will be rejected by CORS.'
       );
     }
     if (!process.env.SESSION_SECRET) {
-      console.warn('[Config Warning] SESSION_SECRET is not set in production; using fallback cookie signing secret.');
+      console.warn('[Config Warning] SESSION_SECRET is not set in production; using an ephemeral cryptographically random runtime secret.');
     }
   }
 }
@@ -90,7 +94,8 @@ export const env = {
         ? []
         : ['http://localhost:5173'],
   jwtSecret: process.env.JWT_SECRET,
-  sessionSecret: process.env.SESSION_SECRET || 'fids_session_secret_default_fallback_2026',
+  sessionSecret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
+  otpTokenSecret: process.env.OTP_TOKEN_SECRET || '',
   superAdminSetupKey: process.env.SUPER_ADMIN_SETUP_KEY || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '24h',
   breederAllowTestMasters: isBreederTestMastersEnabled(),

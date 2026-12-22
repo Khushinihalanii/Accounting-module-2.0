@@ -23,7 +23,7 @@ import {
   listBranchGroups,
   createBranchGroup,
 } from '../controllers/branchGroupController.js';
-import { authenticate, requirePermission, requireSuperAdmin, requireOperationalUser, requireBranchAccess } from '../middleware/auth.js';
+import { authenticate, requirePermission, requireSuperAdmin, requireOperationalUser, requireCompanyAccess, requireBranchAccess } from '../middleware/auth.js';
 import { env } from '../config/env.js';
 import { BREEDER_MODULE_IDS } from '../config/modulesRegistry.js';
 import { successResponse } from '../utils/response.js';
@@ -96,20 +96,23 @@ router.post('/:companyId/branches', requireOperationalUser, requirePermission('b
 router.get(
   '/:companyId/branch-groups/next-code',
   requireOperationalUser,
+  requireCompanyAccess('companyId'),
   requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
   getNextBranchGroupCode
 );
 router.get(
   '/:companyId/branch-groups',
   requireOperationalUser,
+  requireCompanyAccess('companyId'),
   requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read'),
   listBranchGroups
 );
-router.post('/:companyId/branch-groups', requireOperationalUser, requirePermission('branches.manage'), createBranchGroup);
+router.post('/:companyId/branch-groups', requireOperationalUser, requireCompanyAccess('companyId'), requirePermission('branches.manage'), createBranchGroup);
 
 // Branch access verification endpoints:
 router.get(
   '/:companyId/branches/validate-access',
+  requireCompanyAccess('companyId', { allowSuperAdmin: true }),
   requireBranchAccess({ required: false }),
   (req, res) => {
     return successResponse(res, {
@@ -123,6 +126,7 @@ router.get(
 
 router.get(
   '/:companyId/branches/:branchId/validate-access',
+  requireCompanyAccess('companyId', { allowSuperAdmin: true }),
   requireBranchAccess({ required: false }),
   (req, res) => {
     return successResponse(res, {

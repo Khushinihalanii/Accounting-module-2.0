@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { outstandingApi } from '../../api/outstanding.js';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
@@ -312,10 +313,10 @@ export default function OutstandingReportPage() {
         'Status',
       ];
       rows = (reportData.reportItems || []).map((b) => [
-        `"${b.party?.name || ''}"`,
-        `"${b.party?.code || ''}"`,
-        `"${b.billReference || ''}"`,
-        `"${b.voucherNumber || ''}"`,
+        b.party?.name || '',
+        b.party?.code || '',
+        b.billReference || '',
+        b.voucherNumber || '',
         b.billDate ? b.billDate.slice(0, 10) : '',
         b.dueDate ? b.dueDate.slice(0, 10) : '',
         b.creditPeriod || 0,
@@ -340,7 +341,7 @@ export default function OutstandingReportPage() {
         'Net Outstanding',
       ];
       rows = (ageingData.rows || []).map((r) => [
-        `"${r.party?.name || ''}"`,
+        r.party?.name || '',
         r.creditLimit || 0,
         r.notDue,
         r.days0to30,
@@ -364,8 +365,8 @@ export default function OutstandingReportPage() {
         'Status',
       ];
       rows = (creditLimitData.items || []).map((i) => [
-        `"${i.party?.name || ''}"`,
-        `"${i.party?.accountType || ''}"`,
+        i.party?.name || '',
+        i.party?.accountType || '',
         i.creditLimit,
         i.creditLimitAction,
         i.netOutstanding,
@@ -378,14 +379,7 @@ export default function OutstandingReportPage() {
 
     if (rows.length === 0) return;
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(filename, buildCsvText(headers, rows));
   };
 
   const handlePrint = () => {

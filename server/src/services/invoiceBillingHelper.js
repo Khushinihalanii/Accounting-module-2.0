@@ -528,17 +528,28 @@ export async function getNextInvoiceOrBillNumber({
 /**
  * Sanitize optional attachment metadata/dataUrl (capped at 1.5MB binary equivalent).
  */
+const SAFE_ATTACHMENT_DATA_URL_RE =
+  /^data:(?:application\/pdf|image\/(?:png|jpeg|jpg|webp)|text\/csv|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|application\/vnd\.ms-excel);base64,[A-Za-z0-9+/=]+$/i;
+
 export function sanitizeAttachment(attachment) {
   if (!attachment || !attachment.fileName) return null;
-  const dataUrl = String(attachment.dataUrl || '');
+  const dataUrl = String(attachment.dataUrl || '').trim();
   if (dataUrl.length > 2 * 1024 * 1024) {
     const err = new Error('Attachment file exceeds the maximum allowed size (1.5 MB).');
     err.code = 'ATTACHMENT_TOO_LARGE';
     err.statusCode = 400;
     throw err;
   }
+  if (dataUrl && !SAFE_ATTACHMENT_DATA_URL_RE.test(dataUrl)) {
+    const err = new Error(
+      'Unsupported or unsafe attachment format. Allowed types: PDF, PNG, JPG, WEBP, CSV, and Excel.'
+    );
+    err.code = 'INVALID_ATTACHMENT_TYPE';
+    err.statusCode = 400;
+    throw err;
+  }
   return {
-    fileName: String(attachment.fileName).trim().slice(0, 200),
+    fileName: String(attachment.fileName).replace(/[/\\<>:"|?*\r\n\0]/g, '_').trim().slice(0, 200),
     mimeType: String(attachment.mimeType || 'application/octet-stream').trim().slice(0, 100),
     size: Number(attachment.size) || 0,
     dataUrl,

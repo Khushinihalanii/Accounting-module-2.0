@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Truck,
   Plus,
@@ -154,30 +155,26 @@ export default function TransportersPage() {
     ];
 
     const rows = transporters.map((t) => [
-      `"${t.transporterCode || ''}"`,
-      `"${(t.transporterName || '').replace(/"/g, '""')}"`,
-      `"${t.transporterType || ''}"`,
-      `"${(t.contactPerson || '').replace(/"/g, '""')}"`,
-      `"${t.mobile || ''}"`,
-      `"${t.email || ''}"`,
-      `"${t.gstin || ''}"`,
-      `"${t.pan || ''}"`,
-      `"${t.transporterId || ''}"`,
-      `"${t.transportMode || 'Road'}"`,
-      `"${t.defaultVehicleNumber || ''}"`,
-      `"${t.city || ''}"`,
-      `"${t.state || ''}"`,
-      `"${t.status || 'Active'}"`,
+      t.transporterCode || '',
+      t.transporterName || '',
+      t.transporterType || '',
+      t.contactPerson || '',
+      t.mobile || '',
+      t.email || '',
+      t.gstin || '',
+      t.pan || '',
+      t.transporterId || '',
+      t.transportMode || 'Road',
+      t.defaultVehicleNumber || '',
+      t.city || '',
+      t.state || '',
+      t.status || 'Active',
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Transporters_${selectedCompany?.code || 'Export'}_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(
+      `Transporters_${selectedCompany?.code || 'Export'}_${new Date().toISOString().slice(0, 10)}.csv`,
+      buildCsvText(headers, rows)
+    );
   };
 
   return (

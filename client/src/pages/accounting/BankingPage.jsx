@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { bankingApi } from '../../api/banking.js';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import { LoadingState, ErrorBanner, EmptyState } from '../../components/common/Feedback.jsx';
 import {
   Landmark,
@@ -844,25 +845,18 @@ export default function BankingPage() {
 
     const rows = (reconData.transactions || []).map((t) => [
       t.voucherDate ? t.voucherDate.slice(0, 10) : '',
-      `"${t.voucherNumber || ''}"`,
-      `"${t.voucherType || ''}"`,
-      `"${t.instrumentNumber || ''}"`,
-      `"${t.particulars || ''}"`,
+      t.voucherNumber || '',
+      t.voucherType || '',
+      t.instrumentNumber || '',
+      t.particulars || '',
       t.debit,
       t.credit,
       t.status,
       t.bankDate ? t.bankDate.slice(0, 10) : '',
-      `"${t.remarks || ''}"`,
+      t.remarks || '',
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `BRS_${selectedBankLedgerId}_${toDate}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(`BRS_${selectedBankLedgerId}_${toDate}.csv`, buildCsvText(headers, rows));
   };
 
   // Print

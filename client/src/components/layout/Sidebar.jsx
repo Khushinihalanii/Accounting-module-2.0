@@ -52,6 +52,7 @@ import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
 import EnterpriseModulesMenu from './EnterpriseModulesMenu.jsx';
 import BreederSidebarMenu from './BreederSidebarMenu.jsx';
+import FpoSidebarSection from './FpoSidebarSection.jsx';
 
 export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   const {
@@ -167,6 +168,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
     if (isApActive) keysToExpand.push('financial_accounting', 'transactions', 'accounts_payable');
     if (isReportsActive) keysToExpand.push('reports_statements');
     if (location.pathname.startsWith('/breeder')) keysToExpand.push('breeder_module');
+    if (location.pathname.startsWith('/fpo-management')) keysToExpand.push('fpo_management');
     if (isAdminActive) keysToExpand.push('administration');
 
     if (keysToExpand.length > 0) {
@@ -559,6 +561,9 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
             )}
           </div>
         )}
+
+        {/* FPO Management Section */}
+        <FpoSidebarSection accordion={accordion} onNavigate={onCloseMobile} />
 
         {/* Financial Accounting Section (strictly excluded for platform Super Admin) */}
         {!isSuperAdmin && (visibleAccountingNav.length > 0 || hasMasterRecordsVisible || visibleVoucherNav.length > 0 || visibleTransactionNav.length > 0) && (

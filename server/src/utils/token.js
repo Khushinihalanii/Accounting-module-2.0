@@ -1,5 +1,9 @@
+import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
+
+const JWT_ISSUER = 'fids-erp';
+const JWT_AUDIENCE = 'fids-erp-api';
 
 /**
  * Computes a deterministic signature of a user's populated roles and their permission/status versions.
@@ -27,10 +31,18 @@ export function generateToken(user) {
   }
 
   return jwt.sign(payload, env.jwtSecret, {
+    algorithm: 'HS256',
+    issuer: JWT_ISSUER,
+    audience: JWT_AUDIENCE,
+    jwtid: crypto.randomUUID(),
     expiresIn: env.jwtExpiresIn,
   });
 }
 
 export function verifyToken(token) {
-  return jwt.verify(token, env.jwtSecret);
+  return jwt.verify(token, env.jwtSecret, {
+    algorithms: ['HS256'],
+    issuer: JWT_ISSUER,
+    audience: JWT_AUDIENCE,
+  });
 }

@@ -10,6 +10,51 @@ import {
   assertCodeImmutable,
 } from './codeGeneratorService.js';
 import { syncPartyToLinkedLedger } from './partySyncService.js';
+import { escapeRegex } from '../utils/regex.js';
+import { pickAllowedFields, sanitizeScalarFilter, safeSortField } from '../utils/dto.js';
+
+const VENDOR_WRITABLE_FIELDS = [
+  'branchId',
+  'vendorName',
+  'legalName',
+  'vendorType',
+  'partyRole',
+  'contactPerson',
+  'mobile',
+  'alternateMobile',
+  'email',
+  'website',
+  'address',
+  'addressLine2',
+  'city',
+  'state',
+  'stateCode',
+  'pinCode',
+  'country',
+  'gstRegistrationType',
+  'gstin',
+  'pan',
+  'tdsApplicable',
+  'tdsSection',
+  'tdsRate',
+  'msmeType',
+  'msmeUdyamNumber',
+  'linkedLedgerId',
+  'openingBalance',
+  'openingBalanceType',
+  'creditLimit',
+  'creditPeriod',
+  'paymentTerms',
+  'bankName',
+  'accountHolderName',
+  'accountNumber',
+  'ifscCode',
+  'bankBranch',
+  'status',
+  'remarks',
+];
+
+const VENDOR_SORT_FIELDS = ['createdAt', 'updatedAt', 'vendorName', 'vendorCode', 'status', 'openingBalance'];
 
 // Regex constants for statutory and format validation
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -261,8 +306,10 @@ export async function createVendor(companyId, data, userId = null) {
   // Party / Vendor Code is always auto-assigned from the atomic unit-aware sequence counter and permanently locked
   const assignedCode = await allocateNextVendorCode(companyId, branchId);
 
+  const safeInput = pickAllowedFields(data, VENDOR_WRITABLE_FIELDS);
+
   const payload = {
-    ...data,
+    ...safeInput,
     companyId,
     branchId: branchId || null,
     partyRole,
@@ -305,40 +352,44 @@ export async function createVendor(companyId, data, userId = null) {
 export async function listVendors(companyId, query = {}) {
   const filter = { companyId };
 
-  if (query.status && query.status !== 'all' && query.status !== 'All') {
-    filter.status = query.status;
+  const statusFilter = sanitizeScalarFilter(query.status);
+  if (statusFilter && statusFilter !== 'all' && statusFilter !== 'All') {
+    filter.status = statusFilter;
   }
 
-  if (query.vendorType && query.vendorType !== 'all' && query.vendorType !== 'All') {
-    filter.vendorType = query.vendorType;
+  const vendorTypeFilter = sanitizeScalarFilter(query.vendorType);
+  if (vendorTypeFilter && vendorTypeFilter !== 'all' && vendorTypeFilter !== 'All') {
+    filter.vendorType = vendorTypeFilter;
   }
 
-  if (query.partyRole && query.partyRole !== 'all' && query.partyRole !== 'All') {
-    if (query.partyRole === 'Supplier') {
+  const partyRoleFilter = sanitizeScalarFilter(query.partyRole);
+  if (partyRoleFilter && partyRoleFilter !== 'all' && partyRoleFilter !== 'All') {
+    if (partyRoleFilter === 'Supplier') {
       filter.partyRole = { $in: ['Supplier', 'Both'] };
-    } else if (query.partyRole === 'Customer') {
+    } else if (partyRoleFilter === 'Customer') {
       filter.partyRole = { $in: ['Customer', 'Both'] };
     } else {
-      filter.partyRole = query.partyRole;
+      filter.partyRole = partyRoleFilter;
     }
   }
 
-  if (query.branchId && query.branchId !== 'all') {
-    filter.branchId = query.branchId;
+  const branchFilter = sanitizeScalarFilter(query.branchId);
+  if (branchFilter && branchFilter !== 'all' && mongoose.Types.ObjectId.isValid(branchFilter)) {
+    filter.branchId = branchFilter;
   }
 
-  if (query.search && query.search.trim()) {
-    const s = query.search.trim();
+  const safeSearch = escapeRegex(query.search);
+  if (safeSearch) {
     filter.$or = [
-      { vendorName: { $regex: s, $options: 'i' } },
-      { legalName: { $regex: s, $options: 'i' } },
-      { vendorCode: { $regex: s, $options: 'i' } },
-      { contactPerson: { $regex: s, $options: 'i' } },
-      { gstin: { $regex: s, $options: 'i' } },
-      { pan: { $regex: s, $options: 'i' } },
-      { mobile: { $regex: s, $options: 'i' } },
-      { email: { $regex: s, $options: 'i' } },
-      { city: { $regex: s, $options: 'i' } },
+      { vendorName: { $regex: safeSearch, $options: 'i' } },
+      { legalName: { $regex: safeSearch, $options: 'i' } },
+      { vendorCode: { $regex: safeSearch, $options: 'i' } },
+      { contactPerson: { $regex: safeSearch, $options: 'i' } },
+      { gstin: { $regex: safeSearch, $options: 'i' } },
+      { pan: { $regex: safeSearch, $options: 'i' } },
+      { mobile: { $regex: safeSearch, $options: 'i' } },
+      { email: { $regex: safeSearch, $options: 'i' } },
+      { city: { $regex: safeSearch, $options: 'i' } },
     ];
   }
 
@@ -346,7 +397,7 @@ export async function listVendors(companyId, query = {}) {
   const limit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 50));
   const skip = (page - 1) * limit;
 
-  const sortField = query.sortField || 'createdAt';
+  const sortField = safeSortField(query.sortField, VENDOR_SORT_FIELDS, 'createdAt');
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
   const sort = { [sortField]: sortOrder };
 
@@ -448,16 +499,11 @@ export async function updateVendor(companyId, vendorId, data, userId = null) {
   };
   await validateVendorData(companyId, merged, vendorId);
 
+  const safeUpdate = pickAllowedFields(data, VENDOR_WRITABLE_FIELDS);
   const updateFields = {
-    ...data,
+    ...safeUpdate,
     updatedBy: userId,
   };
-
-  // Permanently lock: NEVER allow vendorCode to be modified
-  delete updateFields.vendorCode;
-  delete updateFields._id;
-  delete updateFields.companyId; // Company isolation: cannot be changed
-  delete updateFields.createdAt;
 
   if (updateFields.vendorName) {
     updateFields.vendorName = updateFields.vendorName.trim();

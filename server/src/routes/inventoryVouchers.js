@@ -7,12 +7,13 @@ import {
   cancelVoucher,
   getNextNumber,
 } from '../controllers/inventoryVoucherController.js';
-import { authenticate, requireCompanyAccess, requirePermission } from '../middleware/auth.js';
+import { authenticate, requireCompanyAccess, requireBranchAccess, requirePermission } from '../middleware/auth.js';
 
 const router = Router({ mergeParams: true });
 
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
+router.use(requireBranchAccess({ required: false, allowConsolidated: true }));
 
 router.get('/next-number', requirePermission('vouchers.read'), getNextNumber);
 router.get('/', requirePermission('vouchers.read'), listVouchers);

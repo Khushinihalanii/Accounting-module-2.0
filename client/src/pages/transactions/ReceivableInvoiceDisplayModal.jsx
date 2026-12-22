@@ -5,6 +5,7 @@ import { receivableInvoicesApi } from '../../api/receivableInvoices.js';
 import { getVoucher } from '../../api/vouchers.js';
 import { formatINR } from '../../utils/currency.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { safeAttachmentHref } from '../../utils/urlSanitizer.js';
 import {
   FileText,
   Printer,
@@ -372,8 +373,8 @@ export default function ReceivableInvoiceDisplayModal({
               {invoice.attachment?.fileName && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', backgroundColor: '#f8fafc', padding: '0.6rem 0.85rem', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Paperclip size={14} /> Attachment: <strong>{invoice.attachment.fileName}</strong></span>
-                  {invoice.attachment.dataUrl && (
-                    <a href={invoice.attachment.dataUrl} download={invoice.attachment.fileName} style={{ color: '#2563eb', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', textDecoration: 'none' }}>
+                  {safeAttachmentHref(invoice.attachment.dataUrl) && (
+                    <a href={safeAttachmentHref(invoice.attachment.dataUrl)} download={invoice.attachment.fileName} style={{ color: '#2563eb', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', textDecoration: 'none' }}>
                       <Download size={14} /> Download
                     </a>
                   )}

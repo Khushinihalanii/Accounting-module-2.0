@@ -31,10 +31,14 @@ router.get('/health/db', async (req, res) => {
   return res.status(503).json({
     success: false,
     api: 'ok',
-    database: dbHealth.status || 'disconnected',
-    lastConnectedAt: dbHealth.lastConnectedAt || null,
-    lastDisconnectedAt: dbHealth.lastDisconnectedAt || null,
-    reconnectAttempts: dbHealth.reconnectAttempts || 0,
+    database: env.nodeEnv === 'production' ? 'unavailable' : dbHealth.status || 'disconnected',
+    ...(env.nodeEnv !== 'production'
+      ? {
+          lastConnectedAt: dbHealth.lastConnectedAt || null,
+          lastDisconnectedAt: dbHealth.lastDisconnectedAt || null,
+          reconnectAttempts: dbHealth.reconnectAttempts || 0,
+        }
+      : {}),
     error: {
       code: dbHealth.lastErrorCategory || 'DATABASE_UNAVAILABLE',
       message:

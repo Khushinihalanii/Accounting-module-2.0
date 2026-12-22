@@ -10,13 +10,27 @@ export const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 export const OTP_MAX_ATTEMPTS = 5;
 export const VERIFICATION_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
-function hashOtp(otp, salt) {
-  return crypto.scryptSync(String(otp), String(salt), 32).toString('hex');
+async function hashOtp(otp, salt) {
+  const derived = await new Promise((resolve, reject) => {
+    crypto.scrypt(String(otp), String(salt), 32, (err, buf) => {
+      if (err) return reject(err);
+      resolve(buf);
+    });
+  });
+  return derived.toString('hex');
+}
+
+function getOtpHmacKey() {
+  if (env.otpTokenSecret) return env.otpTokenSecret;
+  if (env.jwtSecret) {
+    return crypto.createHmac('sha256', env.jwtSecret).update('fids-email-otp-purpose-key').digest('hex');
+  }
+  throw new Error('OTP_TOKEN_SECRET or JWT_SECRET must be configured for email OTP verification.');
 }
 
 function hashVerificationToken(rawToken) {
   return crypto
-    .createHmac('sha256', env.jwtSecret || 'fids_email_otp_hmac_fallback')
+    .createHmac('sha256', getOtpHmacKey())
     .update(String(rawToken))
     .digest('hex');
 }
@@ -101,7 +115,7 @@ export async function sendCompanyEmailOtp({ email, requestedBy, sendMailFn } = {
 
   const otpCode = String(crypto.randomInt(100000, 1000000));
   const otpSalt = crypto.randomBytes(16).toString('hex');
-  const otpHash = hashOtp(otpCode, otpSalt);
+  const otpHash = await hashOtp(otpCode, otpSalt);
   const expiresAt = new Date(now.getTime() + OTP_TTL_MS);
   const resendAvailableAt = new Date(now.getTime() + OTP_RESEND_COOLDOWN_MS);
 
@@ -211,16 +225,40 @@ export async function verifyCompanyEmailOtp({ email, otp, requestedBy } = {}) {
     );
   }
 
-  const computedHash = hashOtp(cleanOtp, record.otpSalt);
-  if (!timingSafeHexCompare(computedHash, record.otpHash)) {
-    record.attempts += 1;
-    const remaining = Math.max(0, record.maxAttempts - record.attempts);
+  // Atomically reserve one verification attempt BEFORE hashing/comparing so concurrent requests cannot race past maxAttempts
+  const reservedRecord = await EmailOtp.findOneAndUpdate(
+    {
+      _id: record._id,
+      verified: false,
+      consumedAt: null,
+      otpHash: { $ne: '' },
+      expiresAt: { $gt: now },
+      attempts: { $lt: record.maxAttempts },
+    },
+    { $inc: { attempts: 1 } },
+    { new: true }
+  );
+
+  if (!reservedRecord) {
+    await EmailOtp.updateOne(
+      { _id: record._id, attempts: { $gte: record.maxAttempts } },
+      { $set: { otpHash: '', otpSalt: '' } }
+    );
+    throw createOtpError(
+      'Maximum incorrect OTP attempts exceeded or OTP expired. Please request a new OTP.',
+      'OTP_MAX_ATTEMPTS_EXCEEDED',
+      429
+    );
+  }
+
+  const computedHash = await hashOtp(cleanOtp, reservedRecord.otpSalt);
+  if (!timingSafeHexCompare(computedHash, reservedRecord.otpHash)) {
+    const remaining = Math.max(0, reservedRecord.maxAttempts - reservedRecord.attempts);
     if (remaining === 0) {
-      record.otpHash = '';
-      record.otpSalt = '';
-    }
-    await record.save();
-    if (remaining === 0) {
+      await EmailOtp.updateOne(
+        { _id: reservedRecord._id },
+        { $set: { otpHash: '', otpSalt: '' } }
+      );
       throw createOtpError(
         'Maximum incorrect OTP attempts exceeded. Please request a new OTP.',
         'OTP_MAX_ATTEMPTS_EXCEEDED',
@@ -239,13 +277,13 @@ export async function verifyCompanyEmailOtp({ email, otp, requestedBy } = {}) {
   const rawVerificationToken = crypto.randomBytes(32).toString('hex');
   const verificationTokenHash = hashVerificationToken(rawVerificationToken);
 
-  record.verified = true;
-  record.verifiedAt = now;
-  record.otpHash = ''; // Burn OTP hash immediately so OTP cannot be re-submitted
-  record.otpSalt = '';
-  record.verificationTokenHash = verificationTokenHash;
-  record.verificationTokenExpiresAt = new Date(now.getTime() + VERIFICATION_TOKEN_TTL_MS);
-  await record.save();
+  reservedRecord.verified = true;
+  reservedRecord.verifiedAt = now;
+  reservedRecord.otpHash = ''; // Burn OTP hash immediately so OTP cannot be re-submitted
+  reservedRecord.otpSalt = '';
+  reservedRecord.verificationTokenHash = verificationTokenHash;
+  reservedRecord.verificationTokenExpiresAt = new Date(now.getTime() + VERIFICATION_TOKEN_TTL_MS);
+  await reservedRecord.save();
 
   return {
     verified: true,

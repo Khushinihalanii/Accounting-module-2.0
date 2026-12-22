@@ -13,6 +13,7 @@ import {
 import Modal from '../common/Modal.jsx';
 import { breederApi } from '../../api/breeder.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 
 const TEMPLATE_HEADERS = [
   'Breed Name',
@@ -83,11 +84,11 @@ function parseUploadedWorkbook(arrayBuffer) {
 }
 
 function escapeCsvCell(value) {
-  const str = String(value ?? '');
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
+  let str = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
   }
-  return str;
+  return `"${str.replace(/"/g, '""')}"`;
 }
 
 export default function BreedBulkImportModal({ isOpen, onClose, companyId, onImportSuccess }) {
@@ -125,16 +126,7 @@ export default function BreedBulkImportModal({ isOpen, onClose, companyId, onImp
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Breed_Master_Template');
 
     if (format === 'csv') {
-      const csvText = XLSX.utils.sheet_to_csv(worksheet);
-      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'FIDS_Breed_Master_Template.csv';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      downloadCsvBlob('FIDS_Breed_Master_Template.csv', buildCsvText(TEMPLATE_HEADERS, []));
       return;
     }
 

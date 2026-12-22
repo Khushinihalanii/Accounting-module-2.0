@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
+import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   MapPin,
   Plus,
@@ -158,32 +159,22 @@ export default function LocationsPage() {
 
     const rows = locations.map((l) => [
       l.locationCode || '',
-      `"${(l.locationName || '').replace(/"/g, '""')}"`,
+      l.locationName || '',
       l.locationType || 'Warehouse',
-      `"${(l.address || '').replace(/"/g, '""')}"`,
-      `"${(l.city || '').replace(/"/g, '""')}"`,
-      `"${(l.district || '').replace(/"/g, '""')}"`,
-      `"${(l.state || '').replace(/"/g, '""')}"`,
+      l.address || '',
+      l.city || '',
+      l.district || '',
+      l.state || '',
       l.pincode || '',
-      `"${(l.branchId?.name || 'All Branches').replace(/"/g, '""')}"`,
-      `"${(l.contactPerson || '').replace(/"/g, '""')}"`,
+      l.branchId?.name || 'All Branches',
+      l.contactPerson || '',
       l.mobile || '',
       l.email || '',
       l.gstin || '',
       l.status || 'Active',
     ]);
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Locations_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvBlob(`Locations_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   return (

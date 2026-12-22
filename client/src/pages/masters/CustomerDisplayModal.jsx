@@ -1,5 +1,6 @@
 import React from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import { safeExternalHref } from '../../utils/urlSanitizer.js';
 import {
   Users,
   Building,
@@ -189,10 +190,10 @@ export default function CustomerDisplayModal({ isOpen, onClose, customer }) {
                 <span style={{ color: '#64748b' }}>Email:</span>
                 <span style={{ color: '#2563eb' }}>{customer.email || '-'}</span>
               </div>
-              {customer.website && (
+              {safeExternalHref(customer.website) && (
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: '#64748b' }}>Website:</span>
-                  <a href={customer.website} target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb' }}>
+                  <a href={safeExternalHref(customer.website)} target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb' }}>
                     {customer.website}
                   </a>
                 </div>

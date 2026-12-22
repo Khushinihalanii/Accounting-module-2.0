@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import { formatINR } from '../../utils/currency.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { safeAttachmentHref } from '../../utils/urlSanitizer.js';
 import {
   FileText,
   Printer,
@@ -184,8 +185,8 @@ export default function VendorBillDisplayModal({
         {bill.attachment?.fileName && (
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', backgroundColor: '#f8fafc', padding: '0.6rem 0.85rem', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Paperclip size={14} /> Attachment: <strong>{bill.attachment.fileName}</strong></span>
-            {bill.attachment.dataUrl && (
-              <a href={bill.attachment.dataUrl} download={bill.attachment.fileName} style={{ color: '#dc2626', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', textDecoration: 'none' }}>
+            {safeAttachmentHref(bill.attachment.dataUrl) && (
+              <a href={safeAttachmentHref(bill.attachment.dataUrl)} download={bill.attachment.fileName} style={{ color: '#dc2626', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.25rem', textDecoration: 'none' }}>
                 <Download size={14} /> Download
               </a>
             )}

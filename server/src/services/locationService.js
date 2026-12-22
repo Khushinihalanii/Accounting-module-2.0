@@ -1,6 +1,9 @@
 import mongoose from 'mongoose';
 import Location from '../models/Location.js';
+import Branch from '../models/Branch.js';
 import MasterSequence from '../models/MasterSequence.js';
+import { escapeRegex } from '../utils/regex.js';
+import { sanitizeScalarFilter, assertScopedRefExists } from '../utils/dto.js';
 
 /**
  * Atomically allocates next location code (e.g. LOC-0001)
@@ -59,25 +62,29 @@ export async function listLocations(companyId, query = {}) {
   const cId = new mongoose.Types.ObjectId(companyId);
   const filter = { companyId: cId };
 
-  if (query.status && query.status !== 'All') {
-    filter.status = query.status;
+  const statusFilter = sanitizeScalarFilter(query.status);
+  if (statusFilter && statusFilter !== 'All') {
+    filter.status = statusFilter;
   }
 
-  if (query.locationType && query.locationType !== 'All') {
-    filter.locationType = query.locationType;
+  const locationTypeFilter = sanitizeScalarFilter(query.locationType);
+  if (locationTypeFilter && locationTypeFilter !== 'All') {
+    filter.locationType = locationTypeFilter;
   }
 
-  if (query.branchId && query.branchId !== 'All') {
-    filter.branchId = new mongoose.Types.ObjectId(query.branchId);
+  const branchFilter = sanitizeScalarFilter(query.branchId);
+  if (branchFilter && branchFilter !== 'All' && mongoose.Types.ObjectId.isValid(branchFilter)) {
+    filter.branchId = new mongoose.Types.ObjectId(branchFilter);
   }
 
-  if (query.state && query.state !== 'All') {
-    filter.state = new RegExp(query.state.trim(), 'i');
+  const safeState = escapeRegex(query.state);
+  if (safeState && query.state.trim() !== 'All') {
+    filter.state = new RegExp(safeState, 'i');
   }
 
-  if (query.search && query.search.trim()) {
-    const term = query.search.trim();
-    const regex = new RegExp(term, 'i');
+  const safeSearch = escapeRegex(query.search);
+  if (safeSearch) {
+    const regex = new RegExp(safeSearch, 'i');
     filter.$or = [
       { locationName: regex },
       { locationCode: regex },
@@ -88,8 +95,8 @@ export async function listLocations(companyId, query = {}) {
     ];
   }
 
-  const page = parseInt(query.page, 10) || 1;
-  const limit = parseInt(query.limit, 10) || 100;
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 100));
   const skip = (page - 1) * limit;
 
   const [locations, totalCount] = await Promise.all([
@@ -148,11 +155,13 @@ export async function createLocation(companyId, data, userId = null) {
   // Duplicate name check
   const duplicate = await Location.findOne({
     companyId: cId,
-    locationName: new RegExp(`^${data.locationName.trim()}$`, 'i'),
+    locationName: new RegExp(`^${escapeRegex(data.locationName, 200)}$`, 'i'),
   });
   if (duplicate) {
     throw new Error(`A location with the name "${data.locationName.trim()}" already exists.`);
   }
+
+  await assertScopedRefExists(Branch, data.branchId, { company: cId }, 'Branch');
 
   let code = data.locationCode?.trim();
   if (!code) {
@@ -202,7 +211,7 @@ export async function updateLocation(companyId, id, updateData, userId = null) {
     const duplicate = await Location.findOne({
       companyId: cId,
       _id: { $ne: id },
-      locationName: new RegExp(`^${updateData.locationName.trim()}$`, 'i'),
+      locationName: new RegExp(`^${escapeRegex(updateData.locationName, 200)}$`, 'i'),
     });
     if (duplicate) {
       throw new Error(`A location with the name "${updateData.locationName.trim()}" already exists.`);
@@ -210,7 +219,10 @@ export async function updateLocation(companyId, id, updateData, userId = null) {
     loc.locationName = updateData.locationName.trim();
   }
 
-  if (updateData.branchId !== undefined) loc.branchId = updateData.branchId || null;
+  if (updateData.branchId !== undefined) {
+    await assertScopedRefExists(Branch, updateData.branchId, { company: cId }, 'Branch');
+    loc.branchId = updateData.branchId || null;
+  }
   if (updateData.locationType) loc.locationType = updateData.locationType;
   if (updateData.address !== undefined) loc.address = updateData.address?.trim() || '';
   if (updateData.city !== undefined) loc.city = updateData.city?.trim() || '';

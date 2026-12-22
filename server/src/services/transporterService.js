@@ -5,6 +5,38 @@ import Branch from '../models/Branch.js';
 import CostCentre from '../models/CostCentre.js';
 import MasterSequence from '../models/MasterSequence.js';
 import User from '../models/User.js';
+import { escapeRegex } from '../utils/regex.js';
+import { pickAllowedFields, sanitizeScalarFilter, safeSortField } from '../utils/dto.js';
+
+const TRANSPORTER_WRITABLE_FIELDS = [
+  'branchId',
+  'transporterName',
+  'transporterType',
+  'contactPerson',
+  'mobile',
+  'alternateMobile',
+  'email',
+  'address',
+  'addressLine2',
+  'city',
+  'state',
+  'stateCode',
+  'pinCode',
+  'country',
+  'gstin',
+  'pan',
+  'transporterId',
+  'transportMode',
+  'defaultVehicleNumber',
+  'freightExpenseLedgerId',
+  'freightPayableLedgerId',
+  'costCentreId',
+  'paymentTerms',
+  'status',
+  'remarks',
+];
+
+const TRANSPORTER_SORT_FIELDS = ['createdAt', 'updatedAt', 'transporterName', 'transporterCode', 'status'];
 
 // Regex constants
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -300,8 +332,10 @@ export async function createTransporter(companyId, data, userId = null) {
 
   const assignedCode = await allocateNextTransporterCode(companyId);
 
+  const safeInput = pickAllowedFields(data, TRANSPORTER_WRITABLE_FIELDS);
+
   const payload = {
-    ...data,
+    ...safeInput,
     companyId,
     transporterCode: assignedCode,
     transporterName: data.transporterName.trim(),
@@ -342,35 +376,39 @@ export async function createTransporter(companyId, data, userId = null) {
 export async function listTransporters(companyId, query = {}) {
   const filter = { companyId };
 
-  if (query.status && query.status !== 'all' && query.status !== 'All') {
-    filter.status = query.status;
+  const statusFilter = sanitizeScalarFilter(query.status);
+  if (statusFilter && statusFilter !== 'all' && statusFilter !== 'All') {
+    filter.status = statusFilter;
   }
 
-  if (query.transporterType && query.transporterType !== 'all' && query.transporterType !== 'All') {
-    filter.transporterType = query.transporterType;
+  const transporterTypeFilter = sanitizeScalarFilter(query.transporterType);
+  if (transporterTypeFilter && transporterTypeFilter !== 'all' && transporterTypeFilter !== 'All') {
+    filter.transporterType = transporterTypeFilter;
   }
 
-  if (query.transportMode && query.transportMode !== 'all' && query.transportMode !== 'All') {
-    filter.transportMode = query.transportMode;
+  const transportModeFilter = sanitizeScalarFilter(query.transportMode);
+  if (transportModeFilter && transportModeFilter !== 'all' && transportModeFilter !== 'All') {
+    filter.transportMode = transportModeFilter;
   }
 
-  if (query.branchId && query.branchId !== 'all') {
-    filter.branchId = query.branchId;
+  const branchFilter = sanitizeScalarFilter(query.branchId);
+  if (branchFilter && branchFilter !== 'all' && mongoose.Types.ObjectId.isValid(branchFilter)) {
+    filter.branchId = branchFilter;
   }
 
-  if (query.search && query.search.trim()) {
-    const s = query.search.trim();
+  const safeSearch = escapeRegex(query.search);
+  if (safeSearch) {
     filter.$or = [
-      { transporterName: { $regex: s, $options: 'i' } },
-      { transporterCode: { $regex: s, $options: 'i' } },
-      { contactPerson: { $regex: s, $options: 'i' } },
-      { mobile: { $regex: s, $options: 'i' } },
-      { email: { $regex: s, $options: 'i' } },
-      { gstin: { $regex: s, $options: 'i' } },
-      { pan: { $regex: s, $options: 'i' } },
-      { transporterId: { $regex: s, $options: 'i' } },
-      { defaultVehicleNumber: { $regex: s, $options: 'i' } },
-      { city: { $regex: s, $options: 'i' } },
+      { transporterName: { $regex: safeSearch, $options: 'i' } },
+      { transporterCode: { $regex: safeSearch, $options: 'i' } },
+      { contactPerson: { $regex: safeSearch, $options: 'i' } },
+      { mobile: { $regex: safeSearch, $options: 'i' } },
+      { email: { $regex: safeSearch, $options: 'i' } },
+      { gstin: { $regex: safeSearch, $options: 'i' } },
+      { pan: { $regex: safeSearch, $options: 'i' } },
+      { transporterId: { $regex: safeSearch, $options: 'i' } },
+      { defaultVehicleNumber: { $regex: safeSearch, $options: 'i' } },
+      { city: { $regex: safeSearch, $options: 'i' } },
     ];
   }
 
@@ -378,7 +416,7 @@ export async function listTransporters(companyId, query = {}) {
   const limit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 50));
   const skip = (page - 1) * limit;
 
-  const sortField = query.sortField || 'createdAt';
+  const sortField = safeSortField(query.sortField, TRANSPORTER_SORT_FIELDS, 'createdAt');
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
   const sort = { [sortField]: sortOrder };
 
@@ -478,13 +516,7 @@ export async function updateTransporter(companyId, id, data, userId = null) {
 
   await validateTransporterData(companyId, data, id);
 
-  const updateFields = { ...data };
-
-  // Permanent locks & safety guards
-  delete updateFields._id;
-  delete updateFields.companyId;
-  delete updateFields.transporterCode; // Immutable
-  delete updateFields.createdAt;
+  const updateFields = pickAllowedFields(data, TRANSPORTER_WRITABLE_FIELDS);
 
   if (updateFields.transporterName) {
     updateFields.transporterName = updateFields.transporterName.trim();
@@ -501,8 +533,8 @@ export async function updateTransporter(companyId, id, data, userId = null) {
   if (updateFields.defaultVehicleNumber !== undefined) {
     updateFields.defaultVehicleNumber = updateFields.defaultVehicleNumber.trim().toUpperCase();
   }
-  if (updateFields.addressLine1 && !updateFields.address) {
-    updateFields.address = updateFields.addressLine1.trim();
+  if (typeof data.addressLine1 === 'string' && data.addressLine1 && !updateFields.address) {
+    updateFields.address = data.addressLine1.trim();
   }
 
   updateFields.updatedBy = userId;

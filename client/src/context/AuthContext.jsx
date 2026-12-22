@@ -150,8 +150,8 @@ export function AuthProvider({ children }) {
     if (perms.includes(permission)) return true;
     const [mod] = permission.split('.');
     if (mod && (perms.includes(`${mod}.manage`) || perms.includes('*'))) return true;
-    if (!user.isSuperAdmin && (permission.startsWith('cost_categories.') || permission.startsWith('cost_centres.')) && perms.includes('ledgers.read')) return true;
-    if (!user.isSuperAdmin && (permission.startsWith('tds_configuration.') || permission === 'tds_configuration') && perms.includes('ledgers.read')) return true;
+    if (!user.isSuperAdmin && (permission === 'cost_categories.read' || permission === 'cost_centres.read') && perms.includes('ledgers.read')) return true;
+    if (!user.isSuperAdmin && (permission === 'tds_configuration.read' || permission === 'tds_configuration') && perms.includes('ledgers.read')) return true;
     return false;
   };
 

@@ -8,6 +8,49 @@ import {
   allocateNextCustomerCode,
   syncPartyToLinkedLedger,
 } from './partySyncService.js';
+import { escapeRegex } from '../utils/regex.js';
+import { pickAllowedFields, sanitizeScalarFilter, safeSortField } from '../utils/dto.js';
+
+const CUSTOMER_WRITABLE_FIELDS = [
+  'branchId',
+  'customerName',
+  'legalName',
+  'customerType',
+  'isMainBuyer',
+  'mainBuyerId',
+  'subBuyerType',
+  'territory',
+  'contactPerson',
+  'mobile',
+  'alternateMobile',
+  'email',
+  'website',
+  'address',
+  'addressLine2',
+  'city',
+  'state',
+  'stateCode',
+  'pinCode',
+  'country',
+  'gstRegistrationType',
+  'gstin',
+  'pan',
+  'linkedLedgerId',
+  'openingBalance',
+  'openingBalanceType',
+  'creditLimit',
+  'creditPeriod',
+  'paymentTerms',
+  'bankName',
+  'accountHolderName',
+  'accountNumber',
+  'ifscCode',
+  'bankBranch',
+  'status',
+  'remarks',
+];
+
+const CUSTOMER_SORT_FIELDS = ['createdAt', 'updatedAt', 'customerName', 'customerCode', 'status', 'openingBalance'];
 
 export { getNextCustomerCode, allocateNextCustomerCode };
 
@@ -269,8 +312,10 @@ export async function createCustomer(companyId, data, userId = null) {
   // Customer Code is always auto-assigned from the atomic sequence counter and permanently locked
   const assignedCode = await allocateNextCustomerCode(companyId);
 
+  const safeInput = pickAllowedFields(data, CUSTOMER_WRITABLE_FIELDS);
+
   const payload = {
-    ...data,
+    ...safeInput,
     companyId,
     customerCode: assignedCode, // Strictly enforce auto-assigned sequence code
     customerName: data.customerName.trim(),
@@ -312,24 +357,28 @@ export async function createCustomer(companyId, data, userId = null) {
 export async function listCustomers(companyId, query = {}) {
   const filter = { companyId };
 
-  if (query.status && query.status !== 'all' && query.status !== 'All') {
-    filter.status = query.status;
+  const statusFilter = sanitizeScalarFilter(query.status);
+  if (statusFilter && statusFilter !== 'all' && statusFilter !== 'All') {
+    filter.status = statusFilter;
   }
 
-  if (query.customerType && query.customerType !== 'all' && query.customerType !== 'All') {
-    filter.customerType = query.customerType;
+  const customerTypeFilter = sanitizeScalarFilter(query.customerType);
+  if (customerTypeFilter && customerTypeFilter !== 'all' && customerTypeFilter !== 'All') {
+    filter.customerType = customerTypeFilter;
   }
 
-  if (query.branchId && query.branchId !== 'all') {
-    filter.branchId = query.branchId;
+  const branchFilter = sanitizeScalarFilter(query.branchId);
+  if (branchFilter && branchFilter !== 'all' && mongoose.Types.ObjectId.isValid(branchFilter)) {
+    filter.branchId = branchFilter;
   }
 
   // Hierarchy Filters
   if (query.isMainBuyer !== undefined && query.isMainBuyer !== 'all') {
     filter.isMainBuyer = query.isMainBuyer === 'true' || query.isMainBuyer === true;
   }
-  if (query.mainBuyerId && query.mainBuyerId !== 'all') {
-    filter.mainBuyerId = new mongoose.Types.ObjectId(query.mainBuyerId);
+  const mainBuyerFilter = sanitizeScalarFilter(query.mainBuyerId);
+  if (mainBuyerFilter && mainBuyerFilter !== 'all' && mongoose.Types.ObjectId.isValid(mainBuyerFilter)) {
+    filter.mainBuyerId = new mongoose.Types.ObjectId(mainBuyerFilter);
   }
   if (query.hierarchyFilter === 'main_only') {
     filter.isMainBuyer = true;
@@ -337,18 +386,18 @@ export async function listCustomers(companyId, query = {}) {
     filter.mainBuyerId = { $ne: null };
   }
 
-  if (query.search && query.search.trim()) {
-    const s = query.search.trim();
+  const safeSearch = escapeRegex(query.search);
+  if (safeSearch) {
     filter.$or = [
-      { customerName: { $regex: s, $options: 'i' } },
-      { legalName: { $regex: s, $options: 'i' } },
-      { customerCode: { $regex: s, $options: 'i' } },
-      { contactPerson: { $regex: s, $options: 'i' } },
-      { gstin: { $regex: s, $options: 'i' } },
-      { pan: { $regex: s, $options: 'i' } },
-      { mobile: { $regex: s, $options: 'i' } },
-      { email: { $regex: s, $options: 'i' } },
-      { city: { $regex: s, $options: 'i' } },
+      { customerName: { $regex: safeSearch, $options: 'i' } },
+      { legalName: { $regex: safeSearch, $options: 'i' } },
+      { customerCode: { $regex: safeSearch, $options: 'i' } },
+      { contactPerson: { $regex: safeSearch, $options: 'i' } },
+      { gstin: { $regex: safeSearch, $options: 'i' } },
+      { pan: { $regex: safeSearch, $options: 'i' } },
+      { mobile: { $regex: safeSearch, $options: 'i' } },
+      { email: { $regex: safeSearch, $options: 'i' } },
+      { city: { $regex: safeSearch, $options: 'i' } },
     ];
   }
 
@@ -356,7 +405,7 @@ export async function listCustomers(companyId, query = {}) {
   const limit = Math.min(200, Math.max(1, parseInt(query.limit, 10) || 50));
   const skip = (page - 1) * limit;
 
-  const sortField = query.sortField || 'createdAt';
+  const sortField = safeSortField(query.sortField, CUSTOMER_SORT_FIELDS, 'createdAt');
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
   const sort = { [sortField]: sortOrder };
 
@@ -460,16 +509,11 @@ export async function updateCustomer(companyId, customerId, data, userId = null)
   };
   await validateCustomerData(companyId, merged, customerId);
 
+  const safeUpdate = pickAllowedFields(data, CUSTOMER_WRITABLE_FIELDS);
   const updateFields = {
-    ...data,
+    ...safeUpdate,
     updatedBy: userId,
   };
-
-  // Permanently lock: NEVER allow customerCode to be modified
-  delete updateFields.customerCode;
-  delete updateFields._id;
-  delete updateFields.companyId; // Company isolation: cannot be changed
-  delete updateFields.createdAt;
 
   if (updateFields.customerName) {
     updateFields.customerName = updateFields.customerName.trim();
