@@ -57,6 +57,7 @@ import billAllocationRoutes from './routes/billAllocations.js';
 import serviceOrderRecordRoutes from './routes/serviceOrderRecords.js';
 import operationalBatchRoutes from './routes/operationalBatches.js';
 import breederRoutes from './routes/breeder.js';
+import hatcheryRoutes from './routes/hatchery.js';
 import receivableInvoiceRoutes from './routes/receivableInvoices.js';
 import vendorBillRoutes from './routes/vendorBills.js';
 import systemSettingsRoutes from './routes/systemSettings.js';
@@ -245,6 +246,7 @@ app.use('/api/companies/:companyId/service-order-records', serviceOrderRecordRou
 app.use('/api/service-order-records', serviceOrderRecordRoutes);
 app.use('/api/companies/:companyId/operational-batches', operationalBatchRoutes);
 app.use('/api/companies/:companyId/breeder', breederRoutes);
+app.use('/api/companies/:companyId/hatchery', hatcheryRoutes);
 app.use('/api/companies/:companyId/receivable-invoices', receivableInvoiceRoutes);
 app.use('/api/receivable-invoices', receivableInvoiceRoutes);
 app.use('/api/companies/:companyId/vendor-bills', vendorBillRoutes);

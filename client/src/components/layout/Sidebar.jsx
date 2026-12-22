@@ -52,6 +52,7 @@ import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
 import EnterpriseModulesMenu from './EnterpriseModulesMenu.jsx';
 import BreederSidebarMenu from './BreederSidebarMenu.jsx';
+import HatcherySidebarMenu from './HatcherySidebarMenu.jsx';
 
 export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   const {
@@ -167,6 +168,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
     if (isApActive) keysToExpand.push('financial_accounting', 'transactions', 'accounts_payable');
     if (isReportsActive) keysToExpand.push('reports_statements');
     if (location.pathname.startsWith('/breeder')) keysToExpand.push('breeder_module');
+    if (location.pathname.startsWith('/hatchery')) keysToExpand.push('hatchery_module');
     if (isAdminActive) keysToExpand.push('administration');
 
     if (keysToExpand.length > 0) {
@@ -1127,6 +1129,9 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
 
         {/* Breeder Module (Integrated Operational Module) */}
         <BreederSidebarMenu accordion={accordion} />
+
+        {/* Hatchery Module (Integrated Operational Module) */}
+        <HatcherySidebarMenu accordion={accordion} />
 
         {/* Planned ERP Modules */}
         <EnterpriseModulesMenu accordion={accordion} />

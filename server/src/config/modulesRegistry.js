@@ -403,6 +403,116 @@ export const ERP_MODULES = [
       { key: 'print', actionType: 'print', name: 'Print Breeder Reports', description: 'Print daily/weekly flock performance reports' },
     ],
   },
+  // MPWPCL Hatchery Module Sub-Modules
+  {
+    id: 'hatchery',
+    name: 'Hatchery Overview & Dashboard',
+    description: 'Hatchery branch KPIs, incubation status overview, and workspace entry',
+    category: 'Hatchery Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Hatchery Dashboard', description: 'Access Hatchery workspace and branch dashboard analytics' },
+    ],
+  },
+  {
+    id: 'hatchery_masters',
+    name: 'Hatchery Configuration & Masters',
+    description: 'Branch hatchery configuration, Setter/Hatcher machines, and incubation settings master',
+    category: 'Hatchery Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Hatchery Masters', description: 'Inspect hatchery branch config, machines, and incubation settings' },
+      { key: 'create', actionType: 'create', name: 'Create Hatchery Masters', description: 'Create machines and incubation settings' },
+      { key: 'update', actionType: 'edit', name: 'Edit Hatchery Masters', description: 'Update hatchery config, machine status, and incubation profiles' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Hatchery Masters', description: 'Deactivate or remove unused hatchery masters' },
+    ],
+  },
+  {
+    id: 'hatchery_inward',
+    name: 'Hatching Egg Inward & Grading',
+    description: 'Egg inward receiving from Breeder dispatches, egg grading, and fumigation records',
+    category: 'Hatchery Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Egg Inward & Grading', description: 'Inspect hatching egg inward and grading/fumigation logs' },
+      { key: 'create', actionType: 'create', name: 'Create Egg Inward & Grading', description: 'Record hatching egg inward and grading batches' },
+      { key: 'update', actionType: 'edit', name: 'Edit Draft Inward & Grading', description: 'Modify draft egg inward and grading entries' },
+      { key: 'approve', actionType: 'approve', name: 'Approve Egg Inward & Grading', description: 'Approve and finalize inward reconciliation and fumigation logs' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Draft Inward & Grading', description: 'Remove unapproved draft inward or grading records' },
+    ],
+  },
+  {
+    id: 'hatchery_incubation',
+    name: 'Incubation, Setter Loading & Transfer',
+    description: 'Incubation batches, setter tray allocation, daily machine environment logs, and hatcher transfer',
+    category: 'Hatchery Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Incubation Operations', description: 'View incubation batches, setter loadings, environment logs, and transfers' },
+      { key: 'create', actionType: 'create', name: 'Create Incubation Records', description: 'Create incubation batches, setter loadings, env logs, and hatcher transfers' },
+      { key: 'update', actionType: 'edit', name: 'Edit Draft Incubation Records', description: 'Modify draft incubation, loading, env, or transfer entries' },
+      { key: 'approve', actionType: 'approve', name: 'Approve Incubation Operations', description: 'Approve setter loadings, env logs, hatcher transfers, and batch closures' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Draft Incubation Records', description: 'Remove draft incubation records' },
+    ],
+  },
+  {
+    id: 'hatchery_candling',
+    name: 'Egg Candling & Fertility Audit',
+    description: 'Candling fertility audits, infertile clear eggs, and early embryonic mortality tracking',
+    category: 'Hatchery Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Candling Audits', description: 'Inspect egg candling and fertility audit logs' },
+      { key: 'create', actionType: 'create', name: 'Create Candling Audits', description: 'Record candling counts and fertility observations' },
+      { key: 'update', actionType: 'edit', name: 'Edit Draft Candling Audits', description: 'Modify draft candling audit records' },
+      { key: 'approve', actionType: 'approve', name: 'Approve Candling Audits', description: 'Approve candling fertility audits and update batch fertility totals' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Draft Candling Audits', description: 'Remove draft candling audit records' },
+    ],
+  },
+  {
+    id: 'hatchery_pullout',
+    name: 'Chick Pullout & Grading',
+    description: 'Hatch pullout, 1st/2nd grade DOC counts, culls, and dead-in-shell recording',
+    category: 'Hatchery Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Chick Pullouts', description: 'Inspect chick pullout and grading records' },
+      { key: 'create', actionType: 'create', name: 'Create Chick Pullouts', description: 'Record chick pullout quantities and hatch waste' },
+      { key: 'update', actionType: 'edit', name: 'Edit Draft Chick Pullouts', description: 'Modify draft chick pullout entries' },
+      { key: 'approve', actionType: 'approve', name: 'Approve Chick Pullouts', description: 'Approve chick pullout and compute batch hatchability' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Draft Chick Pullouts', description: 'Remove draft chick pullout entries' },
+    ],
+  },
+  {
+    id: 'hatchery_vaccination_packing',
+    name: 'Vaccination, DOC Packing & Dispatch',
+    description: 'Day-old chick vaccination, box packing allocation, DOC stock, and dispatch challans',
+    category: 'Hatchery Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Vaccination, Packing & Dispatch', description: 'Inspect vaccination logs, DOC box packing, stock, and dispatches' },
+      { key: 'create', actionType: 'create', name: 'Create Vaccination, Packing & Dispatch', description: 'Record chick vaccinations, DOC packing, and dispatch entries' },
+      { key: 'update', actionType: 'edit', name: 'Edit Draft Vaccination, Packing & Dispatch', description: 'Modify draft vaccination, packing, or dispatch entries' },
+      { key: 'approve', actionType: 'approve', name: 'Approve Vaccination, Packing & Dispatch', description: 'Approve vaccinations, finalize DOC packing stock, and issue dispatches' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Draft Vaccination, Packing & Dispatch', description: 'Remove draft vaccination, packing, or dispatch entries' },
+    ],
+  },
+  {
+    id: 'hatchery_maintenance',
+    name: 'Hatchery Machine Maintenance',
+    description: 'Setter and Hatcher preventive maintenance, calibration, and breakdown logs',
+    category: 'Hatchery Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Machine Maintenance', description: 'Inspect machine maintenance and calibration schedules' },
+      { key: 'create', actionType: 'create', name: 'Create Maintenance Logs', description: 'Schedule or log machine maintenance and calibration' },
+      { key: 'update', actionType: 'edit', name: 'Edit Maintenance Logs', description: 'Update maintenance checklists and downtime hours' },
+      { key: 'approve', actionType: 'approve', name: 'Complete Maintenance Logs', description: 'Approve and close completed machine maintenance tasks' },
+    ],
+  },
+  {
+    id: 'hatchery_reports',
+    name: 'Hatchery Operational Reports',
+    description: 'Branch-wise hatchability, fertility, egg reconciliation, machine utilization, and DOC dispatch reports',
+    category: 'Hatchery Operations',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Hatchery Reports', description: 'View Hatchery analytical reports and batch summaries' },
+      { key: 'export', actionType: 'export', name: 'Export Hatchery Reports', description: 'Export Hatchery reports to Excel/CSV' },
+      { key: 'print', actionType: 'print', name: 'Print Hatchery Reports', description: 'Print Hatchery performance and dispatch reports' },
+    ],
+  },
 ];
 
 /**
@@ -523,8 +633,31 @@ export const BREEDER_ALL_PERMISSIONS = Array.from(
   )
 );
 
+export const HATCHERY_MODULE_IDS = [
+  'hatchery',
+  'hatchery_masters',
+  'hatchery_inward',
+  'hatchery_incubation',
+  'hatchery_candling',
+  'hatchery_pullout',
+  'hatchery_vaccination_packing',
+  'hatchery_maintenance',
+  'hatchery_reports',
+];
+
+export const HATCHERY_READ_PERMISSIONS = HATCHERY_MODULE_IDS.map((id) => `${id}.read`);
+
+export const HATCHERY_ALL_PERMISSIONS = Array.from(
+  new Set(
+    ERP_MODULES.filter((m) => HATCHERY_MODULE_IDS.includes(m.id)).flatMap((m) => [
+      ...(m.actions || []).map((act) => `${m.id}.${act.key}`),
+      `${m.id}.manage`,
+    ])
+  )
+);
+
 /**
- * Explicit platform & integrated Breeder permissions assigned to the fixed Super Admin role.
+ * Explicit platform, Breeder, and Hatchery permissions assigned to the fixed Super Admin role.
  * Strictly excludes financial accounting, branch, voucher, ledger, report, inventory,
  * purchasing, sales, production, and HR access.
  */
@@ -556,6 +689,7 @@ export const SUPER_ADMIN_PLATFORM_PERMISSIONS = [
   'system_settings.update',
   'system_settings.manage',
   ...BREEDER_ALL_PERMISSIONS,
+  ...HATCHERY_ALL_PERMISSIONS,
 ];
 
 export const FINANCIAL_ACCOUNTING_MODULE_IDS = [
@@ -765,6 +899,12 @@ export function isModuleEnabledForCompany(moduleId, company = null, systemSettin
         company.enabledModules.includes(moduleId)
       );
     }
+    if (HATCHERY_MODULE_IDS.includes(moduleId) || moduleId === 'hatchery') {
+      return (
+        company.enabledModules.includes('hatchery') ||
+        company.enabledModules.includes(moduleId)
+      );
+    }
     return company.enabledModules.includes(moduleId);
   }
 
@@ -938,6 +1078,64 @@ export const HIGH_LEVEL_ERP_MODULES = [
         'breeder_costing.export',
         'breeder_reports.export',
         'breeder_reports.print',
+      ],
+    },
+  },
+  {
+    id: 'hatchery',
+    name: 'MPWPCL Hatchery Operations',
+    description: 'Branch-wise Hatchery Configuration, Machines, Egg Inward, Incubation, Candling, Pullout & DOC Dispatch',
+    category: 'Operational Modules',
+    comingSoon: false,
+    actionBuckets: {
+      view: [
+        'hatchery.read',
+        'hatchery_masters.read',
+        'hatchery_inward.read',
+        'hatchery_incubation.read',
+        'hatchery_candling.read',
+        'hatchery_pullout.read',
+        'hatchery_vaccination_packing.read',
+        'hatchery_maintenance.read',
+        'hatchery_reports.read',
+      ],
+      create: [
+        'hatchery_masters.create',
+        'hatchery_inward.create',
+        'hatchery_incubation.create',
+        'hatchery_candling.create',
+        'hatchery_pullout.create',
+        'hatchery_vaccination_packing.create',
+        'hatchery_maintenance.create',
+      ],
+      edit: [
+        'hatchery_masters.update',
+        'hatchery_inward.update',
+        'hatchery_incubation.update',
+        'hatchery_candling.update',
+        'hatchery_pullout.update',
+        'hatchery_vaccination_packing.update',
+        'hatchery_maintenance.update',
+      ],
+      delete: [
+        'hatchery_masters.delete',
+        'hatchery_inward.delete',
+        'hatchery_incubation.delete',
+        'hatchery_candling.delete',
+        'hatchery_pullout.delete',
+        'hatchery_vaccination_packing.delete',
+      ],
+      approve: [
+        'hatchery_inward.approve',
+        'hatchery_incubation.approve',
+        'hatchery_candling.approve',
+        'hatchery_pullout.approve',
+        'hatchery_vaccination_packing.approve',
+        'hatchery_maintenance.approve',
+      ],
+      export_import_print: [
+        'hatchery_reports.export',
+        'hatchery_reports.print',
       ],
     },
   },
@@ -1850,6 +2048,160 @@ export const ERP_MODULE_TREE = [
               op('view', 'breeder_reports.read', 'View Breeder Reports'),
               op('export', 'breeder_reports.export', 'Export Breeder Reports'),
               op('print', 'breeder_reports.print', 'Print Breeder Reports'),
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'hatchery',
+    name: 'MPWPCL Hatchery Operations',
+    description: 'Branch-wise Hatchery Configuration, Machines, Egg Inward, Incubation, Candling, Pullout, Vaccination, Packing & DOC Dispatch',
+    category: 'Operational Modules',
+    comingSoon: false,
+    submodules: [
+      {
+        id: 'hatchery_overview',
+        name: 'Hatchery Dashboard',
+        features: [
+          {
+            id: 'hatchery_dashboard_feature',
+            name: 'Branch KPIs & Incubation Overview',
+            operations: [
+              op('view', 'hatchery.read', 'View Hatchery Dashboard'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'hatchery_masters',
+        name: 'Hatchery Masters',
+        features: [
+          {
+            id: 'hatchery_masters_feature',
+            name: 'Branch Config, Setter/Hatcher Machines & Incubation Settings',
+            operations: [
+              op('view', 'hatchery_masters.read', 'View Hatchery Masters'),
+              op('create', 'hatchery_masters.create', 'Create Hatchery Masters'),
+              op('edit', 'hatchery_masters.update', 'Edit Hatchery Masters'),
+              op('delete', 'hatchery_masters.delete', 'Delete Hatchery Masters'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'hatchery_inward',
+        name: 'Egg Inward & Grading',
+        features: [
+          {
+            id: 'hatchery_inward_feature',
+            name: 'Hatching Egg Inward, Grading & Fumigation',
+            operations: [
+              op('view', 'hatchery_inward.read', 'View Egg Inward & Grading'),
+              op('create', 'hatchery_inward.create', 'Create Egg Inward & Grading'),
+              op('edit', 'hatchery_inward.update', 'Edit Draft Inward & Grading'),
+              op('approve', 'hatchery_inward.approve', 'Approve Egg Inward & Grading'),
+              op('delete', 'hatchery_inward.delete', 'Delete Draft Inward & Grading'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'hatchery_incubation',
+        name: 'Incubation & Transfer',
+        features: [
+          {
+            id: 'hatchery_incubation_feature',
+            name: 'Incubation Batches, Setter Loading, Env Logs & Hatcher Transfer',
+            operations: [
+              op('view', 'hatchery_incubation.read', 'View Incubation Operations'),
+              op('create', 'hatchery_incubation.create', 'Create Incubation Records'),
+              op('edit', 'hatchery_incubation.update', 'Edit Draft Incubation Records'),
+              op('approve', 'hatchery_incubation.approve', 'Approve Incubation Operations'),
+              op('delete', 'hatchery_incubation.delete', 'Delete Draft Incubation Records'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'hatchery_candling',
+        name: 'Candling & Fertility Audit',
+        features: [
+          {
+            id: 'hatchery_candling_feature',
+            name: 'Egg Candling & Fertility Audit',
+            operations: [
+              op('view', 'hatchery_candling.read', 'View Candling Audits'),
+              op('create', 'hatchery_candling.create', 'Create Candling Audits'),
+              op('edit', 'hatchery_candling.update', 'Edit Draft Candling Audits'),
+              op('approve', 'hatchery_candling.approve', 'Approve Candling Audits'),
+              op('delete', 'hatchery_candling.delete', 'Delete Draft Candling Audits'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'hatchery_pullout',
+        name: 'Chick Pullout & Grading',
+        features: [
+          {
+            id: 'hatchery_pullout_feature',
+            name: 'Chick Pullout, Grades & Hatch Waste',
+            operations: [
+              op('view', 'hatchery_pullout.read', 'View Chick Pullouts'),
+              op('create', 'hatchery_pullout.create', 'Create Chick Pullouts'),
+              op('edit', 'hatchery_pullout.update', 'Edit Draft Chick Pullouts'),
+              op('approve', 'hatchery_pullout.approve', 'Approve Chick Pullouts'),
+              op('delete', 'hatchery_pullout.delete', 'Delete Draft Chick Pullouts'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'hatchery_vaccination_packing',
+        name: 'Vaccination, Packing & Dispatch',
+        features: [
+          {
+            id: 'hatchery_vaccination_packing_feature',
+            name: 'Vaccination, DOC Box Packing & Dispatch',
+            operations: [
+              op('view', 'hatchery_vaccination_packing.read', 'View Vaccination, Packing & Dispatch'),
+              op('create', 'hatchery_vaccination_packing.create', 'Create Vaccination, Packing & Dispatch'),
+              op('edit', 'hatchery_vaccination_packing.update', 'Edit Draft Vaccination, Packing & Dispatch'),
+              op('approve', 'hatchery_vaccination_packing.approve', 'Approve Vaccination, Packing & Dispatch'),
+              op('delete', 'hatchery_vaccination_packing.delete', 'Delete Draft Vaccination, Packing & Dispatch'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'hatchery_maintenance',
+        name: 'Machine Maintenance',
+        features: [
+          {
+            id: 'hatchery_maintenance_feature',
+            name: 'Setter & Hatcher Preventive Maintenance & Calibration',
+            operations: [
+              op('view', 'hatchery_maintenance.read', 'View Machine Maintenance'),
+              op('create', 'hatchery_maintenance.create', 'Create Maintenance Logs'),
+              op('edit', 'hatchery_maintenance.update', 'Edit Maintenance Logs'),
+              op('approve', 'hatchery_maintenance.approve', 'Complete Maintenance Logs'),
+            ],
+          },
+        ],
+      },
+      {
+        id: 'hatchery_reports',
+        name: 'Hatchery Reports',
+        features: [
+          {
+            id: 'hatchery_reports_feature',
+            name: 'Branch Hatchability, Fertility & Dispatch Reports',
+            operations: [
+              op('view', 'hatchery_reports.read', 'View Hatchery Reports'),
+              op('export', 'hatchery_reports.export', 'Export Hatchery Reports'),
+              op('print', 'hatchery_reports.print', 'Print Hatchery Reports'),
             ],
           },
         ],

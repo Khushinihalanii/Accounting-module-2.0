@@ -5,6 +5,7 @@ import {
   ERP_MODULES,
   FINANCIAL_ACCOUNTING_MODULE_IDS,
   BREEDER_MODULE_IDS,
+  HATCHERY_MODULE_IDS,
   PLANNED_MODULE_IDS,
   SUPER_ADMIN_ONLY_MODULES,
   SUPER_ADMIN_ONLY_PERMISSIONS,
@@ -72,6 +73,12 @@ export function isBreederPermission(perm) {
   if (typeof perm !== 'string') return false;
   const [modId] = perm.split('.');
   return Boolean(modId && BREEDER_MODULE_IDS.includes(modId));
+}
+
+export function isHatcheryPermission(perm) {
+  if (typeof perm !== 'string') return false;
+  const [modId] = perm.split('.');
+  return Boolean(modId && HATCHERY_MODULE_IDS.includes(modId));
 }
 
 export function getRequestedRoleContext(req) {
@@ -663,6 +670,15 @@ export function buildNavigationModuleAccess({
   );
   const breederEnabled = isModuleEnabledForCompany('breeder', company, systemSettings);
 
+  const hasAnyHatcheryPerm =
+    !isSupervisorCtx &&
+    HATCHERY_MODULE_IDS.some((modId) =>
+      Array.from(permSet).some((p) => p.startsWith(`${modId}.`))
+    );
+  const hatcheryEnabled =
+    !isSupervisorCtx &&
+    isModuleEnabledForCompany('hatchery', company, systemSettings);
+
   const result = {
     financial_accounting: {
       visible: finEnabled && hasAnyFinPerm,
@@ -672,6 +688,11 @@ export function buildNavigationModuleAccess({
     breeder: {
       visible: breederEnabled && hasAnyBreederPerm,
       enabled: breederEnabled,
+      comingSoon: false,
+    },
+    hatchery: {
+      visible: hatcheryEnabled && hasAnyHatcheryPerm,
+      enabled: hatcheryEnabled,
       comingSoon: false,
     },
     system_settings: {

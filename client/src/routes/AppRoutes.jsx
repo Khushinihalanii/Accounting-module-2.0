@@ -75,6 +75,12 @@ import BreederEggGradingPage from '../pages/breeder/BreederEggGradingPage.jsx';
 import BreederVaccinationPage from '../pages/breeder/BreederVaccinationPage.jsx';
 import BreederDispatchPage from '../pages/breeder/BreederDispatchPage.jsx';
 import BreederReportsPage from '../pages/breeder/BreederReportsPage.jsx';
+import HatcheryFoundationPage from '../pages/hatchery/HatcheryFoundationPage.jsx';
+import HatcheryConfigPage from '../pages/hatchery/HatcheryConfigPage.jsx';
+import HatcheryMachinesPage from '../pages/hatchery/HatcheryMachinesPage.jsx';
+import HatcheryIncubationSettingsPage from '../pages/hatchery/HatcheryIncubationSettingsPage.jsx';
+import HatcheryTestInventoryPage from '../pages/hatchery/HatcheryTestInventoryPage.jsx';
+import { HATCHERY_READ_PERMISSIONS } from '../api/hatchery.js';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
@@ -1078,6 +1084,47 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="breeder_reports.read" allowSuperAdmin>
               <BreederReportsPage />
+            </ProtectedRoute>
+          }
+        />
+        {/* Integrated Hatchery Module Routes (/hatchery/*) */}
+        <Route
+          path="hatchery"
+          element={
+            <ProtectedRoute permission={HATCHERY_READ_PERMISSIONS} allowSuperAdmin>
+              <HatcheryFoundationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="hatchery/config"
+          element={
+            <ProtectedRoute permission="hatchery_masters.read" allowSuperAdmin>
+              <HatcheryConfigPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="hatchery/machines"
+          element={
+            <ProtectedRoute permission="hatchery_masters.read" allowSuperAdmin>
+              <HatcheryMachinesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="hatchery/incubation-settings"
+          element={
+            <ProtectedRoute permission="hatchery_masters.read" allowSuperAdmin>
+              <HatcheryIncubationSettingsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="hatchery/test-inventory"
+          element={
+            <ProtectedRoute permission="hatchery_masters.read" allowSuperAdmin>
+              <HatcheryTestInventoryPage />
             </ProtectedRoute>
           }
         />
