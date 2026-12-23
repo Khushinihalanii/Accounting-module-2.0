@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Clock,
+  Egg,
 } from 'lucide-react';
 import { hatcheryApi } from '../../api/hatchery.js';
 import { ErrorBanner } from '../common/Feedback.jsx';
@@ -519,6 +520,267 @@ export function HatcherTransferStagePanel({
             </tbody>
           </table>
         </div>
+      )}
+    </div>
+  );
+}
+
+export function ChickPulloutStagePanel({
+  companyId,
+  branchId,
+  batch,
+  pullouts = [],
+  employees = [],
+  permissions,
+  onChanged,
+  notify,
+}) {
+  const { canCreate, canUpdate } = permissions;
+  const branchEmployees = useMemo(
+    () => employees.filter((e) => !e.branchId || !branchId || String(e.branchId) === String(branchId)),
+    [employees, branchId]
+  );
+  const savedPullout = pullouts[0] || null;
+  const hatcherMachine = batch.hatcherMachine;
+  const eggsTransferred = Number(batch.eggsTransferredToHatcher || 0);
+  const totalEggsSet = Number(batch.totalEggsSet || 0);
+
+  const [form, setForm] = useState({
+    pulloutDate: getTodayKey(),
+    pulloutTime: '10:00',
+    operatorEmployee: '',
+    totalChicksHathed: '',
+    gradeASaleableDOCs: '',
+    weakChicks: '0',
+    deformedChicks: '0',
+    unhatchedEggs: '0',
+    rottenOrOtherWaste: '0',
+    remarks: '',
+  });
+  const [correcting, setCorrecting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  const recon = useMemo(() => {
+    const totalChicksHathed = Number(form.totalChicksHathed || 0);
+    const gradeA = Number(form.gradeASaleableDOCs || 0);
+    const weak = Number(form.weakChicks || 0);
+    const deformed = Number(form.deformedChicks || 0);
+    const unhatched = Number(form.unhatchedEggs || 0);
+    const waste = Number(form.rottenOrOtherWaste || 0);
+    const chickCategoryTotal = gradeA + weak + deformed;
+    const unhatchedWasteTotal = unhatched + waste;
+    return {
+      totalChicksHathed,
+      gradeA,
+      weak,
+      deformed,
+      unhatched,
+      waste,
+      chickCategoryTotal,
+      unhatchedWasteTotal,
+      hatchabilityPct: eggsTransferred > 0 ? ((totalChicksHathed / eggsTransferred) * 100).toFixed(2) : '0.00',
+      saleableDocPct: totalEggsSet > 0 ? ((gradeA / totalEggsSet) * 100).toFixed(2) : '0.00',
+      categoryExceeds: chickCategoryTotal > totalChicksHathed,
+      chicksExceedEggs: totalChicksHathed > eggsTransferred,
+      wasteExceedsEggs: unhatchedWasteTotal > eggsTransferred,
+    };
+  }, [form, eggsTransferred, totalEggsSet]);
+
+  const startCorrection = () => {
+    if (!savedPullout) return;
+    setForm({
+      pulloutDate: savedPullout.pulloutDateKey,
+      pulloutTime: savedPullout.pulloutTime,
+      operatorEmployee: savedPullout.operatorEmployee?._id || savedPullout.operatorEmployee || '',
+      totalChicksHathed: String(savedPullout.totalChicksHathed),
+      gradeASaleableDOCs: String(savedPullout.gradeASaleableDOCs),
+      weakChicks: String(savedPullout.weakChicks),
+      deformedChicks: String(savedPullout.deformedChicks),
+      unhatchedEggs: String(savedPullout.unhatchedEggs),
+      rottenOrOtherWaste: String(savedPullout.rottenOrOtherWaste),
+      remarks: savedPullout.remarks || '',
+    });
+    setFormError('');
+    setCorrecting(true);
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (!companyId || saving) return;
+    setFormError('');
+    if (!form.operatorEmployee) return setFormError('Operator / Employee is required.');
+    if (recon.categoryExceeds) {
+      return setFormError(`Chick categories (${recon.chickCategoryTotal}) exceed total chicks hatched (${recon.totalChicksHathed}).`);
+    }
+    if (recon.chicksExceedEggs) {
+      return setFormError(`Total chicks hatched (${recon.totalChicksHathed}) exceeds eggs transferred (${eggsTransferred}).`);
+    }
+    if (recon.wasteExceedsEggs) {
+      return setFormError(`Unhatched eggs + waste (${recon.unhatchedWasteTotal}) exceeds eggs transferred (${eggsTransferred}).`);
+    }
+
+    const payload = {
+      branchId,
+      batch: batch._id,
+      pulloutDate: form.pulloutDate,
+      pulloutTime: form.pulloutTime,
+      operatorEmployee: form.operatorEmployee,
+      totalChicksHathed: Number(form.totalChicksHathed),
+      gradeASaleableDOCs: Number(form.gradeASaleableDOCs),
+      weakChicks: Number(form.weakChicks || 0),
+      deformedChicks: Number(form.deformedChicks || 0),
+      unhatchedEggs: Number(form.unhatchedEggs || 0),
+      rottenOrOtherWaste: Number(form.rottenOrOtherWaste || 0),
+      remarks: form.remarks.trim(),
+    };
+
+    setSaving(true);
+    try {
+      if (correcting && savedPullout) {
+        await hatcheryApi.pullouts.update(companyId, savedPullout._id, {
+          ...payload,
+          expectedUpdatedAt: savedPullout.updatedAt,
+        });
+        notify.success('Chick pullout correction saved.');
+      } else {
+        await hatcheryApi.pullouts.create(companyId, payload);
+        notify.success('Chick pullout & grading completed.');
+      }
+      setCorrecting(false);
+      await onChanged(batch._id);
+    } catch (err) {
+      setFormError(err?.message || 'Failed to save chick pullout.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const showForm = !savedPullout || correcting;
+  const canSubmit = correcting ? canUpdate : canCreate;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+      <div>
+        <strong style={{ fontSize: '0.95rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+          <Egg size={16} /><span>Chick Pullout & Grading</span>
+        </strong>
+        <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '0.15rem' }}>
+          Batch {batch.batchNumber} • Hatcher {hatcherMachine?.machineName || hatcherMachine?.machineCode || '—'} • Eggs transferred {formatInt(eggsTransferred)}
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: '0.65rem' }}>
+        <div style={{ padding: '0.65rem', borderRadius: '6px', background: '#eff6ff', border: '1px solid #bfdbfe' }}>
+          <div style={{ fontSize: '0.72rem', color: '#1d4ed8' }}>Incubation Batch</div>
+          <div style={{ fontWeight: 700, fontFamily: 'monospace' }}>{batch.batchNumber}</div>
+        </div>
+        <div style={{ padding: '0.65rem', borderRadius: '6px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+          <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Hatcher Machine</div>
+          <div style={{ fontWeight: 700 }}>{hatcherMachine?.machineName || hatcherMachine?.machineCode || '—'}</div>
+        </div>
+        <div style={{ padding: '0.65rem', borderRadius: '6px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+          <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Eggs Transferred</div>
+          <div style={{ fontWeight: 700 }}>{formatInt(eggsTransferred)}</div>
+        </div>
+        <div style={{ padding: '0.65rem', borderRadius: '6px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+          <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Total Eggs Set</div>
+          <div style={{ fontWeight: 700 }}>{formatInt(totalEggsSet)}</div>
+        </div>
+      </div>
+
+      {savedPullout && !correcting && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <strong style={{ fontSize: '0.86rem' }}>Saved Pullout {savedPullout.pulloutNumber}</strong>
+            {canUpdate && (
+              <button type="button" className="btn btn-secondary" onClick={startCorrection}>
+                Correct Pullout
+              </button>
+            )}
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="data-table" style={{ width: '100%' }}>
+              <thead>
+                <tr>
+                  <th>Date / Time</th><th>Operator</th><th style={{ textAlign: 'right' }}>Hathed</th>
+                  <th style={{ textAlign: 'right' }}>Grade-A</th><th style={{ textAlign: 'right' }}>Weak / Deformed</th>
+                  <th style={{ textAlign: 'right' }}>Unhatched / Waste</th><th style={{ textAlign: 'right' }}>Hatchability</th>
+                  <th style={{ textAlign: 'right' }}>Saleable DOC</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>{savedPullout.pulloutDateKey} {savedPullout.pulloutTime}</td>
+                  <td>{savedPullout.operatorEmployee?.fullName || '—'}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatInt(savedPullout.totalChicksHathed)}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 700, color: '#047857' }}>{formatInt(savedPullout.gradeASaleableDOCs)}</td>
+                  <td style={{ textAlign: 'right' }}>{formatInt(savedPullout.weakChicks)} / {formatInt(savedPullout.deformedChicks)}</td>
+                  <td style={{ textAlign: 'right' }}>{formatInt(savedPullout.unhatchedEggs)} / {formatInt(savedPullout.rottenOrOtherWaste)}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 700 }}>{savedPullout.hatchabilityPct}%</td>
+                  <td style={{ textAlign: 'right', fontWeight: 700 }}>{savedPullout.saleableDocPct}%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          {savedPullout.remarks && (
+            <div style={{ fontSize: '0.82rem', color: '#475569' }}><strong>Remarks:</strong> {savedPullout.remarks}</div>
+          )}
+        </div>
+      )}
+
+      {showForm && canSubmit && (
+        <form onSubmit={handleSave} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {formError && <ErrorBanner message={formError} />}
+          <strong style={{ fontSize: '0.86rem' }}>{correcting ? 'Correct Saved Pullout' : 'Pullout Basic Details'}</strong>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem' }}>
+            <div className="form-group"><label className="form-label">Pullout Date *</label><input type="date" className="form-control" value={form.pulloutDate} onChange={(e) => setForm((p) => ({ ...p, pulloutDate: e.target.value }))} required /></div>
+            <div className="form-group"><label className="form-label">Pullout Time *</label><input type="time" className="form-control" value={form.pulloutTime} onChange={(e) => setForm((p) => ({ ...p, pulloutTime: e.target.value }))} required /></div>
+            <div className="form-group">
+              <label className="form-label">Operator / Employee *</label>
+              <select className="form-control" value={form.operatorEmployee} onChange={(e) => setForm((p) => ({ ...p, operatorEmployee: e.target.value }))} required>
+                <option value="">Select Operator...</option>
+                {branchEmployees.map((emp) => <option key={emp._id} value={emp._id}>{emp.fullName} ({emp.employeeCode})</option>)}
+              </select>
+            </div>
+          </div>
+
+          <strong style={{ fontSize: '0.86rem' }}>Pullout Results</strong>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: '0.75rem' }}>
+            <div className="form-group"><label className="form-label">Total Chicks Hatched *</label><input type="number" min={0} step={1} className="form-control" value={form.totalChicksHathed} onChange={(e) => setForm((p) => ({ ...p, totalChicksHathed: e.target.value }))} required /></div>
+            <div className="form-group"><label className="form-label">Grade-A Saleable DOCs *</label><input type="number" min={0} step={1} className="form-control" value={form.gradeASaleableDOCs} onChange={(e) => setForm((p) => ({ ...p, gradeASaleableDOCs: e.target.value }))} required /></div>
+            <div className="form-group"><label className="form-label">Weak Chicks</label><input type="number" min={0} step={1} className="form-control" value={form.weakChicks} onChange={(e) => setForm((p) => ({ ...p, weakChicks: e.target.value }))} /></div>
+            <div className="form-group"><label className="form-label">Deformed Chicks</label><input type="number" min={0} step={1} className="form-control" value={form.deformedChicks} onChange={(e) => setForm((p) => ({ ...p, deformedChicks: e.target.value }))} /></div>
+            <div className="form-group"><label className="form-label">Unhatched / Dead-in-Shell</label><input type="number" min={0} step={1} className="form-control" value={form.unhatchedEggs} onChange={(e) => setForm((p) => ({ ...p, unhatchedEggs: e.target.value }))} /></div>
+            <div className="form-group"><label className="form-label">Rotten / Other Waste</label><input type="number" min={0} step={1} className="form-control" value={form.rottenOrOtherWaste} onChange={(e) => setForm((p) => ({ ...p, rottenOrOtherWaste: e.target.value }))} /></div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+            <div style={{ padding: '0.65rem', borderRadius: '6px', background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+              <div style={{ fontSize: '0.72rem', color: '#047857' }}>Hatchability %</div>
+              <div style={{ fontWeight: 700, color: '#047857' }}>{recon.hatchabilityPct}%</div>
+              <div style={{ fontSize: '0.68rem', color: '#64748b' }}>Hathed / Eggs transferred</div>
+            </div>
+            <div style={{ padding: '0.65rem', borderRadius: '6px', background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+              <div style={{ fontSize: '0.72rem', color: '#047857' }}>Saleable DOC %</div>
+              <div style={{ fontWeight: 700, color: '#047857' }}>{recon.saleableDocPct}%</div>
+              <div style={{ fontSize: '0.68rem', color: '#64748b' }}>Grade-A / Total eggs set</div>
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">Remarks</label>
+            <textarea className="form-control" rows={3} value={form.remarks} onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+            {correcting && (
+              <button type="button" className="btn btn-secondary" onClick={() => setCorrecting(false)} disabled={saving}>Cancel</button>
+            )}
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              <Save size={15} /> <span>{saving ? 'Saving...' : correcting ? 'Save Correction' : 'Complete Chick Pullout'}</span>
+            </button>
+          </div>
+        </form>
       )}
     </div>
   );

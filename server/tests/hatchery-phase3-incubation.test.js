@@ -15,6 +15,7 @@ import HatcheryMachine from '../src/models/HatcheryMachine.js';
 import HatcheryIncubationSetting from '../src/models/HatcheryIncubationSetting.js';
 import HatcheryTestInventoryMaster from '../src/models/HatcheryTestInventoryMaster.js';
 import HatcheryEggInward from '../src/models/HatcheryEggInward.js';
+import HatcheryPullout from '../src/models/HatcheryPullout.js';
 import OperationalBatch from '../src/models/OperationalBatch.js';
 import CostCentre from '../src/models/CostCentre.js';
 import AuditLog from '../src/models/AuditLog.js';
@@ -819,7 +820,197 @@ describe('Hatchery Module – Phase 3: Incubation Lifecycle', () => {
     assert.equal(detailRes.body.data.reconciliation.eggsTransferredToHatcher, 900);
   });
 
-  test('4. Branch Isolation (Anuppur vs Jamani), Phase 2 Intact Check, & Zero Stock/Voucher Mutations', async () => {
+  test('4. Chick Pullout & Grading – Reconciliation, Persistence, Duplicate Guard, Correction & Isolation', async () => {
+    // Hatchery Pullout permission is required
+    const accountantCreate = await request(app)
+      .post(`/api/companies/${companyAId}/hatchery/pullouts`)
+      .set('Authorization', `Bearer ${accountantToken}`)
+      .send({
+        branchId: anuppurBranchId,
+        batch: batch1Id,
+        pulloutDate: '2027-01-12',
+        pulloutTime: '10:00',
+        operatorEmployee: anuppurEmpId,
+        totalChicksHathed: 820,
+        gradeASaleableDOCs: 800,
+        weakChicks: 10,
+        deformedChicks: 10,
+        unhatchedEggs: 60,
+        rottenOrOtherWaste: 20,
+      });
+    assert.equal(accountantCreate.status, 403);
+
+    // Cross-branch batch selection is rejected
+    const jamaniCreate = await request(app)
+      .post(`/api/companies/${companyAId}/hatchery/pullouts`)
+      .set('Authorization', `Bearer ${jamaniManagerToken}`)
+      .send({
+        branchId: jamaniBranchId,
+        batch: batch1Id,
+        pulloutDate: '2027-01-12',
+        pulloutTime: '10:00',
+        operatorEmployee: jamaniEmpId,
+        totalChicksHathed: 820,
+        gradeASaleableDOCs: 800,
+        weakChicks: 10,
+        deformedChicks: 10,
+        unhatchedEggs: 60,
+        rottenOrOtherWaste: 20,
+      });
+    assert.equal(jamaniCreate.status, 403);
+
+    const negativeQty = await request(app)
+      .post(`/api/companies/${companyAId}/hatchery/pullouts`)
+      .set('Authorization', `Bearer ${anuppurManagerToken}`)
+      .send({
+        branchId: anuppurBranchId,
+        batch: batch1Id,
+        pulloutDate: '2027-01-12',
+        pulloutTime: '10:00',
+        operatorEmployee: anuppurEmpId,
+        totalChicksHathed: -1,
+        gradeASaleableDOCs: 0,
+      });
+    assert.equal(negativeQty.status, 400);
+
+    const categoryMismatch = await request(app)
+      .post(`/api/companies/${companyAId}/hatchery/pullouts`)
+      .set('Authorization', `Bearer ${anuppurManagerToken}`)
+      .send({
+        branchId: anuppurBranchId,
+        batch: batch1Id,
+        pulloutDate: '2027-01-12',
+        pulloutTime: '10:00',
+        operatorEmployee: anuppurEmpId,
+        totalChicksHathed: 800,
+        gradeASaleableDOCs: 750,
+        weakChicks: 30,
+        deformedChicks: 30,
+      });
+    assert.equal(categoryMismatch.status, 400);
+
+    const wasteMismatch = await request(app)
+      .post(`/api/companies/${companyAId}/hatchery/pullouts`)
+      .set('Authorization', `Bearer ${anuppurManagerToken}`)
+      .send({
+        branchId: anuppurBranchId,
+        batch: batch1Id,
+        pulloutDate: '2027-01-12',
+        pulloutTime: '10:00',
+        operatorEmployee: anuppurEmpId,
+        totalChicksHathed: 820,
+        gradeASaleableDOCs: 800,
+        weakChicks: 10,
+        deformedChicks: 10,
+        unhatchedEggs: 850,
+        rottenOrOtherWaste: 100,
+      });
+    assert.equal(wasteMismatch.status, 400);
+
+    const createRes = await request(app)
+      .post(`/api/companies/${companyAId}/hatchery/pullouts`)
+      .set('Authorization', `Bearer ${anuppurManagerToken}`)
+      .send({
+        branchId: anuppurBranchId,
+        batch: batch1Id,
+        pulloutDate: '2027-01-12',
+        pulloutTime: '10:00',
+        operatorEmployee: anuppurEmpId,
+        totalChicksHathed: 820,
+        gradeASaleableDOCs: 800,
+        weakChicks: 10,
+        deformedChicks: 10,
+        unhatchedEggs: 60,
+        rottenOrOtherWaste: 20,
+        remarks: 'Initial pullout',
+      });
+    assert.equal(createRes.status, 201);
+    const pullout = createRes.body.data.pullout;
+    assert.match(pullout.pulloutNumber, /^ANU-HPO-\d{4}$/);
+    assert.equal(pullout.totalEggsSet, 1150);
+    assert.equal(pullout.eggsTransferredToHatcher, 900);
+    assert.equal(pullout.hatchabilityPct, 91.11);
+    assert.equal(pullout.saleableDocPct, 69.57);
+    assert.equal(createRes.body.data.batch.lifecycleStatus, 'Pullout Completed');
+
+    const duplicateRes = await request(app)
+      .post(`/api/companies/${companyAId}/hatchery/pullouts`)
+      .set('Authorization', `Bearer ${anuppurManagerToken}`)
+      .send({
+        branchId: anuppurBranchId,
+        batch: batch1Id,
+        pulloutDate: '2027-01-12',
+        pulloutTime: '10:00',
+        operatorEmployee: anuppurEmpId,
+        totalChicksHathed: 820,
+        gradeASaleableDOCs: 800,
+      });
+    assert.equal(duplicateRes.status, 409);
+    assert.equal(duplicateRes.body.error.code, 'DUPLICATE_PULLOUT');
+
+    const persistedRes = await request(app)
+      .get(`/api/companies/${companyAId}/hatchery/batches/${batch1Id}`)
+      .set('Authorization', `Bearer ${anuppurManagerToken}`);
+    assert.equal(persistedRes.status, 200);
+    assert.equal(persistedRes.body.data.pullouts.length, 1);
+    assert.equal(persistedRes.body.data.pullouts[0].pulloutNumber, pullout.pulloutNumber);
+    assert.equal(persistedRes.body.data.reconciliation.hatchabilityPct, 91.11);
+    assert.equal(persistedRes.body.data.reconciliation.saleableDocPct, 69.57);
+
+    const correctionRes = await request(app)
+      .patch(`/api/companies/${companyAId}/hatchery/pullouts/${pullout._id}`)
+      .set('Authorization', `Bearer ${anuppurManagerToken}`)
+      .send({
+        branchId: anuppurBranchId,
+        expectedUpdatedAt: pullout.updatedAt,
+        pulloutDate: '2027-01-12',
+        pulloutTime: '11:00',
+        operatorEmployee: anuppurEmpId,
+        totalChicksHathed: 820,
+        gradeASaleableDOCs: 810,
+        weakChicks: 5,
+        deformedChicks: 5,
+        unhatchedEggs: 60,
+        rottenOrOtherWaste: 20,
+        remarks: 'Corrected Grade-A count',
+      });
+    assert.equal(correctionRes.status, 200);
+    assert.equal(correctionRes.body.data.pullout.pulloutTime, '11:00');
+    assert.equal(correctionRes.body.data.pullout.gradeASaleableDOCs, 810);
+    assert.equal(correctionRes.body.data.pullout.saleableDocPct, 70.43);
+
+    // A stale correction timestamp is rejected after a concurrent database update.
+    await HatcheryPullout.updateOne(
+      { _id: pullout._id, company: companyAId },
+      { $set: { remarks: 'Concurrent database update' } }
+    );
+    const staleCorrection = await request(app)
+      .patch(`/api/companies/${companyAId}/hatchery/pullouts/${pullout._id}`)
+      .set('Authorization', `Bearer ${anuppurManagerToken}`)
+      .send({
+        branchId: anuppurBranchId,
+        expectedUpdatedAt: correctionRes.body.data.pullout.updatedAt,
+        pulloutDate: '2027-01-12',
+        pulloutTime: '12:00',
+        operatorEmployee: anuppurEmpId,
+        totalChicksHathed: 820,
+        gradeASaleableDOCs: 810,
+        weakChicks: 5,
+        deformedChicks: 5,
+        unhatchedEggs: 60,
+        rottenOrOtherWaste: 20,
+      });
+    assert.equal(staleCorrection.status, 409);
+    assert.equal(staleCorrection.body.error.code, 'CONCURRENT_WORKFLOW_CONFLICT');
+
+    const jamaniList = await request(app)
+      .get(`/api/companies/${companyAId}/hatchery/pullouts?branchId=${jamaniBranchId}`)
+      .set('Authorization', `Bearer ${jamaniManagerToken}`);
+    assert.equal(jamaniList.status, 200);
+    assert.equal(jamaniList.body.data.pullouts.length, 0);
+  });
+
+  test('5. Branch Isolation (Anuppur vs Jamani), Phase 2 Intact Check, & Zero Stock/Voucher Mutations', async () => {
     // Jamani creates its own grading & batch
     const jamGrd = await request(app)
       .post(`/api/companies/${companyAId}/hatchery/egg-gradings`)

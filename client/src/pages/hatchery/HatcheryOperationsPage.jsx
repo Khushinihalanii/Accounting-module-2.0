@@ -25,6 +25,7 @@ import {
   EnvironmentMonitoringStagePanel,
   CandlingStagePanel,
   HatcherTransferStagePanel,
+  ChickPulloutStagePanel,
   FutureStagePlaceholderPanel,
 } from '../../components/hatchery/IncubationStagesPanel.jsx';
 import BatchHistoryPanel from '../../components/hatchery/BatchHistoryPanel.jsx';
@@ -36,7 +37,7 @@ const LIFECYCLE_STAGES = [
   { key: 'incubation_monitoring', step: 4, label: 'Incubation Monitoring', future: false },
   { key: 'candling', step: 5, label: 'Candling', future: false },
   { key: 'hatcher_transfer', step: 6, label: 'Hatcher Transfer', future: false },
-  { key: 'chick_pullout', step: 7, label: 'Chick Pullout & Grading', future: true },
+  { key: 'chick_pullout', step: 7, label: 'Chick Pullout & Grading', future: false },
   { key: 'vaccination_packing', step: 8, label: 'Vaccination & Packing', future: true },
   { key: 'doc_dispatch', step: 9, label: 'DOC Dispatch', future: true },
 ];
@@ -57,8 +58,10 @@ function deriveCurrentStageKey({ inward, gradingsForInward = [], batch }) {
         return 'candling';
       case 'Ready for Transfer':
       case 'Transferred to Hatcher':
-      case 'In Hatcher':
         return 'hatcher_transfer';
+      case 'In Hatcher':
+      case 'Pullout Completed':
+        return 'chick_pullout';
       default:
         return 'setter_loading';
     }
@@ -114,6 +117,13 @@ export default function HatcheryOperationsPage() {
         canTransition:
           hasPermission('hatchery_incubation.update') ||
           hasPermission('hatchery_incubation.approve'),
+      },
+      pullout: {
+        canRead: hasPermission('hatchery_pullout.read'),
+        canCreate: hasPermission('hatchery_pullout.create'),
+        canUpdate:
+          hasPermission('hatchery_pullout.update') ||
+          hasPermission('hatchery_pullout.approve'),
       },
     }),
     [hasPermission]
@@ -383,8 +393,14 @@ export default function HatcheryOperationsPage() {
     const batchStatus = currentBatch?.lifecycleStatus || '';
     const hasSetterLoaded = Boolean(currentBatch && Number(currentBatch.eggsLoadedInSetter || 0) > 0);
     const hasCandled = Boolean(currentBatch && ['Candling Completed', 'Ready for Transfer', 'Transferred to Hatcher', 'In Hatcher'].includes(batchStatus));
-    const readyOrTransferred = Boolean(currentBatch && ['Ready for Transfer', 'Transferred to Hatcher', 'In Hatcher'].includes(batchStatus));
-    const transferredDone = Boolean(currentBatch && ['Transferred to Hatcher', 'In Hatcher'].includes(batchStatus));
+    const readyOrTransferred = Boolean(
+      currentBatch &&
+        ['Ready for Transfer', 'Transferred to Hatcher', 'In Hatcher', 'Pullout Completed'].includes(batchStatus)
+    );
+    const transferredDone = Boolean(
+      currentBatch &&
+        ['Transferred to Hatcher', 'In Hatcher', 'Pullout Completed'].includes(batchStatus)
+    );
 
     // 1. Egg Inward
     states.egg_inward = hasApprovedInward
@@ -438,14 +454,30 @@ export default function HatcheryOperationsPage() {
           ? 'Mark batch Ready for Transfer from Candling stage first.'
           : 'Complete Candling & mark Ready for Transfer first.',
       };
-    } else if (batchStatus === 'In Hatcher' || (transferredDone && Number(currentBatch.fertileEggs || 0) <= Number(currentBatch.eggsTransferredToHatcher || 0))) {
+    } else if (
+      batchStatus === 'In Hatcher' ||
+      batchStatus === 'Pullout Completed' ||
+      (transferredDone && Number(currentBatch.fertileEggs || 0) <= Number(currentBatch.eggsTransferredToHatcher || 0))
+    ) {
       states.hatcher_transfer = { status: 'completed', eligible: true };
     } else {
       states.hatcher_transfer = { status: 'current', eligible: true };
     }
 
-    // 7-9 Future Phase 4
-    states.chick_pullout = { status: 'future', eligible: true };
+    // 7. Chick Pullout & Grading
+    if (batchStatus === 'Pullout Completed') {
+      states.chick_pullout = { status: 'completed', eligible: true };
+    } else if (batchStatus === 'In Hatcher') {
+      states.chick_pullout = { status: 'current', eligible: true };
+    } else {
+      states.chick_pullout = {
+        status: 'locked',
+        eligible: false,
+        reason: 'Complete Hatcher Transfer and start the In Hatcher stage first.',
+      };
+    }
+
+    // 8-9 remain upcoming
     states.vaccination_packing = { status: 'future', eligible: true };
     states.doc_dispatch = { status: 'future', eligible: true };
 
@@ -831,9 +863,23 @@ export default function HatcheryOperationsPage() {
           />
         )}
 
-        {(selectedStageKey === 'chick_pullout' ||
-          selectedStageKey === 'vaccination_packing' ||
-          selectedStageKey === 'doc_dispatch') && (
+        {selectedStageKey === 'chick_pullout' && currentBatch && (
+          <ChickPulloutStagePanel
+            companyId={companyId}
+            branchId={effectiveBranchId}
+            batch={currentBatch}
+            pullouts={selectedBatchDetail?.pullouts || []}
+            employees={lookups?.employees || masterOptions.employees || []}
+            permissions={permissions.pullout}
+            notify={notify}
+            onChanged={async () => {
+              await loadWorkspaceData();
+              await loadSelectedBatchDetail();
+            }}
+          />
+        )}
+
+        {(selectedStageKey === 'vaccination_packing' || selectedStageKey === 'doc_dispatch') && (
           <FutureStagePlaceholderPanel stageTitle={currentStageMeta.label} />
         )}
       </div>

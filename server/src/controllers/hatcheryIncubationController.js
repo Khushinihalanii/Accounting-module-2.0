@@ -301,3 +301,50 @@ export async function createHatcherTransfer(req, res, next) {
     return handleControllerError(res, err, next);
   }
 }
+
+// --- Chick Pullout & Grading ---
+
+export async function listPullouts(req, res, next) {
+  try {
+    const readFilter = await resolveReadScope(req);
+    const data = await incubationService.listPullouts(
+      req.params.companyId,
+      req.query,
+      readFilter
+    );
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function createPullout(req, res, next) {
+  try {
+    const branchDoc = await resolveWriteBranch(req, 'record chick pullouts for');
+    const data = await incubationService.createPullout(
+      req.params.companyId,
+      branchDoc,
+      req.body,
+      req.user?._id
+    );
+    return successResponse(res, data, 'Chick pullout & grading recorded successfully', 201);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function updatePullout(req, res, next) {
+  try {
+    const branchDoc = await resolveWriteBranch(req, 'correct chick pullouts for');
+    const data = await incubationService.updatePullout(
+      req.params.companyId,
+      branchDoc,
+      req.params.id,
+      req.body,
+      req.user?._id
+    );
+    return successResponse(res, data, 'Chick pullout correction saved successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}

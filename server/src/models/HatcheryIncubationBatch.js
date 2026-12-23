@@ -9,6 +9,7 @@ export const INCUBATION_LIFECYCLE_STATUSES = [
   'Ready for Transfer',
   'Transferred to Hatcher',
   'In Hatcher',
+  'Pullout Completed',
 ];
 
 const batchSourceSchema = new Schema(

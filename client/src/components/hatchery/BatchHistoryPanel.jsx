@@ -18,6 +18,7 @@ export default function BatchHistoryPanel({
   const environmentLogs = batchDetail?.environmentLogs || [];
   const candlingAudits = batchDetail?.candlingAudits || [];
   const hatcherTransfers = batchDetail?.hatcherTransfers || [];
+  const pullouts = batchDetail?.pullouts || [];
 
   const hasAnyData = Boolean(batch || inwardRecord || gradings.length || fumigations.length);
   if (!hasAnyData) {
@@ -79,6 +80,22 @@ export default function BatchHistoryPanel({
               <div style={{ fontSize: '0.71rem', color: '#047857' }}>Transferred to Hatcher</div>
               <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#047857' }}>{formatInt(recon.eggsTransferredToHatcher)}</div>
             </div>
+            {pullouts.length > 0 && (
+              <>
+                <div style={{ padding: '0.6rem 0.75rem', borderRadius: '6px', background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+                  <div style={{ fontSize: '0.71rem', color: '#047857' }}>Chicks Hatched / Hatchability</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#047857' }}>
+                    {formatInt(recon.totalChicksHathed)} / {recon.hatchabilityPct || 0}%
+                  </div>
+                </div>
+                <div style={{ padding: '0.6rem 0.75rem', borderRadius: '6px', background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+                  <div style={{ fontSize: '0.71rem', color: '#047857' }}>Grade-A / Saleable DOC</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#047857' }}>
+                    {formatInt(recon.gradeASaleableDOCs)} / {recon.saleableDocPct || 0}%
+                  </div>
+                </div>
+              </>
+            )}
           </>
         )}
       </div>
@@ -115,6 +132,11 @@ export default function BatchHistoryPanel({
           {hatcherTransfers.map((t) => (
             <div key={t._id} style={{ padding: '0.35rem 0', borderBottom: '1px solid #f1f5f9' }}>
               <strong>Transfer:</strong> {t.transferNumber} ({t.transferDateKey} {t.transferTime}) — {formatInt(t.eggsTransferred)} eggs ({t.sourceSetterMachine?.machineCode} → {t.targetHatcherMachine?.machineCode})
+            </div>
+          ))}
+          {pullouts.map((p) => (
+            <div key={p._id} style={{ padding: '0.35rem 0', borderBottom: '1px solid #f1f5f9' }}>
+              <strong>Pullout:</strong> {p.pulloutNumber} ({p.pulloutDateKey} {p.pulloutTime}) — {formatInt(p.totalChicksHathed)} chicks hatched, {formatInt(p.gradeASaleableDOCs)} Grade-A
             </div>
           ))}
           {environmentLogs.length > 0 && (

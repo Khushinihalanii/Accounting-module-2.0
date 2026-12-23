@@ -291,4 +291,19 @@ export const hatcheryApi = {
         body: data,
       }),
   },
+
+  pullouts: {
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/pullouts${buildQuery(params)}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/pullouts`, {
+        method: 'POST',
+        body: data,
+      }),
+    update: (companyId, id, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/pullouts/${id}`, {
+        method: 'PATCH',
+        body: data,
+      }),
+  },
 };

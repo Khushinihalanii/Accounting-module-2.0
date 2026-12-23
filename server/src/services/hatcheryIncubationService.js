@@ -8,6 +8,7 @@ import HatcheryEnvironmentLog, {
 } from '../models/HatcheryEnvironmentLog.js';
 import HatcheryCandlingAudit from '../models/HatcheryCandlingAudit.js';
 import HatcheryHatcherTransfer from '../models/HatcheryHatcherTransfer.js';
+import HatcheryPullout from '../models/HatcheryPullout.js';
 import HatcheryEggGrading from '../models/HatcheryEggGrading.js';
 import HatcheryFumigation from '../models/HatcheryFumigation.js';
 import HatcheryMachine from '../models/HatcheryMachine.js';
@@ -455,7 +456,7 @@ export async function getIncubationBatchDetail(companyId, id) {
   const inwardIds = (batch.sources || []).map((s) => s.eggInward?._id || s.eggInward).filter(Boolean);
   const gradingIds = (batch.sources || []).map((s) => s.eggGrading?._id || s.eggGrading).filter(Boolean);
 
-  const [setterLoadings, environmentLogs, candlingAudits, hatcherTransfers, fumigations] =
+  const [setterLoadings, environmentLogs, candlingAudits, hatcherTransfers, pullouts, fumigations] =
     await Promise.all([
       HatcherySetterLoading.find({ company: companyId, batch: batch._id })
         .populate('setterMachine', 'machineCode machineName eggCapacity trayCapacity')
@@ -477,6 +478,11 @@ export async function getIncubationBatchDetail(companyId, id) {
         .populate('operatorEmployee', 'employeeCode fullName')
         .sort({ transferDateKey: 1, transferTime: 1, createdAt: 1 })
         .lean(),
+      HatcheryPullout.find({ company: companyId, batch: batch._id })
+        .populate('hatcherMachine', 'machineCode machineName machineType')
+        .populate('operatorEmployee', 'employeeCode fullName')
+        .sort({ pulloutDateKey: 1, pulloutTime: 1, createdAt: 1 })
+        .lean(),
       inwardIds.length > 0 || gradingIds.length > 0
         ? HatcheryFumigation.find({
             company: companyId,
@@ -495,6 +501,7 @@ export async function getIncubationBatchDetail(companyId, id) {
 
   const candlingLosses =
     (batch.infertileClearEggs || 0) + (batch.earlyDeadEggs || 0) + (batch.rottenExplodedEggs || 0);
+  const completedPullout = pullouts[0] || null;
   const reconciliation = {
     totalEggsSet: batch.totalEggsSet,
     eggsLoadedInSetter: batch.eggsLoadedInSetter || 0,
@@ -508,6 +515,10 @@ export async function getIncubationBatchDetail(companyId, id) {
       batch.fertileEggs > 0
         ? Math.max(0, batch.fertileEggs - (batch.eggsTransferredToHatcher || 0))
         : 0,
+    totalChicksHathed: completedPullout?.totalChicksHathed || 0,
+    gradeASaleableDOCs: completedPullout?.gradeASaleableDOCs || 0,
+    hatchabilityPct: completedPullout?.hatchabilityPct || 0,
+    saleableDocPct: completedPullout?.saleableDocPct || 0,
   };
 
   return {
@@ -516,6 +527,7 @@ export async function getIncubationBatchDetail(companyId, id) {
     environmentLogs,
     candlingAudits,
     hatcherTransfers,
+    pullouts,
     fumigations,
     reconciliation,
   };
@@ -1863,6 +1875,373 @@ export async function createHatcherTransfer(companyId, branchDoc, payload = {}, 
     ).catch(() => {});
     throw err;
   }
+}
+
+function parsePulloutQuantities(payload, totalEggsSet, eggsTransferredToHatcher) {
+  const totalChicksHathed = parseStrictInteger(payload.totalChicksHathed, 'Total chicks hatched', {
+    min: 0,
+  });
+  const gradeASaleableDOCs = parseStrictInteger(
+    payload.gradeASaleableDOCs,
+    'Grade-A saleable DOCs',
+    { min: 0 }
+  );
+  const weakChicks = parseStrictInteger(payload.weakChicks, 'Weak chicks', { min: 0 });
+  const deformedChicks = parseStrictInteger(payload.deformedChicks, 'Deformed chicks', {
+    min: 0,
+  });
+  const unhatchedEggs = parseStrictInteger(payload.unhatchedEggs, 'Unhatched eggs', {
+    min: 0,
+  });
+  const rottenOrOtherWaste = parseStrictInteger(
+    payload.rottenOrOtherWaste,
+    'Rotten or other waste',
+    { min: 0, defaultValue: 0 }
+  );
+
+  const chickCategoryTotal = gradeASaleableDOCs + weakChicks + deformedChicks;
+  if (chickCategoryTotal > totalChicksHathed) {
+    throw createServiceError(
+      `Chick categories (${chickCategoryTotal}) exceed total chicks hatched (${totalChicksHathed}).`,
+      'QUANTITY_RECONCILIATION_ERROR',
+      400
+    );
+  }
+  if (totalChicksHathed > eggsTransferredToHatcher) {
+    throw createServiceError(
+      `Total chicks hatched (${totalChicksHathed}) exceeds eggs transferred to hatcher (${eggsTransferredToHatcher}).`,
+      'QUANTITY_RECONCILIATION_ERROR',
+      400
+    );
+  }
+  if (unhatchedEggs + rottenOrOtherWaste > eggsTransferredToHatcher) {
+    throw createServiceError(
+      `Unhatched eggs and waste (${unhatchedEggs + rottenOrOtherWaste}) exceed eggs transferred to hatcher (${eggsTransferredToHatcher}).`,
+      'QUANTITY_RECONCILIATION_ERROR',
+      400
+    );
+  }
+
+  return {
+    totalChicksHathed,
+    gradeASaleableDOCs,
+    weakChicks,
+    deformedChicks,
+    unhatchedEggs,
+    rottenOrOtherWaste,
+    hatchabilityPct: Number(((totalChicksHathed / eggsTransferredToHatcher) * 100).toFixed(2)),
+    saleableDocPct: Number(((gradeASaleableDOCs / totalEggsSet) * 100).toFixed(2)),
+  };
+}
+
+function populatePulloutQuery(query) {
+  return query
+    .populate('branch', 'name code')
+    .populate('batch', 'batchNumber batchName totalEggsSet eggsTransferredToHatcher lifecycleStatus')
+    .populate('hatcherMachine', 'machineCode machineName machineType')
+    .populate('operatorEmployee', 'employeeCode fullName');
+}
+
+export async function listPullouts(companyId, filters = {}, readFilter) {
+  const baseScope = { company: companyId };
+  if (readFilter?.mongoFilter !== undefined) {
+    baseScope.branch = readFilter.mongoFilter;
+  }
+  const query = { ...baseScope };
+  if (filters.batch && isValidObjectId(filters.batch)) query.batch = filters.batch;
+  if (filters.date) query.pulloutDateKey = parseRequiredDate(filters.date, 'Pullout date').dateKey;
+  if (filters.search) {
+    const regex = new RegExp(escapeRegex(String(filters.search).trim()), 'i');
+    query.$or = [{ pulloutNumber: regex }, { remarks: regex }];
+  }
+
+  const page = Math.max(1, Number.parseInt(filters.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(filters.limit, 10) || 20));
+  const skip = (page - 1) * limit;
+
+  const [pullouts, total] = await Promise.all([
+    populatePulloutQuery(
+      HatcheryPullout.find(query)
+        .sort({ pulloutDateKey: -1, pulloutTime: -1, createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+    ).lean(),
+    HatcheryPullout.countDocuments(query),
+  ]);
+
+  return {
+    pullouts,
+    pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
+  };
+}
+
+export async function createPullout(companyId, branchDoc, payload = {}, userId = null) {
+  if (!payload.batch || !isValidObjectId(payload.batch)) {
+    throw createServiceError('Incubation batch selection is required.', 'VALIDATION_ERROR', 400);
+  }
+  const batchDoc = await HatcheryIncubationBatch.findOne({
+    _id: payload.batch,
+    company: companyId,
+  });
+  if (!batchDoc) {
+    throw createServiceError('Selected Incubation batch was not found.', 'INVALID_REFERENCE', 400);
+  }
+  if (String(batchDoc.branch) !== String(branchDoc._id)) {
+    throw createServiceError('Selected batch belongs to another branch.', 'BRANCH_MISMATCH', 403);
+  }
+  const existingPullout = await HatcheryPullout.findOne({
+    company: companyId,
+    branch: branchDoc._id,
+    batch: batchDoc._id,
+  }).lean();
+  if (existingPullout) {
+    throw createServiceError(
+      `A pullout record already exists for batch ${batchDoc.batchNumber}.`,
+      'DUPLICATE_PULLOUT',
+      409
+    );
+  }
+  if (batchDoc.lifecycleStatus !== 'In Hatcher') {
+    throw createServiceError(
+      `Batch ${batchDoc.batchNumber} is in "${batchDoc.lifecycleStatus}" stage. Chick Pullout requires "In Hatcher" status.`,
+      'INVALID_LIFECYCLE_TRANSITION',
+      409
+    );
+  }
+
+  const eggsTransferredToHatcher = Number(batchDoc.eggsTransferredToHatcher || 0);
+  if (eggsTransferredToHatcher <= 0) {
+    throw createServiceError(
+      `Batch ${batchDoc.batchNumber} has no eggs transferred to hatcher.`,
+      'NO_HATCHER_TRANSFER',
+      409
+    );
+  }
+  const hatcherId = batchDoc.hatcherMachine;
+  if (!hatcherId || !isValidObjectId(hatcherId)) {
+    throw createServiceError('The selected batch has no valid Hatcher machine.', 'INVALID_REFERENCE', 400);
+  }
+  const hatcherDoc = await HatcheryMachine.findOne({
+    _id: hatcherId,
+    company: companyId,
+  }).lean();
+  if (!hatcherDoc || hatcherDoc.machineType !== 'Hatcher') {
+    throw createServiceError('The selected batch has no valid Hatcher machine.', 'INVALID_REFERENCE', 400);
+  }
+  if (String(hatcherDoc.branch) !== String(branchDoc._id)) {
+    throw createServiceError('The Hatcher machine belongs to another branch.', 'BRANCH_MISMATCH', 403);
+  }
+
+  const { date: pulloutDate, dateKey: pulloutDateKey } = parseRequiredDate(
+    payload.pulloutDate,
+    'Pullout date'
+  );
+  const pulloutTime = parseTimeHHMM(payload.pulloutTime, 'Pullout time', '10:00');
+  const quantities = parsePulloutQuantities(
+    payload,
+    Number(batchDoc.totalEggsSet),
+    eggsTransferredToHatcher
+  );
+  const operatorEmployee = await validateEmployeeInBranch(
+    companyId,
+    branchDoc._id,
+    payload.operatorEmployee || payload.operator,
+    'Pullout Operator'
+  );
+
+  let created;
+  try {
+    created = await saveWithCodeRetry(
+      async (assignedCode) =>
+        HatcheryPullout.create({
+          company: companyId,
+          branch: branchDoc._id,
+          pulloutNumber: assignedCode,
+          batch: batchDoc._id,
+          hatcherMachine: hatcherDoc._id,
+          pulloutDate,
+          pulloutDateKey,
+          pulloutTime,
+          operatorEmployee,
+          totalEggsSet: batchDoc.totalEggsSet,
+          eggsTransferredToHatcher,
+          ...quantities,
+          remarks: String(payload.remarks || '').trim().slice(0, 1000),
+          createdBy: userId || null,
+        }),
+      () =>
+        allocateNextCode({
+          companyId,
+          branchId: branchDoc._id,
+          ...MASTER_CODE_CONFIG.HatcheryPullout,
+          model: HatcheryPullout,
+        })
+    );
+  } catch (err) {
+    if (err?.code === 11000) {
+      throw createServiceError(
+        `A pullout record already exists for batch ${batchDoc.batchNumber}.`,
+        'DUPLICATE_PULLOUT',
+        409
+      );
+    }
+    throw err;
+  }
+
+  try {
+    const updatedBatch = await HatcheryIncubationBatch.findOneAndUpdate(
+      {
+        _id: batchDoc._id,
+        company: companyId,
+        branch: branchDoc._id,
+        lifecycleStatus: 'In Hatcher',
+      },
+      {
+        $set: {
+          lifecycleStatus: 'Pullout Completed',
+          updatedBy: userId || null,
+        },
+        $push: {
+          lifecycleHistory: {
+            fromStatus: 'In Hatcher',
+            toStatus: 'Pullout Completed',
+            changedAt: new Date(),
+            changedBy: userId || null,
+            referenceModel: 'HatcheryPullout',
+            referenceId: created._id,
+            remarks: `Chick pullout ${created.pulloutNumber} completed`,
+          },
+        },
+      },
+      { new: true }
+    );
+    if (!updatedBatch) {
+      throw createServiceError(
+        'Batch lifecycle changed concurrently. Refresh and retry.',
+        'CONCURRENT_WORKFLOW_CONFLICT',
+        409
+      );
+    }
+  } catch (err) {
+    await HatcheryPullout.deleteOne({ _id: created._id, company: companyId }).catch(() => {});
+    throw err;
+  }
+
+  await writeAudit({
+    action: 'HATCHERY_PULLOUT_CREATED',
+    targetType: 'HatcheryPullout',
+    targetId: created._id,
+    targetName: `${created.pulloutNumber} (${batchDoc.batchNumber})`,
+    companyId,
+    userId,
+    newValues: created.toObject(),
+  });
+
+  return {
+    pullout: await populatePulloutQuery(HatcheryPullout.findById(created._id)).lean(),
+    batch: await getIncubationBatchById(companyId, batchDoc._id),
+  };
+}
+
+export async function updatePullout(companyId, branchDoc, id, payload = {}, userId = null) {
+  if (!isValidObjectId(id)) {
+    throw createServiceError('Invalid pullout record ID.', 'INVALID_ID', 400);
+  }
+  const existing = await HatcheryPullout.findOne({
+    _id: id,
+    company: companyId,
+    branch: branchDoc._id,
+  }).lean();
+  if (!existing) {
+    throw createServiceError('Pullout record not found.', 'NOT_FOUND', 404);
+  }
+
+  const expectedUpdatedAt = new Date(payload.expectedUpdatedAt);
+  if (
+    !payload.expectedUpdatedAt ||
+    Number.isNaN(expectedUpdatedAt.getTime()) ||
+    expectedUpdatedAt.getTime() !== new Date(existing.updatedAt).getTime()
+  ) {
+    throw createServiceError(
+      'The pullout record changed concurrently. Refresh and retry.',
+      'CONCURRENT_WORKFLOW_CONFLICT',
+      409
+    );
+  }
+
+  const batchDoc = await HatcheryIncubationBatch.findOne({
+    _id: existing.batch,
+    company: companyId,
+    branch: branchDoc._id,
+  }).lean();
+  if (!batchDoc || batchDoc.lifecycleStatus !== 'Pullout Completed') {
+    throw createServiceError(
+      'Pullout corrections require the batch to remain in Pullout Completed status.',
+      'INVALID_LIFECYCLE_TRANSITION',
+      409
+    );
+  }
+
+  const { date: pulloutDate, dateKey: pulloutDateKey } = parseRequiredDate(
+    payload.pulloutDate,
+    'Pullout date'
+  );
+  const pulloutTime = parseTimeHHMM(payload.pulloutTime, 'Pullout time', '10:00');
+  const quantities = parsePulloutQuantities(
+    payload,
+    existing.totalEggsSet,
+    existing.eggsTransferredToHatcher
+  );
+  const operatorEmployee = await validateEmployeeInBranch(
+    companyId,
+    branchDoc._id,
+    payload.operatorEmployee || payload.operator,
+    'Pullout Operator'
+  );
+
+  const updated = await HatcheryPullout.findOneAndUpdate(
+    {
+      _id: existing._id,
+      company: companyId,
+      branch: branchDoc._id,
+      updatedAt: existing.updatedAt,
+    },
+    {
+      $set: {
+        pulloutDate,
+        pulloutDateKey,
+        pulloutTime,
+        operatorEmployee,
+        ...quantities,
+        remarks: String(payload.remarks || '').trim().slice(0, 1000),
+        updatedBy: userId || null,
+      },
+    },
+    { new: true }
+  );
+  if (!updated) {
+    throw createServiceError(
+      'The pullout record changed concurrently. Refresh and retry.',
+      'CONCURRENT_WORKFLOW_CONFLICT',
+      409
+    );
+  }
+
+  await writeAudit({
+    action: 'HATCHERY_PULLOUT_CORRECTED',
+    targetType: 'HatcheryPullout',
+    targetId: updated._id,
+    targetName: updated.pulloutNumber,
+    companyId,
+    userId,
+    oldValues: existing,
+    newValues: updated.toObject(),
+  });
+
+  return {
+    pullout: await populatePulloutQuery(HatcheryPullout.findById(updated._id)).lean(),
+    batch: await getIncubationBatchById(companyId, batchDoc._id),
+  };
 }
 
 export async function getMachineCapacityOverview(companyId, branchId = null) {

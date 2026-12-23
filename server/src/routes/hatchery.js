@@ -381,4 +381,20 @@ router.post(
   hatcheryIncubationController.createHatcherTransfer
 );
 
+router.get(
+  '/pullouts',
+  requirePermission('hatchery_pullout.read'),
+  hatcheryIncubationController.listPullouts
+);
+router.post(
+  '/pullouts',
+  requirePermission('hatchery_pullout.create'),
+  hatcheryIncubationController.createPullout
+);
+router.patch(
+  '/pullouts/:id',
+  requirePermission('hatchery_pullout.update', 'hatchery_pullout.approve'),
+  hatcheryIncubationController.updatePullout
+);
+
 export default router;
