@@ -1,1867 +1,553 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
-import SearchableSelect from '../../components/common/SearchableSelect.jsx';
+import { useCompany } from '../../context/CompanyContext.jsx';
 import { vendorsApi } from '../../api/vendors.js';
-import { listLedgers } from '../../api/ledgers.js';
-import { branchesApi } from '../../api/branches.js';
-import { useBranch } from '../../context/BranchContext.jsx';
-import { GST_STATE_MAP, normalizeIndianState } from '../../utils/gstUtils.js';
+import { getCountryOptions, getStateOptions, getDistrictOptions } from '../../utils/geoMaster.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
-import {
-  Truck,
-  Building,
-  Phone,
-  Mail,
-  MapPin,
-  FileText,
-  CreditCard,
-  Landmark,
-  AlertCircle,
-  CheckCircle2,
-  RefreshCw,
-  Info,
-  Lock,
-  ChevronRight,
-  ChevronLeft,
-  Check,
-  Edit3,
-  ShieldCheck,
-  Calendar,
-} from 'lucide-react';
+import { AlertCircle, Check, Eye, EyeOff, Lock, Search } from 'lucide-react';
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
+const AADHAAR_REGEX = /^\d{12}$/;
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_REGEX = /^[0-9+\-\s()]{7,20}$/;
+const MOBILE_REGEX = /^[6-9]\d{9}$/;
+const INDIAN_PIN_REGEX = /^[1-9][0-9]{5}$/;
+const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const GST_REQUIRED = new Set(['Regular', 'Composition']);
 
 const STEPS = [
-  { id: 1, label: 'Basic Details', icon: Truck, subtitle: 'Profile & Category' },
-  { id: 2, label: 'GST & Compliance', icon: FileText, subtitle: 'GST, PAN & TDS' },
-  { id: 3, label: 'Contact & Address', icon: MapPin, subtitle: 'Location & Phone' },
-  { id: 4, label: 'Accounting & Bank', icon: Landmark, subtitle: 'Ledger & Banking' },
-  { id: 5, label: 'Review & Create', icon: CheckCircle2, subtitle: 'Summary & Confirm' },
+  { id: 1, title: 'Basic Info', subtitle: 'Code & identity' },
+  { id: 2, title: 'Tax & MSME', subtitle: 'GST & Udyam' },
+  { id: 3, title: 'Address', subtitle: 'Geo & PIN' },
+  { id: 4, title: 'Contact', subtitle: 'Mobile & email' },
+  { id: 5, title: 'Bank Details', subtitle: 'IFSC auto-fill' },
+  { id: 6, title: 'Accounting & Review', subtitle: 'TDS & mapping' },
 ];
 
-export default function VendorFormModal({
-  isOpen,
-  onClose,
-  companyId,
-  selectedCompany,
-  initialVendor = null,
-  onSuccess,
-}) {
-  const isEditing = Boolean(initialVendor?._id);
-  const { selectedBranch } = useBranch();
+const EMPTY_FORM = {
+  accountType: 'Supplier',
+  supplierCategory: 'Feed Supplier',
+  accountingCode: '',
+  vendorName: '',
+  fatherName: '',
+  husbandName: '',
+  dateOfBirth: '',
+  pan: '',
+  aadhaarNumber: '',
+  gstRegistrationType: 'Unregistered',
+  gstin: '',
+  msmeRegistered: 'No',
+  msmeStatus: '',
+  msmeUdyamNumber: '',
+  address: '',
+  country: 'India',
+  state: '',
+  district: '',
+  pinCode: '',
+  contactPerson: '',
+  mobile: '',
+  email: '',
+  accountHolderName: '',
+  accountNumber: '',
+  ifscCode: '',
+  bankName: '',
+  bankBranch: '',
+  tdsApplicable: 'No',
+  tdsSection: '',
+  mappedLedgerIds: [],
+  linkedLedgerId: '',
+  mappedStockCategoryIds: [],
+  mappedStockItemIds: [],
+  billAllocationMethod: '',
+};
 
-  // Stepper state
-  const [currentStep, setCurrentStep] = useState(1);
-  const [stepError, setStepError] = useState(null);
+function toDateInput(v) {
+  if (!v) return '';
+  try { return new Date(v).toISOString().slice(0, 10); } catch { return ''; }
+}
+function toIds(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr.map((x) => (x && typeof x === 'object' ? String(x._id || x.id) : String(x))).filter(Boolean);
+}
+function Err({ msg }) {
+  return msg ? <div style={{ color: '#dc2626', fontSize: '0.73rem', marginTop: '0.2rem' }}>{msg}</div> : null;
+}
 
-  // Step 1: Basic Details
-  const [vendorCode, setVendorCode] = useState('');
-  const [branchId, setBranchId] = useState('');
-  const [partyRole, setPartyRole] = useState('Supplier');
-  const [vendorName, setVendorName] = useState('');
-  const [legalName, setLegalName] = useState('');
-  const [vendorType, setVendorType] = useState('Regular');
-  const [contactPerson, setContactPerson] = useState('');
-  const [status, setStatus] = useState('Active');
-  const [branches, setBranches] = useState([]);
+function MultiList({ items, selectedIds, onToggle, getLabel, emptyText }) {
+  if (!items || !items.length) {
+    return <div style={{ padding: '0.6rem', border: '1px dashed #cbd5e1', borderRadius: 6, fontSize: '0.78rem', color: '#64748b' }}>{emptyText}</div>;
+  }
+  return (
+    <div style={{ maxHeight: 130, overflowY: 'auto', border: '1px solid #cbd5e1', borderRadius: 6, padding: '0.4rem', display: 'flex', flexDirection: 'column', gap: '0.2rem', backgroundColor: '#fff' }}>
+      {items.map((it) => {
+        const id = String(it._id || it.id);
+        const checked = selectedIds.includes(id);
+        return (
+          <label key={id} style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.79rem', cursor: 'pointer', padding: '0.18rem 0.3rem', borderRadius: 4, backgroundColor: checked ? '#eff6ff' : 'transparent' }}>
+            <input type="checkbox" checked={checked} onChange={() => onToggle(id)} />
+            <span>{getLabel(it)}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
 
-  // Step 2: GST & Tax Compliance
-  const [gstRegistrationType, setGstRegistrationType] = useState('Unregistered');
-  const [gstin, setGstin] = useState('');
-  const [pan, setPan] = useState('');
-  const [tdsApplicable, setTdsApplicable] = useState(false);
-  const [tdsSection, setTdsSection] = useState('194C');
-  const [tdsRate, setTdsRate] = useState('2');
-  const [msmeType, setMsmeType] = useState('Not Applicable');
-  const [msmeUdyamNumber, setMsmeUdyamNumber] = useState('');
+export default function VendorFormModal({ isOpen, onClose, companyId, initialVendor = null, vendor = null, onSuccess }) {
+  const { selectedCompany } = useCompany() || {};
+  const activeSupplier = initialVendor || vendor;
+  const isEditing = Boolean(activeSupplier?._id);
+  const effectiveCompanyId = companyId || selectedCompany?._id || '';
 
-  // Step 3: Contact & Address
-  const [mobile, setMobile] = useState('');
-  const [alternateMobile, setAlternateMobile] = useState('');
-  const [email, setEmail] = useState('');
-  const [website, setWebsite] = useState('');
-  const [address, setAddress] = useState('');
-  const [addressLine2, setAddressLine2] = useState('');
-  const [city, setCity] = useState('');
-  const [state, setState] = useState('');
-  const [stateCode, setStateCode] = useState('');
-  const [pinCode, setPinCode] = useState('');
-  const [country, setCountry] = useState('India');
-
-  // Step 4: Accounting & Commercial
-  const [linkedLedgerId, setLinkedLedgerId] = useState('');
-  const [openingBalance, setOpeningBalance] = useState('0');
-  const [openingBalanceType, setOpeningBalanceType] = useState('Cr');
-  const [creditLimit, setCreditLimit] = useState('0');
-  const [creditPeriod, setCreditPeriod] = useState('30');
-  const [paymentTerms, setPaymentTerms] = useState('30 Days Net Credit');
-
-  // Step 4: Bank Details & Remarks
-  const [bankName, setBankName] = useState('');
-  const [accountHolderName, setAccountHolderName] = useState('');
-  const [accountNumber, setAccountNumber] = useState('');
-  const [ifscCode, setIfscCode] = useState('');
-  const [bankBranch, setBankBranch] = useState('');
-  const [remarks, setRemarks] = useState('');
-
-  // Masters & UI State
-  const [ledgers, setLedgers] = useState([]);
-  const [loadingLedgers, setLoadingLedgers] = useState(false);
+  const [step, setStep] = useState(1);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [options, setOptions] = useState({
+    ledgers: [],
+    stockCategories: [],
+    stockItems: [],
+    tdsSections: [],
+    supplierCategories: ['Feed Supplier', 'Medicine & Vaccine Supplier', 'Chicks / Birds Supplier', 'Equipment Supplier', 'Packaging Supplier', 'Transport / Logistics', 'Service Provider', 'Raw Material Supplier', 'Other'],
+    gstTypes: ['Regular', 'Composition', 'Consumer', 'Unregistered', 'Overseas', 'Unknown'],
+    msmeStatuses: ['Micro', 'Small', 'Medium'],
+    billAllocationMethods: ['New Ref', 'Agst Ref', 'Advance', 'On Account'],
+  });
+  const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [apiError, setApiError] = useState(null);
+  const [showAcct, setShowAcct] = useState(false);
+  const [ifscLoading, setIfscLoading] = useState(false);
+  const [ifscMsg, setIfscMsg] = useState({ type: '', text: '' });
 
-  useSyncNotification(stepError, 'error', 'Vendor Validation');
-  useSyncNotification(apiError, 'error', 'Vendor Error');
+  useSyncNotification(submitError || null, 'error', 'Supplier Profile Validation');
 
-  // Load candidate ledgers & unit branches for linking
-  useEffect(() => {
-    if (!companyId || !isOpen) return;
-    setLoadingLedgers(true);
-    Promise.all([
-      listLedgers(companyId, { limit: 500 }).catch(() => ({ ledgers: [] })),
-      branchesApi.listByCompany(companyId).catch(() => ({ branches: [] })),
-    ])
-      .then(([ledRes, brRes]) => {
-        setLedgers(ledRes.data?.ledgers || ledRes.ledgers || []);
-        setBranches(brRes.branches || []);
-      })
-      .finally(() => setLoadingLedgers(false));
-  }, [companyId, isOpen]);
+  const countryOptions = useMemo(() => getCountryOptions(), []);
+  const stateOptions = useMemo(() => getStateOptions(form.country || 'India'), [form.country]);
+  const districtOptions = useMemo(() => getDistrictOptions(form.country || 'India', form.state), [form.country, form.state]);
+  const availableItems = useMemo(() => {
+    if (!form.mappedStockCategoryIds.length) return [];
+    const allowed = new Set(form.mappedStockCategoryIds);
+    return options.stockItems.filter((it) => it.category && allowed.has(String(it.category)));
+  }, [options.stockItems, form.mappedStockCategoryIds]);
 
-  // Initialize or reset form data
+  const loadMeta = useCallback(async () => {
+    if (!effectiveCompanyId) return;
+    const [optRes, codeRes] = await Promise.allSettled([
+      vendorsApi.getSupplierProfileOptions(effectiveCompanyId),
+      !isEditing ? vendorsApi.getNextAccountingCode(effectiveCompanyId) : Promise.resolve(null),
+    ]);
+    if (optRes.status === 'fulfilled') {
+      const d = optRes.value?.data || optRes.value || {};
+      setOptions((prev) => ({
+        ledgers: d.ledgers || [],
+        stockCategories: d.stockCategories || [],
+        stockItems: d.stockItems || [],
+        tdsSections: d.tdsSections || [],
+        supplierCategories: d.supplierCategories || prev.supplierCategories,
+        gstTypes: d.gstTypes || prev.gstTypes,
+        msmeStatuses: d.msmeStatuses || prev.msmeStatuses,
+        billAllocationMethods: d.billAllocationMethods || prev.billAllocationMethods,
+      }));
+    }
+    if (!isEditing && codeRes.status === 'fulfilled' && codeRes.value) {
+      const nextCode = codeRes.value?.nextAccountingCode || codeRes.value?.data?.nextAccountingCode || '';
+      if (nextCode) setForm((prev) => ({ ...prev, accountingCode: nextCode }));
+    }
+  }, [effectiveCompanyId, isEditing]);
+
   useEffect(() => {
     if (!isOpen) return;
+    setStep(1);
+    setErrors({});
+    setSubmitError('');
+    setIfscMsg({ type: '', text: '' });
 
-    setCurrentStep(1);
-    setStepError(null);
-    setApiError(null);
-
-    if (initialVendor) {
-      setVendorCode(initialVendor.vendorCode || '');
-      setBranchId(initialVendor.branchId?._id || initialVendor.branchId || '');
-      setPartyRole(initialVendor.partyRole || 'Supplier');
-      setVendorName(initialVendor.vendorName || '');
-      setLegalName(initialVendor.legalName || '');
-      setVendorType(initialVendor.vendorType || 'Regular');
-      setContactPerson(initialVendor.contactPerson || '');
-      setStatus(initialVendor.status || 'Active');
-
-      setGstRegistrationType(initialVendor.gstRegistrationType || 'Unregistered');
-      setGstin(initialVendor.gstin || '');
-      setPan(initialVendor.pan || '');
-      setTdsApplicable(Boolean(initialVendor.tdsApplicable));
-      setTdsSection(initialVendor.tdsSection || '194C');
-      setTdsRate(initialVendor.tdsRate !== undefined ? String(initialVendor.tdsRate) : '2');
-      setMsmeType(initialVendor.msmeType || 'Not Applicable');
-      setMsmeUdyamNumber(initialVendor.msmeUdyamNumber || '');
-
-      setMobile(initialVendor.mobile || '');
-      setAlternateMobile(initialVendor.alternateMobile || '');
-      setEmail(initialVendor.email || '');
-      setWebsite(initialVendor.website || '');
-      setAddress(initialVendor.address || '');
-      setAddressLine2(initialVendor.addressLine2 || '');
-      setCity(initialVendor.city || '');
-      setState(initialVendor.state || '');
-      setStateCode(initialVendor.stateCode || '');
-      setPinCode(initialVendor.pinCode || '');
-      setCountry(initialVendor.country || 'India');
-
-      setLinkedLedgerId(initialVendor.linkedLedgerId?._id || initialVendor.linkedLedgerId || '');
-      setOpeningBalance(String(initialVendor.openingBalance !== undefined ? initialVendor.openingBalance : 0));
-      setOpeningBalanceType(initialVendor.openingBalanceType || 'Cr');
-      setCreditLimit(String(initialVendor.creditLimit !== undefined ? initialVendor.creditLimit : 0));
-      setCreditPeriod(String(initialVendor.creditPeriod !== undefined ? initialVendor.creditPeriod : 30));
-      setPaymentTerms(initialVendor.paymentTerms || '30 Days Net Credit');
-
-      setBankName(initialVendor.bankName || '');
-      setAccountHolderName(initialVendor.accountHolderName || '');
-      setAccountNumber(initialVendor.accountNumber || '');
-      setIfscCode(initialVendor.ifscCode || '');
-      setBankBranch(initialVendor.bankBranch || '');
-      setRemarks(initialVendor.remarks || '');
+    if (activeSupplier) {
+      const ledgers = toIds(activeSupplier.mappedLedgerIds);
+      const primary = activeSupplier.linkedLedgerId ? String(activeSupplier.linkedLedgerId?._id || activeSupplier.linkedLedgerId) : '';
+      const merged = ledgers.length ? ledgers : primary ? [primary] : [];
+      setForm({
+        accountType: 'Supplier',
+        supplierCategory: activeSupplier.supplierCategory || 'Feed Supplier',
+        accountingCode: activeSupplier.accountingCode || '',
+        vendorName: activeSupplier.vendorName || '',
+        fatherName: activeSupplier.fatherName || '',
+        husbandName: activeSupplier.husbandName || '',
+        dateOfBirth: toDateInput(activeSupplier.dateOfBirth),
+        pan: activeSupplier.pan || '',
+        aadhaarNumber: activeSupplier.aadhaarNumber || '',
+        gstRegistrationType: activeSupplier.gstRegistrationType || 'Unregistered',
+        gstin: activeSupplier.gstin || '',
+        msmeRegistered: activeSupplier.msmeRegistered ? 'Yes' : 'No',
+        msmeStatus: activeSupplier.msmeStatus === 'Not Applicable' ? '' : activeSupplier.msmeStatus || '',
+        msmeUdyamNumber: activeSupplier.msmeUdyamNumber || '',
+        address: activeSupplier.address || '',
+        country: activeSupplier.country || 'India',
+        state: activeSupplier.state || '',
+        district: activeSupplier.district || activeSupplier.city || '',
+        pinCode: activeSupplier.pinCode || '',
+        contactPerson: activeSupplier.contactPerson || '',
+        mobile: activeSupplier.mobile || '',
+        email: activeSupplier.email || '',
+        accountHolderName: activeSupplier.accountHolderName || '',
+        accountNumber: activeSupplier.accountNumber || '',
+        ifscCode: activeSupplier.ifscCode || '',
+        bankName: activeSupplier.bankName || '',
+        bankBranch: activeSupplier.bankBranch || '',
+        tdsApplicable: activeSupplier.tdsApplicable ? 'Yes' : 'No',
+        tdsSection: activeSupplier.tdsSection || '',
+        mappedLedgerIds: merged,
+        linkedLedgerId: primary || merged[0] || '',
+        mappedStockCategoryIds: toIds(activeSupplier.mappedStockCategoryIds),
+        mappedStockItemIds: toIds(activeSupplier.mappedStockItemIds),
+        billAllocationMethod: activeSupplier.billAllocationMethod || '',
+      });
     } else {
-      // New Party/Vendor: reset defaults
-      setBranchId(selectedBranch?._id || '');
-      setPartyRole('Supplier');
-      setVendorName('');
-      setLegalName('');
-      setVendorType('Regular');
-      setContactPerson('');
-      setStatus('Active');
-
-      setGstRegistrationType('Unregistered');
-      setGstin('');
-      setPan('');
-      setTdsApplicable(false);
-      setTdsSection('194C');
-      setTdsRate('2');
-      setMsmeType('Not Applicable');
-      setMsmeUdyamNumber('');
-
-      setMobile('');
-      setAlternateMobile('');
-      setEmail('');
-      setWebsite('');
-      setAddress('');
-      setAddressLine2('');
-      setCity('');
-      setState('');
-      setStateCode('');
-      setPinCode('');
-      setCountry('India');
-
-      setLinkedLedgerId('');
-      setOpeningBalance('0');
-      setOpeningBalanceType('Cr');
-      setCreditLimit('0');
-      setCreditPeriod('30');
-      setPaymentTerms('30 Days Net Credit');
-
-      setBankName('');
-      setAccountHolderName('');
-      setAccountNumber('');
-      setIfscCode('');
-      setBankBranch('');
-      setRemarks('');
+      setForm(EMPTY_FORM);
     }
-  }, [isOpen, initialVendor, companyId, selectedBranch?._id]);
+    loadMeta();
+  }, [isOpen, activeSupplier, loadMeta]);
 
-  // Auto-preview unit-wise party code on create or when unit changes
-  useEffect(() => {
-    if (!isOpen || isEditing || !companyId) return;
-    let active = true;
-    vendorsApi
-      .getNextCode(companyId, branchId || null)
-      .then((res) => {
-        if (!active) return;
-        const next = res.data?.nextCode || res.nextCode;
-        if (next) setVendorCode(next);
-      })
-      .catch(() => {
-        if (active) setVendorCode('PTY-001');
-      });
-    return () => {
-      active = false;
-    };
-  }, [isOpen, isEditing, companyId, branchId]);
-
-  // Dynamic GSTIN sync with PAN, State & State Code
-  const handleGstinChange = (value) => {
-    const upper = value.trim().toUpperCase();
-    setGstin(upper);
-
-    // Auto-extract PAN from characters 3 to 12
-    if (upper.length >= 12) {
-      const extractedPan = upper.substring(2, 12);
-      if (PAN_REGEX.test(extractedPan) && !pan) {
-        setPan(extractedPan);
-      }
-    }
-
-    // Auto-extract State Code and Name from first 2 digits
-    if (upper.length >= 2) {
-      const prefix = upper.substring(0, 2);
-      if (/^\d{2}$/.test(prefix)) {
-        setStateCode(prefix);
-        const match = GST_STATE_MAP.find((s) => s.code === prefix);
-        if (match && !state) {
-          setState(match.name);
-        }
-      }
-    }
+  const setField = (key, value) => {
+    setForm((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === 'country') { next.state = ''; next.district = ''; }
+      if (key === 'state') { next.district = ''; }
+      if (key === 'msmeRegistered' && value === 'No') { next.msmeStatus = ''; next.msmeUdyamNumber = ''; }
+      if (key === 'tdsApplicable' && value === 'No') { next.tdsSection = ''; }
+      return next;
+    });
+    setErrors((prev) => {
+      if (!prev[key]) return prev;
+      const n = { ...prev }; delete n[key]; return n;
+    });
+    setSubmitError('');
   };
 
-  // State dropdown selection sync
-  const handleStateChange = (selectedStateName) => {
-    setState(selectedStateName);
-    const norm = normalizeIndianState(selectedStateName);
-    if (norm.code) {
-      setStateCode(norm.code);
-    }
+  const toggleMulti = (field, id) => {
+    setForm((prev) => {
+      const updated = prev[field].includes(id) ? prev[field].filter((x) => x !== id) : [...prev[field], id];
+      const next = { ...prev, [field]: updated };
+      if (field === 'mappedLedgerIds' && !updated.includes(prev.linkedLedgerId)) next.linkedLedgerId = updated[0] || '';
+      if (field === 'mappedStockCategoryIds') {
+        const allowed = new Set(updated);
+        const validIds = new Set(options.stockItems.filter((it) => it.category && allowed.has(String(it.category))).map((it) => String(it._id)));
+        next.mappedStockItemIds = prev.mappedStockItemIds.filter((iid) => validIds.has(iid));
+      }
+      return next;
+    });
+    setErrors((prev) => {
+      if (!prev[field]) return prev;
+      const n = { ...prev }; delete n[field]; return n;
+    });
   };
 
-  // Options for linked ledger dropdown
-  const ledgerOptions = useMemo(() => {
-    return ledgers
-      .map((l) => {
-        const type = l.accountType || 'General Ledger';
-        const groupName = l.group?.name || l.group?.nature || 'General';
-        const isCreditor = type === 'Vendor' || groupName.toLowerCase().includes('creditor');
-        return {
-          label: `${l.name} (${type} • ${groupName})`,
-          value: l._id,
-          isPreferred: isCreditor,
-        };
-      })
-      .sort((a, b) => {
-        if (a.isPreferred && !b.isPreferred) return -1;
-        if (!a.isPreferred && b.isPreferred) return 1;
-        return a.label.localeCompare(b.label);
-      });
-  }, [ledgers]);
-
-  // Is GSTIN required based on GST registration type
-  const isGstRequired = ['Regular', 'Composition', 'Registered'].includes(gstRegistrationType);
-
-  // Validate specific step before proceeding
-  const validateStep = (stepNumber) => {
-    if (stepNumber === 1) {
-      if (!vendorName.trim()) {
-        return 'Vendor Display Name is required.';
-      }
-      return null;
-    }
-
-    if (stepNumber === 2) {
-      if (isGstRequired) {
-        if (!gstin.trim()) {
-          return `GSTIN is required for "${gstRegistrationType}" registered vendors.`;
-        }
-        if (!GSTIN_REGEX.test(gstin.trim())) {
-          return 'Invalid GSTIN format. 15 alphanumeric characters expected (e.g. 27ABCDE1234F1Z5).';
-        }
-        if (pan.trim() && gstin.trim().substring(2, 12) !== pan.trim()) {
-          return 'PAN does not match characters 3 to 12 of GSTIN.';
-        }
-      } else if (gstin.trim()) {
-        // Optional GSTIN entered
-        if (!GSTIN_REGEX.test(gstin.trim())) {
-          return 'Invalid GSTIN format. Please enter a valid 15-character GSTIN or leave blank for unregistered suppliers.';
-        }
-      }
-
-      if (pan.trim() && !PAN_REGEX.test(pan.trim())) {
-        return 'Invalid PAN format. 10 alphanumeric characters expected (e.g. ABCDE1234F).';
-      }
-
-      if (tdsApplicable) {
-        if (!tdsSection.trim()) {
-          return 'TDS Section is required when TDS is applicable.';
-        }
-        const tr = parseFloat(tdsRate);
-        if (isNaN(tr) || tr < 0) {
-          return 'TDS Rate (%) must be a non-negative number.';
-        }
-      }
-      return null;
-    }
-
-    if (stepNumber === 3) {
-      if (email.trim() && !EMAIL_REGEX.test(email.trim())) {
-        return 'Invalid email address format (e.g. accounts@vendor.com).';
-      }
-      if (mobile.trim() && !PHONE_REGEX.test(mobile.trim())) {
-        return 'Invalid mobile number format (7 to 15 digits expected).';
-      }
-      return null;
-    }
-
-    if (stepNumber === 4) {
-      const ob = parseFloat(openingBalance);
-      if (isNaN(ob) || ob < 0) {
-        return 'Opening balance must be a non-negative number.';
-      }
-      const cl = parseFloat(creditLimit);
-      if (isNaN(cl) || cl < 0) {
-        return 'Credit limit must be a non-negative number.';
-      }
-      const cp = parseInt(creditPeriod, 10);
-      if (isNaN(cp) || cp < 0) {
-        return 'Credit period (days) must be a non-negative integer.';
-      }
-      return null;
-    }
-
-    return null;
-  };
-
-  // Move to next step
-  const handleNext = () => {
-    const errorMsg = validateStep(currentStep);
-    if (errorMsg) {
-      setStepError(errorMsg);
+  const handleIfscLookup = async () => {
+    const code = form.ifscCode.trim().toUpperCase();
+    if (!IFSC_REGEX.test(code)) {
+      setIfscMsg({ type: 'error', text: 'Enter a valid 11-character IFSC code.' });
       return;
     }
-    setStepError(null);
-    setCurrentStep((prev) => Math.min(5, prev + 1));
-  };
-
-  // Move to previous step
-  const handleBack = () => {
-    setStepError(null);
-    setCurrentStep((prev) => Math.max(1, prev - 1));
-  };
-
-  // Direct step navigation via stepper header
-  const handleStepClick = (targetStep) => {
-    if (targetStep === currentStep) return;
-
-    // If moving forward, validate all steps in between
-    if (targetStep > currentStep) {
-      for (let s = currentStep; s < targetStep; s++) {
-        const err = validateStep(s);
-        if (err) {
-          setCurrentStep(s);
-          setStepError(err);
-          return;
-        }
-      }
-    }
-
-    setStepError(null);
-    setCurrentStep(targetStep);
-  };
-
-  // Final Form Submission
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    // Verify all 4 input steps before submitting
-    for (let s = 1; s <= 4; s++) {
-      const err = validateStep(s);
-      if (err) {
-        setCurrentStep(s);
-        setStepError(err);
-        return;
-      }
-    }
-
-    setSubmitting(true);
-    setApiError(null);
-    setStepError(null);
-
-    const payload = {
-      vendorCode: vendorCode.trim().toUpperCase(),
-      branchId: branchId || null,
-      partyRole,
-      vendorName: vendorName.trim(),
-      legalName: legalName.trim(),
-      vendorType,
-      contactPerson: contactPerson.trim(),
-      status,
-
-      mobile: mobile.trim(),
-      alternateMobile: alternateMobile.trim(),
-      email: email.trim().toLowerCase(),
-      website: website.trim(),
-
-      address: address.trim(),
-      addressLine2: addressLine2.trim(),
-      city: city.trim(),
-      state: state.trim(),
-      stateCode: stateCode.trim(),
-      pinCode: pinCode.trim(),
-      country: country.trim() || 'India',
-
-      gstRegistrationType,
-      gstin: gstin.trim().toUpperCase(),
-      pan: pan.trim().toUpperCase(),
-      tdsApplicable,
-      tdsSection: tdsApplicable ? tdsSection.trim() : '',
-      tdsRate: tdsApplicable ? parseFloat(tdsRate) || 0 : 0,
-      msmeType,
-      msmeUdyamNumber: msmeUdyamNumber.trim(),
-
-      linkedLedgerId: linkedLedgerId || null,
-      openingBalance: parseFloat(openingBalance) || 0,
-      openingBalanceType,
-      creditLimit: parseFloat(creditLimit) || 0,
-      creditPeriod: parseInt(creditPeriod, 10) || 0,
-      paymentTerms: paymentTerms.trim(),
-
-      bankName: bankName.trim(),
-      accountHolderName: accountHolderName.trim(),
-      accountNumber: accountNumber.trim(),
-      ifscCode: ifscCode.trim().toUpperCase(),
-      bankBranch: bankBranch.trim(),
-      remarks: remarks.trim(),
-    };
-
+    setIfscLoading(true);
+    setIfscMsg({ type: '', text: '' });
     try {
-      if (isEditing) {
-        await vendorsApi.update(companyId, initialVendor._id, payload);
-      } else {
-        await vendorsApi.create(companyId, payload);
+      const res = await vendorsApi.lookupIfsc(effectiveCompanyId, code);
+      const d = res?.data || res;
+      setForm((prev) => ({ ...prev, ifscCode: d?.ifsc || code, bankName: d?.bankName || prev.bankName, bankBranch: d?.bankBranch || prev.bankBranch }));
+      setIfscMsg({ type: 'success', text: `Verified: ${d?.bankName || 'Bank'} — ${d?.bankBranch || 'Branch'}` });
+    } catch (err) {
+      setIfscMsg({ type: 'warning', text: err?.message || 'IFSC lookup unavailable. Enter Bank Name & Branch manually.' });
+    } finally {
+      setIfscLoading(false);
+    }
+  };
+
+  const validateStep = (s) => {
+    const e = {};
+    if (s === 1) {
+      if (!form.supplierCategory) e.supplierCategory = 'Supplier Category is required.';
+      if (!form.vendorName.trim()) e.vendorName = 'AC Name is required.';
+      if (!form.pan.trim()) e.pan = 'PAN Number is required.';
+      else if (!PAN_REGEX.test(form.pan.trim().toUpperCase())) e.pan = 'PAN must follow ABCDE1234F format.';
+      if (form.aadhaarNumber && !AADHAAR_REGEX.test(form.aadhaarNumber.trim())) e.aadhaarNumber = 'Aadhaar must be 12 numeric digits.';
+    }
+    if (s === 2) {
+      if (!form.gstRegistrationType) e.gstRegistrationType = 'GST Type is required.';
+      if (GST_REQUIRED.has(form.gstRegistrationType) && !form.gstin.trim()) e.gstin = 'GST Number is required for this GST Type.';
+      else if (form.gstin && !GSTIN_REGEX.test(form.gstin.trim().toUpperCase())) e.gstin = 'Invalid 15-character GSTIN.';
+      if (form.msmeRegistered === 'Yes') {
+        if (!form.msmeStatus) e.msmeStatus = 'MSME Status is required.';
+        if (!form.msmeUdyamNumber.trim()) e.msmeUdyamNumber = 'MSME Udyam Number is required.';
       }
-      if (onSuccess) onSuccess();
+    }
+    if (s === 3) {
+      if (!form.address.trim()) e.address = 'Address is required.';
+      if (!form.country.trim()) e.country = 'Country is required.';
+      if (!form.state.trim()) e.state = 'State Name is required.';
+      if (!form.district.trim()) e.district = 'District is required.';
+      if (!form.pinCode.trim()) e.pinCode = 'PIN Code is required.';
+      else if (form.country.toLowerCase() === 'india' && !INDIAN_PIN_REGEX.test(form.pinCode.trim())) e.pinCode = 'PIN must be 6 digits.';
+    }
+    if (s === 4) {
+      if (!form.mobile.trim()) e.mobile = 'Mobile Number is required.';
+      else if (!MOBILE_REGEX.test(form.mobile.trim())) e.mobile = 'Enter a valid 10-digit Indian mobile number.';
+      if (form.email && !EMAIL_REGEX.test(form.email.trim())) e.email = 'Invalid email format.';
+    }
+    if (s === 5) {
+      if (!form.accountHolderName.trim()) e.accountHolderName = 'Bank Account Name is required.';
+      if (!form.accountNumber.trim()) e.accountNumber = 'Bank Account Number is required.';
+      if (!form.ifscCode.trim()) e.ifscCode = 'Bank IFSC is required.';
+      else if (!IFSC_REGEX.test(form.ifscCode.trim().toUpperCase())) e.ifscCode = 'Invalid IFSC format.';
+    }
+    if (s === 6) {
+      if (form.tdsApplicable === 'Yes' && !form.tdsSection) e.tdsSection = 'Select TDS Section.';
+      if (!form.mappedLedgerIds.length) e.mappedLedgerIds = 'Select at least one General Ledger.';
+      if (!form.mappedStockCategoryIds.length) e.mappedStockCategoryIds = 'Select at least one Stock Category.';
+      if (!form.mappedStockItemIds.length) e.mappedStockItemIds = 'Select at least one Stock Item.';
+      if (!form.billAllocationMethod) e.billAllocationMethod = 'Bill Allocation Method is required.';
+    }
+    setErrors((prev) => ({ ...prev, ...e }));
+    if (Object.keys(e).length) { setSubmitError(Object.values(e)[0]); return false; }
+    setSubmitError('');
+    return true;
+  };
+
+  const handleSubmit = async (e) => {
+    e?.preventDefault();
+    if (submitting) return;
+    for (let s = 1; s <= 6; s++) {
+      if (!validateStep(s)) { setStep(s); return; }
+    }
+    setSubmitting(true);
+    setSubmitError('');
+    try {
+      const payload = {
+        ...form,
+        pan: form.pan.trim().toUpperCase(),
+        gstin: form.gstin.trim().toUpperCase(),
+        ifscCode: form.ifscCode.trim().toUpperCase(),
+        msmeRegistered: form.msmeRegistered === 'Yes',
+        msmeStatus: form.msmeRegistered === 'Yes' ? form.msmeStatus : 'Not Applicable',
+        msmeUdyamNumber: form.msmeRegistered === 'Yes' ? form.msmeUdyamNumber.trim().toUpperCase() : '',
+        tdsApplicable: form.tdsApplicable === 'Yes',
+        tdsSection: form.tdsApplicable === 'Yes' ? form.tdsSection : '',
+        linkedLedgerId: form.linkedLedgerId || form.mappedLedgerIds[0] || null,
+      };
+      const res = isEditing
+        ? await vendorsApi.updateSupplierProfile(effectiveCompanyId, activeSupplier._id, payload)
+        : await vendorsApi.createSupplierProfile(effectiveCompanyId, payload);
+      onSuccess?.(res?.data || res);
       onClose();
     } catch (err) {
-      setApiError(err.message || 'Failed to save vendor. Please check all steps and try again.');
+      if (err?.details?.fieldErrors) setErrors(err.details.fieldErrors);
+      setSubmitError(err?.message || 'Failed to save Supplier Profile.');
     } finally {
       setSubmitting(false);
     }
   };
 
+  if (!isOpen) return null;
+
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title={isEditing ? `Edit Vendor: ${initialVendor?.vendorName || vendorName || ''}` : 'Add New Vendor / Supplier Master'}
-      maxWidth="940px"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        maxHeight: 'min(90vh, 760px)',
-      }}
-    >
-      <form
-        onSubmit={handleSubmit}
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          flex: 1,
-          minHeight: 0,
-          overflow: 'hidden',
-        }}
-      >
-        {/* Stepper Header Bar */}
-        <div
-          style={{
-            padding: '0.85rem 1.25rem',
-            backgroundColor: '#f8fafc',
-            borderBottom: '1px solid #e2e8f0',
-            flexShrink: 0,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              position: 'relative',
-              gap: '0.5rem',
-            }}
-          >
-            {STEPS.map((step, idx) => {
-              const isCompleted = currentStep > step.id;
-              const isCurrent = currentStep === step.id;
-              const IconComp = step.icon;
-
-              return (
-                <div
-                  key={step.id}
-                  onClick={() => handleStepClick(step.id)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    flex: 1,
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                    opacity: isCurrent ? 1 : isCompleted ? 0.9 : 0.6,
-                    transition: 'all 0.15s ease',
-                  }}
-                  title={`Step ${step.id}: ${step.label}`}
-                >
-                  {/* Step Icon Badge */}
-                  <div
-                    style={{
-                      width: 32,
-                      height: 32,
-                      borderRadius: '50%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '0.8rem',
-                      fontWeight: 700,
-                      flexShrink: 0,
-                      backgroundColor: isCompleted
-                        ? '#10b981'
-                        : isCurrent
-                        ? '#2563eb'
-                        : '#e2e8f0',
-                      color: isCompleted || isCurrent ? '#ffffff' : '#64748b',
-                      boxShadow: isCurrent ? '0 0 0 3px rgba(37, 99, 235, 0.2)' : 'none',
-                    }}
-                  >
-                    {isCompleted ? <Check size={16} strokeWidth={2.5} /> : step.id}
-                  </div>
-
-                  {/* Step Label & Subtitle */}
-                  <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column' }}>
-                    <div
-                      style={{
-                        fontSize: '0.78rem',
-                        fontWeight: isCurrent ? 700 : 600,
-                        color: isCurrent ? '#1e293b' : isCompleted ? '#059669' : '#64748b',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {step.label}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: '0.68rem',
-                        color: '#94a3b8',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {step.subtitle}
-                    </div>
-                  </div>
-
-                  {/* Connector line between steps */}
-                  {idx < STEPS.length - 1 && (
-                    <div
-                      style={{
-                        height: 2,
-                        backgroundColor: currentStep > step.id ? '#10b981' : '#e2e8f0',
-                        width: '1.25rem',
-                        flexShrink: 0,
-                        margin: '0 0.25rem',
-                      }}
-                    />
-                  )}
-                </div>
-              );
-            })}
-          </div>
+    <Modal isOpen={isOpen} onClose={() => !submitting && onClose()} title={isEditing ? `Edit Supplier Profile — ${activeSupplier?.vendorName || ''}` : 'Add Supplier Profile'} maxWidth="940px" style={{ display: 'flex', flexDirection: 'column', maxHeight: 'min(92vh, calc(100vh - 2rem))' }}>
+      <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.75rem 1.25rem', borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc', overflowX: 'auto', flexShrink: 0 }}>
+          {STEPS.map((st, idx) => {
+            const active = step === st.id;
+            const done = step > st.id;
+            return (
+              <React.Fragment key={st.id}>
+                <button type="button" onClick={() => (st.id <= step || validateStep(step)) && setStep(st.id)} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '0.32rem 0.55rem', borderRadius: 8, border: active ? '1px solid #bfdbfe' : '1px solid transparent', backgroundColor: active ? '#eff6ff' : 'transparent', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  <span style={{ width: 22, height: 22, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.72rem', fontWeight: 700, backgroundColor: active ? '#2563eb' : done ? '#dbeafe' : '#e2e8f0', color: active ? '#fff' : done ? '#1d4ed8' : '#475569' }}>
+                    {done ? <Check size={12} /> : st.id}
+                  </span>
+                  <span style={{ textAlign: 'left' }}>
+                    <span style={{ display: 'block', fontSize: '0.74rem', fontWeight: active ? 700 : 600, color: active ? '#1d4ed8' : '#334155' }}>{st.title}</span>
+                    <span style={{ display: 'block', fontSize: '0.63rem', color: '#64748b' }}>{st.subtitle}</span>
+                  </span>
+                </button>
+                {idx < STEPS.length - 1 && <span style={{ flex: 1, minWidth: 8, height: 2, backgroundColor: done ? '#60a5fa' : '#e2e8f0' }} />}
+              </React.Fragment>
+            );
+          })}
         </div>
 
-        {/* Modal Scrollable Body */}
-        <div
-          className="modal-body"
-          style={{
-            flex: 1,
-            minHeight: 0,
-            overflowY: 'auto',
-            padding: '1.25rem 1.5rem',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1rem',
-          }}
-        >
-          {/* Error Banners */}
-          {(stepError || apiError) && (
-            <div
-              style={{
-                padding: '0.75rem 1rem',
-                backgroundColor: '#fef2f2',
-                border: '1px solid #fecaca',
-                borderRadius: 8,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                color: '#b91c1c',
-                fontSize: '0.85rem',
-              }}
-            >
-              <AlertCircle size={18} style={{ flexShrink: 0 }} />
-              <div style={{ flex: 1, fontWeight: 600 }}>{stepError || apiError}</div>
-              <button
-                type="button"
-                onClick={() => {
-                  setStepError(null);
-                  setApiError(null);
-                }}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: '#991b1b',
-                  cursor: 'pointer',
-                  fontSize: '0.8rem',
-                  textDecoration: 'underline',
-                }}
-              >
-                Dismiss
-              </button>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '1.2rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {submitError && (
+            <div style={{ padding: '0.65rem 0.9rem', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, color: '#b91c1c', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <AlertCircle size={15} /> <span>{submitError}</span>
             </div>
           )}
 
-          {/* ========================================================
-              STEP 1: BASIC DETAILS
-              ======================================================== */}
-          {currentStep === 1 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  paddingBottom: '0.5rem',
-                  borderBottom: '1px solid #e2e8f0',
-                  fontWeight: 700,
-                  fontSize: '0.9rem',
-                  color: '#1e293b',
-                }}
-              >
-                <Truck size={18} color="#2563eb" />
-                <span>Step 1: Vendor Identification & Business Classification</span>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
-                {/* Vendor Code (Read-only & Permanently Locked) */}
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                    <label className="form-label" style={{ marginBottom: 0, fontWeight: 600 }}>Vendor Code</label>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
-                        fontSize: '0.68rem',
-                        fontWeight: 700,
-                        color: '#475569',
-                        backgroundColor: '#e2e8f0',
-                        padding: '2px 6px',
-                        borderRadius: 4,
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.04em',
-                      }}
-                    >
-                      <Lock size={10} color="#475569" />
-                      Permanently Locked
-                    </span>
-                  </div>
-                  <div style={{ position: 'relative' }}>
-                    <input
-                      type="text"
-                      value={vendorCode || (isEditing ? '' : 'Auto-generated on save')}
-                      readOnly
-                      disabled
-                      placeholder="e.g. VND-0001"
-                      className="form-input"
-                      style={{
-                        textTransform: 'uppercase',
-                        fontFamily: 'monospace',
-                        fontWeight: 700,
-                        backgroundColor: '#f1f5f9',
-                        borderColor: '#cbd5e1',
-                        color: '#334155',
-                        cursor: 'not-allowed',
-                        paddingRight: '2rem',
-                      }}
-                    />
-                    <Lock
-                      size={15}
-                      color="#94a3b8"
-                      style={{
-                        position: 'absolute',
-                        right: '10px',
-                        top: '50%',
-                        transform: 'translateY(-50%)',
-                        pointerEvents: 'none',
-                      }}
-                    />
-                  </div>
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Info size={12} color="#64748b" style={{ flexShrink: 0 }} />
-                    <span>
-                      {isEditing
-                        ? 'Party Code is immutable and permanently locked by ERP sequence.'
-                        : 'Unit-wise auto-generated Party code (e.g. JAM-PTY-001 or PTY-001). Locked on creation.'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Unit / Branch */}
-                <div>
-                  <label className="form-label">Unit / Branch</label>
-                  <select
-                    value={branchId}
-                    onChange={(e) => setBranchId(e.target.value)}
-                    className="form-select"
-                  >
-                    <option value="">Organization-Wide / Central (PTY-XXX)</option>
-                    {branches.map((b) => (
-                      <option key={b._id} value={b._id}>
-                        {b.name} ({b.code})
-                      </option>
-                    ))}
-                  </select>
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
-                    {isEditing
-                      ? 'Existing code remains unchanged even if unit/role is edited.'
-                      : 'Determines unit prefix (e.g. JAM-PTY-001).'}
-                  </div>
-                </div>
-
-                {/* Party Role */}
-                <div>
-                  <label className="form-label required">Party Role</label>
-                  <select
-                    value={partyRole}
-                    onChange={(e) => setPartyRole(e.target.value)}
-                    className="form-select"
-                  >
-                    <option value="Supplier">Supplier / Vendor</option>
-                    <option value="Customer">Customer / Buyer</option>
-                    <option value="Both">Both (Customer & Supplier — Single Code)</option>
-                  </select>
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
-                    Use "Both" for a party acting as customer and supplier under one code.
-                  </div>
-                </div>
-
-                {/* Vendor Display Name */}
-                <div>
-                  <label className="form-label required">Vendor Display Name</label>
-                  <input
-                    type="text"
-                    value={vendorName}
-                    onChange={(e) => setVendorName(e.target.value)}
-                    placeholder="e.g. Acme Industrial Supplies Pvt Ltd"
-                    className="form-input"
-                    autoFocus
-                    required
-                  />
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
-                    Primary name displayed on purchase vouchers & reports
-                  </div>
-                </div>
-
-                {/* Legal / Trade Name */}
-                <div>
-                  <label className="form-label">Legal / Trade Name</label>
-                  <input
-                    type="text"
-                    value={legalName}
-                    onChange={(e) => setLegalName(e.target.value)}
-                    placeholder="As registered in PAN / GST Certificate"
-                    className="form-input"
-                  />
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
-                    Official legal registered entity name
-                  </div>
-                </div>
-
-                {/* Vendor Type */}
-                <div>
-                  <label className="form-label required">Vendor Type</label>
-                  <select
-                    value={vendorType}
-                    onChange={(e) => setVendorType(e.target.value)}
-                    className="form-select"
-                  >
-                    <option value="Regular">Regular Supplier</option>
-                    <option value="Composition">Composition Dealer</option>
-                    <option value="Registered">Registered Business</option>
-                    <option value="Unregistered">Unregistered Supplier</option>
-                    <option value="Import/Overseas">Import / Overseas Vendor</option>
-                    <option value="Service Provider">Service Provider</option>
-                    <option value="Contractor">Contractor / Sub-contractor</option>
-                    <option value="Government">Government / Public Entity</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-
-                {/* Primary Contact Person */}
-                <div>
-                  <label className="form-label">Primary Contact Person</label>
-                  <input
-                    type="text"
-                    value={contactPerson}
-                    onChange={(e) => setContactPerson(e.target.value)}
-                    placeholder="e.g. Rajesh Sharma"
-                    className="form-input"
-                  />
-                </div>
-
-                {/* Account Status */}
-                <div>
-                  <label className="form-label required">Account Status</label>
-                  <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value)}
-                    className="form-select"
-                  >
-                    <option value="Active">Active (Available for transactions)</option>
-                    <option value="Inactive">Inactive (Disabled for new transactions)</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ========================================================
-              STEP 2: GST & TAX COMPLIANCE
-              ======================================================== */}
-          {currentStep === 2 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  paddingBottom: '0.5rem',
-                  borderBottom: '1px solid #e2e8f0',
-                  fontWeight: 700,
-                  fontSize: '0.9rem',
-                  color: '#1e293b',
-                }}
-              >
-                <FileText size={18} color="#2563eb" />
-                <span>Step 2: GST & Statutory Tax Compliance</span>
-              </div>
-
-              {/* Dynamic GST Notice Card */}
-              <div
-                style={{
-                  padding: '0.75rem 1rem',
-                  backgroundColor: isGstRequired ? '#eff6ff' : '#f8fafc',
-                  border: isGstRequired ? '1px solid #bfdbfe' : '1px solid #e2e8f0',
-                  borderRadius: 8,
-                  fontSize: '0.82rem',
-                  color: isGstRequired ? '#1e40af' : '#475569',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                }}
-              >
-                <Info size={18} style={{ flexShrink: 0 }} />
-                <div>
-                  {isGstRequired ? (
-                    <span>
-                      <strong>GST Registered Supplier:</strong> GSTIN is mandatory. Entering GSTIN will auto-derive PAN and State code.
-                    </span>
-                  ) : (
-                    <span>
-                      <strong>Unregistered / Consumer Supplier:</strong> GSTIN is optional. You may leave GSTIN blank.
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
-                {/* GST Registration Type */}
-                <div>
-                  <label className="form-label required">GST Registration Type</label>
-                  <select
-                    value={gstRegistrationType}
-                    onChange={(e) => setGstRegistrationType(e.target.value)}
-                    className="form-select"
-                  >
-                    <option value="Unregistered">Unregistered Supplier</option>
-                    <option value="Regular">Regular Taxable Person</option>
-                    <option value="Composition">Composition Scheme</option>
-                    <option value="Consumer">Consumer / End User</option>
-                    <option value="Import/Overseas">Import / Overseas Vendor</option>
-                    <option value="SEZ">Special Economic Zone (SEZ)</option>
-                  </select>
-                </div>
-
-                {/* GSTIN */}
-                <div>
-                  <label className={`form-label ${isGstRequired ? 'required' : ''}`}>
-                    GSTIN {isGstRequired ? '' : '(Optional)'}
-                  </label>
-                  <input
-                    type="text"
-                    value={gstin}
-                    onChange={(e) => handleGstinChange(e.target.value)}
-                    placeholder="e.g. 27ABCDE1234F1Z5"
-                    className="form-input"
-                    maxLength={15}
-                    style={{ textTransform: 'uppercase', fontFamily: 'monospace', fontWeight: 600 }}
-                  />
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
-                    15-character Indian GST Identification Number
-                  </div>
-                </div>
-
-                {/* Permanent Account Number (PAN) */}
-                <div>
-                  <label className="form-label">Permanent Account Number (PAN)</label>
-                  <input
-                    type="text"
-                    value={pan}
-                    onChange={(e) => setPan(e.target.value.toUpperCase())}
-                    placeholder="e.g. ABCDE1234F"
-                    className="form-input"
-                    maxLength={10}
-                    style={{ textTransform: 'uppercase', fontFamily: 'monospace', fontWeight: 600 }}
-                  />
-                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
-                    Auto-extracted from GSTIN characters 3-12 or manually entered
-                  </div>
-                </div>
-
-                {/* MSME Classification */}
-                <div>
-                  <label className="form-label">MSME Classification</label>
-                  <select
-                    value={msmeType}
-                    onChange={(e) => setMsmeType(e.target.value)}
-                    className="form-select"
-                  >
-                    <option value="Not Applicable">Not Applicable</option>
-                    <option value="Micro">Micro Enterprise</option>
-                    <option value="Small">Small Enterprise</option>
-                    <option value="Medium">Medium Enterprise</option>
-                  </select>
-                </div>
-
-                {/* MSME Udyam Registration (Only if applicable) */}
-                {msmeType !== 'Not Applicable' && (
-                  <div>
-                    <label className="form-label">MSME Udyam Number</label>
-                    <input
-                      type="text"
-                      value={msmeUdyamNumber}
-                      onChange={(e) => setMsmeUdyamNumber(e.target.value.toUpperCase())}
-                      placeholder="e.g. UDYAM-MH-01-0012345"
-                      className="form-input"
-                      style={{ textTransform: 'uppercase', fontFamily: 'monospace' }}
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* TDS Configuration Section */}
-              <div
-                style={{
-                  backgroundColor: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 8,
-                  padding: '1rem',
-                  marginTop: '0.5rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: '0.875rem', color: '#1e293b' }}>
-                    <ShieldCheck size={16} color="#059669" />
-                    <span>TDS (Tax Deducted at Source) Configuration</span>
-                  </div>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>
-                    <input
-                      type="checkbox"
-                      checked={tdsApplicable}
-                      onChange={(e) => setTdsApplicable(e.target.checked)}
-                      style={{ width: 16, height: 16, accentColor: '#2563eb' }}
-                    />
-                    <span>TDS Applicable on this Vendor</span>
-                  </label>
-                </div>
-
-                {tdsApplicable ? (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', paddingTop: '0.5rem', borderTop: '1px dashed #cbd5e1' }}>
-                    <div>
-                      <label className="form-label required">TDS Section</label>
-                      <select
-                        value={tdsSection}
-                        onChange={(e) => setTdsSection(e.target.value)}
-                        className="form-select"
-                      >
-                        <option value="194C">194C - Payments to Contractors</option>
-                        <option value="194J">194J - Fees for Professional / Technical Services</option>
-                        <option value="194H">194H - Commission or Brokerage</option>
-                        <option value="194I">194I - Rent on Land / Building / Machinery</option>
-                        <option value="194Q">194Q - Purchase of Goods</option>
-                        <option value="194A">194A - Interest other than on securities</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="form-label required">TDS Rate (%)</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max="100"
-                        value={tdsRate}
-                        onChange={(e) => setTdsRate(e.target.value)}
-                        placeholder="e.g. 2.0"
-                        className="form-input"
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                    Check the box above if this vendor is subject to statutory TDS deduction under Indian Income Tax Act.
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ========================================================
-              STEP 3: CONTACT & ADDRESS
-              ======================================================== */}
-          {currentStep === 3 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  paddingBottom: '0.5rem',
-                  borderBottom: '1px solid #e2e8f0',
-                  fontWeight: 700,
-                  fontSize: '0.9rem',
-                  color: '#1e293b',
-                }}
-              >
-                <MapPin size={18} color="#2563eb" />
-                <span>Step 3: Contact Details & Official Address</span>
-              </div>
-
-              {/* Contact Sub-grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                <div>
-                  <label className="form-label">Primary Mobile</label>
-                  <input
-                    type="tel"
-                    value={mobile}
-                    onChange={(e) => setMobile(e.target.value)}
-                    placeholder="e.g. +91 98765 43210"
-                    className="form-input"
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Alternate Mobile / Phone</label>
-                  <input
-                    type="tel"
-                    value={alternateMobile}
-                    onChange={(e) => setAlternateMobile(e.target.value)}
-                    placeholder="e.g. 022-28765432"
-                    className="form-input"
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Email Address</label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="e.g. billing@vendor.com"
-                    className="form-input"
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Website</label>
-                  <input
-                    type="text"
-                    value={website}
-                    onChange={(e) => setWebsite(e.target.value)}
-                    placeholder="e.g. https://www.vendor.com"
-                    className="form-input"
-                  />
-                </div>
-              </div>
-
-              {/* Address Sub-grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginTop: '0.25rem' }}>
-                <div>
-                  <label className="form-label">Address Line 1</label>
-                  <input
-                    type="text"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    placeholder="Premises / Street / Floor"
-                    className="form-input"
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Address Line 2</label>
-                  <input
-                    type="text"
-                    value={addressLine2}
-                    onChange={(e) => setAddressLine2(e.target.value)}
-                    placeholder="Area / Landmark / Industrial Estate"
-                    className="form-input"
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-                <div>
-                  <label className="form-label">City / Town</label>
-                  <input
-                    type="text"
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    placeholder="e.g. Mumbai"
-                    className="form-input"
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">State / UT</label>
-                  <select
-                    value={state}
-                    onChange={(e) => handleStateChange(e.target.value)}
-                    className="form-select"
-                  >
-                    <option value="">-- Select State --</option>
-                    {GST_STATE_MAP.map((st) => (
-                      <option key={st.code} value={st.name}>
-                        {st.name} ({st.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="form-label">State Code</label>
-                  <input
-                    type="text"
-                    value={stateCode}
-                    onChange={(e) => setStateCode(e.target.value)}
-                    placeholder="e.g. 27"
-                    className="form-input"
-                    maxLength={2}
-                    style={{ fontFamily: 'monospace' }}
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">PIN / Postal Code</label>
-                  <input
-                    type="text"
-                    value={pinCode}
-                    onChange={(e) => setPinCode(e.target.value)}
-                    placeholder="e.g. 400001"
-                    className="form-input"
-                    maxLength={10}
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Country</label>
-                  <input
-                    type="text"
-                    value={country}
-                    onChange={(e) => setCountry(e.target.value)}
-                    placeholder="e.g. India"
-                    className="form-input"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ========================================================
-              STEP 4: ACCOUNTING & BANK DETAILS
-              ======================================================== */}
-          {currentStep === 4 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  paddingBottom: '0.5rem',
-                  borderBottom: '1px solid #e2e8f0',
-                  fontWeight: 700,
-                  fontSize: '0.9rem',
-                  color: '#1e293b',
-                }}
-              >
-                <Landmark size={18} color="#2563eb" />
-                <span>Step 4: Accounting Profile, Credit Terms & Bank Details</span>
-              </div>
-
-              {/* Sub-section: Commercial Terms */}
-              <div
-                style={{
-                  backgroundColor: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 8,
-                  padding: '1rem',
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#334155', marginBottom: '0.75rem' }}>
-                  Commercial Terms & Ledger Association
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                  {/* Linked Ledger */}
-                  <div>
-                    <label className="form-label">Linked Accounting Ledger</label>
-                    <SearchableSelect
-                      options={ledgerOptions}
-                      value={linkedLedgerId}
-                      onChange={(val) => setLinkedLedgerId(val)}
-                      placeholder={loadingLedgers ? 'Loading ledgers...' : '-- Select or Link Ledger --'}
-                      disabled={loadingLedgers}
-                    />
-                    <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 3 }}>
-                      Links transactions to general ledger under Sundry Creditors
-                    </div>
-                  </div>
-
-                  {/* Opening Balance & Type */}
-                  <div>
-                    <label className="form-label">Opening Balance</label>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={openingBalance}
-                        onChange={(e) => setOpeningBalance(e.target.value)}
-                        placeholder="0.00"
-                        className="form-input"
-                        style={{ flex: 1 }}
-                      />
-                      <select
-                        value={openingBalanceType}
-                        onChange={(e) => setOpeningBalanceType(e.target.value)}
-                        className="form-select"
-                        style={{ width: '85px', flexShrink: 0 }}
-                      >
-                        <option value="Cr">Cr (Payable)</option>
-                        <option value="Dr">Dr (Advance)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Credit Limit */}
-                  <div>
-                    <label className="form-label">Credit Limit (₹)</label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      value={creditLimit}
-                      onChange={(e) => setCreditLimit(e.target.value)}
-                      placeholder="e.g. 500000"
-                      className="form-input"
-                    />
-                  </div>
-
-                  {/* Credit Period */}
-                  <div>
-                    <label className="form-label">Credit Period (Days)</label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      value={creditPeriod}
-                      onChange={(e) => setCreditPeriod(e.target.value)}
-                      placeholder="e.g. 30"
-                      className="form-input"
-                    />
-                  </div>
-
-                  {/* Payment Terms */}
-                  <div style={{ gridColumn: 'span 2' }}>
-                    <label className="form-label">Payment Terms</label>
-                    <input
-                      type="text"
-                      value={paymentTerms}
-                      onChange={(e) => setPaymentTerms(e.target.value)}
-                      placeholder="e.g. 30 Days Net Credit, 2% cash discount within 10 days"
-                      className="form-input"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Sub-section: Bank Account Details */}
-              <div
-                style={{
-                  backgroundColor: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 8,
-                  padding: '1rem',
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#334155', marginBottom: '0.75rem' }}>
-                  Bank Disbursement Account Details
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                  <div>
-                    <label className="form-label">Bank Name</label>
-                    <input
-                      type="text"
-                      value={bankName}
-                      onChange={(e) => setBankName(e.target.value)}
-                      placeholder="e.g. HDFC Bank Ltd"
-                      className="form-input"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="form-label">Account Beneficiary Name</label>
-                    <input
-                      type="text"
-                      value={accountHolderName}
-                      onChange={(e) => setAccountHolderName(e.target.value)}
-                      placeholder="As per bank passbook"
-                      className="form-input"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="form-label">Bank Account Number</label>
-                    <input
-                      type="text"
-                      value={accountNumber}
-                      onChange={(e) => setAccountNumber(e.target.value)}
-                      placeholder="e.g. 50200012345678"
-                      className="form-input"
-                      style={{ fontFamily: 'monospace' }}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="form-label">IFSC Code</label>
-                    <input
-                      type="text"
-                      value={ifscCode}
-                      onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
-                      placeholder="e.g. HDFC0001234"
-                      className="form-input"
-                      maxLength={11}
-                      style={{ textTransform: 'uppercase', fontFamily: 'monospace' }}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="form-label">Bank Branch</label>
-                    <input
-                      type="text"
-                      value={bankBranch}
-                      onChange={(e) => setBankBranch(e.target.value)}
-                      placeholder="e.g. Andheri East, Mumbai"
-                      className="form-input"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Remarks */}
+          {step === 1 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
+              <div><label className="form-label">Account Type <Lock size={11} /></label><input className="form-input" value="Supplier" readOnly disabled style={{ backgroundColor: '#f1f5f9' }} /></div>
               <div>
-                <label className="form-label">Internal Remarks & Notes</label>
-                <textarea
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="Additional commercial notes, compliance remarks, vendor agreements..."
-                  rows={2}
-                  className="form-input"
-                  style={{ resize: 'vertical' }}
-                />
+                <label className="form-label">Supplier Category <span style={{ color: '#dc2626' }}>*</span></label>
+                <select className="form-input" value={form.supplierCategory} onChange={(e) => setField('supplierCategory', e.target.value)}>
+                  {options.supplierCategories.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <Err msg={errors.supplierCategory} />
               </div>
+              <div><label className="form-label">AC Code <Lock size={11} /></label><input className="form-input" value={form.accountingCode || 'Auto-generated'} readOnly disabled style={{ backgroundColor: '#f1f5f9', fontFamily: 'monospace', fontWeight: 600 }} /></div>
+              <div><label className="form-label">AC Name <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" value={form.vendorName} onChange={(e) => setField('vendorName', e.target.value)} placeholder="Supplier Name" /><Err msg={errors.vendorName} /></div>
+              <div><label className="form-label">Father&apos;s Name</label><input className="form-input" value={form.fatherName} onChange={(e) => setField('fatherName', e.target.value)} placeholder="Optional" /></div>
+              <div><label className="form-label">Husband&apos;s Name</label><input className="form-input" value={form.husbandName} onChange={(e) => setField('husbandName', e.target.value)} placeholder="Optional" /></div>
+              <div><label className="form-label">Date of Birth</label><input type="date" className="form-input" value={form.dateOfBirth} onChange={(e) => setField('dateOfBirth', e.target.value)} /></div>
+              <div><label className="form-label">PAN Number <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" value={form.pan} onChange={(e) => setField('pan', e.target.value.toUpperCase().slice(0, 10))} placeholder="ABCDE1234F" style={{ fontFamily: 'monospace' }} /><Err msg={errors.pan} /></div>
+              <div><label className="form-label">Aadhaar Number</label><input className="form-input" inputMode="numeric" value={form.aadhaarNumber} onChange={(e) => setField('aadhaarNumber', e.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="12-digit optional" style={{ fontFamily: 'monospace' }} /><Err msg={errors.aadhaarNumber} /></div>
             </div>
           )}
 
-          {/* ========================================================
-              STEP 5: REVIEW & CONFIRM
-              ======================================================== */}
-          {currentStep === 5 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  paddingBottom: '0.5rem',
-                  borderBottom: '1px solid #e2e8f0',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: '0.9rem', color: '#1e293b' }}>
-                  <CheckCircle2 size={18} color="#059669" />
-                  <span>Step 5: Review Vendor Details & Confirm Submission</span>
-                </div>
-                <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  Click &apos;Edit&apos; on any section to modify before saving
-                </span>
+          {step === 2 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
+              <div>
+                <label className="form-label">GST Type <span style={{ color: '#dc2626' }}>*</span></label>
+                <select className="form-input" value={form.gstRegistrationType} onChange={(e) => setField('gstRegistrationType', e.target.value)}>
+                  {options.gstTypes.map((g) => <option key={g} value={g}>{g}</option>)}
+                </select>
+                <Err msg={errors.gstRegistrationType} />
               </div>
-
-              {/* Confirmation Banner */}
-              <div
-                style={{
-                  padding: '0.75rem 1rem',
-                  backgroundColor: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
-                  borderRadius: 8,
-                  fontSize: '0.82rem',
-                  color: '#166534',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                }}
-              >
-                <ShieldCheck size={20} style={{ flexShrink: 0 }} />
-                <div>
-                  <strong>Ready to register vendor:</strong> Please review all entered details below.
-                  Upon saving, the vendor will be recorded with permanently locked code <strong>{vendorCode || 'VND-XXXX'}</strong>.
-                </div>
+              <div>
+                <label className="form-label">GST Number {GST_REQUIRED.has(form.gstRegistrationType) && <span style={{ color: '#dc2626' }}>*</span>}</label>
+                <input className="form-input" value={form.gstin} onChange={(e) => setField('gstin', e.target.value.toUpperCase().slice(0, 15))} placeholder="15-char GSTIN" style={{ fontFamily: 'monospace' }} />
+                <Err msg={errors.gstin} />
               </div>
-
-              {/* 4 Review Cards in 2x2 Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: '1rem' }}>
-                {/* Card 1: Basic Profile */}
-                <div
-                  style={{
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 8,
-                    padding: '1rem',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.85rem', color: '#1e293b' }}>
-                      <Truck size={16} color="#2563eb" />
-                      <span>1. Basic Profile</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleStepClick(1)}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: '#2563eb',
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 4,
-                      }}
-                    >
-                      <Edit3 size={13} /> Edit
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.8rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Vendor Code:</span>
-                      <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a' }}>{vendorCode || 'Auto-generated'}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Display Name:</span>
-                      <span style={{ fontWeight: 600, color: '#0f172a' }}>{vendorName || '-'}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Legal / Trade Name:</span>
-                      <span style={{ color: '#0f172a' }}>{legalName || '-'}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Vendor Type:</span>
-                      <span style={{ fontWeight: 600, color: '#2563eb' }}>{vendorType}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Contact Person:</span>
-                      <span style={{ color: '#0f172a' }}>{contactPerson || '-'}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ color: '#64748b' }}>Status:</span>
-                      <span
-                        style={{
-                          fontSize: '0.72rem',
-                          fontWeight: 700,
-                          padding: '2px 8px',
-                          borderRadius: 9999,
-                          backgroundColor: status === 'Active' ? '#dcfce7' : '#fee2e2',
-                          color: status === 'Active' ? '#166534' : '#991b1b',
-                        }}
-                      >
-                        {status}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Card 2: GST & Tax Compliance */}
-                <div
-                  style={{
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 8,
-                    padding: '1rem',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.85rem', color: '#1e293b' }}>
-                      <FileText size={16} color="#059669" />
-                      <span>2. GST & Compliance</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleStepClick(2)}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: '#2563eb',
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 4,
-                      }}
-                    >
-                      <Edit3 size={13} /> Edit
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.8rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>GST Type:</span>
-                      <span style={{ fontWeight: 600, color: '#0f172a' }}>{gstRegistrationType}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>GSTIN:</span>
-                      <span style={{ fontFamily: 'monospace', fontWeight: 700, color: gstin ? '#0f172a' : '#94a3b8' }}>
-                        {gstin || 'None (Unregistered)'}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>PAN:</span>
-                      <span style={{ fontFamily: 'monospace', fontWeight: 600, color: pan ? '#0f172a' : '#94a3b8' }}>
-                        {pan || '-'}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>MSME Classification:</span>
-                      <span style={{ color: '#0f172a' }}>
-                        {msmeType} {msmeUdyamNumber ? `(${msmeUdyamNumber})` : ''}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>TDS Applicable:</span>
-                      <span style={{ fontWeight: 600, color: tdsApplicable ? '#059669' : '#64748b' }}>
-                        {tdsApplicable ? `Yes (Sec ${tdsSection} @ ${tdsRate}%)` : 'No'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Card 3: Contact & Address */}
-                <div
-                  style={{
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 8,
-                    padding: '1rem',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.85rem', color: '#1e293b' }}>
-                      <MapPin size={16} color="#d97706" />
-                      <span>3. Contact & Address</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleStepClick(3)}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: '#2563eb',
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 4,
-                      }}
-                    >
-                      <Edit3 size={13} /> Edit
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.8rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Mobile:</span>
-                      <span style={{ color: '#0f172a' }}>{mobile || '-'}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Email:</span>
-                      <span style={{ color: '#0f172a' }}>{email || '-'}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Address:</span>
-                      <span style={{ color: '#0f172a', textAlign: 'right', maxWidth: '65%' }}>
-                        {[address, addressLine2].filter(Boolean).join(', ') || '-'}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>City & State:</span>
-                      <span style={{ color: '#0f172a' }}>
-                        {[city, state].filter(Boolean).join(', ') || '-'} {stateCode ? `(${stateCode})` : ''}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>PIN & Country:</span>
-                      <span style={{ color: '#0f172a' }}>
-                        {pinCode || '-'}, {country || 'India'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Card 4: Accounting & Banking */}
-                <div
-                  style={{
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 8,
-                    padding: '1rem',
-                    boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.5rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.85rem', color: '#1e293b' }}>
-                      <Landmark size={16} color="#7c3aed" />
-                      <span>4. Accounting & Bank</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleStepClick(4)}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: '#2563eb',
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 4,
-                      }}
-                    >
-                      <Edit3 size={13} /> Edit
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.8rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Linked Ledger:</span>
-                      <span style={{ fontWeight: 600, color: linkedLedgerId ? '#0f172a' : '#94a3b8' }}>
-                        {ledgers.find((l) => l._id === linkedLedgerId)?.name || (linkedLedgerId ? 'Linked' : 'Not Linked')}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Opening Balance:</span>
-                      <span style={{ fontWeight: 700, color: '#0f172a' }}>
-                        ₹{parseFloat(openingBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })} ({openingBalanceType})
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Credit Limit / Terms:</span>
-                      <span style={{ color: '#0f172a' }}>
-                        ₹{parseFloat(creditLimit || 0).toLocaleString('en-IN')} • {creditPeriod || 0} Days
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>Bank & A/C:</span>
-                      <span style={{ color: '#0f172a' }}>
-                        {bankName ? `${bankName} (${accountNumber ? `••••${accountNumber.slice(-4)}` : 'A/C'})` : '-'}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: '#64748b' }}>IFSC / Branch:</span>
-                      <span style={{ fontFamily: 'monospace', color: '#0f172a' }}>
-                        {[ifscCode, bankBranch].filter(Boolean).join(' • ') || '-'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+              <div>
+                <label className="form-label">MSME Registered <span style={{ color: '#dc2626' }}>*</span></label>
+                <select className="form-input" value={form.msmeRegistered} onChange={(e) => setField('msmeRegistered', e.target.value)}>
+                  <option value="No">No</option>
+                  <option value="Yes">Yes</option>
+                </select>
               </div>
+              {form.msmeRegistered === 'Yes' && (
+                <>
+                  <div>
+                    <label className="form-label">MSME Status <span style={{ color: '#dc2626' }}>*</span></label>
+                    <select className="form-input" value={form.msmeStatus} onChange={(e) => setField('msmeStatus', e.target.value)}>
+                      <option value="">Select Status</option>
+                      {options.msmeStatuses.map((m) => <option key={m} value={m}>{m}</option>)}
+                    </select>
+                    <Err msg={errors.msmeStatus} />
+                  </div>
+                  <div>
+                    <label className="form-label">MSME Udyam Number <span style={{ color: '#dc2626' }}>*</span></label>
+                    <input className="form-input" value={form.msmeUdyamNumber} onChange={(e) => setField('msmeUdyamNumber', e.target.value.toUpperCase())} placeholder="UDYAM-MP-XX-XXXXXXX" style={{ fontFamily: 'monospace' }} />
+                    <Err msg={errors.msmeUdyamNumber} />
+                  </div>
+                </>
+              )}
             </div>
+          )}
+
+          {step === 3 && (
+            <>
+              <div><label className="form-label">Address <span style={{ color: '#dc2626' }}>*</span></label><textarea rows={2} className="form-input" value={form.address} onChange={(e) => setField('address', e.target.value)} placeholder="Complete supplier address" /><Err msg={errors.address} /></div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
+                <div><label className="form-label">Country <span style={{ color: '#dc2626' }}>*</span></label><select className="form-input" value={form.country} onChange={(e) => setField('country', e.target.value)}>{countryOptions.map((c) => <option key={c} value={c}>{c}</option>)}</select><Err msg={errors.country} /></div>
+                <div><label className="form-label">State Name <span style={{ color: '#dc2626' }}>*</span></label><select className="form-input" value={form.state} onChange={(e) => setField('state', e.target.value)}><option value="">Select State</option>{stateOptions.map((s) => <option key={s} value={s}>{s}</option>)}</select><Err msg={errors.state} /></div>
+                <div><label className="form-label">District <span style={{ color: '#dc2626' }}>*</span></label><input list="sup-district-list" className="form-input" value={form.district} onChange={(e) => setField('district', e.target.value)} placeholder="Select or enter District" /><datalist id="sup-district-list">{districtOptions.map((d) => <option key={d} value={d} />)}</datalist><Err msg={errors.district} /></div>
+                <div><label className="form-label">PIN Code <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" inputMode="numeric" value={form.pinCode} onChange={(e) => setField('pinCode', e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6-digit PIN" /><Err msg={errors.pinCode} /></div>
+              </div>
+            </>
+          )}
+
+          {step === 4 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
+              <div><label className="form-label">Contact Person Name</label><input className="form-input" value={form.contactPerson} onChange={(e) => setField('contactPerson', e.target.value)} placeholder="Optional" /></div>
+              <div><label className="form-label">Mobile Number <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" inputMode="numeric" value={form.mobile} onChange={(e) => setField('mobile', e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="10-digit mobile" /><Err msg={errors.mobile} /></div>
+              <div><label className="form-label">Email ID</label><input type="email" className="form-input" value={form.email} onChange={(e) => setField('email', e.target.value)} placeholder="Optional" /><Err msg={errors.email} /></div>
+            </div>
+          )}
+
+          {step === 5 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
+              <div><label className="form-label">Bank Account Name <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" value={form.accountHolderName} onChange={(e) => setField('accountHolderName', e.target.value)} placeholder="Account holder name" /><Err msg={errors.accountHolderName} /></div>
+              <div>
+                <label className="form-label">Bank Account Number <span style={{ color: '#dc2626' }}>*</span></label>
+                <div style={{ display: 'flex', gap: '0.3rem' }}>
+                  <input type={showAcct ? 'text' : 'password'} className="form-input" value={form.accountNumber} onChange={(e) => setField('accountNumber', e.target.value.replace(/\s+/g, ''))} placeholder="Account number" style={{ fontFamily: 'monospace', flex: 1 }} />
+                  <button type="button" className="btn btn-secondary" style={{ padding: '0 0.5rem' }} onClick={() => setShowAcct((v) => !v)}>{showAcct ? <EyeOff size={14} /> : <Eye size={14} />}</button>
+                </div>
+                <Err msg={errors.accountNumber} />
+              </div>
+              <div>
+                <label className="form-label">Bank IFSC <span style={{ color: '#dc2626' }}>*</span></label>
+                <div style={{ display: 'flex', gap: '0.3rem' }}>
+                  <input className="form-input" value={form.ifscCode} onChange={(e) => { setField('ifscCode', e.target.value.toUpperCase().slice(0, 11)); setIfscMsg({ type: '', text: '' }); }} placeholder="SBIN0001234" style={{ fontFamily: 'monospace', flex: 1 }} />
+                  <button type="button" className="btn btn-secondary" onClick={handleIfscLookup} disabled={ifscLoading} style={{ padding: '0 0.6rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}><Search size={13} /> {ifscLoading ? '...' : 'Verify'}</button>
+                </div>
+                <Err msg={errors.ifscCode} />
+                {ifscMsg.text && <div style={{ fontSize: '0.72rem', marginTop: '0.2rem', color: ifscMsg.type === 'success' ? '#16a34a' : ifscMsg.type === 'error' ? '#dc2626' : '#b45309' }}>{ifscMsg.text}</div>}
+              </div>
+              <div><label className="form-label">Bank Name</label><input className="form-input" value={form.bankName} onChange={(e) => setField('bankName', e.target.value)} placeholder="Auto-filled or manual" /></div>
+              <div><label className="form-label">Bank Branch</label><input className="form-input" value={form.bankBranch} onChange={(e) => setField('bankBranch', e.target.value)} placeholder="Auto-filled or manual" /></div>
+            </div>
+          )}
+
+          {step === 6 && (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
+                <div>
+                  <label className="form-label">TDS Applicable <span style={{ color: '#dc2626' }}>*</span></label>
+                  <select className="form-input" value={form.tdsApplicable} onChange={(e) => setField('tdsApplicable', e.target.value)}>
+                    <option value="No">No</option>
+                    <option value="Yes">Yes</option>
+                  </select>
+                </div>
+                {form.tdsApplicable === 'Yes' && (
+                  <div>
+                    <label className="form-label">TDS Under Section <span style={{ color: '#dc2626' }}>*</span></label>
+                    <select className="form-input" value={form.tdsSection} onChange={(e) => setField('tdsSection', e.target.value)}>
+                      <option value="">Select TDS Section</option>
+                      {options.tdsSections.map((t) => <option key={t._id} value={t.tdsNature}>{t.tdsNature} — {t.ruleName} ({t.tdsPercentage}%)</option>)}
+                    </select>
+                    <Err msg={errors.tdsSection} />
+                  </div>
+                )}
+                <div>
+                  <label className="form-label">Bill Allocation Method <span style={{ color: '#dc2626' }}>*</span></label>
+                  <select className="form-input" value={form.billAllocationMethod} onChange={(e) => setField('billAllocationMethod', e.target.value)}>
+                    <option value="">Select Method</option>
+                    {options.billAllocationMethods.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                  <Err msg={errors.billAllocationMethod} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '0.85rem' }}>
+                <div>
+                  <label className="form-label">Profile Mapping — General Ledger <span style={{ color: '#dc2626' }}>*</span></label>
+                  <MultiList items={options.ledgers} selectedIds={form.mappedLedgerIds} onToggle={(id) => toggleMulti('mappedLedgerIds', id)} getLabel={(l) => `${l.name}${l.code ? ` (${l.code})` : ''}`} emptyText="No General Ledgers found." />
+                  <Err msg={errors.mappedLedgerIds} />
+                </div>
+                <div>
+                  <label className="form-label">Profile Mapping — Stock Category <span style={{ color: '#dc2626' }}>*</span></label>
+                  <MultiList items={options.stockCategories} selectedIds={form.mappedStockCategoryIds} onToggle={(id) => toggleMulti('mappedStockCategoryIds', id)} getLabel={(c) => `${c.name}${c.code ? ` (${c.code})` : ''}`} emptyText="No Stock Categories found." />
+                  <Err msg={errors.mappedStockCategoryIds} />
+                </div>
+                <div>
+                  <label className="form-label">Profile Mapping — Stock Item <span style={{ color: '#dc2626' }}>*</span></label>
+                  <MultiList items={availableItems} selectedIds={form.mappedStockItemIds} onToggle={(id) => toggleMulti('mappedStockItemIds', id)} getLabel={(i) => `${i.name}${i.code ? ` (${i.code})` : ''}`} emptyText={form.mappedStockCategoryIds.length ? 'No Stock Items in selected categories.' : 'Select a Stock Category first.'} />
+                  <Err msg={errors.mappedStockItemIds} />
+                </div>
+              </div>
+
+              <div style={{ padding: '0.75rem 0.9rem', borderRadius: 8, backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '0.78rem', color: '#334155' }}>
+                <strong>Review Summary:</strong> {form.vendorName || '—'} ({form.supplierCategory}) · GST: {form.gstRegistrationType}{form.gstin ? ` (${form.gstin})` : ''} · MSME: {form.msmeRegistered} · {form.district || '—'}, {form.state || '—'} · Mobile: {form.mobile || '—'} · Bank: {form.ifscCode || '—'}
+              </div>
+            </>
           )}
         </div>
 
-        {/* Stepper Navigation Footer */}
-        <div
-          className="modal-footer"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '0.85rem 1.25rem',
-            borderTop: '1px solid #e2e8f0',
-            backgroundColor: '#ffffff',
-            flexShrink: 0,
-          }}
-        >
-          {/* Left: Cancel button & Step counter */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={onClose}
-              disabled={submitting}
-              style={{ padding: '0.5rem 1rem' }}
-            >
-              Cancel
-            </button>
-            <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-              Step <strong>{currentStep}</strong> of <strong>5</strong>
-            </span>
-          </div>
-
-          {/* Right: Previous, Next & Submit */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            {currentStep > 1 && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleBack}
-                disabled={submitting}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '0.5rem 1rem',
-                }}
-              >
-                <ChevronLeft size={16} />
-                <span>Previous</span>
-              </button>
-            )}
-
-            {currentStep < 5 ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleNext}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '0.5rem 1.25rem',
-                  fontWeight: 600,
-                }}
-              >
-                <span>Next: {STEPS[currentStep].label}</span>
-                <ChevronRight size={16} />
-              </button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.85rem 1.5rem', borderTop: '1px solid #e2e8f0', backgroundColor: '#f8fafc', flexShrink: 0 }}>
+          <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Step {step} of {STEPS.length}</span>
+          <div style={{ display: 'inline-flex', gap: '0.55rem' }}>
+            <button type="button" className="btn btn-secondary" disabled={submitting} onClick={onClose}>Cancel</button>
+            {step > 1 && <button type="button" className="btn btn-secondary" disabled={submitting} onClick={() => { setSubmitError(''); setStep((s) => s - 1); }}>Previous</button>}
+            {step < STEPS.length ? (
+              <button type="button" className="btn btn-primary" onClick={() => validateStep(step) && setStep((s) => s + 1)}>Next</button>
             ) : (
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={submitting}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '0.5rem 1.5rem',
-                  fontWeight: 700,
-                  backgroundColor: '#059669',
-                  borderColor: '#059669',
-                }}
-              >
-                {submitting ? (
-                  <>
-                    <RefreshCw size={16} className="animate-spin" />
-                    <span>Saving Vendor...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 size={16} />
-                    <span>{isEditing ? 'Save Vendor Changes' : 'Create Vendor'}</span>
-                  </>
-                )}
-              </button>
+              <button type="submit" className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : isEditing ? 'Update Supplier Profile' : 'Save Supplier Profile'}</button>
             )}
           </div>
         </div>

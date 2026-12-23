@@ -21,18 +21,16 @@ describe('MPWPCL ERP – FPO Master Phase 1 Client Verification', () => {
     assert.equal(safeImageSrc('javascript:alert(1)'), '');
   });
 
-  test('Sidebar and AppRoutes integrate FPO Management cleanly with RBAC protection', () => {
+  test('Sidebar and AppRoutes integrate FPO Master under Master Records cleanly with RBAC protection', () => {
     const sidebarSource = fs.readFileSync(path.join(CLIENT_ROOT, 'src/components/layout/Sidebar.jsx'), 'utf8');
-    const fpoSectionSource = fs.readFileSync(path.join(CLIENT_ROOT, 'src/components/layout/FpoSidebarSection.jsx'), 'utf8');
     const routesSource = fs.readFileSync(path.join(CLIENT_ROOT, 'src/routes/AppRoutes.jsx'), 'utf8');
 
-    assert.ok(sidebarSource.includes('<FpoSidebarSection'));
-    assert.ok(sidebarSource.includes("/fpo-management"));
-    assert.ok(fpoSectionSource.includes('FPO Management'));
-    assert.ok(fpoSectionSource.includes('FPO Dashboard'));
-    assert.ok(fpoSectionSource.includes('FPO Master'));
-    assert.ok(fpoSectionSource.includes('/fpo-management/fpo-master'));
-    assert.ok(fpoSectionSource.includes("hasPermission('fpo.read')"));
+    assert.ok(!sidebarSource.includes('<FpoSidebarSection'));
+    assert.ok(sidebarSource.includes('FPO Master'));
+    assert.ok(sidebarSource.includes('/fpo-management/fpo-master'));
+    assert.ok(sidebarSource.includes("permission: 'fpo.read'"));
+    assert.ok(!sidebarSource.includes('/fpo-management/branch-mapping'));
+    assert.ok(!sidebarSource.includes('/fpo-management/villages'));
 
     assert.ok(routesSource.includes('path="fpo-management/fpo-master"'));
     assert.ok(routesSource.includes('permission="fpo.read"'));

@@ -64,6 +64,7 @@ import systemSettingsRoutes from './routes/systemSettings.js';
 import fpoRoutes from './routes/fpos.js';
 import fpoBranchMappingRoutes from './routes/fpoBranchMappings.js';
 import villageRoutes from './routes/villages.js';
+import villageMasterRoutes from './routes/villageMasters.js';
 
 const app = express();
 
@@ -281,6 +282,7 @@ app.use('/api/system-settings', systemSettingsRoutes);
 app.use('/api/fpos', fpoRoutes);
 app.use('/api/fpo-branch-mappings', fpoBranchMappingRoutes);
 app.use('/api/villages', villageRoutes);
+app.use('/api/village-masters', villageMasterRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {

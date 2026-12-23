@@ -94,4 +94,63 @@ export const customersApi = {
   getConsolidatedBalance: (companyId, id) => {
     return apiRequest(`/companies/${companyId}/customers/${id}/consolidated-balance`);
   },
+
+  // --- Buyer Profile dedicated endpoints ---
+  getNextAccountingCode: (companyId) => {
+    return apiRequest(`/companies/${companyId}/customers/next-accounting-code`);
+  },
+
+  getBuyerProfileOptions: (companyId) => {
+    return apiRequest(`/companies/${companyId}/customers/buyer-profile-options`);
+  },
+
+  lookupIfsc: (companyId, ifscCode) => {
+    return apiRequest(
+      `/companies/${companyId}/customers/ifsc/${encodeURIComponent(String(ifscCode || '').trim().toUpperCase())}`
+    );
+  },
+
+  listBuyerProfiles: (companyId, params = {}) => {
+    const query = new URLSearchParams();
+    if (params.search) query.append('search', params.search);
+    if (params.status) query.append('status', params.status);
+    if (params.mappingType) query.append('mappingType', params.mappingType);
+    if (params.accountSubType) query.append('accountSubType', params.accountSubType);
+    if (params.creditLimitApprovalStatus) query.append('creditLimitApprovalStatus', params.creditLimitApprovalStatus);
+    if (params.page) query.append('page', String(params.page));
+    if (params.limit) query.append('limit', String(params.limit));
+    const qs = query.toString();
+    return apiRequest(`/companies/${companyId}/customers/buyer-profiles${qs ? `?${qs}` : ''}`);
+  },
+
+  getBuyerProfile: (companyId, id) => {
+    return apiRequest(`/companies/${companyId}/customers/buyer-profiles/${id}`);
+  },
+
+  createBuyerProfile: (companyId, data) => {
+    return apiRequest(`/companies/${companyId}/customers/buyer-profiles`, {
+      method: 'POST',
+      body: data,
+    });
+  },
+
+  updateBuyerProfile: (companyId, id, data) => {
+    return apiRequest(`/companies/${companyId}/customers/buyer-profiles/${id}`, {
+      method: 'PUT',
+      body: data,
+    });
+  },
+
+  approveBuyerCreditLimit: (companyId, id, decision) => {
+    return apiRequest(`/companies/${companyId}/customers/buyer-profiles/${id}/credit-approval`, {
+      method: 'PATCH',
+      body: { decision },
+    });
+  },
+
+  deleteBuyerProfile: (companyId, id) => {
+    return apiRequest(`/companies/${companyId}/customers/buyer-profiles/${id}`, {
+      method: 'DELETE',
+    });
+  },
 };

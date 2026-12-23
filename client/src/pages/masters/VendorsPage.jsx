@@ -1,915 +1,217 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Link } from 'react-router-dom';
-import {
-  Truck,
-  Plus,
-  Search,
-  Filter,
-  RotateCcw,
-  Eye,
-  Edit2,
-  Trash2,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
-  ChevronRight,
-  IndianRupee,
-  Layers,
-  Phone,
-  Mail,
-  MapPin,
-  FileText,
-  CreditCard,
-  Building2,
-  Clock,
-  Check,
-  Power,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Truck, Plus, Search, Eye, Edit3, Power, Trash2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { useNotification } from '../../context/NotificationContext.jsx';
 import { vendorsApi } from '../../api/vendors.js';
+import Badge from '../../components/common/Badge.jsx';
+import Modal from '../../components/common/Modal.jsx';
+import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
 import VendorFormModal from './VendorFormModal.jsx';
 import VendorDisplayModal from './VendorDisplayModal.jsx';
-import { useSyncNotification } from '../../context/NotificationContext.jsx';
-import { notify } from '../../utils/notificationStore.js';
 
-export default function VendorsPage({ initialRoleFilter = 'All' }) {
-  const { selectedCompany } = useCompany();
-  const companyId = selectedCompany?._id;
+export default function VendorsPage() {
+  const { selectedCompany } = useCompany() || {};
   const { hasPermission } = useAuth();
+  const { notify } = useNotification();
+  const companyId = selectedCompany?._id || '';
 
-  const canCreate = hasPermission('ledgers.create');
-  const canUpdate = hasPermission('ledgers.update');
-  const canDelete = hasPermission('ledgers.delete');
+  const canCreate = hasPermission('suppliers.create');
+  const canEdit = hasPermission('suppliers.update');
+  const canDelete = hasPermission('suppliers.delete');
 
-  // State
-  const [vendors, setVendors] = useState([]);
-  const [stats, setStats] = useState({ total: 0, active: 0, inactive: 0, totalOpeningBalance: 0 });
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [successToast] = useState(null);
-  const setSuccessToast = useCallback((msg) => {
-    if (msg) notify.success(msg);
-  }, []);
-  useSyncNotification(error, 'error', 'Vendors Error');
+  const [suppliers, setSuppliers] = useState([]);
+  const [summary, setSummary] = useState({ total: 0, activeCount: 0, inactiveCount: 0 });
+  const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  // Filters
-  const [search, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [typeFilter, setTypeFilter] = useState('All');
-  const [roleFilter, setRoleFilter] = useState(initialRoleFilter);
-  const [sortField, setSortField] = useState('createdAt');
-  const [sortOrder, setSortOrder] = useState('desc');
-
-  // Modals
-  const [isFormModalOpen, setIsFormModalOpen] = useState(false);
-  const [isDisplayModalOpen, setIsDisplayModalOpen] = useState(false);
-  const [selectedVendor, setSelectedVendor] = useState(null);
-  const [vendorToDelete, setVendorToDelete] = useState(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState(null);
+  const [viewTarget, setViewTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Auto-dismiss success toast
   useEffect(() => {
-    if (!successToast) return;
-    const timer = setTimeout(() => setSuccessToast(null), 3500);
-    return () => clearTimeout(timer);
-  }, [successToast]);
+    const t = setTimeout(() => { setPage(1); setSearch(searchInput.trim()); }, 280);
+    return () => clearTimeout(t);
+  }, [searchInput]);
 
-  useEffect(() => {
-    setRoleFilter(initialRoleFilter);
-  }, [initialRoleFilter]);
-
-  // Load Vendors
-  const fetchVendors = useCallback(async () => {
+  const fetchSuppliers = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
-    setError(null);
-
+    setError('');
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (statusFilter !== 'All') params.status = statusFilter;
-      if (typeFilter !== 'All') params.vendorType = typeFilter;
-      if (roleFilter !== 'All') params.partyRole = roleFilter;
-      params.sortField = sortField;
-      params.sortOrder = sortOrder;
-      params.limit = 100;
-
-      const res = await vendorsApi.list(companyId, params);
-      const data = res.data || res;
-      setVendors(data.vendors || []);
-      if (data.stats) {
-        setStats(data.stats);
-      }
+      const res = await vendorsApi.listSupplierProfiles(companyId, { search, supplierCategory: categoryFilter, status: statusFilter, page, limit: 15 });
+      const d = res?.data || res || {};
+      setSuppliers(Array.isArray(d.suppliers) ? d.suppliers : []);
+      if (d.summary) setSummary(d.summary);
+      if (d.pagination) setPagination(d.pagination);
     } catch (err) {
-      setError(err.message || 'Failed to load vendors.');
+      setError(err?.message || 'Failed to load Supplier Profiles.');
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, typeFilter, roleFilter, sortField, sortOrder]);
+  }, [companyId, search, categoryFilter, statusFilter, page]);
 
-  useEffect(() => {
-    fetchVendors();
-  }, [fetchVendors]);
+  useEffect(() => { fetchSuppliers(); }, [fetchSuppliers]);
 
-  // Handle Sort
-  const handleSort = (field) => {
-    if (sortField === field) {
-      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortField(field);
-      setSortOrder('asc');
-    }
+  const openView = async (row) => {
+    try { const r = await vendorsApi.getSupplierProfile(companyId, row._id); setViewTarget(r?.data || r || row); }
+    catch { setViewTarget(row); }
   };
-
-  // Toggle Status
-  const handleToggleStatus = async (vendor) => {
-    if (!canUpdate) return;
+  const openEdit = async (row) => {
+    try { const r = await vendorsApi.getSupplierProfile(companyId, row._id); setEditTarget(r?.data || r || row); }
+    catch { setEditTarget(row); }
+    setFormOpen(true);
+  };
+  const handleToggleStatus = async (row) => {
     try {
-      const res = await vendorsApi.toggleStatus(companyId, vendor._id);
-      const updated = res.data || res;
-      setSuccessToast(`Vendor "${vendor.vendorName}" status changed to ${updated.status}.`);
-      fetchVendors();
+      await vendorsApi.toggleSupplierStatus(companyId, row._id);
+      notify.success(`Supplier "${row.vendorName}" status updated.`);
+      await fetchSuppliers();
     } catch (err) {
-      setError(err.message || 'Failed to update status.');
+      notify.error(err?.message || 'Failed to update supplier status.');
     }
   };
-
-  // Confirm Delete
-  const handleDeleteConfirm = async () => {
-    if (!vendorToDelete || deleting) return;
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
-      await vendorsApi.delete(companyId, vendorToDelete._id);
-      setSuccessToast(`Vendor "${vendorToDelete.vendorName}" successfully deleted.`);
-      setVendorToDelete(null);
-      fetchVendors();
+      await vendorsApi.delete(companyId, deleteTarget._id);
+      notify.success(`Supplier "${deleteTarget.vendorName}" deleted.`);
+      setDeleteTarget(null);
+      await fetchSuppliers();
     } catch (err) {
-      setError(err.message || 'Failed to delete vendor.');
+      notify.error(err?.message || 'Failed to delete Supplier.');
     } finally {
       setDeleting(false);
     }
   };
 
   return (
-    <div style={{ maxWidth: 1400, margin: '0 auto' }}>
-      {/* Toast Notification */}
-      {successToast && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '24px',
-            right: '24px',
-            backgroundColor: '#065f46',
-            color: '#ffffff',
-            padding: '0.75rem 1.25rem',
-            borderRadius: '8px',
-            boxShadow: '0 10px 25px rgba(0,0,0,0.15)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            zIndex: 9999,
-            fontSize: '0.85rem',
-            fontWeight: 600,
-          }}
-        >
-          <CheckCircle2 size={16} />
-          <span>{successToast}</span>
-        </div>
-      )}
-
-      {/* Breadcrumb Navigation */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.45rem',
-          fontSize: '0.8rem',
-          color: '#64748b',
-          marginBottom: '0.85rem',
-        }}
-      >
-        <Link to="/" style={{ color: '#64748b', textDecoration: 'none' }}>
-          Dashboard
-        </Link>
-        <ChevronRight size={13} />
-        <Link to="/companies" style={{ color: '#64748b', textDecoration: 'none' }}>
-          Company Management
-        </Link>
-        <ChevronRight size={13} />
-        <span style={{ color: '#64748b' }}>Master Records</span>
-        <ChevronRight size={13} />
-        <span style={{ color: '#475569', fontWeight: 500 }}>Party Masters</span>
-        <ChevronRight size={13} />
-        <span style={{ color: '#0f172a', fontWeight: 600 }}>Vendor / Supplier Master</span>
-      </div>
-
-      {/* Page Header */}
-      <div
-        className="page-header"
-        style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'space-between',
-          marginBottom: '1.25rem',
-          flexWrap: 'wrap',
-          gap: 12,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-          <div
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 10,
-              backgroundColor: '#eff6ff',
-              border: '1px solid #bfdbfe',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#2563eb',
-            }}
-          >
-            <Truck size={24} />
+    <div style={{ padding: '1.25rem 1.5rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.15rem' }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Truck size={22} color="#2563eb" />
+            <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, color: '#0f172a' }}>Supplier Profile</h1>
           </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-              <h1 className="page-title" style={{ margin: 0, fontSize: '1.35rem', fontWeight: 800, color: '#0f172a' }}>
-                Vendor / Supplier Master
-              </h1>
-              <span
-                style={{
-                  fontSize: '0.72rem',
-                  fontWeight: 600,
-                  padding: '2px 8px',
-                  borderRadius: 12,
-                  backgroundColor: '#dbeafe',
-                  color: '#1e40af',
-                  border: '1px solid #bfdbfe',
-                }}
-              >
-                Party Master
-              </span>
-            </div>
-            <p className="page-subtitle" style={{ margin: '0.2rem 0 0', fontSize: '0.83rem', color: '#64748b' }}>
-              Manage procurement suppliers, trade creditors, statutory GST/TDS credentials, and commercial terms.{' '}
-              {selectedCompany && (
-                <span style={{ color: '#0f172a', fontWeight: 600 }}>— {selectedCompany.name}</span>
-              )}
-            </p>
-          </div>
+          <p style={{ margin: '0.2rem 0 0', fontSize: '0.84rem', color: '#64748b' }}>
+            Centralized Supplier Profiles with GST/MSME compliance, bank IFSC lookup, TDS, and GL/Stock mapping.
+          </p>
         </div>
-
-        {/* Action Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={fetchVendors}
-            title="Refresh vendors list"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.82rem' }}
-          >
-            <RotateCcw size={14} />
-            <span>Refresh</span>
+        {canCreate && (
+          <button type="button" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }} onClick={() => { setEditTarget(null); setFormOpen(true); }}>
+            <Plus size={16} /> Add Supplier Profile
           </button>
-
-          {canCreate && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setSelectedVendor(null);
-                setIsFormModalOpen(true);
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: '0.82rem',
-                backgroundColor: '#2563eb',
-                borderColor: '#2563eb',
-                fontWeight: 600,
-              }}
-            >
-              <Plus size={15} />
-              <span>Add Vendor</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* KPI Summary Cards */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: '1rem',
-          marginBottom: '1.25rem',
-        }}
-      >
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            border: '1px solid #e2e8f0',
-            borderRadius: 8,
-            padding: '1rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.85rem',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-          }}
-        >
-          <div
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 8,
-              backgroundColor: '#eff6ff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#2563eb',
-            }}
-          >
-            <Truck size={20} />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-              Total Vendors
-            </div>
-            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0f172a' }}>{stats.total || 0}</div>
-          </div>
-        </div>
-
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            border: '1px solid #e2e8f0',
-            borderRadius: 8,
-            padding: '1rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.85rem',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-          }}
-        >
-          <div
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 8,
-              backgroundColor: '#ecfdf5',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#059669',
-            }}
-          >
-            <CheckCircle2 size={20} />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-              Active Vendors
-            </div>
-            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#059669' }}>{stats.active || 0}</div>
-          </div>
-        </div>
-
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            border: '1px solid #e2e8f0',
-            borderRadius: 8,
-            padding: '1rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.85rem',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-          }}
-        >
-          <div
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 8,
-              backgroundColor: '#fef2f2',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#dc2626',
-            }}
-          >
-            <XCircle size={20} />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-              Inactive Vendors
-            </div>
-            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#dc2626' }}>{stats.inactive || 0}</div>
-          </div>
-        </div>
-
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            border: '1px solid #e2e8f0',
-            borderRadius: 8,
-            padding: '1rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.85rem',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-          }}
-        >
-          <div
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 8,
-              backgroundColor: '#f5f3ff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#7c3aed',
-            }}
-          >
-            <CreditCard size={20} />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-              Total Opening Balance
-            </div>
-            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#7c3aed', fontFamily: 'monospace' }}>
-              ₹{Number(stats.totalOpeningBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div
-        style={{
-          backgroundColor: '#ffffff',
-          border: '1px solid #e2e8f0',
-          borderRadius: 8,
-          padding: '0.85rem 1rem',
-          marginBottom: '1rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.75rem',
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ flex: 1, minWidth: 260, position: 'relative' }}>
-          <Search
-            size={16}
-            style={{
-              position: 'absolute',
-              left: 10,
-              top: '50%',
-              transform: 'translateY(-50%)',
-              color: '#94a3b8',
-            }}
-          />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search vendors by name, code (VND-XXXX), GSTIN, PAN, city, contact..."
-            className="form-input"
-            style={{ paddingLeft: '2.1rem', fontSize: '0.84rem', height: 36 }}
-          />
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>Status:</span>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="form-select"
-            style={{ height: 36, fontSize: '0.82rem', padding: '0.25rem 2rem 0.25rem 0.65rem' }}
-          >
-            <option value="All">All Status</option>
-            <option value="Active">Active Only</option>
-            <option value="Inactive">Inactive Only</option>
-          </select>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>Type:</span>
-          <select
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="form-select"
-            style={{ height: 36, fontSize: '0.82rem', padding: '0.25rem 2rem 0.25rem 0.65rem' }}
-          >
-            <option value="All">All Types</option>
-            <option value="Regular">Regular Supplier</option>
-            <option value="Composition">Composition</option>
-            <option value="Registered">Registered</option>
-            <option value="Unregistered">Unregistered</option>
-            <option value="Import/Overseas">Import / Overseas</option>
-            <option value="Service Provider">Service Provider</option>
-            <option value="Contractor">Contractor</option>
-          </select>
-
-          <select
-            value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value)}
-            className="form-select"
-            style={{ width: 170, height: 36, fontSize: '0.82rem' }}
-          >
-            <option value="All">All Roles</option>
-            <option value="Supplier">Supplier / Vendor</option>
-            <option value="Customer">Customer / Buyer</option>
-            <option value="Both">Both Roles</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Main Vendor Data Table */}
-      <div
-        style={{
-          backgroundColor: '#ffffff',
-          border: '1px solid #e2e8f0',
-          borderRadius: 8,
-          overflow: 'hidden',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
-        }}
-      >
-        {loading && vendors.length === 0 ? (
-          <div style={{ padding: '3.5rem 0', textAlign: 'center', color: '#64748b' }}>
-            <RotateCcw size={24} style={{ animation: 'spin 1s linear infinite', margin: '0 auto 10px', display: 'block', color: '#2563eb' }} />
-            <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#334155' }}>Loading vendor master directory...</div>
-            <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>Retrieving party credentials and ledger linkages</div>
-          </div>
-        ) : vendors.length === 0 ? (
-          <div style={{ padding: '3.5rem 1rem', textAlign: 'center' }}>
-            <div
-              style={{
-                width: 56,
-                height: 56,
-                borderRadius: '50%',
-                backgroundColor: '#eff6ff',
-                color: '#2563eb',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 1rem',
-              }}
-            >
-              <Truck size={28} />
-            </div>
-            <h3 style={{ margin: '0 0 0.5rem', fontSize: '1.1rem', fontWeight: 700, color: '#0f172a' }}>
-              {search ? 'No Matching Vendors Found' : 'No Vendors Registered Yet'}
-            </h3>
-            <p style={{ margin: '0 0 1.25rem', fontSize: '0.84rem', color: '#64748b', maxWidth: 460, marginInline: 'auto' }}>
-              {search
-                ? `No vendors matched the query "${search}". Try searching with a different name, code, or GSTIN.`
-                : 'Start by creating your first vendor / supplier master record for procurement tracking and creditor ledgers.'}
-            </p>
-            {canCreate && !search && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedVendor(null);
-                  setIsFormModalOpen(true);
-                }}
-                className="btn btn-primary"
-                style={{ fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              >
-                <Plus size={15} /> <span>Add First Vendor</span>
-              </button>
-            )}
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table className="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.825rem' }}>
-              <thead>
-                <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                  <th style={{ width: 48, textAlign: 'center', padding: '0.75rem 0.5rem' }}>#</th>
-                  <th
-                    style={{ textAlign: 'left', padding: '0.75rem 1rem', cursor: 'pointer' }}
-                    onClick={() => handleSort('vendorName')}
-                  >
-                    Vendor Code & Name {sortField === 'vendorName' && (sortOrder === 'asc' ? '↑' : '↓')}
-                  </th>
-                  <th style={{ textAlign: 'left', padding: '0.75rem 1rem' }}>Category & Status</th>
-                  <th style={{ textAlign: 'left', padding: '0.75rem 1rem' }}>GSTIN & PAN</th>
-                  <th style={{ textAlign: 'left', padding: '0.75rem 1rem' }}>Contact & City</th>
-                  <th style={{ textAlign: 'left', padding: '0.75rem 1rem' }}>Linked Control Ledger</th>
-                  <th
-                    style={{ textAlign: 'right', padding: '0.75rem 1rem', cursor: 'pointer' }}
-                    onClick={() => handleSort('openingBalance')}
-                  >
-                    Opening Balance {sortField === 'openingBalance' && (sortOrder === 'asc' ? '↑' : '↓')}
-                  </th>
-                  <th style={{ textAlign: 'center', padding: '0.75rem 1rem', width: 130 }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {vendors.map((v, idx) => {
-                  const isActive = v.status === 'Active';
-                  return (
-                    <tr
-                      key={v._id}
-                      style={{
-                        borderBottom: '1px solid #f1f5f9',
-                        transition: 'background-color 0.15s ease',
-                      }}
-                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f8fafc')}
-                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-                    >
-                      {/* # Index */}
-                      <td style={{ textAlign: 'center', color: '#94a3b8', fontSize: '0.75rem' }}>{idx + 1}</td>
-
-                      {/* Code & Name */}
-                      <td style={{ padding: '0.75rem 1rem' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span
-                              style={{
-                                fontFamily: 'monospace',
-                                fontWeight: 700,
-                                fontSize: '0.75rem',
-                                color: '#1e40af',
-                                backgroundColor: '#eff6ff',
-                                padding: '1px 6px',
-                                borderRadius: 4,
-                                border: '1px solid #dbeafe',
-                              }}
-                            >
-                              {v.vendorCode}
-                            </span>
-                            <strong style={{ color: '#0f172a', fontSize: '0.85rem' }}>{v.vendorName}</strong>
-                          </div>
-                          {v.legalName && v.legalName !== v.vendorName && (
-                            <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                              Legal: {v.legalName}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Category & Status */}
-                      <td style={{ padding: '0.75rem 1rem' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span
-                            style={{
-                              fontSize: '0.72rem',
-                              fontWeight: 700,
-                              padding: '2px 8px',
-                              borderRadius: 12,
-                              backgroundColor: isActive ? '#ecfdf5' : '#fef2f2',
-                              color: isActive ? '#059669' : '#dc2626',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 3,
-                            }}
-                          >
-                            {isActive ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
-                            <span>{v.status}</span>
-                          </span>
-                          <span
-                            style={{
-                              fontSize: '0.7rem',
-                              padding: '2px 6px',
-                              borderRadius: 4,
-                              backgroundColor: '#f1f5f9',
-                              color: '#475569',
-                            }}
-                          >
-                            {v.vendorType}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: '0.7rem',
-                              fontWeight: 600,
-                              padding: '2px 6px',
-                              borderRadius: 4,
-                              backgroundColor: v.partyRole === 'Both' ? '#ede9fe' : '#eff6ff',
-                              color: v.partyRole === 'Both' ? '#6d28d9' : '#1d4ed8',
-                            }}
-                          >
-                            {v.partyRole || 'Supplier'}
-                          </span>
-                        </div>
-                        {v.branchId && (
-                          <div style={{ fontSize: '0.71rem', color: '#64748b', marginTop: 3 }}>
-                            Unit: {v.branchId.name} ({v.branchId.code})
-                          </div>
-                        )}
-                      </td>
-
-                      {/* GSTIN & PAN */}
-                      <td style={{ padding: '0.75rem 1rem' }}>
-                        <div style={{ fontSize: '0.78rem', fontFamily: 'monospace' }}>
-                          <div style={{ color: v.gstin ? '#0f172a' : '#94a3b8', fontWeight: 600 }}>
-                            {v.gstin || 'No GSTIN'}
-                          </div>
-                          {v.pan && <div style={{ color: '#64748b', fontSize: '0.72rem' }}>PAN: {v.pan}</div>}
-                        </div>
-                      </td>
-
-                      {/* Contact & City */}
-                      <td style={{ padding: '0.75rem 1rem' }}>
-                        <div style={{ fontSize: '0.78rem' }}>
-                          <div style={{ color: '#0f172a', fontWeight: 500 }}>{v.contactPerson || v.mobile || '—'}</div>
-                          <div style={{ color: '#64748b', fontSize: '0.72rem' }}>
-                            {[v.city, v.state].filter(Boolean).join(', ') || 'Location N/A'}
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Linked Ledger */}
-                      <td style={{ padding: '0.75rem 1rem' }}>
-                        <div style={{ fontSize: '0.78rem' }}>
-                          {v.linkedLedgerId?.name ? (
-                            <span style={{ color: '#1e40af', fontWeight: 600 }}>
-                              {v.linkedLedgerId.name}
-                            </span>
-                          ) : (
-                            <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>
-                              Auto-resolve (Sundry Creditors)
-                            </span>
-                          )}
-                          {v.creditPeriod > 0 && (
-                            <div style={{ color: '#64748b', fontSize: '0.7rem' }}>
-                              Credit: {v.creditPeriod} Days
-                            </div>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Opening Balance */}
-                      <td style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>
-                        <div style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: '0.85rem', color: '#1e293b' }}>
-                          ₹{Number(v.openingBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          <span
-                            style={{
-                              marginLeft: 4,
-                              fontSize: '0.7rem',
-                              fontWeight: 700,
-                              color: v.openingBalanceType === 'Cr' ? '#059669' : '#d97706',
-                            }}
-                          >
-                            {v.openingBalanceType || 'Cr'}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* Action Buttons */}
-                      <td style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                          {/* View details */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedVendor(v);
-                              setIsDisplayModalOpen(true);
-                            }}
-                            style={{
-                              border: 'none',
-                              background: 'transparent',
-                              color: '#64748b',
-                              cursor: 'pointer',
-                              padding: 4,
-                              borderRadius: 4,
-                            }}
-                            title="View Full Vendor Profile"
-                          >
-                            <Eye size={15} />
-                          </button>
-
-                          {/* Edit */}
-                          {canUpdate && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedVendor(v);
-                                setIsFormModalOpen(true);
-                              }}
-                              style={{
-                                border: 'none',
-                                background: 'transparent',
-                                color: '#2563eb',
-                                cursor: 'pointer',
-                                padding: 4,
-                                borderRadius: 4,
-                              }}
-                              title="Edit Vendor"
-                            >
-                              <Edit2 size={15} />
-                            </button>
-                          )}
-
-                          {/* Toggle status */}
-                          {canUpdate && (
-                            <button
-                              type="button"
-                              onClick={() => handleToggleStatus(v)}
-                              style={{
-                                border: 'none',
-                                background: 'transparent',
-                                color: isActive ? '#059669' : '#d97706',
-                                cursor: 'pointer',
-                                padding: 4,
-                                borderRadius: 4,
-                              }}
-                              title={isActive ? 'Deactivate Vendor' : 'Activate Vendor'}
-                            >
-                              <Power size={15} />
-                            </button>
-                          )}
-
-                          {/* Delete */}
-                          {canDelete && (
-                            <button
-                              type="button"
-                              onClick={() => setVendorToDelete(v)}
-                              style={{
-                                border: 'none',
-                                background: 'transparent',
-                                color: '#dc2626',
-                                cursor: 'pointer',
-                                padding: 4,
-                                borderRadius: 4,
-                              }}
-                              title="Delete Vendor"
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
         )}
       </div>
 
-      {/* Form Modal (Add / Edit) */}
-      <VendorFormModal
-        isOpen={isFormModalOpen}
-        onClose={() => setIsFormModalOpen(false)}
-        companyId={companyId}
-        selectedCompany={selectedCompany}
-        initialVendor={selectedVendor}
-        onSuccess={() => {
-          setSuccessToast(selectedVendor ? 'Vendor updated successfully.' : 'Vendor created successfully.');
-          fetchVendors();
-        }}
-      />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem', marginBottom: '1rem' }}>
+        <div className="card" style={{ padding: '0.9rem 1.1rem' }}><div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Total Suppliers</div><div style={{ fontSize: '1.45rem', fontWeight: 700, marginTop: '0.2rem' }}>{summary.total}</div></div>
+        <div className="card" style={{ padding: '0.9rem 1.1rem' }}><div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Active</div><div style={{ fontSize: '1.45rem', fontWeight: 700, color: '#16a34a', marginTop: '0.2rem' }}>{summary.activeCount}</div></div>
+        <div className="card" style={{ padding: '0.9rem 1.1rem' }}><div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Inactive</div><div style={{ fontSize: '1.45rem', fontWeight: 700, color: '#64748b', marginTop: '0.2rem' }}>{summary.inactiveCount}</div></div>
+      </div>
 
-      {/* Display Modal (View Profile) */}
-      <VendorDisplayModal
-        isOpen={isDisplayModalOpen}
-        onClose={() => setIsDisplayModalOpen(false)}
-        vendor={selectedVendor}
-      />
+      {error && <div style={{ marginBottom: '0.9rem' }}><AlertBanner type="error" message={error} onDismiss={() => setError('')} /></div>}
 
-      {/* Delete Confirmation Modal */}
-      {vendorToDelete && (
-        <div className="modal-overlay" onClick={() => setVendorToDelete(null)}>
-          <div
-            className="modal-content"
-            style={{ maxWidth: 440, padding: '1.5rem' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#dc2626', marginBottom: '0.75rem' }}>
-              <AlertCircle size={22} />
-              <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Confirm Delete</h3>
-            </div>
-            <p style={{ fontSize: '0.85rem', color: '#475569', lineHeight: 1.5, margin: '0 0 1.25rem 0' }}>
-              Are you sure you want to permanently delete vendor{' '}
-              <strong>"{vendorToDelete.vendorName}"</strong> ({vendorToDelete.vendorCode})?
-              This action cannot be undone.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setVendorToDelete(null)}
-                disabled={deleting}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleDeleteConfirm}
-                disabled={deleting}
-                style={{ backgroundColor: '#dc2626', borderColor: '#dc2626' }}
-              >
-                {deleting ? 'Deleting...' : 'Delete Vendor'}
-              </button>
-            </div>
-          </div>
+      <div className="card" style={{ padding: '0.85rem 1rem', marginBottom: '1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <div style={{ position: 'relative', flex: '1 1 250px' }}>
+          <Search size={15} style={{ position: 'absolute', left: '0.65rem', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+          <input className="form-control" style={{ paddingLeft: '2rem' }} placeholder="Search AC Code, AC Name, PAN, or Mobile..." value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
         </div>
-      )}
+        <select className="form-control" style={{ width: 'auto', minWidth: 170 }} value={categoryFilter} onChange={(e) => { setPage(1); setCategoryFilter(e.target.value); }}>
+          <option value="">All Categories</option>
+          <option value="Feed Supplier">Feed Supplier</option>
+          <option value="Medicine & Vaccine Supplier">Medicine &amp; Vaccine Supplier</option>
+          <option value="Chicks / Birds Supplier">Chicks / Birds Supplier</option>
+          <option value="Equipment Supplier">Equipment Supplier</option>
+          <option value="Packaging Supplier">Packaging Supplier</option>
+          <option value="Transport / Logistics">Transport / Logistics</option>
+          <option value="Service Provider">Service Provider</option>
+          <option value="Raw Material Supplier">Raw Material Supplier</option>
+        </select>
+        <select className="form-control" style={{ width: 'auto', minWidth: 130 }} value={statusFilter} onChange={(e) => { setPage(1); setStatusFilter(e.target.value); }}>
+          <option value="">All Statuses</option>
+          <option value="Active">Active</option>
+          <option value="Inactive">Inactive</option>
+        </select>
+      </div>
+
+      <div className="card" style={{ overflow: 'hidden' }}>
+        {loading ? (
+          <LoadingState message="Loading Supplier Profiles..." />
+        ) : suppliers.length === 0 ? (
+          <div style={{ padding: '2rem' }}>
+            <EmptyState icon={Truck} title="No Supplier Profiles found" description="Create your first Supplier Profile to link suppliers across purchasing and accounting." actionLabel={canCreate ? 'Add Supplier Profile' : undefined} onAction={canCreate ? () => { setEditTarget(null); setFormOpen(true); } : undefined} />
+          </div>
+        ) : (
+          <>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+                <thead>
+                  <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>AC Code</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>AC Name</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Category</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>GST Type</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>MSME</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Mobile</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>TDS</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>Status</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {suppliers.map((s) => (
+                    <tr key={s._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={{ padding: '0.65rem 0.75rem', fontFamily: 'monospace', fontWeight: 600 }}>{s.accountingCode || s.vendorCode}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', fontWeight: 600, color: '#0f172a' }}>{s.vendorName}</td>
+                      <td style={{ padding: '0.65rem 0.75rem' }}>{s.supplierCategory || '—'}</td>
+                      <td style={{ padding: '0.65rem 0.75rem' }}>{s.gstRegistrationType || '—'}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>{s.msmeRegistered ? s.msmeStatus : 'No'}</td>
+                      <td style={{ padding: '0.65rem 0.75rem' }}>{s.mobile || '—'}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>{s.tdsApplicable ? s.tdsSection || 'Yes' : 'No'}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}><Badge variant={s.status === 'Active' ? 'success' : 'secondary'}>{s.status}</Badge></td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', gap: '0.3rem' }}>
+                          <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.45rem' }} title="View Supplier Profile" onClick={() => openView(s)}><Eye size={14} /></button>
+                          {canEdit && <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.45rem' }} title="Edit Supplier Profile" onClick={() => openEdit(s)}><Edit3 size={14} /></button>}
+                          {canEdit && <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.45rem', color: s.status === 'Active' ? '#d97706' : '#16a34a' }} title={s.status === 'Active' ? 'Deactivate' : 'Activate'} onClick={() => handleToggleStatus(s)}><Power size={14} /></button>}
+                          {canDelete && <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.45rem', color: '#dc2626' }} title="Delete Supplier" onClick={() => setDeleteTarget(s)}><Trash2 size={14} /></button>}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 1rem', borderTop: '1px solid #e2e8f0', fontSize: '0.8rem', color: '#64748b' }}>
+              <span>Page <strong>{pagination.page}</strong> of <strong>{pagination.totalPages}</strong> ({pagination.total} total)</span>
+              <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.55rem' }} disabled={pagination.page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}><ChevronLeft size={14} /> Prev</button>
+                <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.55rem' }} disabled={pagination.page >= pagination.totalPages} onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}>Next <ChevronRight size={14} /></button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      <VendorFormModal isOpen={formOpen} onClose={() => setFormOpen(false)} companyId={companyId} initialVendor={editTarget} onSuccess={() => { notify.success(editTarget ? 'Supplier Profile updated.' : 'Supplier Profile created.'); fetchSuppliers(); }} />
+      <VendorDisplayModal isOpen={Boolean(viewTarget)} onClose={() => setViewTarget(null)} vendor={viewTarget} />
+      <Modal isOpen={Boolean(deleteTarget)} onClose={() => !deleting && setDeleteTarget(null)} title="Delete Supplier Profile" maxWidth="440px">
+        <div style={{ padding: '1.2rem 1.5rem', fontSize: '0.9rem' }}>Are you sure you want to delete <strong>{deleteTarget?.vendorName}</strong> ({deleteTarget?.accountingCode || deleteTarget?.vendorCode})?</div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.55rem', padding: '0.8rem 1.5rem', borderTop: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
+          <button type="button" className="btn btn-secondary" disabled={deleting} onClick={() => setDeleteTarget(null)}>Cancel</button>
+          <button type="button" className="btn btn-primary" disabled={deleting} style={{ backgroundColor: '#dc2626', borderColor: '#dc2626' }} onClick={handleConfirmDelete}>{deleting ? 'Deleting...' : 'Delete'}</button>
+        </div>
+      </Modal>
     </div>
   );
 }

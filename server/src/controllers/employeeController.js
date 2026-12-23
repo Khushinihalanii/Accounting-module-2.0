@@ -1,6 +1,9 @@
 import mongoose from 'mongoose';
 import {
   getNextEmployeeCode,
+  getNextEmployeeAccountingCode,
+  getEmployeeTdsSections,
+  lookupBankByIfsc,
   createEmployee as serviceCreateEmployee,
   getEmployeeById as serviceGetEmployeeById,
   listEmployees as serviceListEmployees,
@@ -27,6 +30,12 @@ function getCompanyId(req) {
   return null;
 }
 
+function stripComputedFields(body = {}) {
+  const safe = { ...body };
+  delete safe.yearsWorked;
+  return safe;
+}
+
 export async function getNextCode(req, res, next) {
   try {
     const companyId = getCompanyId(req);
@@ -37,6 +46,44 @@ export async function getNextCode(req, res, next) {
     const nextCode = await getNextEmployeeCode(companyId, branchId);
     return successResponse(res, { nextCode });
   } catch (err) {
+    next(err);
+  }
+}
+
+export async function getNextAccountingCode(req, res, next) {
+  try {
+    const companyId = getCompanyId(req);
+    if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) {
+      return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
+    }
+    const nextAccountingCode = await getNextEmployeeAccountingCode(companyId);
+    return successResponse(res, { nextAccountingCode });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getTdsSections(req, res, next) {
+  try {
+    const companyId = getCompanyId(req);
+    if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) {
+      return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
+    }
+    const sections = await getEmployeeTdsSections(companyId);
+    return successResponse(res, { sections });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function lookupIfsc(req, res, next) {
+  try {
+    const result = await lookupBankByIfsc(req.params.ifscCode);
+    return successResponse(res, result, 'IFSC lookup successful');
+  } catch (err) {
+    if (err?.code === 'INVALID_IFSC' || err?.code === 'IFSC_NOT_FOUND' || err?.code === 'IFSC_LOOKUP_UNAVAILABLE') {
+      return errorResponse(res, err.message, err.code, err.statusCode || 400, err.details || null);
+    }
     next(err);
   }
 }
@@ -85,9 +132,12 @@ export async function createEmployee(req, res, next) {
       return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
     }
 
-    const employee = await serviceCreateEmployee(companyId, req.body, req.user?._id);
-    return successResponse(res, employee, 201);
+    const employee = await serviceCreateEmployee(companyId, stripComputedFields(req.body), req.user?._id);
+    return successResponse(res, employee, 'Employee created successfully', 201);
   } catch (err) {
+    if (err?.code === 'VALIDATION_ERROR' || err?.code === 'DUPLICATE_EMPLOYEE_FIELD' || err?.code === 'DUPLICATE_ACCOUNTING_CODE') {
+      return errorResponse(res, err.message, err.code, err.statusCode || 400, err.details || null);
+    }
     next(err);
   }
 }
@@ -100,9 +150,12 @@ export async function updateEmployee(req, res, next) {
       return errorResponse(res, 'Company context is required.', 'VALIDATION_ERROR', 400);
     }
 
-    const employee = await serviceUpdateEmployee(companyId, id, req.body, req.user?._id);
+    const employee = await serviceUpdateEmployee(companyId, id, stripComputedFields(req.body), req.user?._id);
     return successResponse(res, employee);
   } catch (err) {
+    if (err?.code === 'VALIDATION_ERROR' || err?.code === 'DUPLICATE_EMPLOYEE_FIELD' || err?.code === 'DUPLICATE_ACCOUNTING_CODE') {
+      return errorResponse(res, err.message, err.code, err.statusCode || 400, err.details || null);
+    }
     next(err);
   }
 }
@@ -133,6 +186,9 @@ export async function deleteEmployee(req, res, next) {
     const result = await serviceDeleteEmployee(companyId, id);
     return successResponse(res, result);
   } catch (err) {
+    if (err?.code === 'EMPLOYEE_HAS_FINANCIAL_PROFILE' || err?.code === 'EMPLOYEE_HAS_SUBORDINATES') {
+      return errorResponse(res, err.message, err.code, err.statusCode || 409, err.details || null);
+    }
     next(err);
   }
 }

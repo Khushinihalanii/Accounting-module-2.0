@@ -36,6 +36,27 @@ export const employeesApi = {
   },
 
   /**
+   * Get next available company-wise accounting code (e.g. ACC-EMP-0001)
+   */
+  getNextAccountingCode: (companyId) => {
+    return apiRequest(`/companies/${companyId}/employees/next-accounting-code`);
+  },
+
+  /**
+   * Get active TDS sections configured for the company
+   */
+  getTdsSections: (companyId) => {
+    return apiRequest(`/companies/${companyId}/employees/tds-sections`);
+  },
+
+  /**
+   * Lookup Bank Name and Branch from a valid IFSC code
+   */
+  lookupIfsc: (companyId, ifscCode) => {
+    return apiRequest(`/companies/${companyId}/employees/ifsc/${encodeURIComponent(String(ifscCode || '').trim().toUpperCase())}`);
+  },
+
+  /**
    * Get reporting managers list for dropdown
    */
   getManagers: (companyId, excludeId = null) => {

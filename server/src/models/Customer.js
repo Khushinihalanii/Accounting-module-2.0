@@ -1,5 +1,21 @@
 import mongoose from 'mongoose';
 
+const securityChequeSchema = new mongoose.Schema(
+  {
+    chequeNumber: { type: String, trim: true, default: '', maxlength: 40 },
+    bankName: { type: String, trim: true, default: '', maxlength: 150 },
+    branch: { type: String, trim: true, default: '', maxlength: 150 },
+    chequeDate: { type: Date, default: null },
+    amount: { type: Number, default: 0, min: [0, 'Cheque amount cannot be negative'] },
+    status: {
+      type: String,
+      enum: ['Held', 'Deposited', 'Cleared', 'Returned', 'Cancelled'],
+      default: 'Held',
+    },
+  },
+  { _id: true }
+);
+
 const customerSchema = new mongoose.Schema(
   {
     companyId: {
@@ -256,6 +272,172 @@ const customerSchema = new mongoose.Schema(
       maxlength: [150, 'Bank branch cannot exceed 150 characters'],
     },
 
+    // Buyer Profile Extensions (backward-compatible defaults for legacy Customer records)
+    accountType: {
+      type: String,
+      trim: true,
+      default: 'Buyer',
+    },
+    accountSubType: {
+      type: String,
+      trim: true,
+      default: 'Regular',
+    },
+    mappingType: {
+      type: String,
+      enum: ['Trader', 'FPO', 'Both', 'Independent', ''],
+      default: '',
+    },
+    mappedFpoIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Fpo',
+      },
+    ],
+    accountingCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+      index: true,
+    },
+    fatherName: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [150, "Father's name cannot exceed 150 characters"],
+    },
+    husbandName: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [150, "Husband's name cannot exceed 150 characters"],
+    },
+    dateOfBirth: {
+      type: Date,
+      default: null,
+    },
+    aadhaarNumber: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [20, 'Aadhaar number cannot exceed 20 characters'],
+    },
+    district: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [100, 'District cannot exceed 100 characters'],
+    },
+
+    // Credit Limit Workflow Extensions
+    creditLimitProvided: {
+      type: Boolean,
+      default: false,
+    },
+    creditLimitApprovalStatus: {
+      type: String,
+      enum: ['Not Required', 'Pending', 'Approved', 'Rejected'],
+      default: 'Not Required',
+    },
+    creditLimitApprovedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    creditLimitSection: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [150, 'Credit limit section cannot exceed 150 characters'],
+    },
+
+    // Buyer Business Details
+    avgDailyListingKg: {
+      type: Number,
+      default: 0,
+      min: [0, 'Average daily listing (KG) cannot be negative'],
+    },
+    avgDailyTurnover: {
+      type: Number,
+      default: 0,
+      min: [0, 'Average daily turnover cannot be negative'],
+    },
+
+    // Buyer Agreement Details
+    agreementSigned: {
+      type: Boolean,
+      default: false,
+    },
+    agreementDate: {
+      type: Date,
+      default: null,
+    },
+    agreementPeriodMonths: {
+      type: Number,
+      default: null,
+      min: [1, 'Agreement period must be at least 1 month'],
+    },
+
+    // Security Cheque Details
+    securityChequeCollected: {
+      type: Boolean,
+      default: false,
+    },
+    securityCheques: {
+      type: [securityChequeSchema],
+      default: [],
+    },
+
+    // TDS / TCS Configuration
+    tdsApplicable: {
+      type: Boolean,
+      default: false,
+    },
+    tcsApplicable: {
+      type: Boolean,
+      default: false,
+    },
+    tdsSection: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [60, 'TDS section cannot exceed 60 characters'],
+    },
+    tcsSection: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [60, 'TCS section cannot exceed 60 characters'],
+    },
+
+    // Profile Mapping (Channels / Ledgers, Stock Categories, Stock Items)
+    mappedLedgerIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Ledger',
+      },
+    ],
+    mappedStockCategoryIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'ItemCategory',
+      },
+    ],
+    mappedStockItemIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'StockItem',
+      },
+    ],
+
+    // Bill Allocation Method
+    billAllocationMethod: {
+      type: String,
+      enum: ['New Ref', 'Agst Ref', 'Advance', 'On Account', ''],
+      default: '',
+    },
+
     // Status & Audit
     status: {
       type: String,
@@ -303,7 +485,40 @@ customerSchema.index({ companyId: 1, mainBuyerId: 1 });
 customerSchema.index({ companyId: 1, status: 1 });
 customerSchema.index({ companyId: 1, customerType: 1 });
 customerSchema.index({ companyId: 1, gstin: 1 });
-customerSchema.index({ companyId: 1, pan: 1 });
+customerSchema.index(
+  { companyId: 1, accountingCode: 1 },
+  {
+    name: 'uniq_buyer_company_accounting_code',
+    unique: true,
+    partialFilterExpression: { accountingCode: { $gt: '' } },
+  }
+);
+customerSchema.index(
+  { companyId: 1, pan: 1 },
+  {
+    name: 'uniq_buyer_company_pan',
+    unique: true,
+    partialFilterExpression: { pan: { $gt: '' } },
+  }
+);
+
+customerSchema.virtual('maskedPan').get(function () {
+  if (!this.pan || this.pan.length !== 10) return this.pan || '';
+  return `${this.pan.slice(0, 2)}••••••${this.pan.slice(8)}`;
+});
+
+customerSchema.virtual('maskedAadhaar').get(function () {
+  if (!this.aadhaarNumber || this.aadhaarNumber.length < 4) return this.aadhaarNumber || '';
+  return `••••••••${this.aadhaarNumber.slice(-4)}`;
+});
+
+customerSchema.virtual('maskedAccountNumber').get(function () {
+  if (!this.accountNumber || this.accountNumber.length < 4) return this.accountNumber || '';
+  return `•••• •••• ${this.accountNumber.slice(-4)}`;
+});
+
+customerSchema.set('toJSON', { virtuals: true });
+customerSchema.set('toObject', { virtuals: true });
 
 const Customer = mongoose.model('Customer', customerSchema);
 export default Customer;

@@ -4,10 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { env, getMongoTargetSummary } from './env.js';
 
 if (!process.env.RENDER && !process.env.VERCEL && process.env.NODE_ENV !== 'production') {
-  try {
-    dns.setDefaultResultOrder('ipv4first');
-    dns.setServers(['8.8.8.8', '1.1.1.1']);
-  } catch {}
+  // Let Node.js use the OS DNS resolver and address order so IPv6/NAT64 networks work properly.
+  // Direct SRV resolution fallback (resolveSrvFallback) handles networks where SRV lookups fail.
 }
 
 const READY_STATE_LABELS = {

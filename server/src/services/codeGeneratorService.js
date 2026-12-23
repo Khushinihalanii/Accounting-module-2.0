@@ -22,6 +22,30 @@ export const MASTER_CODE_CONFIG = {
     companyField: 'companyId',
     codeField: 'employeeCode',
   },
+  EmployeeAccounting: {
+    entityType: 'EmployeeAccounting',
+    entityPrefix: 'ACC-EMP',
+    unitScoped: false,
+    padLength: 4,
+    companyField: 'companyId',
+    codeField: 'accountingCode',
+  },
+  CustomerAccounting: {
+    entityType: 'CustomerAccounting',
+    entityPrefix: 'ACC-BUY',
+    unitScoped: false,
+    padLength: 4,
+    companyField: 'companyId',
+    codeField: 'accountingCode',
+  },
+  SupplierAccounting: {
+    entityType: 'SupplierAccounting',
+    entityPrefix: 'ACC-SUP',
+    unitScoped: false,
+    padLength: 4,
+    companyField: 'companyId',
+    codeField: 'accountingCode',
+  },
   EmployeeFinancialProfile: {
     entityType: 'EmployeeFinancialProfile',
     entityPrefix: 'EMP-FIN',
@@ -677,6 +701,7 @@ export async function saveWithCodeRetry(createFn, allocateFn, maxAttempts = 4) {
         err.keyPattern &&
         (err.keyPattern.code ||
           err.keyPattern.employeeCode ||
+          err.keyPattern.accountingCode ||
           err.keyPattern.profileCode ||
           err.keyPattern.vendorCode ||
           err.keyPattern.serviceCode ||

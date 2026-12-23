@@ -78,6 +78,7 @@ import BreederReportsPage from '../pages/breeder/BreederReportsPage.jsx';
 import FpoMasterPage from '../pages/fpo/FpoMasterPage.jsx';
 import FpoBranchMappingPage from '../pages/fpo/FpoBranchMappingPage.jsx';
 import VillageMasterPage from '../pages/fpo/VillageMasterPage.jsx';
+import MasterRecordVillagePage from '../pages/masters/VillageMasterPage.jsx';
 import HatcheryFoundationPage from '../pages/hatchery/HatcheryFoundationPage.jsx';
 import HatcheryConfigPage from '../pages/hatchery/HatcheryConfigPage.jsx';
 import HatcheryMachinesPage from '../pages/hatchery/HatcheryMachinesPage.jsx';
@@ -295,7 +296,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/vendors"
           element={
-            <ProtectedRoute permission="ledgers.read">
+            <ProtectedRoute permission="suppliers.read">
               <VendorsPage />
             </ProtectedRoute>
           }
@@ -303,7 +304,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/customers"
           element={
-            <ProtectedRoute permission="ledgers.read">
+            <ProtectedRoute permission="buyers.read">
               <CustomersPage />
             </ProtectedRoute>
           }
@@ -335,7 +336,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/employees"
           element={
-            <ProtectedRoute permission="ledgers.read">
+            <ProtectedRoute permission="employees.read">
               <EmployeesPage />
             </ProtectedRoute>
           }
@@ -351,7 +352,7 @@ export default function AppRoutes() {
         <Route
           path="master-management/employee-financial-profile"
           element={
-            <ProtectedRoute permission="ledgers.read">
+            <ProtectedRoute permission="employees.read">
               <EmployeeFinancialProfilesPage />
             </ProtectedRoute>
           }
@@ -977,6 +978,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="roles.read" allowSuperAdmin>
               <RolesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="master-records/villages"
+          element={
+            <ProtectedRoute permission="village_master.read" allowSuperAdmin>
+              <MasterRecordVillagePage />
             </ProtectedRoute>
           }
         />

@@ -13,49 +13,14 @@ import { authenticate, requirePermission, requireCompanyAccess } from '../middle
 const router = Router({ mergeParams: true });
 
 router.use(authenticate);
-
 router.use(requireCompanyAccess('companyId'));
 
-router.get(
-  '/next-code',
-  requirePermission('ledgers.read', 'companies.read'),
-  getNextCode
-);
-
-router.get(
-  '/',
-  requirePermission('ledgers.read', 'companies.read'),
-  listFinancialProfiles
-);
-
-router.post(
-  '/',
-  requirePermission('ledgers.create'),
-  createFinancialProfile
-);
-
-router.get(
-  '/:id',
-  requirePermission('ledgers.read', 'companies.read'),
-  getFinancialProfileById
-);
-
-router.put(
-  '/:id',
-  requirePermission('ledgers.update'),
-  updateFinancialProfile
-);
-
-router.patch(
-  '/:id/status',
-  requirePermission('ledgers.update'),
-  toggleProfileStatus
-);
-
-router.delete(
-  '/:id',
-  requirePermission('ledgers.delete'),
-  deleteFinancialProfile
-);
+router.get('/next-code', requirePermission('employees.read', 'employees.create'), getNextCode);
+router.get('/', requirePermission('employees.read'), listFinancialProfiles);
+router.post('/', requirePermission('employees.create'), createFinancialProfile);
+router.get('/:id', requirePermission('employees.read'), getFinancialProfileById);
+router.put('/:id', requirePermission('employees.update'), updateFinancialProfile);
+router.patch('/:id/status', requirePermission('employees.update'), toggleProfileStatus);
+router.delete('/:id', requirePermission('employees.delete'), deleteFinancialProfile);
 
 export default router;

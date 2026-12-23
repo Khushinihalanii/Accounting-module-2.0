@@ -7,6 +7,9 @@ import {
   toggleEmployeeStatus,
   deleteEmployee,
   getNextCode,
+  getNextAccountingCode,
+  getTdsSections,
+  lookupIfsc,
   getReportingManagers,
 } from '../controllers/employeeController.js';
 import { authenticate, requirePermission, requireCompanyAccess } from '../middleware/auth.js';
@@ -14,61 +17,20 @@ import { authenticate, requirePermission, requireCompanyAccess } from '../middle
 const router = Router({ mergeParams: true });
 
 router.use(authenticate);
-
 router.use(requireCompanyAccess('companyId'));
 
-router.get(
-  '/next-code',
-  requirePermission('ledgers.read', 'companies.read'),
-  getNextCode
-);
+router.get('/next-code', requirePermission('employees.read', 'employees.create'), getNextCode);
+router.get('/next-accounting-code', requirePermission('employees.read', 'employees.create'), getNextAccountingCode);
+router.get('/tds-sections', requirePermission('employees.read', 'employees.create', 'employees.update'), getTdsSections);
+router.get('/ifsc/:ifscCode', requirePermission('employees.read', 'employees.create', 'employees.update'), lookupIfsc);
+router.get('/managers', requirePermission('employees.read'), getReportingManagers);
 
-router.get(
-  '/managers',
-  requirePermission('ledgers.read', 'companies.read'),
-  getReportingManagers
-);
-
-router.get(
-  '/',
-  requirePermission('ledgers.read', 'companies.read'),
-  listEmployees
-);
-
-router.post(
-  '/',
-  requirePermission('ledgers.create', 'companies.create'),
-  createEmployee
-);
-
-router.get(
-  '/:id',
-  requirePermission('ledgers.read', 'companies.read'),
-  getEmployeeById
-);
-
-router.put(
-  '/:id',
-  requirePermission('ledgers.update', 'companies.update'),
-  updateEmployee
-);
-
-router.patch(
-  '/:id',
-  requirePermission('ledgers.update', 'companies.update'),
-  updateEmployee
-);
-
-router.patch(
-  '/:id/status',
-  requirePermission('ledgers.update', 'companies.update'),
-  toggleEmployeeStatus
-);
-
-router.delete(
-  '/:id',
-  requirePermission('ledgers.delete', 'companies.update'),
-  deleteEmployee
-);
+router.get('/', requirePermission('employees.read'), listEmployees);
+router.post('/', requirePermission('employees.create'), createEmployee);
+router.get('/:id', requirePermission('employees.read'), getEmployeeById);
+router.put('/:id', requirePermission('employees.update'), updateEmployee);
+router.patch('/:id', requirePermission('employees.update'), updateEmployee);
+router.patch('/:id/status', requirePermission('employees.update'), toggleEmployeeStatus);
+router.delete('/:id', requirePermission('employees.delete'), deleteEmployee);
 
 export default router;

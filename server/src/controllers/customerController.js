@@ -11,6 +11,17 @@ import {
   getSubBuyers as serviceGetSubBuyers,
   getConsolidatedBuyerBalance as serviceGetConsolidatedBuyerBalance,
 } from '../services/customerService.js';
+import {
+  getNextBuyerAccountingCode as serviceGetNextBuyerAccountingCode,
+  getBuyerProfileDropdownData as serviceGetBuyerProfileDropdownData,
+  lookupBuyerIFSC as serviceLookupBuyerIFSC,
+  createBuyerProfile as serviceCreateBuyerProfile,
+  updateBuyerProfile as serviceUpdateBuyerProfile,
+  getBuyerProfileById as serviceGetBuyerProfileById,
+  getBuyerProfiles as serviceGetBuyerProfiles,
+  approveBuyerCreditLimit as serviceApproveBuyerCreditLimit,
+  deleteBuyerProfile as serviceDeleteBuyerProfile,
+} from '../services/buyerProfileService.js';
 
 function resolveCompanyId(req) {
   return (
@@ -188,6 +199,118 @@ export async function getConsolidatedBalance(req, res, next) {
     const balance = await serviceGetConsolidatedBuyerBalance(companyId, id);
     return successResponse(res, balance);
   } catch (error) {
+    next(error);
+  }
+}
+
+export async function getNextAccountingCode(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const nextAccountingCode = await serviceGetNextBuyerAccountingCode(companyId);
+    return successResponse(res, { nextAccountingCode });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getBuyerDropdownData(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const data = await serviceGetBuyerProfileDropdownData(companyId);
+    return successResponse(res, data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function lookupIfsc(req, res, next) {
+  try {
+    const result = await serviceLookupBuyerIFSC(req.params.ifscCode);
+    return successResponse(res, result, 'IFSC lookup successful.');
+  } catch (error) {
+    if (error?.code === 'INVALID_IFSC' || error?.code === 'IFSC_NOT_FOUND' || error?.code === 'IFSC_LOOKUP_UNAVAILABLE') {
+      return errorResponse(res, error.message, error.code, error.statusCode || 400, error.details || null);
+    }
+    next(error);
+  }
+}
+
+export async function listBuyerProfiles(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const data = await serviceGetBuyerProfiles(companyId, req.query);
+    return successResponse(res, data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getBuyerProfile(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const buyer = await serviceGetBuyerProfileById(companyId, req.params.id);
+    return successResponse(res, buyer);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function createBuyerProfileHandler(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const buyer = await serviceCreateBuyerProfile(companyId, req.body, req.user?._id);
+    return successResponse(res, buyer, 'Buyer Profile created successfully.', 201);
+  } catch (error) {
+    if (error?.code === 'VALIDATION_ERROR' || error?.code === 'DUPLICATE_BUYER_PAN' || error?.code === 'DUPLICATE_ACCOUNTING_CODE') {
+      return errorResponse(res, error.message, error.code, error.statusCode || 400, error.details || null);
+    }
+    next(error);
+  }
+}
+
+export async function updateBuyerProfileHandler(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const buyer = await serviceUpdateBuyerProfile(companyId, req.params.id, req.body, req.user?._id);
+    return successResponse(res, buyer, 'Buyer Profile updated successfully.');
+  } catch (error) {
+    if (error?.code === 'VALIDATION_ERROR' || error?.code === 'DUPLICATE_BUYER_PAN' || error?.code === 'DUPLICATE_ACCOUNTING_CODE') {
+      return errorResponse(res, error.message, error.code, error.statusCode || 400, error.details || null);
+    }
+    next(error);
+  }
+}
+
+export async function approveCreditLimitHandler(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const buyer = await serviceApproveBuyerCreditLimit(companyId, req.params.id, req.body?.decision, req.user?._id);
+    return successResponse(res, buyer, `Buyer credit limit ${buyer.creditLimitApprovalStatus}.`);
+  } catch (error) {
+    if (error?.code === 'INVALID_DECISION' || error?.code === 'CREDIT_LIMIT_NOT_ENABLED') {
+      return errorResponse(res, error.message, error.code, error.statusCode || 400);
+    }
+    next(error);
+  }
+}
+
+export async function deleteBuyerProfileHandler(req, res, next) {
+  try {
+    const companyId = resolveCompanyId(req);
+    if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
+    const result = await serviceDeleteBuyerProfile(companyId, req.params.id);
+    return successResponse(res, result, result.message);
+  } catch (error) {
+    if (error?.code === 'BUYER_HAS_SUB_BUYERS') {
+      return errorResponse(res, error.message, error.code, error.statusCode || 409);
+    }
     next(error);
   }
 }

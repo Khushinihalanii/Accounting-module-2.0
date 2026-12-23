@@ -52,7 +52,6 @@ import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
 import EnterpriseModulesMenu from './EnterpriseModulesMenu.jsx';
 import BreederSidebarMenu from './BreederSidebarMenu.jsx';
-import FpoSidebarSection from './FpoSidebarSection.jsx';
 import HatcherySidebarMenu from './HatcherySidebarMenu.jsx';
 
 export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
@@ -113,13 +112,18 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
     '/inventory/masters',
   ].some((p) => location.pathname.startsWith(p));
 
+  const isFpoMasterActive = location.pathname.startsWith('/fpo-management/fpo-master');
+  const isVillageMasterActive = location.pathname.startsWith('/master-records/villages');
+
   const isMasterRecordsActive =
     location.pathname.startsWith('/master-management') ||
     location.pathname.startsWith('/master-records') ||
     isAccountingMastersActive ||
     isPartyMastersActive ||
     isEmployeeMastersActive ||
-    isConfigurationsActive;
+    isConfigurationsActive ||
+    isFpoMasterActive ||
+    isVillageMasterActive;
 
   const isCompanyActive = ['/companies', '/groups', '/branches'].some((p) =>
     location.pathname.startsWith(p)
@@ -169,7 +173,6 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
     if (isApActive) keysToExpand.push('financial_accounting', 'transactions', 'accounts_payable');
     if (isReportsActive) keysToExpand.push('reports_statements');
     if (location.pathname.startsWith('/breeder')) keysToExpand.push('breeder_module');
-    if (location.pathname.startsWith('/fpo-management')) keysToExpand.push('fpo_management');
     if (location.pathname.startsWith('/hatchery')) keysToExpand.push('hatchery_module');
     if (isAdminActive) keysToExpand.push('administration');
 
@@ -204,8 +207,8 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
 
   // B. Party Masters
   const partyMastersNavItems = [
-    { label: 'Vendor / Supplier Master', path: '/master-management/vendors', icon: Truck, permission: 'ledgers.read' },
-    { label: 'Customer / Buyer Master', path: '/master-management/customers', icon: Users, permission: 'ledgers.read' },
+    { label: 'Supplier Profile', path: '/master-management/vendors', icon: Truck, permission: 'suppliers.read' },
+    { label: 'Buyer Profile', path: '/master-management/customers', icon: Users, permission: 'buyers.read' },
     { label: 'Contractor Master', path: '/master-management/contractors', icon: Briefcase, permission: 'ledgers.read' },
     { label: 'Transporter Master', path: '/master-management/transporters', icon: Truck, permission: 'ledgers.read' },
     { label: 'Agent / Broker Master', path: '/master-management/agents', icon: Contact, permission: 'ledgers.read' },
@@ -213,8 +216,8 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
 
   // C. Employee Masters
   const workforceNavItems = [
-    { label: 'Employee Master', path: '/master-management/employees', icon: UserCheck, permission: 'ledgers.read' },
-    { label: 'Employee Financial Profile', path: '/master-management/employee-financial-profile', icon: CreditCard, permission: 'ledgers.read' },
+    { label: 'Employee Master', path: '/master-management/employees', icon: UserCheck, permission: 'employees.read' },
+    { label: 'Employee Financial Profile', path: '/master-management/employee-financial-profile', icon: CreditCard, permission: 'employees.read' },
   ];
 
   // D. Configurations & Tools
@@ -222,6 +225,12 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
     { label: 'TDS Configuration', path: '/master-records/tds-configuration', icon: BadgePercent, permission: ['tds_configuration.read', 'ledgers.read'], companyUserOnly: true },
     { label: 'GST / Tax Configuration', path: '/master-management/gst-tax-configuration', icon: BadgePercent, permission: ['gst_configuration.read', 'ledgers.read'], companyUserOnly: true },
     { label: 'Service Charges – Others', path: '/master-records/service-charges-others', icon: FileSpreadsheet, permission: ['service_charges_others.read', 'ledgers.read'], companyUserOnly: true },
+  ];
+
+  // E. FPO Master & Village Master (inside Master Records)
+  const fpoMastersNavItems = [
+    { label: 'FPO Master', path: '/fpo-management/fpo-master', icon: Building2, permission: 'fpo.read' },
+    { label: 'Village Master', path: '/master-records/villages', icon: MapPin, permission: 'village_master.read' },
   ];
 
   // Voucher Operations Submodules
@@ -443,11 +452,13 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   const visiblePartyMastersNav = filterNav(partyMastersNavItems);
   const visibleEmployeeMastersNav = filterNav(workforceNavItems);
   const visibleConfigurationsNav = filterNav(configurationsNavItems);
+  const visibleFpoMastersNav = filterNav(fpoMastersNavItems);
   const hasMasterRecordsVisible =
     visibleAccountingMastersNav.length > 0 ||
     visiblePartyMastersNav.length > 0 ||
     visibleEmployeeMastersNav.length > 0 ||
-    visibleConfigurationsNav.length > 0;
+    visibleConfigurationsNav.length > 0 ||
+    visibleFpoMastersNav.length > 0;
 
   const visibleVoucherNav = filterNav(voucherNavItems);
   const visibleArNav = filterNav(arNavItems);
@@ -563,9 +574,6 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
             )}
           </div>
         )}
-
-        {/* FPO Management Section */}
-        <FpoSidebarSection accordion={accordion} onNavigate={onCloseMobile} />
 
         {/* Financial Accounting Section (strictly excluded for platform Super Admin) */}
         {!isSuperAdmin && (visibleAccountingNav.length > 0 || hasMasterRecordsVisible || visibleVoucherNav.length > 0 || visibleTransactionNav.length > 0) && (
@@ -878,6 +886,31 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
                             )}
                           </div>
                         )}
+                        {/* E. FPO Master (direct link inside Master Records) */}
+                        {visibleFpoMastersNav.map((subItem) => {
+                          const SubIcon = subItem.icon;
+                          return (
+                            <NavLink
+                              key={subItem.path}
+                              to={subItem.path}
+                              onClick={onCloseMobile}
+                              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                              style={{
+                                width: '100%',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.55rem',
+                                padding: '0.34rem 0.55rem',
+                                fontSize: '0.79rem',
+                                fontWeight: 600,
+                                marginBottom: '0.1rem',
+                              }}
+                            >
+                              <SubIcon size={14} style={{ color: isFpoMasterActive ? '#4f46e5' : '#64748b' }} />
+                              <span>{subItem.label}</span>
+                            </NavLink>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

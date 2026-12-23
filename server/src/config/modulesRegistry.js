@@ -440,6 +440,55 @@ export const ERP_MODULES = [
       { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Villages', description: 'Soft-deactivate or reactivate Village Master records' },
     ],
   },
+  {
+    id: 'suppliers',
+    name: 'Supplier Profile (Vendor Master)',
+    description: 'Supplier profiles, GST/MSME registrations, bank details, TDS settings, and GL/Stock mappings',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Suppliers', description: 'View Supplier Profile listing, details, and dropdown options' },
+      { key: 'create', actionType: 'create', name: 'Create Suppliers', description: 'Create new Supplier Profile records' },
+      { key: 'update', actionType: 'edit', name: 'Edit Suppliers', description: 'Update existing Supplier Profile records and status' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Suppliers', description: 'Delete eligible Supplier Profiles without dependencies' },
+    ],
+  },
+  {
+    id: 'buyers',
+    name: 'Buyer Profile (Customer Master)',
+    description: 'Buyer profiles, statutory IDs, bank details, FPO mapping, agreements, security cheques, TDS/TCS, and credit limit approval',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Buyers', description: 'View Buyer Profile listing and full details' },
+      { key: 'create', actionType: 'create', name: 'Create Buyers', description: 'Create new Buyer Profile records' },
+      { key: 'update', actionType: 'edit', name: 'Edit Buyers', description: 'Update existing Buyer Profile records' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Buyers', description: 'Delete eligible Buyer Profiles with no dependencies' },
+      { key: 'approve_credit', actionType: 'approve', name: 'Approve Buyer Credit Limit', description: 'Approve or reject Buyer credit limit requests' },
+    ],
+  },
+  {
+    id: 'employees',
+    name: 'Employee Master & Profiles',
+    description: 'Employee profiles, statutory IDs (PAN, Aadhaar, UAN, PF, ESIC, DIN), bank, nominee, family details, and TDS settings',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Employees', description: 'View Employee Master directory and employee profile details' },
+      { key: 'create', actionType: 'create', name: 'Create Employees', description: 'Create new employee records and auto-generate codes' },
+      { key: 'update', actionType: 'edit', name: 'Edit Employees', description: 'Update employee profiles, bank, nominee, and status' },
+      { key: 'delete', actionType: 'delete', name: 'Delete Employees', description: 'Delete eligible employee records without linked dependencies' },
+    ],
+  },
+  {
+    id: 'village_master',
+    name: 'Village Master',
+    description: 'Master record directory of villages mapped to geographic hierarchy and FPO profiles',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Villages', description: 'View Village Master directory and full details' },
+      { key: 'create', actionType: 'create', name: 'Create Villages', description: 'Add new Village Master records' },
+      { key: 'update', actionType: 'edit', name: 'Edit Villages', description: 'Update existing Village Master details' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Villages', description: 'Toggle Village Active / Inactive status safely' },
+    ],
+  },
   // MPWPCL Hatchery Module Sub-Modules
   {
     id: 'hatchery',
@@ -740,6 +789,11 @@ export const SUPER_ADMIN_PLATFORM_PERMISSIONS = [
   'village.update',
   'village.disable',
   'village.manage',
+  'village_master.read',
+  'village_master.create',
+  'village_master.update',
+  'village_master.disable',
+  'village_master.manage',
   ...BREEDER_ALL_PERMISSIONS,
   ...HATCHERY_ALL_PERMISSIONS,
 ];

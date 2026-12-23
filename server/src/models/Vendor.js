@@ -249,6 +249,86 @@ const vendorSchema = new mongoose.Schema(
       maxlength: [100, 'Bank branch cannot exceed 100 characters'],
     },
 
+    // Supplier Profile Extensions (backward-compatible defaults for legacy Vendor records)
+    accountType: {
+      type: String,
+      trim: true,
+      default: 'Supplier',
+    },
+    supplierCategory: {
+      type: String,
+      trim: true,
+      default: 'Feed Supplier',
+      maxlength: [100, 'Supplier category cannot exceed 100 characters'],
+    },
+    accountingCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+      index: true,
+    },
+    fatherName: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [150, "Father's name cannot exceed 150 characters"],
+    },
+    husbandName: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [150, "Husband's name cannot exceed 150 characters"],
+    },
+    dateOfBirth: {
+      type: Date,
+      default: null,
+    },
+    aadhaarNumber: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [20, 'Aadhaar number cannot exceed 20 characters'],
+    },
+    msmeRegistered: {
+      type: Boolean,
+      default: false,
+    },
+    msmeStatus: {
+      type: String,
+      enum: ['Micro', 'Small', 'Medium', 'Not Applicable', ''],
+      default: 'Not Applicable',
+    },
+    district: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [100, 'District cannot exceed 100 characters'],
+    },
+    mappedLedgerIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Ledger',
+      },
+    ],
+    mappedStockCategoryIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'ItemCategory',
+      },
+    ],
+    mappedStockItemIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'StockItem',
+      },
+    ],
+    billAllocationMethod: {
+      type: String,
+      enum: ['New Ref', 'Agst Ref', 'Advance', 'On Account', ''],
+      default: '',
+    },
+
     // Status & Audit
     status: {
       type: String,
@@ -296,7 +376,40 @@ vendorSchema.index({ companyId: 1, vendorType: 1 });
 vendorSchema.index({ companyId: 1, partyRole: 1 });
 vendorSchema.index({ companyId: 1, branchId: 1 });
 vendorSchema.index({ companyId: 1, gstin: 1 });
-vendorSchema.index({ companyId: 1, pan: 1 });
+vendorSchema.index(
+  { companyId: 1, accountingCode: 1 },
+  {
+    name: 'uniq_supplier_company_accounting_code',
+    unique: true,
+    partialFilterExpression: { accountingCode: { $gt: '' } },
+  }
+);
+vendorSchema.index(
+  { companyId: 1, pan: 1 },
+  {
+    name: 'uniq_supplier_company_pan',
+    unique: true,
+    partialFilterExpression: { pan: { $gt: '' } },
+  }
+);
+
+vendorSchema.virtual('maskedPan').get(function () {
+  if (!this.pan || this.pan.length !== 10) return this.pan || '';
+  return `${this.pan.slice(0, 2)}••••••${this.pan.slice(8)}`;
+});
+
+vendorSchema.virtual('maskedAadhaar').get(function () {
+  if (!this.aadhaarNumber || this.aadhaarNumber.length < 4) return this.aadhaarNumber || '';
+  return `••••••••${this.aadhaarNumber.slice(-4)}`;
+});
+
+vendorSchema.virtual('maskedAccountNumber').get(function () {
+  if (!this.accountNumber || this.accountNumber.length < 4) return this.accountNumber || '';
+  return `•••• •••• ${this.accountNumber.slice(-4)}`;
+});
+
+vendorSchema.set('toJSON', { virtuals: true });
+vendorSchema.set('toObject', { virtuals: true });
 
 const Vendor = mongoose.model('Vendor', vendorSchema);
 export default Vendor;
