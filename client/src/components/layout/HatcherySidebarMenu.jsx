@@ -4,20 +4,28 @@ import {
   Egg,
   LayoutDashboard,
   Settings,
+  Layers,
   Cpu,
   Thermometer,
   Boxes,
+  Activity,
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
-import { HATCHERY_READ_PERMISSIONS } from '../../api/hatchery.js';
+import {
+  HATCHERY_READ_PERMISSIONS,
+  HATCHERY_OPERATIONS_READ_PERMISSIONS,
+} from '../../api/hatchery.js';
 
 /**
  * Integrated Hatchery Module menu for the unified ERP Sidebar.
- * Visible to Super Admin, Company Admin, and authorized Hatchery roles
- * according to active role context permissions and company module visibility.
+ * Structure:
+ *  - Hatchery Overview
+ *  - Hatchery Configuration
+ *  - Masters (Machine Master, Incubation Settings, Temporary Inventory Masters)
+ *  - Hatchery Operations (unified batch-centric workflow screen)
  */
 export default function HatcherySidebarMenu({ accordion }) {
   const { isAuthenticated, hasPermission } = useAuth();
@@ -36,7 +44,7 @@ export default function HatcherySidebarMenu({ accordion }) {
     return hasPermission(perm);
   };
 
-  const items = [
+  const topItems = [
     {
       path: '/hatchery',
       end: true,
@@ -50,6 +58,9 @@ export default function HatcherySidebarMenu({ accordion }) {
       icon: Settings,
       permission: 'hatchery_masters.read',
     },
+  ].filter((item) => canAccess(item.permission));
+
+  const masterItems = [
     {
       path: '/hatchery/machines',
       label: 'Machine Master',
@@ -64,18 +75,22 @@ export default function HatcherySidebarMenu({ accordion }) {
     },
     {
       path: '/hatchery/test-inventory',
-      label: 'Temp. Inventory Masters',
+      label: 'Temporary Inventory Masters',
       icon: Boxes,
       permission: 'hatchery_masters.read',
     },
   ].filter((item) => canAccess(item.permission));
 
-  if (items.length === 0) {
+  const showOperations = canAccess(HATCHERY_OPERATIONS_READ_PERMISSIONS);
+
+  if (topItems.length === 0 && masterItems.length === 0 && !showOperations) {
     return null;
   }
 
   const sectionOpen = isOpen('hatchery_module');
+  const mastersOpen = isOpen('hatchery_masters');
   const isSectionActive = location.pathname.startsWith('/hatchery');
+  const isMastersActive = masterItems.some((item) => location.pathname.startsWith(item.path));
 
   return (
     <div style={{ marginTop: '0.5rem' }}>
@@ -118,7 +133,7 @@ export default function HatcherySidebarMenu({ accordion }) {
 
       {sectionOpen && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', marginTop: '0.15rem' }}>
-          {items.map((item) => {
+          {topItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -134,6 +149,60 @@ export default function HatcherySidebarMenu({ accordion }) {
               </NavLink>
             );
           })}
+
+          {masterItems.length > 0 && (
+            <div className="nav-subblock">
+              <button
+                type="button"
+                aria-expanded={mastersOpen}
+                onClick={() => toggle('hatchery_masters')}
+                className={`nav-item nav-group-toggle nav-group-toggle--level1 ${isMastersActive ? 'is-parent-active' : ''}`}
+                title="Expand or collapse Masters"
+              >
+                <div className="nav-item-main">
+                  <Layers size={15} aria-hidden="true" />
+                  <span className="nav-item-label">Masters</span>
+                </div>
+                {mastersOpen ? (
+                  <ChevronDown size={13} className="nav-chevron" aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={13} className="nav-chevron" aria-hidden="true" />
+                )}
+              </button>
+
+              {mastersOpen && (
+                <div className="nav-subtree nav-subtree--leaf">
+                  {masterItems.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <NavLink
+                        key={item.path}
+                        to={item.path}
+                        end={Boolean(item.end)}
+                        title={item.label}
+                        className={({ isActive }) => `nav-item nav-item--sub ${isActive ? 'active' : ''}`}
+                      >
+                        <Icon size={14} aria-hidden="true" />
+                        <span className="nav-item-label">{item.label}</span>
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {showOperations && (
+            <NavLink
+              to="/hatchery/operations"
+              title="Hatchery Operations"
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
+            >
+              <Activity size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
+              <span className="nav-item-label">Hatchery Operations</span>
+            </NavLink>
+          )}
         </div>
       )}
     </div>

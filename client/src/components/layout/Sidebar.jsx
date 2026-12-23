@@ -173,7 +173,16 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
     if (isApActive) keysToExpand.push('financial_accounting', 'transactions', 'accounts_payable');
     if (isReportsActive) keysToExpand.push('reports_statements');
     if (location.pathname.startsWith('/breeder')) keysToExpand.push('breeder_module');
-    if (location.pathname.startsWith('/hatchery')) keysToExpand.push('hatchery_module');
+    if (location.pathname.startsWith('/hatchery')) {
+      keysToExpand.push('hatchery_module');
+      if (
+        location.pathname.startsWith('/hatchery/machines') ||
+        location.pathname.startsWith('/hatchery/incubation-settings') ||
+        location.pathname.startsWith('/hatchery/test-inventory')
+      ) {
+        keysToExpand.push('hatchery_masters');
+      }
+    }
     if (isAdminActive) keysToExpand.push('administration');
 
     if (keysToExpand.length > 0) {

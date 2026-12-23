@@ -15,7 +15,7 @@ import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { hatcheryApi } from '../../api/hatchery.js';
-import Modal from '../../components/common/Modal.jsx';
+import Modal, { ModalBody, ModalFooter } from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../../components/common/Feedback.jsx';
 
@@ -397,130 +397,134 @@ export default function HatcheryTestInventoryPage() {
         onClose={() => setModalOpen(false)}
         title={editing ? `Edit Master — ${editing.code}` : 'Create Temporary Inventory Master'}
       >
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-          {formError && <ErrorBanner message={formError} />}
+        <form onSubmit={handleSave}>
+          <ModalBody style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {formError && <ErrorBanner message={formError} />}
 
-          <div className="form-group">
-            <label className="form-label">Branch *</label>
-            <select
-              className="form-control"
-              value={form.branchId}
-              disabled={Boolean(editing) || Boolean(activeBranchId)}
-              onChange={async (e) => {
-                const nextBr = e.target.value;
-                setForm((p) => ({ ...p, branchId: nextBr }));
-                if (!editing && nextBr) await fetchNextCode(nextBr);
-              }}
-              required
-            >
-              <option value="">Select Branch...</option>
-              {authorizedBranches.map((b) => (
-                <option key={b._id} value={b._id}>
-                  {b.name} ({b.code})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Master Category *</label>
-            <select
-              className="form-control"
-              value={form.optionType}
-              onChange={(e) => {
-                const val = e.target.value;
-                const def = OPTION_TYPES.find((t) => t.value === val);
-                setForm((p) => ({
-                  ...p,
-                  optionType: val,
-                  defaultUnit: val === 'godown' ? '' : p.defaultUnit || def?.defaultUnit || '',
-                }));
-              }}
-              required
-            >
-              {OPTION_TYPES.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <AutoCodeField
-            label="Master Code"
-            value={form.code}
-            onChange={(val) => setForm((p) => ({ ...p, code: val }))}
-            loading={loadingCode}
-            disabled={Boolean(editing)}
-            placeholder="Auto-generated"
-          />
-
-          <div className="form-group">
-            <label className="form-label">Name *</label>
-            <input
-              type="text"
-              className="form-control"
-              value={form.name}
-              onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-              placeholder="e.g. Marek's HVT Vaccine / Egg Cold Room"
-              required
-            />
-          </div>
-
-          {form.optionType !== 'godown' && (
             <div className="form-group">
-              <label className="form-label">Default Unit</label>
+              <label className="form-label">Branch *</label>
+              <select
+                className="form-control"
+                value={form.branchId}
+                disabled={Boolean(editing) || Boolean(activeBranchId)}
+                onChange={async (e) => {
+                  const nextBr = e.target.value;
+                  setForm((p) => ({ ...p, branchId: nextBr }));
+                  if (!editing && nextBr) await fetchNextCode(nextBr);
+                }}
+                required
+              >
+                <option value="">Select Branch...</option>
+                {authorizedBranches.map((b) => (
+                  <option key={b._id} value={b._id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Master Category *</label>
+              <select
+                className="form-control"
+                value={form.optionType}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const def = OPTION_TYPES.find((t) => t.value === val);
+                  setForm((p) => ({
+                    ...p,
+                    optionType: val,
+                    defaultUnit: val === 'godown' ? '' : p.defaultUnit || def?.defaultUnit || '',
+                  }));
+                }}
+                required
+              >
+                {OPTION_TYPES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <AutoCodeField
+              label="Master Code"
+              value={form.code}
+              onChange={(val) => setForm((p) => ({ ...p, code: val }))}
+              loading={loadingCode}
+              disabled={Boolean(editing)}
+              placeholder="Auto-generated"
+            />
+
+            <div className="form-group">
+              <label className="form-label">Name *</label>
               <input
                 type="text"
                 className="form-control"
-                value={form.defaultUnit}
-                onChange={(e) => setForm((p) => ({ ...p, defaultUnit: e.target.value }))}
-                placeholder="e.g. Doses, mL, Liters, Boxes"
+                value={form.name}
+                onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+                placeholder="e.g. Marek's HVT Vaccine / Egg Cold Room"
+                required
               />
             </div>
-          )}
 
-          <div className="form-group">
-            <label className="form-label">Description</label>
-            <textarea
-              rows={2}
-              className="form-control"
-              value={form.description}
-              onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-            />
-          </div>
+            {form.optionType !== 'godown' && (
+              <div className="form-group">
+                <label className="form-label">Default Unit</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={form.defaultUnit}
+                  onChange={(e) => setForm((p) => ({ ...p, defaultUnit: e.target.value }))}
+                  placeholder="e.g. Doses, mL, Liters, Boxes"
+                />
+              </div>
+            )}
 
-          <div className="form-group">
-            <label className="form-label">Status</label>
-            <select className="form-control" value={form.status} onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </div>
+            <div className="form-group">
+              <label className="form-label">Description</label>
+              <textarea
+                rows={2}
+                className="form-control"
+                value={form.description}
+                onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+              />
+            </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', borderTop: '1px solid var(--border-light, #e2e8f0)', paddingTop: '0.75rem' }}>
+            <div className="form-group">
+              <label className="form-label">Status</label>
+              <select className="form-control" value={form.status} onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+          </ModalBody>
+
+          <ModalFooter>
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
             <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <Save size={15} />
               <span>{saving ? 'Saving...' : editing ? 'Update Master' : 'Create Master'}</span>
             </button>
-          </div>
+          </ModalFooter>
         </form>
       </Modal>
 
       <Modal isOpen={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Temporary Inventory Master">
         {deleteTarget && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <p style={{ margin: 0 }}>
-              Delete <strong>{deleteTarget.name}</strong> ({deleteTarget.code})?
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+          <>
+            <ModalBody>
+              <p style={{ margin: 0 }}>
+                Delete <strong>{deleteTarget.name}</strong> ({deleteTarget.code})?
+              </p>
+            </ModalBody>
+            <ModalFooter>
               <button type="button" className="btn btn-secondary" onClick={() => setDeleteTarget(null)}>Cancel</button>
               <button type="button" className="btn btn-danger" disabled={deleting} onClick={handleDelete}>
                 {deleting ? 'Deleting...' : 'Delete'}
               </button>
-            </div>
-          </div>
+            </ModalFooter>
+          </>
         )}
       </Modal>
     </div>

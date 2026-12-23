@@ -17,7 +17,7 @@ import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { hatcheryApi } from '../../api/hatchery.js';
-import Modal from '../../components/common/Modal.jsx';
+import Modal, { ModalBody, ModalFooter } from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../../components/common/Feedback.jsx';
 
@@ -464,182 +464,184 @@ export default function HatcheryMachinesPage() {
         title={editing ? `Edit Machine — ${editing.machineCode}` : 'Create Hatchery Machine'}
         size="lg"
       >
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-          {formError && <ErrorBanner message={formError} />}
+        <form onSubmit={handleSave}>
+          <ModalBody style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            {formError && <ErrorBanner message={formError} />}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
-            <div className="form-group">
-              <label className="form-label">Branch *</label>
-              <select
-                className="form-control"
-                value={form.branchId}
-                disabled={Boolean(editing) || Boolean(activeBranchId)}
-                onChange={async (e) => {
-                  const nextBr = e.target.value;
-                  setForm((p) => ({ ...p, branchId: nextBr }));
-                  if (!editing && nextBr) await fetchNextCode(nextBr);
-                }}
-                required
-              >
-                <option value="">Select Branch...</option>
-                {authorizedBranches.map((b) => (
-                  <option key={b._id} value={b._id}>
-                    {b.name} ({b.code})
-                  </option>
-                ))}
-              </select>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
+              <div className="form-group">
+                <label className="form-label">Branch *</label>
+                <select
+                  className="form-control"
+                  value={form.branchId}
+                  disabled={Boolean(editing) || Boolean(activeBranchId)}
+                  onChange={async (e) => {
+                    const nextBr = e.target.value;
+                    setForm((p) => ({ ...p, branchId: nextBr }));
+                    if (!editing && nextBr) await fetchNextCode(nextBr);
+                  }}
+                  required
+                >
+                  <option value="">Select Branch...</option>
+                  {authorizedBranches.map((b) => (
+                    <option key={b._id} value={b._id}>
+                      {b.name} ({b.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <AutoCodeField
+                label="Machine Code"
+                value={form.machineCode}
+                onChange={(val) => setForm((p) => ({ ...p, machineCode: val }))}
+                loading={loadingCode}
+                disabled={Boolean(editing)}
+                placeholder="Auto-generated"
+              />
+
+              <div className="form-group">
+                <label className="form-label">Machine Name *</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={form.machineName}
+                  onChange={(e) => setForm((p) => ({ ...p, machineName: e.target.value }))}
+                  placeholder="e.g. Setter Unit 01"
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Machine Type *</label>
+                <select
+                  className="form-control"
+                  value={form.machineType}
+                  onChange={(e) => setForm((p) => ({ ...p, machineType: e.target.value }))}
+                  required
+                >
+                  <option value="Setter">Setter</option>
+                  <option value="Hatcher">Hatcher</option>
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Manufacturer</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={form.manufacturer}
+                  onChange={(e) => setForm((p) => ({ ...p, manufacturer: e.target.value }))}
+                  placeholder="e.g. Chick Master / Jamesway"
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Model Number</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={form.modelNumber}
+                  onChange={(e) => setForm((p) => ({ ...p, modelNumber: e.target.value }))}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Serial Number</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={form.serialNumber}
+                  onChange={(e) => setForm((p) => ({ ...p, serialNumber: e.target.value }))}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Installation Date</label>
+                <input
+                  type="date"
+                  className="form-control"
+                  value={form.installationDate}
+                  onChange={(e) => setForm((p) => ({ ...p, installationDate: e.target.value }))}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Egg Capacity *</label>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  className="form-control"
+                  value={form.eggCapacity}
+                  onChange={(e) => setForm((p) => ({ ...p, eggCapacity: e.target.value }))}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Tray Capacity *</label>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  className="form-control"
+                  value={form.trayCapacity}
+                  onChange={(e) => setForm((p) => ({ ...p, trayCapacity: e.target.value }))}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Eggs Per Tray</label>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  className="form-control"
+                  value={form.eggsPerTray}
+                  onChange={(e) => setForm((p) => ({ ...p, eggsPerTray: e.target.value }))}
+                  placeholder="Auto if blank"
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Trolley Count</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  className="form-control"
+                  value={form.trolleyCount}
+                  onChange={(e) => setForm((p) => ({ ...p, trolleyCount: e.target.value }))}
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Status</label>
+                <select
+                  className="form-control"
+                  value={form.status}
+                  onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
+                >
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
             </div>
 
-            <AutoCodeField
-              label="Machine Code"
-              value={form.machineCode}
-              onChange={(val) => setForm((p) => ({ ...p, machineCode: val }))}
-              loading={loadingCode}
-              disabled={Boolean(editing)}
-              placeholder="Auto-generated"
-            />
-
             <div className="form-group">
-              <label className="form-label">Machine Name *</label>
-              <input
-                type="text"
+              <label className="form-label">Remarks</label>
+              <textarea
+                rows={2}
                 className="form-control"
-                value={form.machineName}
-                onChange={(e) => setForm((p) => ({ ...p, machineName: e.target.value }))}
-                placeholder="e.g. Setter Unit 01"
-                required
+                value={form.remarks}
+                onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))}
               />
             </div>
+          </ModalBody>
 
-            <div className="form-group">
-              <label className="form-label">Machine Type *</label>
-              <select
-                className="form-control"
-                value={form.machineType}
-                onChange={(e) => setForm((p) => ({ ...p, machineType: e.target.value }))}
-                required
-              >
-                <option value="Setter">Setter</option>
-                <option value="Hatcher">Hatcher</option>
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Manufacturer</label>
-              <input
-                type="text"
-                className="form-control"
-                value={form.manufacturer}
-                onChange={(e) => setForm((p) => ({ ...p, manufacturer: e.target.value }))}
-                placeholder="e.g. Chick Master / Jamesway"
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Model Number</label>
-              <input
-                type="text"
-                className="form-control"
-                value={form.modelNumber}
-                onChange={(e) => setForm((p) => ({ ...p, modelNumber: e.target.value }))}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Serial Number</label>
-              <input
-                type="text"
-                className="form-control"
-                value={form.serialNumber}
-                onChange={(e) => setForm((p) => ({ ...p, serialNumber: e.target.value }))}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Installation Date</label>
-              <input
-                type="date"
-                className="form-control"
-                value={form.installationDate}
-                onChange={(e) => setForm((p) => ({ ...p, installationDate: e.target.value }))}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Egg Capacity *</label>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                className="form-control"
-                value={form.eggCapacity}
-                onChange={(e) => setForm((p) => ({ ...p, eggCapacity: e.target.value }))}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Tray Capacity *</label>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                className="form-control"
-                value={form.trayCapacity}
-                onChange={(e) => setForm((p) => ({ ...p, trayCapacity: e.target.value }))}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Eggs Per Tray</label>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                className="form-control"
-                value={form.eggsPerTray}
-                onChange={(e) => setForm((p) => ({ ...p, eggsPerTray: e.target.value }))}
-                placeholder="Auto if blank"
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Trolley Count</label>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                className="form-control"
-                value={form.trolleyCount}
-                onChange={(e) => setForm((p) => ({ ...p, trolleyCount: e.target.value }))}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Status</label>
-              <select
-                className="form-control"
-                value={form.status}
-                onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
-              >
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Remarks</label>
-            <textarea
-              rows={2}
-              className="form-control"
-              value={form.remarks}
-              onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))}
-            />
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', borderTop: '1px solid var(--border-light, #e2e8f0)', paddingTop: '0.75rem' }}>
+          <ModalFooter>
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
@@ -647,7 +649,7 @@ export default function HatcheryMachinesPage() {
               <Save size={15} />
               <span>{saving ? 'Saving...' : editing ? 'Update Machine' : 'Create Machine'}</span>
             </button>
-          </div>
+          </ModalFooter>
         </form>
       </Modal>
 
@@ -658,21 +660,30 @@ export default function HatcheryMachinesPage() {
         title={`Machine Details — ${viewing?.machineCode || ''}`}
       >
         {viewing && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', fontSize: '0.9rem' }}>
-            <div><strong>Machine Name:</strong> {viewing.machineName}</div>
-            <div><strong>Type:</strong> {viewing.machineType}</div>
-            <div><strong>Branch:</strong> {viewing.branch ? `${viewing.branch.name} (${viewing.branch.code})` : '—'}</div>
-            <div><strong>Status:</strong> {viewing.status}</div>
-            <div><strong>Manufacturer:</strong> {viewing.manufacturer || '—'}</div>
-            <div><strong>Model Number:</strong> {viewing.modelNumber || '—'}</div>
-            <div><strong>Serial Number:</strong> {viewing.serialNumber || '—'}</div>
-            <div><strong>Installation Date:</strong> {formatDate(viewing.installationDate)}</div>
-            <div><strong>Egg Capacity:</strong> {viewing.eggCapacity?.toLocaleString('en-IN')}</div>
-            <div><strong>Tray Capacity:</strong> {viewing.trayCapacity?.toLocaleString('en-IN')}</div>
-            <div><strong>Eggs / Tray:</strong> {viewing.eggsPerTray ?? '—'}</div>
-            <div><strong>Trolley Count:</strong> {viewing.trolleyCount ?? 0}</div>
-            <div style={{ gridColumn: '1 / -1' }}><strong>Remarks:</strong> {viewing.remarks || '—'}</div>
-          </div>
+          <>
+            <ModalBody>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', fontSize: '0.9rem' }}>
+                <div><strong>Machine Name:</strong> {viewing.machineName}</div>
+                <div><strong>Type:</strong> {viewing.machineType}</div>
+                <div><strong>Branch:</strong> {viewing.branch ? `${viewing.branch.name} (${viewing.branch.code})` : '—'}</div>
+                <div><strong>Status:</strong> {viewing.status}</div>
+                <div><strong>Manufacturer:</strong> {viewing.manufacturer || '—'}</div>
+                <div><strong>Model Number:</strong> {viewing.modelNumber || '—'}</div>
+                <div><strong>Serial Number:</strong> {viewing.serialNumber || '—'}</div>
+                <div><strong>Installation Date:</strong> {formatDate(viewing.installationDate)}</div>
+                <div><strong>Egg Capacity:</strong> {viewing.eggCapacity?.toLocaleString('en-IN')}</div>
+                <div><strong>Tray Capacity:</strong> {viewing.trayCapacity?.toLocaleString('en-IN')}</div>
+                <div><strong>Eggs / Tray:</strong> {viewing.eggsPerTray ?? '—'}</div>
+                <div><strong>Trolley Count:</strong> {viewing.trolleyCount ?? 0}</div>
+                <div style={{ gridColumn: '1 / -1' }}><strong>Remarks:</strong> {viewing.remarks || '—'}</div>
+              </div>
+            </ModalBody>
+            <ModalFooter>
+              <button type="button" className="btn btn-secondary" onClick={() => setViewing(null)}>
+                Close
+              </button>
+            </ModalFooter>
+          </>
         )}
       </Modal>
 
@@ -683,19 +694,21 @@ export default function HatcheryMachinesPage() {
         title="Delete Hatchery Machine"
       >
         {deleteTarget && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <p style={{ margin: 0 }}>
-              Are you sure you want to delete machine <strong>{deleteTarget.machineName}</strong> ({deleteTarget.machineCode})?
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+          <>
+            <ModalBody>
+              <p style={{ margin: 0 }}>
+                Are you sure you want to delete machine <strong>{deleteTarget.machineName}</strong> ({deleteTarget.machineCode})?
+              </p>
+            </ModalBody>
+            <ModalFooter>
               <button type="button" className="btn btn-secondary" onClick={() => setDeleteTarget(null)}>
                 Cancel
               </button>
               <button type="button" className="btn btn-danger" disabled={deleting} onClick={handleDelete}>
                 {deleting ? 'Deleting...' : 'Delete'}
               </button>
-            </div>
-          </div>
+            </ModalFooter>
+          </>
         )}
       </Modal>
     </div>

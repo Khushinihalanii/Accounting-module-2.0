@@ -84,7 +84,11 @@ import HatcheryConfigPage from '../pages/hatchery/HatcheryConfigPage.jsx';
 import HatcheryMachinesPage from '../pages/hatchery/HatcheryMachinesPage.jsx';
 import HatcheryIncubationSettingsPage from '../pages/hatchery/HatcheryIncubationSettingsPage.jsx';
 import HatcheryTestInventoryPage from '../pages/hatchery/HatcheryTestInventoryPage.jsx';
-import { HATCHERY_READ_PERMISSIONS } from '../api/hatchery.js';
+import HatcheryOperationsPage from '../pages/hatchery/HatcheryOperationsPage.jsx';
+import {
+  HATCHERY_READ_PERMISSIONS,
+  HATCHERY_OPERATIONS_READ_PERMISSIONS,
+} from '../api/hatchery.js';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
@@ -1168,6 +1172,30 @@ export default function AppRoutes() {
             </ProtectedRoute>
           }
         />
+        <Route
+          path="hatchery/operations"
+          element={
+            <ProtectedRoute permission={HATCHERY_OPERATIONS_READ_PERMISSIONS} allowSuperAdmin>
+              <HatcheryOperationsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="hatchery/batches/:id"
+          element={
+            <ProtectedRoute permission={HATCHERY_OPERATIONS_READ_PERMISSIONS} allowSuperAdmin>
+              <HatcheryOperationsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="hatchery/egg-inward" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/egg-grading" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/fumigation" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/batches" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/setter-loading" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/environment-logs" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/candling" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/hatcher-transfer" element={<Navigate to="/hatchery/operations" replace />} />
       </Route>
 
       <Route path="*" element={<Navigate to={defaultLandingPath} replace />} />

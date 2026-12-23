@@ -214,6 +214,70 @@ export const MASTER_CODE_CONFIG = {
     companyField: 'company',
     codeField: 'code',
   },
+  HatcheryEggInward: {
+    entityType: 'HatcheryEggInward',
+    entityPrefix: 'EGI',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'inwardNumber',
+  },
+  HatcheryEggGrading: {
+    entityType: 'HatcheryEggGrading',
+    entityPrefix: 'EGR',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'gradingNumber',
+  },
+  HatcheryFumigation: {
+    entityType: 'HatcheryFumigation',
+    entityPrefix: 'FUM',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'fumigationNumber',
+  },
+  HatcheryIncubationBatch: {
+    entityType: 'HatcheryIncubationBatch',
+    entityPrefix: 'HIB',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'batchNumber',
+  },
+  HatcherySetterLoading: {
+    entityType: 'HatcherySetterLoading',
+    entityPrefix: 'STL',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'loadingNumber',
+  },
+  HatcheryCandlingAudit: {
+    entityType: 'HatcheryCandlingAudit',
+    entityPrefix: 'CND',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'auditNumber',
+  },
+  HatcheryHatcherTransfer: {
+    entityType: 'HatcheryHatcherTransfer',
+    entityPrefix: 'HTR',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'transferNumber',
+  },
+  HatcheryPullout: {
+    entityType: 'HatcheryPullout',
+    entityPrefix: 'HPO',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'pulloutNumber',
+  },
   ManualBillAllocation: {
     entityType: 'ManualBillAllocation',
     entityPrefix: 'MBA',
@@ -705,6 +769,7 @@ export async function saveWithCodeRetry(createFn, allocateFn, maxAttempts = 4) {
           err.keyPattern.profileCode ||
           err.keyPattern.vendorCode ||
           err.keyPattern.serviceCode ||
+          err.keyPattern.pulloutNumber ||
           err.keyPattern.documentNumber);
       if (isCodeDup && attempts < maxAttempts) {
         continue;

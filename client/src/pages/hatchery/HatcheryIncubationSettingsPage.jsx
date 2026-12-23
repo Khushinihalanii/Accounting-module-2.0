@@ -15,7 +15,7 @@ import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { hatcheryApi } from '../../api/hatchery.js';
-import Modal from '../../components/common/Modal.jsx';
+import Modal, { ModalBody, ModalFooter } from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../../components/common/Feedback.jsx';
 
@@ -431,217 +431,228 @@ export default function HatcheryIncubationSettingsPage() {
         title={editing ? `Edit Incubation Setting — ${editing.settingCode}` : 'Create Incubation Setting'}
         size="lg"
       >
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-          {formError && <ErrorBanner message={formError} />}
+        <form onSubmit={handleSave}>
+          <ModalBody style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            {formError && <ErrorBanner message={formError} />}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.8rem' }}>
-            <div className="form-group">
-              <label className="form-label">Branch *</label>
-              <select
-                className="form-control"
-                value={form.branchId}
-                disabled={Boolean(editing) || Boolean(activeBranchId)}
-                onChange={async (e) => {
-                  const nextBr = e.target.value;
-                  setForm((p) => ({ ...p, branchId: nextBr }));
-                  if (!editing && nextBr) await fetchNextCode(nextBr);
-                }}
-                required
-              >
-                <option value="">Select Branch...</option>
-                {authorizedBranches.map((b) => (
-                  <option key={b._id} value={b._id}>
-                    {b.name} ({b.code})
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.8rem' }}>
+              <div className="form-group">
+                <label className="form-label">Branch *</label>
+                <select
+                  className="form-control"
+                  value={form.branchId}
+                  disabled={Boolean(editing) || Boolean(activeBranchId)}
+                  onChange={async (e) => {
+                    const nextBr = e.target.value;
+                    setForm((p) => ({ ...p, branchId: nextBr }));
+                    if (!editing && nextBr) await fetchNextCode(nextBr);
+                  }}
+                  required
+                >
+                  <option value="">Select Branch...</option>
+                  {authorizedBranches.map((b) => (
+                    <option key={b._id} value={b._id}>
+                      {b.name} ({b.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <AutoCodeField
-              label="Setting Code"
-              value={form.settingCode}
-              onChange={(val) => setForm((p) => ({ ...p, settingCode: val }))}
-              loading={loadingCode}
-              disabled={Boolean(editing)}
-              placeholder="Auto-generated"
-            />
-
-            <div className="form-group">
-              <label className="form-label">Setting Name *</label>
-              <input
-                type="text"
-                className="form-control"
-                value={form.settingName}
-                onChange={(e) => setForm((p) => ({ ...p, settingName: e.target.value }))}
-                placeholder="e.g. Broiler Parent Profile"
-                required
+              <AutoCodeField
+                label="Setting Code"
+                value={form.settingCode}
+                onChange={(val) => setForm((p) => ({ ...p, settingCode: val }))}
+                loading={loadingCode}
+                disabled={Boolean(editing)}
+                placeholder="Auto-generated"
               />
+
+              <div className="form-group">
+                <label className="form-label">Setting Name *</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={form.settingName}
+                  onChange={(e) => setForm((p) => ({ ...p, settingName: e.target.value }))}
+                  placeholder="e.g. Broiler Parent Profile"
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Breed (Optional)</label>
+                <select className="form-control" value={form.breed} onChange={(e) => setForm((p) => ({ ...p, breed: e.target.value }))}>
+                  <option value="">All / Generic Breeds</option>
+                  {breeds.map((b) => (
+                    <option key={b._id} value={b._id}>
+                      {b.breedName} ({b.breedCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Temp Unit</label>
+                <select className="form-control" value={form.tempUnit} onChange={(e) => setForm((p) => ({ ...p, tempUnit: e.target.value }))}>
+                  <option value="C">Celsius (°C)</option>
+                  <option value="F">Fahrenheit (°F)</option>
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Setter Temp *</label>
+                <input type="number" step="0.01" className="form-control" value={form.setterTemperature} onChange={(e) => setForm((p) => ({ ...p, setterTemperature: e.target.value }))} required />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Setter Temp Min / Max</label>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <input type="number" step="0.01" placeholder="Min" className="form-control" value={form.setterTemperatureMin} onChange={(e) => setForm((p) => ({ ...p, setterTemperatureMin: e.target.value }))} />
+                  <input type="number" step="0.01" placeholder="Max" className="form-control" value={form.setterTemperatureMax} onChange={(e) => setForm((p) => ({ ...p, setterTemperatureMax: e.target.value }))} />
+                </div>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Setter Humidity (%) *</label>
+                <input type="number" step="0.1" min={1} max={100} className="form-control" value={form.setterHumidityPct} onChange={(e) => setForm((p) => ({ ...p, setterHumidityPct: e.target.value }))} required />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Hatcher Temp *</label>
+                <input type="number" step="0.01" className="form-control" value={form.hatcherTemperature} onChange={(e) => setForm((p) => ({ ...p, hatcherTemperature: e.target.value }))} required />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Hatcher Temp Min / Max</label>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <input type="number" step="0.01" placeholder="Min" className="form-control" value={form.hatcherTemperatureMin} onChange={(e) => setForm((p) => ({ ...p, hatcherTemperatureMin: e.target.value }))} />
+                  <input type="number" step="0.01" placeholder="Max" className="form-control" value={form.hatcherTemperatureMax} onChange={(e) => setForm((p) => ({ ...p, hatcherTemperatureMax: e.target.value }))} />
+                </div>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Hatcher Humidity (%) *</label>
+                <input type="number" step="0.1" min={1} max={100} className="form-control" value={form.hatcherHumidityPct} onChange={(e) => setForm((p) => ({ ...p, hatcherHumidityPct: e.target.value }))} required />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Turning Interval (Mins) *</label>
+                <input type="number" min={1} max={1440} className="form-control" value={form.turningIntervalMinutes} onChange={(e) => setForm((p) => ({ ...p, turningIntervalMinutes: e.target.value }))} required />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Turning Freq / Day</label>
+                <input type="number" step="0.1" min={0} className="form-control" value={form.turningFrequencyPerDay} onChange={(e) => setForm((p) => ({ ...p, turningFrequencyPerDay: e.target.value }))} placeholder="Auto if blank" />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Turning Angle (°)</label>
+                <input type="number" step="0.1" min={0} max={90} className="form-control" value={form.turningAngleDegrees} onChange={(e) => setForm((p) => ({ ...p, turningAngleDegrees: e.target.value }))} />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Expected Candling Day *</label>
+                <input type="number" min={1} max={60} step={1} className="form-control" value={form.expectedCandlingDay} onChange={(e) => setForm((p) => ({ ...p, expectedCandlingDay: e.target.value }))} required />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Expected Transfer Day *</label>
+                <input type="number" min={1} max={60} step={1} className="form-control" value={form.expectedTransferDay} onChange={(e) => setForm((p) => ({ ...p, expectedTransferDay: e.target.value }))} required />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Expected Hatch Day *</label>
+                <input type="number" min={1} max={60} step={1} className="form-control" value={form.expectedHatchDay} onChange={(e) => setForm((p) => ({ ...p, expectedHatchDay: e.target.value }))} required />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Max CO2 (ppm)</label>
+                <input type="number" min={0} className="form-control" value={form.ventilationCo2MaxPpm} onChange={(e) => setForm((p) => ({ ...p, ventilationCo2MaxPpm: e.target.value }))} />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Status</label>
+                <select className="form-control" value={form.status} onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
+
+              <div className="form-group" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', paddingTop: '1.6rem' }}>
+                <input id="settingIsDefault" type="checkbox" checked={form.isDefault} onChange={(e) => setForm((p) => ({ ...p, isDefault: e.target.checked }))} />
+                <label htmlFor="settingIsDefault" style={{ margin: 0, cursor: 'pointer' }}>Default Profile for Branch</label>
+              </div>
             </div>
 
-            <div className="form-group">
-              <label className="form-label">Breed (Optional)</label>
-              <select className="form-control" value={form.breed} onChange={(e) => setForm((p) => ({ ...p, breed: e.target.value }))}>
-                <option value="">All / Generic Breeds</option>
-                {breeds.map((b) => (
-                  <option key={b._id} value={b._id}>
-                    {b.breedName} ({b.breedCode})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Temp Unit</label>
-              <select className="form-control" value={form.tempUnit} onChange={(e) => setForm((p) => ({ ...p, tempUnit: e.target.value }))}>
-                <option value="C">Celsius (°C)</option>
-                <option value="F">Fahrenheit (°F)</option>
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Setter Temp *</label>
-              <input type="number" step="0.01" className="form-control" value={form.setterTemperature} onChange={(e) => setForm((p) => ({ ...p, setterTemperature: e.target.value }))} required />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Setter Temp Min / Max</label>
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <input type="number" step="0.01" placeholder="Min" className="form-control" value={form.setterTemperatureMin} onChange={(e) => setForm((p) => ({ ...p, setterTemperatureMin: e.target.value }))} />
-                <input type="number" step="0.01" placeholder="Max" className="form-control" value={form.setterTemperatureMax} onChange={(e) => setForm((p) => ({ ...p, setterTemperatureMax: e.target.value }))} />
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.8rem' }}>
+              <div className="form-group">
+                <label className="form-label">Cooling Protocol</label>
+                <input type="text" className="form-control" value={form.coolingProtocol} onChange={(e) => setForm((p) => ({ ...p, coolingProtocol: e.target.value }))} />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Fumigation Protocol</label>
+                <input type="text" className="form-control" value={form.fumigationProtocol} onChange={(e) => setForm((p) => ({ ...p, fumigationProtocol: e.target.value }))} />
               </div>
             </div>
 
             <div className="form-group">
-              <label className="form-label">Setter Humidity (%) *</label>
-              <input type="number" step="0.1" min={1} max={100} className="form-control" value={form.setterHumidityPct} onChange={(e) => setForm((p) => ({ ...p, setterHumidityPct: e.target.value }))} required />
+              <label className="form-label">Remarks</label>
+              <textarea rows={2} className="form-control" value={form.remarks} onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))} />
             </div>
+          </ModalBody>
 
-            <div className="form-group">
-              <label className="form-label">Hatcher Temp *</label>
-              <input type="number" step="0.01" className="form-control" value={form.hatcherTemperature} onChange={(e) => setForm((p) => ({ ...p, hatcherTemperature: e.target.value }))} required />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Hatcher Temp Min / Max</label>
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <input type="number" step="0.01" placeholder="Min" className="form-control" value={form.hatcherTemperatureMin} onChange={(e) => setForm((p) => ({ ...p, hatcherTemperatureMin: e.target.value }))} />
-                <input type="number" step="0.01" placeholder="Max" className="form-control" value={form.hatcherTemperatureMax} onChange={(e) => setForm((p) => ({ ...p, hatcherTemperatureMax: e.target.value }))} />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Hatcher Humidity (%) *</label>
-              <input type="number" step="0.1" min={1} max={100} className="form-control" value={form.hatcherHumidityPct} onChange={(e) => setForm((p) => ({ ...p, hatcherHumidityPct: e.target.value }))} required />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Turning Interval (Mins) *</label>
-              <input type="number" min={1} max={1440} className="form-control" value={form.turningIntervalMinutes} onChange={(e) => setForm((p) => ({ ...p, turningIntervalMinutes: e.target.value }))} required />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Turning Freq / Day</label>
-              <input type="number" step="0.1" min={0} className="form-control" value={form.turningFrequencyPerDay} onChange={(e) => setForm((p) => ({ ...p, turningFrequencyPerDay: e.target.value }))} placeholder="Auto if blank" />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Turning Angle (°)</label>
-              <input type="number" step="0.1" min={0} max={90} className="form-control" value={form.turningAngleDegrees} onChange={(e) => setForm((p) => ({ ...p, turningAngleDegrees: e.target.value }))} />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Expected Candling Day *</label>
-              <input type="number" min={1} max={60} step={1} className="form-control" value={form.expectedCandlingDay} onChange={(e) => setForm((p) => ({ ...p, expectedCandlingDay: e.target.value }))} required />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Expected Transfer Day *</label>
-              <input type="number" min={1} max={60} step={1} className="form-control" value={form.expectedTransferDay} onChange={(e) => setForm((p) => ({ ...p, expectedTransferDay: e.target.value }))} required />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Expected Hatch Day *</label>
-              <input type="number" min={1} max={60} step={1} className="form-control" value={form.expectedHatchDay} onChange={(e) => setForm((p) => ({ ...p, expectedHatchDay: e.target.value }))} required />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Max CO2 (ppm)</label>
-              <input type="number" min={0} className="form-control" value={form.ventilationCo2MaxPpm} onChange={(e) => setForm((p) => ({ ...p, ventilationCo2MaxPpm: e.target.value }))} />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Status</label>
-              <select className="form-control" value={form.status} onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-            </div>
-
-            <div className="form-group" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', paddingTop: '1.6rem' }}>
-              <input id="settingIsDefault" type="checkbox" checked={form.isDefault} onChange={(e) => setForm((p) => ({ ...p, isDefault: e.target.checked }))} />
-              <label htmlFor="settingIsDefault" style={{ margin: 0, cursor: 'pointer' }}>Default Profile for Branch</label>
-            </div>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.8rem' }}>
-            <div className="form-group">
-              <label className="form-label">Cooling Protocol</label>
-              <input type="text" className="form-control" value={form.coolingProtocol} onChange={(e) => setForm((p) => ({ ...p, coolingProtocol: e.target.value }))} />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Fumigation Protocol</label>
-              <input type="text" className="form-control" value={form.fumigationProtocol} onChange={(e) => setForm((p) => ({ ...p, fumigationProtocol: e.target.value }))} />
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Remarks</label>
-            <textarea rows={2} className="form-control" value={form.remarks} onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))} />
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', borderTop: '1px solid var(--border-light, #e2e8f0)', paddingTop: '0.75rem' }}>
+          <ModalFooter>
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
             <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <Save size={15} />
               <span>{saving ? 'Saving...' : editing ? 'Update Setting' : 'Create Setting'}</span>
             </button>
-          </div>
+          </ModalFooter>
         </form>
       </Modal>
 
       <Modal isOpen={Boolean(viewing)} onClose={() => setViewing(null)} title={`Incubation Setting — ${viewing?.settingCode || ''}`}>
         {viewing && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', fontSize: '0.9rem' }}>
-            <div><strong>Name:</strong> {viewing.settingName}</div>
-            <div><strong>Branch:</strong> {viewing.branch ? `${viewing.branch.name} (${viewing.branch.code})` : '—'}</div>
-            <div><strong>Breed:</strong> {viewing.breed ? viewing.breed.breedName : 'All Breeds'}</div>
-            <div><strong>Status:</strong> {viewing.status}</div>
-            <div><strong>Setter Temp:</strong> {viewing.setterTemperature}°{viewing.tempUnit}</div>
-            <div><strong>Setter Humidity:</strong> {viewing.setterHumidityPct}%</div>
-            <div><strong>Hatcher Temp:</strong> {viewing.hatcherTemperature}°{viewing.tempUnit}</div>
-            <div><strong>Hatcher Humidity:</strong> {viewing.hatcherHumidityPct}%</div>
-            <div><strong>Turning Interval:</strong> {viewing.turningIntervalMinutes} mins</div>
-            <div><strong>Expected Days (C / T / H):</strong> {viewing.expectedCandlingDay} / {viewing.expectedTransferDay} / {viewing.expectedHatchDay}</div>
-            <div style={{ gridColumn: '1 / -1' }}><strong>Cooling Protocol:</strong> {viewing.coolingProtocol || '—'}</div>
-            <div style={{ gridColumn: '1 / -1' }}><strong>Fumigation Protocol:</strong> {viewing.fumigationProtocol || '—'}</div>
-            <div style={{ gridColumn: '1 / -1' }}><strong>Remarks:</strong> {viewing.remarks || '—'}</div>
-          </div>
+          <>
+            <ModalBody>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', fontSize: '0.9rem' }}>
+                <div><strong>Name:</strong> {viewing.settingName}</div>
+                <div><strong>Branch:</strong> {viewing.branch ? `${viewing.branch.name} (${viewing.branch.code})` : '—'}</div>
+                <div><strong>Breed:</strong> {viewing.breed ? viewing.breed.breedName : 'All Breeds'}</div>
+                <div><strong>Status:</strong> {viewing.status}</div>
+                <div><strong>Setter Temp:</strong> {viewing.setterTemperature}°{viewing.tempUnit}</div>
+                <div><strong>Setter Humidity:</strong> {viewing.setterHumidityPct}%</div>
+                <div><strong>Hatcher Temp:</strong> {viewing.hatcherTemperature}°{viewing.tempUnit}</div>
+                <div><strong>Hatcher Humidity:</strong> {viewing.hatcherHumidityPct}%</div>
+                <div><strong>Turning Interval:</strong> {viewing.turningIntervalMinutes} mins</div>
+                <div><strong>Expected Days (C / T / H):</strong> {viewing.expectedCandlingDay} / {viewing.expectedTransferDay} / {viewing.expectedHatchDay}</div>
+                <div style={{ gridColumn: '1 / -1' }}><strong>Cooling Protocol:</strong> {viewing.coolingProtocol || '—'}</div>
+                <div style={{ gridColumn: '1 / -1' }}><strong>Fumigation Protocol:</strong> {viewing.fumigationProtocol || '—'}</div>
+                <div style={{ gridColumn: '1 / -1' }}><strong>Remarks:</strong> {viewing.remarks || '—'}</div>
+              </div>
+            </ModalBody>
+            <ModalFooter>
+              <button type="button" className="btn btn-secondary" onClick={() => setViewing(null)}>Close</button>
+            </ModalFooter>
+          </>
         )}
       </Modal>
 
       <Modal isOpen={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Incubation Setting">
         {deleteTarget && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <p style={{ margin: 0 }}>
-              Delete incubation setting <strong>{deleteTarget.settingName}</strong> ({deleteTarget.settingCode})?
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+          <>
+            <ModalBody>
+              <p style={{ margin: 0 }}>
+                Delete incubation setting <strong>{deleteTarget.settingName}</strong> ({deleteTarget.settingCode})?
+              </p>
+            </ModalBody>
+            <ModalFooter>
               <button type="button" className="btn btn-secondary" onClick={() => setDeleteTarget(null)}>Cancel</button>
               <button type="button" className="btn btn-danger" disabled={deleting} onClick={handleDelete}>
                 {deleting ? 'Deleting...' : 'Delete'}
               </button>
-            </div>
-          </div>
+            </ModalFooter>
+          </>
         )}
       </Modal>
     </div>
