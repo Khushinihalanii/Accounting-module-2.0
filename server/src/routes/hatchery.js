@@ -12,6 +12,7 @@ import {
   verifyBranchWriteScope,
 } from '../controllers/hatcheryFoundationController.js';
 import * as hatcheryMasterController from '../controllers/hatcheryMasterController.js';
+import * as hatcheryEggInwardController from '../controllers/hatcheryEggInwardController.js';
 
 const router = Router({ mergeParams: true });
 
@@ -165,6 +166,63 @@ router.delete(
   '/test-inventory-masters/:id',
   requirePermission('hatchery_masters.delete'),
   hatcheryMasterController.deleteTestInventoryMaster
+);
+
+// Phase 2: Hatching Egg Inward
+router.get(
+  '/egg-inwards/next-code',
+  requirePermission('hatchery_inward.create'),
+  hatcheryEggInwardController.previewInwardNumber
+);
+router.get(
+  '/egg-inwards/master-options',
+  requirePermission('hatchery_inward.read', 'hatchery_inward.create', 'hatchery_inward.update'),
+  hatcheryEggInwardController.getMasterOptions
+);
+router.get(
+  '/egg-inwards/eligible-dispatches',
+  requirePermission('hatchery_inward.read', 'hatchery_inward.create', 'hatchery_inward.update'),
+  hatcheryEggInwardController.listEligibleDispatches
+);
+router.get(
+  '/egg-inwards',
+  requirePermission('hatchery_inward.read'),
+  hatcheryEggInwardController.listEggInwards
+);
+router.get(
+  '/egg-inwards/:id',
+  requirePermission('hatchery_inward.read'),
+  hatcheryEggInwardController.getEggInward
+);
+router.post(
+  '/egg-inwards',
+  requirePermission('hatchery_inward.create'),
+  hatcheryEggInwardController.createEggInward
+);
+router.put(
+  '/egg-inwards/:id',
+  requirePermission('hatchery_inward.update'),
+  hatcheryEggInwardController.updateEggInward
+);
+router.patch(
+  '/egg-inwards/:id/submit',
+  requirePermission('hatchery_inward.create', 'hatchery_inward.update'),
+  hatcheryEggInwardController.submitEggInward
+);
+router.patch(
+  '/egg-inwards/:id/approve',
+  requirePermission('hatchery_inward.approve'),
+  hatcheryEggInwardController.approveEggInward
+);
+router.patch(
+  '/egg-inwards/:id/reject',
+  requirePermission('hatchery_inward.approve'),
+  hatcheryEggInwardController.rejectEggInward
+);
+router.delete(
+  '/egg-inwards/:id',
+  requirePermission('hatchery_inward.delete'),
+  hatcheryEggInwardController.deleteEggInward
 );
 
 export default router;

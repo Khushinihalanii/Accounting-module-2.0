@@ -83,6 +83,7 @@ import HatcheryConfigPage from '../pages/hatchery/HatcheryConfigPage.jsx';
 import HatcheryMachinesPage from '../pages/hatchery/HatcheryMachinesPage.jsx';
 import HatcheryIncubationSettingsPage from '../pages/hatchery/HatcheryIncubationSettingsPage.jsx';
 import HatcheryTestInventoryPage from '../pages/hatchery/HatcheryTestInventoryPage.jsx';
+import HatcheryEggInwardPage from '../pages/hatchery/HatcheryEggInwardPage.jsx';
 import { HATCHERY_READ_PERMISSIONS } from '../api/hatchery.js';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
@@ -1156,6 +1157,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="hatchery_masters.read" allowSuperAdmin>
               <HatcheryTestInventoryPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="hatchery/egg-inward"
+          element={
+            <ProtectedRoute permission="hatchery_inward.read" allowSuperAdmin>
+              <HatcheryEggInwardPage />
             </ProtectedRoute>
           }
         />

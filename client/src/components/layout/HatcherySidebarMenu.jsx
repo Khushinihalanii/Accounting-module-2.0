@@ -8,6 +8,7 @@ import {
   Cpu,
   Thermometer,
   Boxes,
+  PackageCheck,
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
@@ -74,7 +75,16 @@ export default function HatcherySidebarMenu({ accordion }) {
     },
   ].filter((item) => canAccess(item.permission));
 
-  if (topItems.length === 0 && masterItems.length === 0) {
+  const operationItems = [
+    {
+      path: '/hatchery/egg-inward',
+      label: 'Egg Inward',
+      icon: PackageCheck,
+      permission: 'hatchery_inward.read',
+    },
+  ].filter((item) => canAccess(item.permission));
+
+  if (topItems.length === 0 && masterItems.length === 0 && operationItems.length === 0) {
     return null;
   }
 
@@ -182,6 +192,23 @@ export default function HatcherySidebarMenu({ accordion }) {
               )}
             </div>
           )}
+
+          {operationItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.path}
+                to={item.path}
+                end={Boolean(item.end)}
+                title={item.label}
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
+              >
+                <Icon size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
+                <span className="nav-item-label">{item.label}</span>
+              </NavLink>
+            );
+          })}
         </div>
       )}
     </div>

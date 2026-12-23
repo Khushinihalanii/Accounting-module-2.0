@@ -190,6 +190,14 @@ export const MASTER_CODE_CONFIG = {
     companyField: 'company',
     codeField: 'code',
   },
+  HatcheryEggInward: {
+    entityType: 'HatcheryEggInward',
+    entityPrefix: 'EGI',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'inwardNumber',
+  },
   ManualBillAllocation: {
     entityType: 'ManualBillAllocation',
     entityPrefix: 'MBA',

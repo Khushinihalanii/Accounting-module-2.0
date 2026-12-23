@@ -126,4 +126,45 @@ export const hatcheryApi = {
     apiRequest(`/companies/${companyId}/hatchery/test-inventory-masters/${id}`, {
       method: 'DELETE',
     }),
+
+  // Phase 2: Hatching Egg Inward
+  eggInwards: {
+    getNextCode: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards/next-code${buildQuery(params)}`),
+    getMasterOptions: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards/master-options${buildQuery(params)}`),
+    listEligibleDispatches: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards/eligible-dispatches${buildQuery(params)}`),
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards${buildQuery(params)}`),
+    get: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards/${id}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards`, {
+        method: 'POST',
+        body: data,
+      }),
+    update: (companyId, id, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards/${id}`, {
+        method: 'PUT',
+        body: data,
+      }),
+    submit: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards/${id}/submit`, {
+        method: 'PATCH',
+      }),
+    approve: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards/${id}/approve`, {
+        method: 'PATCH',
+      }),
+    reject: (companyId, id, reason = '') =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards/${id}/reject`, {
+        method: 'PATCH',
+        body: { reason },
+      }),
+    remove: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-inwards/${id}`, {
+        method: 'DELETE',
+      }),
+  },
 };

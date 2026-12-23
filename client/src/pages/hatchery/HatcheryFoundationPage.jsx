@@ -12,6 +12,7 @@ import {
   Cpu,
   Thermometer,
   Boxes,
+  PackageCheck,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
@@ -242,6 +243,7 @@ export default function HatcheryFoundationPage() {
           { to: '/hatchery/machines', title: 'Machine Master', desc: 'Setter & Hatcher machines & capacities', icon: Cpu },
           { to: '/hatchery/incubation-settings', title: 'Incubation Settings', desc: 'Temp, humidity, turning & milestone days', icon: Thermometer },
           { to: '/hatchery/test-inventory', title: 'Temp. Inventory Masters', desc: 'Vaccines, fumigants, boxes & godowns', icon: Boxes },
+          { to: '/hatchery/egg-inward', title: 'Egg Inward', desc: 'Receive & reconcile breeder or supplier egg lots', icon: PackageCheck },
         ].map((card) => {
           const Icon = card.icon;
           return (
