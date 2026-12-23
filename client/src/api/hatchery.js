@@ -12,6 +12,14 @@ export const HATCHERY_READ_PERMISSIONS = [
   'hatchery_reports.read',
 ];
 
+export const HATCHERY_OPERATIONS_READ_PERMISSIONS = [
+  'hatchery_inward.read',
+  'hatchery_incubation.read',
+  'hatchery_candling.read',
+  'hatchery_pullout.read',
+  'hatchery_vaccination_packing.read',
+];
+
 function buildQuery(params = {}) {
   const query = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {

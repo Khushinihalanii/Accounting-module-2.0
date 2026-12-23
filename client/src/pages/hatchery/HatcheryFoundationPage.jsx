@@ -12,12 +12,7 @@ import {
   Cpu,
   Thermometer,
   Boxes,
-  PackageCheck,
-  Filter,
-  Wind,
-  Layers,
-  Eye,
-  ArrowRightLeft,
+  Activity,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
@@ -248,12 +243,7 @@ export default function HatcheryFoundationPage() {
           { to: '/hatchery/machines', title: 'Machine Master', desc: 'Setter & Hatcher machines & capacities', icon: Cpu },
           { to: '/hatchery/incubation-settings', title: 'Incubation Settings', desc: 'Temp, humidity, turning & milestone days', icon: Thermometer },
           { to: '/hatchery/test-inventory', title: 'Temp. Inventory Masters', desc: 'Vaccines, fumigants, boxes & godowns', icon: Boxes },
-          { to: '/hatchery/egg-inward', title: 'Egg Inward', desc: 'Receive & reconcile breeder or supplier egg lots', icon: PackageCheck },
-          { to: '/hatchery/egg-grading', title: 'Egg Grading', desc: 'Grade accepted eggs into settable & reject lots', icon: Filter },
-          { to: '/hatchery/fumigation', title: 'Fumigation', desc: 'Log sanitization & chemical applications', icon: Wind },
-          { to: '/hatchery/batches', title: 'Incubation Batches', desc: 'Central lifecycle batches & reconciliation', icon: Layers },
-          { to: '/hatchery/candling', title: 'Candling Audit', desc: 'Fertility % & candling loss verification', icon: Eye },
-          { to: '/hatchery/hatcher-transfer', title: 'Hatcher Transfer', desc: 'Setter to Hatcher transfer & traceability', icon: ArrowRightLeft },
+          { to: '/hatchery/operations', title: 'Hatchery Operations', desc: 'Unified batch lifecycle: Inward → Grading → Setting → Candling → Transfer', icon: Activity },
         ].map((card) => {
           const Icon = card.icon;
           return (

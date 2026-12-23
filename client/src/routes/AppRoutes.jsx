@@ -83,16 +83,11 @@ import HatcheryConfigPage from '../pages/hatchery/HatcheryConfigPage.jsx';
 import HatcheryMachinesPage from '../pages/hatchery/HatcheryMachinesPage.jsx';
 import HatcheryIncubationSettingsPage from '../pages/hatchery/HatcheryIncubationSettingsPage.jsx';
 import HatcheryTestInventoryPage from '../pages/hatchery/HatcheryTestInventoryPage.jsx';
-import HatcheryEggInwardPage from '../pages/hatchery/HatcheryEggInwardPage.jsx';
-import HatcheryEggGradingPage from '../pages/hatchery/HatcheryEggGradingPage.jsx';
-import HatcheryFumigationPage from '../pages/hatchery/HatcheryFumigationPage.jsx';
-import HatcheryIncubationBatchesPage from '../pages/hatchery/HatcheryIncubationBatchesPage.jsx';
-import HatcheryBatchDetailPage from '../pages/hatchery/HatcheryBatchDetailPage.jsx';
-import HatcherySetterLoadingPage from '../pages/hatchery/HatcherySetterLoadingPage.jsx';
-import HatcheryEnvironmentLogsPage from '../pages/hatchery/HatcheryEnvironmentLogsPage.jsx';
-import HatcheryCandlingAuditPage from '../pages/hatchery/HatcheryCandlingAuditPage.jsx';
-import HatcheryHatcherTransferPage from '../pages/hatchery/HatcheryHatcherTransferPage.jsx';
-import { HATCHERY_READ_PERMISSIONS } from '../api/hatchery.js';
+import HatcheryOperationsPage from '../pages/hatchery/HatcheryOperationsPage.jsx';
+import {
+  HATCHERY_READ_PERMISSIONS,
+  HATCHERY_OPERATIONS_READ_PERMISSIONS,
+} from '../api/hatchery.js';
 import ManualBillAllocationPage from '../pages/accounting/ManualBillAllocationPage.jsx';
 import CostCentreReportsPage from '../pages/reports/CostCentreReportsPage.jsx';
 import ServiceOrderRecordsPage from '../pages/accounting/ServiceOrderRecordsPage.jsx';
@@ -1169,77 +1164,29 @@ export default function AppRoutes() {
           }
         />
         <Route
-          path="hatchery/egg-inward"
+          path="hatchery/operations"
           element={
-            <ProtectedRoute permission="hatchery_inward.read" allowSuperAdmin>
-              <HatcheryEggInwardPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="hatchery/egg-grading"
-          element={
-            <ProtectedRoute permission="hatchery_inward.read" allowSuperAdmin>
-              <HatcheryEggGradingPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="hatchery/fumigation"
-          element={
-            <ProtectedRoute permission="hatchery_inward.read" allowSuperAdmin>
-              <HatcheryFumigationPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="hatchery/batches"
-          element={
-            <ProtectedRoute permission="hatchery_incubation.read" allowSuperAdmin>
-              <HatcheryIncubationBatchesPage />
+            <ProtectedRoute permission={HATCHERY_OPERATIONS_READ_PERMISSIONS} allowSuperAdmin>
+              <HatcheryOperationsPage />
             </ProtectedRoute>
           }
         />
         <Route
           path="hatchery/batches/:id"
           element={
-            <ProtectedRoute permission="hatchery_incubation.read" allowSuperAdmin>
-              <HatcheryBatchDetailPage />
+            <ProtectedRoute permission={HATCHERY_OPERATIONS_READ_PERMISSIONS} allowSuperAdmin>
+              <HatcheryOperationsPage />
             </ProtectedRoute>
           }
         />
-        <Route
-          path="hatchery/setter-loading"
-          element={
-            <ProtectedRoute permission="hatchery_incubation.read" allowSuperAdmin>
-              <HatcherySetterLoadingPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="hatchery/environment-logs"
-          element={
-            <ProtectedRoute permission="hatchery_incubation.read" allowSuperAdmin>
-              <HatcheryEnvironmentLogsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="hatchery/candling"
-          element={
-            <ProtectedRoute permission="hatchery_candling.read" allowSuperAdmin>
-              <HatcheryCandlingAuditPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="hatchery/hatcher-transfer"
-          element={
-            <ProtectedRoute permission="hatchery_incubation.read" allowSuperAdmin>
-              <HatcheryHatcherTransferPage />
-            </ProtectedRoute>
-          }
-        />
+        <Route path="hatchery/egg-inward" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/egg-grading" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/fumigation" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/batches" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/setter-loading" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/environment-logs" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/candling" element={<Navigate to="/hatchery/operations" replace />} />
+        <Route path="hatchery/hatcher-transfer" element={<Navigate to="/hatchery/operations" replace />} />
       </Route>
 
       <Route path="*" element={<Navigate to={defaultLandingPath} replace />} />
