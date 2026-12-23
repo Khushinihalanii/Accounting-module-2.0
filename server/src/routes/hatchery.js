@@ -13,6 +13,8 @@ import {
 } from '../controllers/hatcheryFoundationController.js';
 import * as hatcheryMasterController from '../controllers/hatcheryMasterController.js';
 import * as hatcheryEggInwardController from '../controllers/hatcheryEggInwardController.js';
+import * as hatcheryGradingFumigationController from '../controllers/hatcheryGradingFumigationController.js';
+import * as hatcheryIncubationController from '../controllers/hatcheryIncubationController.js';
 
 const router = Router({ mergeParams: true });
 
@@ -223,6 +225,160 @@ router.delete(
   '/egg-inwards/:id',
   requirePermission('hatchery_inward.delete'),
   hatcheryEggInwardController.deleteEggInward
+);
+
+// Phase 3A: Egg Grading & Fumigation
+router.get(
+  '/egg-gradings/next-code',
+  requirePermission('hatchery_inward.create'),
+  hatcheryGradingFumigationController.previewGradingNumber
+);
+router.get(
+  '/egg-gradings/eligible-inwards',
+  requirePermission('hatchery_inward.read', 'hatchery_inward.create', 'hatchery_inward.update'),
+  hatcheryGradingFumigationController.listEligibleInwards
+);
+router.get(
+  '/egg-gradings',
+  requirePermission('hatchery_inward.read'),
+  hatcheryGradingFumigationController.listEggGradings
+);
+router.get(
+  '/egg-gradings/:id',
+  requirePermission('hatchery_inward.read'),
+  hatcheryGradingFumigationController.getEggGrading
+);
+router.post(
+  '/egg-gradings',
+  requirePermission('hatchery_inward.create'),
+  hatcheryGradingFumigationController.createEggGrading
+);
+router.put(
+  '/egg-gradings/:id',
+  requirePermission('hatchery_inward.update'),
+  hatcheryGradingFumigationController.updateEggGrading
+);
+router.patch(
+  '/egg-gradings/:id/approve',
+  requirePermission('hatchery_inward.approve'),
+  hatcheryGradingFumigationController.approveEggGrading
+);
+router.delete(
+  '/egg-gradings/:id',
+  requirePermission('hatchery_inward.delete'),
+  hatcheryGradingFumigationController.deleteEggGrading
+);
+
+router.get(
+  '/fumigations/next-code',
+  requirePermission('hatchery_inward.create'),
+  hatcheryGradingFumigationController.previewFumigationNumber
+);
+router.get(
+  '/fumigations',
+  requirePermission('hatchery_inward.read'),
+  hatcheryGradingFumigationController.listFumigations
+);
+router.get(
+  '/fumigations/:id',
+  requirePermission('hatchery_inward.read'),
+  hatcheryGradingFumigationController.getFumigation
+);
+router.post(
+  '/fumigations',
+  requirePermission('hatchery_inward.create'),
+  hatcheryGradingFumigationController.createFumigation
+);
+router.delete(
+  '/fumigations/:id',
+  requirePermission('hatchery_inward.delete'),
+  hatcheryGradingFumigationController.deleteFumigation
+);
+
+// Phase 3B: Incubation Batches, Setter Loading, Environment Logs, Candling & Hatcher Transfer
+router.get(
+  '/batches/next-code',
+  requirePermission('hatchery_incubation.create'),
+  hatcheryIncubationController.previewBatchNumber
+);
+router.get(
+  '/batches/eligible-gradings',
+  requirePermission('hatchery_incubation.read', 'hatchery_incubation.create'),
+  hatcheryIncubationController.listEligibleGradings
+);
+router.get(
+  '/batches/machine-capacity',
+  requirePermission('hatchery_incubation.read', 'hatchery_incubation.create'),
+  hatcheryIncubationController.getMachineCapacityOverview
+);
+router.get(
+  '/batches',
+  requirePermission('hatchery_incubation.read'),
+  hatcheryIncubationController.listBatches
+);
+router.get(
+  '/batches/:id',
+  requirePermission('hatchery_incubation.read'),
+  hatcheryIncubationController.getBatchDetail
+);
+router.post(
+  '/batches',
+  requirePermission('hatchery_incubation.create'),
+  hatcheryIncubationController.createBatch
+);
+router.patch(
+  '/batches/:id/lifecycle',
+  requirePermission('hatchery_incubation.update', 'hatchery_incubation.approve'),
+  hatcheryIncubationController.transitionLifecycle
+);
+router.delete(
+  '/batches/:id',
+  requirePermission('hatchery_incubation.delete'),
+  hatcheryIncubationController.deleteBatch
+);
+
+router.get(
+  '/setter-loadings',
+  requirePermission('hatchery_incubation.read'),
+  hatcheryIncubationController.listSetterLoadings
+);
+router.post(
+  '/setter-loadings',
+  requirePermission('hatchery_incubation.create'),
+  hatcheryIncubationController.createSetterLoading
+);
+
+router.get(
+  '/environment-logs',
+  requirePermission('hatchery_incubation.read'),
+  hatcheryIncubationController.listEnvironmentLogs
+);
+router.post(
+  '/environment-logs',
+  requirePermission('hatchery_incubation.create'),
+  hatcheryIncubationController.createEnvironmentLog
+);
+
+router.get(
+  '/candling-audits',
+  requirePermission('hatchery_candling.read'),
+  hatcheryIncubationController.listCandlingAudits
+);
+router.post(
+  '/candling-audits',
+  requirePermission('hatchery_candling.create'),
+  hatcheryIncubationController.createCandlingAudit
+);
+
+router.get(
+  '/hatcher-transfers',
+  requirePermission('hatchery_incubation.read'),
+  hatcheryIncubationController.listHatcherTransfers
+);
+router.post(
+  '/hatcher-transfers',
+  requirePermission('hatchery_incubation.create'),
+  hatcheryIncubationController.createHatcherTransfer
 );
 
 export default router;

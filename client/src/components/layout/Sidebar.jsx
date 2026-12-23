@@ -180,6 +180,15 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       ) {
         keysToExpand.push('hatchery_masters');
       }
+      if (
+        location.pathname.startsWith('/hatchery/batches') ||
+        location.pathname.startsWith('/hatchery/setter-loading') ||
+        location.pathname.startsWith('/hatchery/environment-logs') ||
+        location.pathname.startsWith('/hatchery/candling') ||
+        location.pathname.startsWith('/hatchery/hatcher-transfer')
+      ) {
+        keysToExpand.push('hatchery_lifecycle');
+      }
     }
     if (isAdminActive) keysToExpand.push('administration');
 

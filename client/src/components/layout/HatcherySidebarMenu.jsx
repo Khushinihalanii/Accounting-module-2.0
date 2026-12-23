@@ -9,6 +9,11 @@ import {
   Thermometer,
   Boxes,
   PackageCheck,
+  Filter,
+  Wind,
+  Activity,
+  Eye,
+  ArrowRightLeft,
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
@@ -82,16 +87,68 @@ export default function HatcherySidebarMenu({ accordion }) {
       icon: PackageCheck,
       permission: 'hatchery_inward.read',
     },
+    {
+      path: '/hatchery/egg-grading',
+      label: 'Egg Grading',
+      icon: Filter,
+      permission: 'hatchery_inward.read',
+    },
+    {
+      path: '/hatchery/fumigation',
+      label: 'Fumigation',
+      icon: Wind,
+      permission: 'hatchery_inward.read',
+    },
   ].filter((item) => canAccess(item.permission));
 
-  if (topItems.length === 0 && masterItems.length === 0 && operationItems.length === 0) {
+  const lifecycleItems = [
+    {
+      path: '/hatchery/batches',
+      label: 'Incubation Batches',
+      icon: Layers,
+      permission: 'hatchery_incubation.read',
+    },
+    {
+      path: '/hatchery/setter-loading',
+      label: 'Setter Loading',
+      icon: Cpu,
+      permission: 'hatchery_incubation.read',
+    },
+    {
+      path: '/hatchery/environment-logs',
+      label: 'Environment Logs',
+      icon: Thermometer,
+      permission: 'hatchery_incubation.read',
+    },
+    {
+      path: '/hatchery/candling',
+      label: 'Candling Audit',
+      icon: Eye,
+      permission: 'hatchery_candling.read',
+    },
+    {
+      path: '/hatchery/hatcher-transfer',
+      label: 'Hatcher Transfer',
+      icon: ArrowRightLeft,
+      permission: 'hatchery_incubation.read',
+    },
+  ].filter((item) => canAccess(item.permission));
+
+  if (
+    topItems.length === 0 &&
+    masterItems.length === 0 &&
+    operationItems.length === 0 &&
+    lifecycleItems.length === 0
+  ) {
     return null;
   }
 
   const sectionOpen = isOpen('hatchery_module');
   const mastersOpen = isOpen('hatchery_masters');
+  const lifecycleOpen = isOpen('hatchery_lifecycle');
   const isSectionActive = location.pathname.startsWith('/hatchery');
   const isMastersActive = masterItems.some((item) => location.pathname.startsWith(item.path));
+  const isLifecycleActive = lifecycleItems.some((item) => location.pathname.startsWith(item.path));
 
   return (
     <div style={{ marginTop: '0.5rem' }}>
@@ -209,6 +266,48 @@ export default function HatcherySidebarMenu({ accordion }) {
               </NavLink>
             );
           })}
+
+          {lifecycleItems.length > 0 && (
+            <div className="nav-subblock">
+              <button
+                type="button"
+                aria-expanded={lifecycleOpen}
+                onClick={() => toggle('hatchery_lifecycle')}
+                className={`nav-item nav-group-toggle nav-group-toggle--level1 ${isLifecycleActive ? 'is-parent-active' : ''}`}
+                title="Expand or collapse Incubation Lifecycle"
+              >
+                <div className="nav-item-main">
+                  <Activity size={15} aria-hidden="true" />
+                  <span className="nav-item-label">Incubation Lifecycle</span>
+                </div>
+                {lifecycleOpen ? (
+                  <ChevronDown size={13} className="nav-chevron" aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={13} className="nav-chevron" aria-hidden="true" />
+                )}
+              </button>
+
+              {lifecycleOpen && (
+                <div className="nav-subtree nav-subtree--leaf">
+                  {lifecycleItems.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <NavLink
+                        key={item.path}
+                        to={item.path}
+                        end={Boolean(item.end)}
+                        title={item.label}
+                        className={({ isActive }) => `nav-item nav-item--sub ${isActive ? 'active' : ''}`}
+                      >
+                        <Icon size={14} aria-hidden="true" />
+                        <span className="nav-item-label">{item.label}</span>
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -167,4 +167,120 @@ export const hatcheryApi = {
         method: 'DELETE',
       }),
   },
+
+  // Phase 3A: Egg Grading & Fumigation
+  eggGradings: {
+    getNextCode: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-gradings/next-code${buildQuery(params)}`),
+    listEligibleInwards: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-gradings/eligible-inwards${buildQuery(params)}`),
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-gradings${buildQuery(params)}`),
+    get: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-gradings/${id}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-gradings`, {
+        method: 'POST',
+        body: data,
+      }),
+    update: (companyId, id, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-gradings/${id}`, {
+        method: 'PUT',
+        body: data,
+      }),
+    approve: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-gradings/${id}/approve`, {
+        method: 'PATCH',
+      }),
+    remove: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/egg-gradings/${id}`, {
+        method: 'DELETE',
+      }),
+  },
+
+  fumigations: {
+    getNextCode: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/fumigations/next-code${buildQuery(params)}`),
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/fumigations${buildQuery(params)}`),
+    get: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/fumigations/${id}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/fumigations`, {
+        method: 'POST',
+        body: data,
+      }),
+    remove: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/fumigations/${id}`, {
+        method: 'DELETE',
+      }),
+  },
+
+  // Phase 3B: Incubation Batch & Lifecycle Operations
+  batches: {
+    getNextCode: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/batches/next-code${buildQuery(params)}`),
+    listEligibleGradings: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/batches/eligible-gradings${buildQuery(params)}`),
+    getMachineCapacity: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/batches/machine-capacity${buildQuery(params)}`),
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/batches${buildQuery(params)}`),
+    getDetail: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/batches/${id}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/batches`, {
+        method: 'POST',
+        body: data,
+      }),
+    transitionLifecycle: (companyId, id, lifecycleStatus, remarks = '') =>
+      apiRequest(`/companies/${companyId}/hatchery/batches/${id}/lifecycle`, {
+        method: 'PATCH',
+        body: { lifecycleStatus, remarks },
+      }),
+    remove: (companyId, id) =>
+      apiRequest(`/companies/${companyId}/hatchery/batches/${id}`, {
+        method: 'DELETE',
+      }),
+  },
+
+  setterLoadings: {
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/setter-loadings${buildQuery(params)}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/setter-loadings`, {
+        method: 'POST',
+        body: data,
+      }),
+  },
+
+  environmentLogs: {
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/environment-logs${buildQuery(params)}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/environment-logs`, {
+        method: 'POST',
+        body: data,
+      }),
+  },
+
+  candlingAudits: {
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/candling-audits${buildQuery(params)}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/candling-audits`, {
+        method: 'POST',
+        body: data,
+      }),
+  },
+
+  hatcherTransfers: {
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/hatcher-transfers${buildQuery(params)}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/hatcher-transfers`, {
+        method: 'POST',
+        body: data,
+      }),
+  },
 };
