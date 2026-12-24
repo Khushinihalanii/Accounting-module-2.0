@@ -43,7 +43,24 @@ export function parseOriginList(...values) {
   );
 }
 
+/**
+ * Super Admin creation over HTTP exists only for the automated test suite.
+ * It is off by default, always off in production, and validateEnv() refuses to
+ * start a real server while the flag is set. Use `npm run setup:admin` instead.
+ */
+export function isTestOnlyWebSuperAdminSetupEnabled() {
+  return (
+    process.env.TEST_ONLY_WEB_SUPER_ADMIN_SETUP === 'true' &&
+    process.env.NODE_ENV !== 'production'
+  );
+}
+
 export function validateEnv() {
+  if (process.env.TEST_ONLY_WEB_SUPER_ADMIN_SETUP) {
+    throw new Error(
+      'FATAL CONFIGURATION ERROR: TEST_ONLY_WEB_SUPER_ADMIN_SETUP is reserved for automated tests and must not be set on a running server.'
+    );
+  }
   const missing = requiredEnvVars.filter((key) => !process.env[key]?.trim());
   if (missing.length > 0) {
     const errorMsg = `FATAL CONFIGURATION ERROR: Missing required environment variable(s): ${missing.join(', ')}`;

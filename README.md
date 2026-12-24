@@ -134,18 +134,20 @@ To connect FIDS ERP to MongoDB Atlas:
 
 FIDS Accounting ERP does **not** hardcode default passwords. The initial Super Admin account is initialized via a secure bootstrap process:
 
-### Option A: Via Browser UI (Recommended)
-1. Start the server and client.
-2. Navigate to `http://localhost:5173/setup`.
-3. Provide your name, email, chosen master password, and the `SUPER_ADMIN_SETUP_KEY` defined in `server/.env`.
-4. Once completed, the bootstrap endpoint is **permanently locked** against unauthorized re-initialization.
+There is no web setup page. The Super Admin can only be created by someone with shell access to the server:
 
-### Option B: Via CLI Command
-Run the setup script inside `server/` with `ADMIN_PASSWORD` configured:
-```bash
-cd server
-ADMIN_PASSWORD=<your_password> npm run setup:admin
-```
+1. Check that `MONGODB_URI` points to the intended database, and set `SUPER_ADMIN_SETUP_KEY`.
+2. Run the setup script inside `server/`, repeating the database name to confirm it:
+   ```bash
+   cd server
+   read -rs ADMIN_PASSWORD && export ADMIN_PASSWORD
+   npm run setup:admin -- --confirm-db=<database_name>
+   unset ADMIN_PASSWORD
+   ```
+3. Remove `SUPER_ADMIN_SETUP_KEY` from the server configuration.
+
+The script does nothing if a Super Admin already exists. If the database has other users but no Super Admin, it stops: check for a wrong `MONGODB_URI` first, and add `--allow-existing-users` only if a new Super Admin is really intended.
+
 Canonical Super Admin email is `Admin@fids.local` (stored lowercase as `admin@fids.local`).
 
 ---
@@ -188,8 +190,8 @@ All responses conform to standard JSON envelopes:
 - `GET /api/health/db` — Live MongoDB connection ping (returns 200 or 503).
 
 ### Authentication
-- `POST /api/auth/setup-admin` — Initial Super Admin bootstrap (protected by setup key).
-- `GET /api/auth/setup-status` — Checks if initial setup is complete.
+- `POST /api/auth/setup-admin` — Disabled (404) on every running server; enabled only inside `npm test`.
+- `GET /api/auth/setup-status` — Always reports complete; kept only for browser tabs running an older frontend.
 - `POST /api/auth/login` — Sign in with email & password (rate-limited).
 - `POST /api/auth/logout` — Revokes session and clears HTTP-only cookie.
 - `GET /api/auth/me` — Current authenticated session, roles, and company scope.

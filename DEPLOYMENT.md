@@ -80,7 +80,7 @@ Existing MongoDB Atlas Cluster
 | `JWT_SECRET` | **Yes** | *(64+ char random secret)* | Signing secret for JWT authentication tokens. |
 | `JWT_EXPIRES_IN` | Optional | `24h` | JWT expiry duration. |
 | `SESSION_SECRET` | **Recommended** | *(64+ char random secret)* | Cookie parser signing secret. |
-| `SUPER_ADMIN_SETUP_KEY` | Optional | *(Random setup key)* | Used only if bootstrapping the very first Super Admin on an empty DB. |
+| `SUPER_ADMIN_SETUP_KEY` | Optional | *(Random setup key)* | Set only while running `npm run setup:admin` on the server for the very first Super Admin (see README), then remove it. There is no web setup page. |
 | `BREEDER_ALLOW_TEST_MASTERS` | **Yes** | `false` | Keeps temporary Breeder `TEST` masters disabled in production. |
 
 ### Frontend (`client/` on Vercel)

@@ -13,7 +13,7 @@ import {
   CANONICAL_SUPER_ADMIN_EMAIL,
   CANONICAL_SUPER_ADMIN_DISPLAY_EMAIL,
 } from '../services/bootstrapService.js';
-import { env } from '../config/env.js';
+import { env, isTestOnlyWebSuperAdminSetupEnabled } from '../config/env.js';
 import { getOrCreateGlobalSettings } from '../models/SystemSettings.js';
 import Company from '../models/Company.js';
 import {
@@ -76,6 +76,11 @@ function maskEmail(str) {
 }
 
 export async function checkSetupStatus(req, res, next) {
+  // Constant answer: never reveals publicly whether a Super Admin exists. The route is kept so
+  // browser tabs still running the previous frontend are not signed out during a deployment.
+  if (!isTestOnlyWebSuperAdminSetupEnabled()) {
+    return successResponse(res, { isSetupComplete: true });
+  }
   try {
     const isComplete = await hasSuperAdmin();
     return successResponse(res, { isSetupComplete: isComplete });
@@ -95,6 +100,10 @@ export async function checkSetupStatus(req, res, next) {
 }
 
 export async function setupSuperAdmin(req, res, next) {
+  // Super Admin provisioning is server-side only (npm run setup:admin)
+  if (!isTestOnlyWebSuperAdminSetupEnabled()) {
+    return errorResponse(res, 'Resource not found.', 'NOT_FOUND', 404);
+  }
   try {
     const isComplete = await hasSuperAdmin();
     if (isComplete) {

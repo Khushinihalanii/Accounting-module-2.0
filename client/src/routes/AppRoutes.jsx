@@ -4,7 +4,6 @@ import { useAuth } from '../context/AuthContext.jsx';
 import AppLayout from '../components/layout/AppLayout.jsx';
 import LoginPage from '../pages/LoginPage.jsx';
 import ForcePasswordChangeScreen from '../components/auth/ForcePasswordChangeScreen.jsx';
-import SetupAdminPage from '../pages/SetupAdminPage.jsx';
 import DashboardPage from '../pages/DashboardPage.jsx';
 import CompaniesPage from '../pages/CompaniesPage.jsx';
 import GroupsPage from '../pages/GroupsPage.jsx';
@@ -225,7 +224,6 @@ export default function AppRoutes() {
         path="/breeder/login"
         element={<Navigate to="/login" replace state={{ from: { pathname: '/breeder' } }} />}
       />
-      <Route path="/setup" element={<SetupAdminPage />} />
 
       {/* Unified ERP Application Shell (Accounting + Breeder Integrated) */}
       <Route
