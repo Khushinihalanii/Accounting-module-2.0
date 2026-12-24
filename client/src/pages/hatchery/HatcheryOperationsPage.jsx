@@ -26,8 +26,9 @@ import {
   CandlingStagePanel,
   HatcherTransferStagePanel,
   ChickPulloutStagePanel,
-  FutureStagePlaceholderPanel,
 } from '../../components/hatchery/IncubationStagesPanel.jsx';
+import VaccinationPackingStagePanel from '../../components/hatchery/VaccinationPackingStagePanel.jsx';
+import DocDispatchStagePanel from '../../components/hatchery/DocDispatchStagePanel.jsx';
 import BatchHistoryPanel from '../../components/hatchery/BatchHistoryPanel.jsx';
 
 const LIFECYCLE_STAGES = [
@@ -38,8 +39,8 @@ const LIFECYCLE_STAGES = [
   { key: 'candling', step: 5, label: 'Candling', future: false },
   { key: 'hatcher_transfer', step: 6, label: 'Hatcher Transfer', future: false },
   { key: 'chick_pullout', step: 7, label: 'Chick Pullout & Grading', future: false },
-  { key: 'vaccination_packing', step: 8, label: 'Vaccination & Packing', future: true },
-  { key: 'doc_dispatch', step: 9, label: 'DOC Dispatch', future: true },
+  { key: 'vaccination_packing', step: 8, label: 'Vaccination & Packing', future: false },
+  { key: 'doc_dispatch', step: 9, label: 'DOC Dispatch', future: false },
 ];
 
 function formatInt(v) {
@@ -60,8 +61,13 @@ function deriveCurrentStageKey({ inward, gradingsForInward = [], batch }) {
       case 'Transferred to Hatcher':
         return 'hatcher_transfer';
       case 'In Hatcher':
-      case 'Pullout Completed':
         return 'chick_pullout';
+      case 'Pullout Completed':
+        return 'vaccination_packing';
+      case 'Vaccination & Packing Completed':
+      case 'Partially Dispatched':
+      case 'DOC Dispatched':
+        return 'doc_dispatch';
       default:
         return 'setter_loading';
     }
@@ -124,6 +130,13 @@ export default function HatcheryOperationsPage() {
         canUpdate:
           hasPermission('hatchery_pullout.update') ||
           hasPermission('hatchery_pullout.approve'),
+      },
+      vaccinationPacking: {
+        canRead: hasPermission('hatchery_vaccination_packing.read'),
+        canCreate: hasPermission('hatchery_vaccination_packing.create'),
+        canUpdate:
+          hasPermission('hatchery_vaccination_packing.update') ||
+          hasPermission('hatchery_vaccination_packing.approve'),
       },
     }),
     [hasPermission]
@@ -392,14 +405,56 @@ export default function HatcheryOperationsPage() {
       hasBatch || gradingsForCurrentInward.some((g) => g.status === 'approved' && Number(g.settableEggs || 0) > 0);
     const batchStatus = currentBatch?.lifecycleStatus || '';
     const hasSetterLoaded = Boolean(currentBatch && Number(currentBatch.eggsLoadedInSetter || 0) > 0);
-    const hasCandled = Boolean(currentBatch && ['Candling Completed', 'Ready for Transfer', 'Transferred to Hatcher', 'In Hatcher'].includes(batchStatus));
+    const hasCandled = Boolean(
+      currentBatch &&
+        [
+          'Candling Completed',
+          'Ready for Transfer',
+          'Transferred to Hatcher',
+          'In Hatcher',
+          'Pullout Completed',
+          'Vaccination & Packing Completed',
+          'Partially Dispatched',
+          'DOC Dispatched',
+        ].includes(batchStatus)
+    );
     const readyOrTransferred = Boolean(
       currentBatch &&
-        ['Ready for Transfer', 'Transferred to Hatcher', 'In Hatcher', 'Pullout Completed'].includes(batchStatus)
+        [
+          'Ready for Transfer',
+          'Transferred to Hatcher',
+          'In Hatcher',
+          'Pullout Completed',
+          'Vaccination & Packing Completed',
+          'Partially Dispatched',
+          'DOC Dispatched',
+        ].includes(batchStatus)
     );
     const transferredDone = Boolean(
       currentBatch &&
-        ['Transferred to Hatcher', 'In Hatcher', 'Pullout Completed'].includes(batchStatus)
+        [
+          'Transferred to Hatcher',
+          'In Hatcher',
+          'Pullout Completed',
+          'Vaccination & Packing Completed',
+          'Partially Dispatched',
+          'DOC Dispatched',
+        ].includes(batchStatus)
+    );
+    const pulloutDone = Boolean(
+      currentBatch &&
+        [
+          'Pullout Completed',
+          'Vaccination & Packing Completed',
+          'Partially Dispatched',
+          'DOC Dispatched',
+        ].includes(batchStatus)
+    );
+    const vaccinationDone = Boolean(
+      currentBatch &&
+        ['Vaccination & Packing Completed', 'Partially Dispatched', 'DOC Dispatched'].includes(
+          batchStatus
+        )
     );
 
     // 1. Egg Inward
@@ -456,7 +511,7 @@ export default function HatcheryOperationsPage() {
       };
     } else if (
       batchStatus === 'In Hatcher' ||
-      batchStatus === 'Pullout Completed' ||
+      pulloutDone ||
       (transferredDone && Number(currentBatch.fertileEggs || 0) <= Number(currentBatch.eggsTransferredToHatcher || 0))
     ) {
       states.hatcher_transfer = { status: 'completed', eligible: true };
@@ -465,7 +520,7 @@ export default function HatcheryOperationsPage() {
     }
 
     // 7. Chick Pullout & Grading
-    if (batchStatus === 'Pullout Completed') {
+    if (pulloutDone) {
       states.chick_pullout = { status: 'completed', eligible: true };
     } else if (batchStatus === 'In Hatcher') {
       states.chick_pullout = { status: 'current', eligible: true };
@@ -477,9 +532,31 @@ export default function HatcheryOperationsPage() {
       };
     }
 
-    // 8-9 remain upcoming
-    states.vaccination_packing = { status: 'future', eligible: true };
-    states.doc_dispatch = { status: 'future', eligible: true };
+    // 8. Vaccination & Packing
+    if (vaccinationDone) {
+      states.vaccination_packing = { status: 'completed', eligible: true };
+    } else if (batchStatus === 'Pullout Completed') {
+      states.vaccination_packing = { status: 'current', eligible: true };
+    } else {
+      states.vaccination_packing = {
+        status: 'locked',
+        eligible: false,
+        reason: 'Complete Step 7 Chick Pullout & Grading first.',
+      };
+    }
+
+    // 9. DOC Dispatch
+    if (batchStatus === 'DOC Dispatched') {
+      states.doc_dispatch = { status: 'completed', eligible: true };
+    } else if (vaccinationDone) {
+      states.doc_dispatch = { status: 'current', eligible: true };
+    } else {
+      states.doc_dispatch = {
+        status: 'locked',
+        eligible: false,
+        reason: 'Complete Step 8 Vaccination & Packing first.',
+      };
+    }
 
     return states;
   }, [currentInward, gradingsForCurrentInward, currentBatch, selectedBatchDetail?.environmentLogs]);
@@ -876,11 +953,45 @@ export default function HatcheryOperationsPage() {
               await loadWorkspaceData();
               await loadSelectedBatchDetail();
             }}
+            onAdvanceStage={(nextKey) => setSelectedStageKey(nextKey)}
           />
         )}
 
-        {(selectedStageKey === 'vaccination_packing' || selectedStageKey === 'doc_dispatch') && (
-          <FutureStagePlaceholderPanel stageTitle={currentStageMeta.label} />
+        {selectedStageKey === 'vaccination_packing' && currentBatch && (
+          <VaccinationPackingStagePanel
+            companyId={companyId}
+            branchId={effectiveBranchId}
+            batch={currentBatch}
+            pullouts={selectedBatchDetail?.pullouts || []}
+            vaccinationPackings={selectedBatchDetail?.vaccinationPackings || []}
+            lookups={lookups}
+            employees={lookups?.employees || masterOptions.employees || []}
+            permissions={permissions.vaccinationPacking}
+            notify={notify}
+            onChanged={async () => {
+              await loadWorkspaceData();
+              await loadSelectedBatchDetail();
+            }}
+            onAdvanceStage={(nextKey) => setSelectedStageKey(nextKey)}
+          />
+        )}
+
+        {selectedStageKey === 'doc_dispatch' && currentBatch && (
+          <DocDispatchStagePanel
+            companyId={companyId}
+            branchId={effectiveBranchId}
+            batch={currentBatch}
+            vaccinationPackings={selectedBatchDetail?.vaccinationPackings || []}
+            docDispatches={selectedBatchDetail?.docDispatches || []}
+            lookups={lookups}
+            employees={lookups?.employees || masterOptions.employees || []}
+            permissions={permissions.vaccinationPacking}
+            notify={notify}
+            onChanged={async () => {
+              await loadWorkspaceData();
+              await loadSelectedBatchDetail();
+            }}
+          />
         )}
       </div>
 

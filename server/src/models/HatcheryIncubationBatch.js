@@ -10,6 +10,9 @@ export const INCUBATION_LIFECYCLE_STATUSES = [
   'Transferred to Hatcher',
   'In Hatcher',
   'Pullout Completed',
+  'Vaccination & Packing Completed',
+  'Partially Dispatched',
+  'DOC Dispatched',
 ];
 
 const batchSourceSchema = new Schema(
@@ -212,6 +215,7 @@ const hatcheryIncubationBatchSchema = new Schema(
     rottenExplodedEggs: { type: Number, default: 0, min: 0 },
     fertilityPct: { type: Number, default: 0, min: 0, max: 100 },
     eggsTransferredToHatcher: { type: Number, default: 0, min: 0 },
+    totalDocsDispatched: { type: Number, default: 0, min: 0 },
 
     lifecycleStatus: {
       type: String,

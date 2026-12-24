@@ -9,6 +9,7 @@ import {
   Thermometer,
   Boxes,
   Activity,
+  FileBarChart2,
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
@@ -82,8 +83,9 @@ export default function HatcherySidebarMenu({ accordion }) {
   ].filter((item) => canAccess(item.permission));
 
   const showOperations = canAccess(HATCHERY_OPERATIONS_READ_PERMISSIONS);
+  const showReports = canAccess('hatchery_reports.read');
 
-  if (topItems.length === 0 && masterItems.length === 0 && !showOperations) {
+  if (topItems.length === 0 && masterItems.length === 0 && !showOperations && !showReports) {
     return null;
   }
 
@@ -201,6 +203,18 @@ export default function HatcherySidebarMenu({ accordion }) {
             >
               <Activity size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
               <span className="nav-item-label">Hatchery Operations</span>
+            </NavLink>
+          )}
+
+          {showReports && (
+            <NavLink
+              to="/hatchery/reports"
+              title="Hatchery Reports"
+              className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              style={{ padding: '0.42rem 0.65rem', fontSize: '0.83rem' }}
+            >
+              <FileBarChart2 size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
+              <span className="nav-item-label">Hatchery Reports</span>
             </NavLink>
           )}
         </div>

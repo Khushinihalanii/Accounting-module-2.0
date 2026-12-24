@@ -373,7 +373,7 @@ export default function HatcheryMachinesPage() {
             <tbody>
               {machines.map((m) => (
                 <tr key={m._id}>
-                  <td style={{ fontWeight: 600, fontFamily: 'monospace' }}>{m.machineCode}</td>
+                  <td style={{ fontWeight: 600, fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{m.machineCode}</td>
                   <td style={{ fontWeight: 600 }}>{m.machineName}</td>
                   <td>
                     <span
@@ -407,20 +407,22 @@ export default function HatcheryMachinesPage() {
                       {m.status === 'active' ? 'Active' : 'Inactive'}
                     </span>
                   </td>
-                  <td>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem' }}>
-                      <button type="button" className="btn-icon" title="View Details" onClick={() => setViewing(m)}>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <div style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: '0.35rem', width: '100%' }}>
+                      <button type="button" className="btn-icon" title="View Details" aria-label={`View ${m.machineCode}`} onClick={() => setViewing(m)}>
                         <Eye size={15} />
                       </button>
                       {canUpdate && (
                         <>
-                          <button type="button" className="btn-icon" title="Edit Machine" onClick={() => openEditModal(m)}>
+                          <button type="button" className="btn-icon" style={{ color: '#2563eb' }} title="Edit Machine" aria-label={`Edit ${m.machineCode}`} onClick={() => openEditModal(m)}>
                             <Edit2 size={15} />
                           </button>
                           <button
                             type="button"
                             className="btn-icon"
+                            style={{ color: m.status === 'active' ? '#d97706' : '#059669' }}
                             title={m.status === 'active' ? 'Deactivate' : 'Activate'}
+                            aria-label={`${m.status === 'active' ? 'Deactivate' : 'Activate'} ${m.machineCode}`}
                             onClick={() => handleToggleStatus(m)}
                           >
                             <Power size={15} />
@@ -428,7 +430,7 @@ export default function HatcheryMachinesPage() {
                         </>
                       )}
                       {canDelete && (
-                        <button type="button" className="btn-icon" title="Delete Machine" onClick={() => setDeleteTarget(m)}>
+                        <button type="button" className="btn-icon" style={{ color: '#dc2626' }} title="Delete Machine" aria-label={`Delete ${m.machineCode}`} onClick={() => setDeleteTarget(m)}>
                           <Trash2 size={15} />
                         </button>
                       )}

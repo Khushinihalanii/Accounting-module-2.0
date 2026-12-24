@@ -83,7 +83,7 @@ const hatcheryHatcherTransferSchema = new Schema(
     operatorEmployee: {
       type: Schema.Types.ObjectId,
       ref: 'Employee',
-      required: [true, 'Transfer operator (Employee) is required'],
+      default: null,
       index: true,
     },
     remarks: {

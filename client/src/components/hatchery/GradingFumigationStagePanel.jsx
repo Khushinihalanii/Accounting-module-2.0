@@ -158,7 +158,6 @@ export default function GradingFumigationStagePanel({
     if (!(Number(fumForm.quantity) > 0)) return setFumError('Quantity must be greater than zero.');
     if (!fumForm.unit.trim()) return setFumError('Unit is required.');
     if (fumForm.endTime <= fumForm.startTime) return setFumError('End time must be later than start time.');
-    if (!fumForm.performedByEmployee) return setFumError('Performed By employee is required.');
 
     setSavingFum(true);
     try {
@@ -172,7 +171,7 @@ export default function GradingFumigationStagePanel({
         unit: fumForm.unit.trim(),
         startTime: fumForm.startTime,
         endTime: fumForm.endTime,
-        performedByEmployee: fumForm.performedByEmployee,
+        performedByEmployee: fumForm.performedByEmployee || null,
         remarks: fumForm.remarks.trim(),
       });
       notify.success('Fumigation log recorded (no stock deductions applied).');
@@ -357,8 +356,8 @@ export default function GradingFumigationStagePanel({
               <div className="form-group"><label className="form-label">Start Time *</label><input type="time" className="form-control" value={fumForm.startTime} onChange={(e) => setFumForm((p) => ({ ...p, startTime: e.target.value }))} required /></div>
               <div className="form-group"><label className="form-label">End Time *</label><input type="time" className="form-control" value={fumForm.endTime} onChange={(e) => setFumForm((p) => ({ ...p, endTime: e.target.value }))} required /></div>
               <div className="form-group">
-                <label className="form-label">Performed By *</label>
-                <select className="form-control" value={fumForm.performedByEmployee} onChange={(e) => setFumForm((p) => ({ ...p, performedByEmployee: e.target.value }))} required>
+                <label className="form-label">Performed By (Optional)</label>
+                <select className="form-control" value={fumForm.performedByEmployee} onChange={(e) => setFumForm((p) => ({ ...p, performedByEmployee: e.target.value }))}>
                   <option value="">Select Employee...</option>
                   {employees.map((emp) => <option key={emp._id} value={emp._id}>{emp.fullName} ({emp.employeeCode})</option>)}
                 </select>

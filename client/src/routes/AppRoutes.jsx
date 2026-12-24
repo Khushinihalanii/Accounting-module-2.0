@@ -85,6 +85,7 @@ import HatcheryMachinesPage from '../pages/hatchery/HatcheryMachinesPage.jsx';
 import HatcheryIncubationSettingsPage from '../pages/hatchery/HatcheryIncubationSettingsPage.jsx';
 import HatcheryTestInventoryPage from '../pages/hatchery/HatcheryTestInventoryPage.jsx';
 import HatcheryOperationsPage from '../pages/hatchery/HatcheryOperationsPage.jsx';
+import HatcheryReportsPage from '../pages/hatchery/HatcheryReportsPage.jsx';
 import {
   HATCHERY_READ_PERMISSIONS,
   HATCHERY_OPERATIONS_READ_PERMISSIONS,
@@ -1185,6 +1186,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission={HATCHERY_OPERATIONS_READ_PERMISSIONS} allowSuperAdmin>
               <HatcheryOperationsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="hatchery/reports"
+          element={
+            <ProtectedRoute permission="hatchery_reports.read" allowSuperAdmin>
+              <HatcheryReportsPage />
             </ProtectedRoute>
           }
         />

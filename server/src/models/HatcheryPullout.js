@@ -55,7 +55,7 @@ const hatcheryPulloutSchema = new Schema(
     operatorEmployee: {
       type: Schema.Types.ObjectId,
       ref: 'Employee',
-      required: [true, 'Pullout operator (Employee) is required'],
+      default: null,
       index: true,
     },
     totalEggsSet: {

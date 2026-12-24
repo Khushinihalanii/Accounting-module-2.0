@@ -108,7 +108,7 @@ const hatcheryEnvironmentLogSchema = new Schema(
     recordedByEmployee: {
       type: Schema.Types.ObjectId,
       ref: 'Employee',
-      required: [true, 'Recorded By (Employee) is required'],
+      default: null,
       index: true,
     },
     incubationSettingRef: {

@@ -32,9 +32,13 @@ function buildQuery(params = {}) {
 }
 
 export const hatcheryApi = {
-  // Foundation Context & Lookups
+  // Foundation Context, Dashboard, Reports & Lookups
   getContext: (companyId, params = {}) =>
     apiRequest(`/companies/${companyId}/hatchery/context${buildQuery(params)}`),
+  getDashboard: (companyId, params = {}) =>
+    apiRequest(`/companies/${companyId}/hatchery/dashboard${buildQuery(params)}`),
+  getReports: (companyId, params = {}) =>
+    apiRequest(`/companies/${companyId}/hatchery/reports${buildQuery(params)}`),
   verifyBranchWriteScope: (companyId, data = {}) =>
     apiRequest(`/companies/${companyId}/hatchery/branch-access-check`, {
       method: 'POST',
@@ -302,6 +306,38 @@ export const hatcheryApi = {
       }),
     update: (companyId, id, data) =>
       apiRequest(`/companies/${companyId}/hatchery/pullouts/${id}`, {
+        method: 'PATCH',
+        body: data,
+      }),
+  },
+
+  vaccinationPackings: {
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/vaccination-packings${buildQuery(params)}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/vaccination-packings`, {
+        method: 'POST',
+        body: data,
+      }),
+    update: (companyId, id, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/vaccination-packings/${id}`, {
+        method: 'PATCH',
+        body: data,
+      }),
+  },
+
+  docDispatches: {
+    getNextCode: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/doc-dispatches/next-code${buildQuery(params)}`),
+    list: (companyId, params = {}) =>
+      apiRequest(`/companies/${companyId}/hatchery/doc-dispatches${buildQuery(params)}`),
+    create: (companyId, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/doc-dispatches`, {
+        method: 'POST',
+        body: data,
+      }),
+    update: (companyId, id, data) =>
+      apiRequest(`/companies/${companyId}/hatchery/doc-dispatches/${id}`, {
         method: 'PATCH',
         body: data,
       }),

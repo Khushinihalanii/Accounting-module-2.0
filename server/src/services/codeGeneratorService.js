@@ -278,6 +278,22 @@ export const MASTER_CODE_CONFIG = {
     companyField: 'company',
     codeField: 'pulloutNumber',
   },
+  HatcheryVaccinationPacking: {
+    entityType: 'HatcheryVaccinationPacking',
+    entityPrefix: 'HVP',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'recordNumber',
+  },
+  HatcheryDocDispatch: {
+    entityType: 'HatcheryDocDispatch',
+    entityPrefix: 'HDD',
+    unitScoped: true,
+    padLength: 4,
+    companyField: 'company',
+    codeField: 'dispatchNumber',
+  },
   ManualBillAllocation: {
     entityType: 'ManualBillAllocation',
     entityPrefix: 'MBA',

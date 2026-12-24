@@ -347,7 +347,7 @@ export default function HatcheryTestInventoryPage() {
             <tbody>
               {items.map((item) => (
                 <tr key={item._id}>
-                  <td style={{ fontWeight: 600, fontFamily: 'monospace' }}>{item.code}</td>
+                  <td style={{ fontWeight: 600, fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{item.code}</td>
                   <td style={{ fontWeight: 600 }}>{item.name}</td>
                   <td>{TYPE_LABEL_MAP[item.optionType] || item.optionType}</td>
                   <td>{item.branch ? `${item.branch.name} (${item.branch.code})` : '—'}</td>
@@ -366,20 +366,27 @@ export default function HatcheryTestInventoryPage() {
                       {item.status === 'active' ? 'Active' : 'Inactive'}
                     </span>
                   </td>
-                  <td>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem' }}>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <div style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: '0.35rem', width: '100%' }}>
                       {canUpdate && (
                         <>
-                          <button type="button" className="btn-icon" title="Edit" onClick={() => openEditModal(item)}>
+                          <button type="button" className="btn-icon" style={{ color: '#2563eb' }} title="Edit" aria-label={`Edit ${item.code}`} onClick={() => openEditModal(item)}>
                             <Edit2 size={15} />
                           </button>
-                          <button type="button" className="btn-icon" title="Toggle Status" onClick={() => handleToggleStatus(item)}>
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            style={{ color: item.status === 'active' ? '#d97706' : '#059669' }}
+                            title={item.status === 'active' ? 'Deactivate' : 'Activate'}
+                            aria-label={`${item.status === 'active' ? 'Deactivate' : 'Activate'} ${item.code}`}
+                            onClick={() => handleToggleStatus(item)}
+                          >
                             <Power size={15} />
                           </button>
                         </>
                       )}
                       {canDelete && (
-                        <button type="button" className="btn-icon" title="Delete" onClick={() => setDeleteTarget(item)}>
+                        <button type="button" className="btn-icon" style={{ color: '#dc2626' }} title="Delete" aria-label={`Delete ${item.code}`} onClick={() => setDeleteTarget(item)}>
                           <Trash2 size={15} />
                         </button>
                       )}

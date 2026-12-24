@@ -131,7 +131,6 @@ export default function SetterLoadingStagePanel({
       if (!Number.isInteger(loadQty) || loadQty < 1 || loadQty > totalEggsInBatchSetup) {
         return setFormError(`Loaded eggs (${loadQty}) must be between 1 and ${totalEggsInBatchSetup}.`);
       }
-      if (!loadForm.operatorEmployee) return setFormError('Assigned Operator is required to load the Setter.');
     }
 
     setSaving(true);
@@ -160,7 +159,7 @@ export default function SetterLoadingStagePanel({
           trolleyCode: loadForm.trolleyCode.trim(),
           traysLoaded: Number(loadForm.traysLoaded || 0),
           eggsLoaded: loadQty,
-          operatorEmployee: loadForm.operatorEmployee,
+          operatorEmployee: loadForm.operatorEmployee || null,
           remarks: loadForm.remarks.trim(),
         });
         notify.success(`Batch ${newBatch.batchNumber} created and ${formatInt(loadQty)} eggs loaded into Setter.`);
@@ -185,7 +184,6 @@ export default function SetterLoadingStagePanel({
     if (!Number.isInteger(qty) || qty < 1) return setFormError('Loaded quantity must be a positive integer.');
     if (qty > rem) return setFormError(`Loaded eggs (${qty}) exceed remaining unloaded eggs (${rem}).`);
     if (!loadForm.setterMachine) return setFormError('Setter machine is required.');
-    if (!loadForm.operatorEmployee) return setFormError('Assigned Operator is required.');
 
     setSaving(true);
     try {
@@ -198,7 +196,7 @@ export default function SetterLoadingStagePanel({
         trolleyCode: loadForm.trolleyCode.trim(),
         traysLoaded: Number(loadForm.traysLoaded || 0),
         eggsLoaded: qty,
-        operatorEmployee: loadForm.operatorEmployee,
+        operatorEmployee: loadForm.operatorEmployee || null,
         remarks: loadForm.remarks.trim(),
       });
       notify.success(`Loaded ${formatInt(qty)} eggs into Setter for batch ${batch.batchNumber}.`);
@@ -318,8 +316,8 @@ export default function SetterLoadingStagePanel({
               <div className="form-group"><label className="form-label">Trays</label><input type="number" min={0} step={1} className="form-control" value={loadForm.traysLoaded} onChange={(e) => setLoadForm((p) => ({ ...p, traysLoaded: e.target.value }))} /></div>
               <div className="form-group"><label className="form-label">Trolley Ref</label><input type="text" className="form-control" value={loadForm.trolleyCode} onChange={(e) => setLoadForm((p) => ({ ...p, trolleyCode: e.target.value }))} /></div>
               <div className="form-group">
-                <label className="form-label">Operator *</label>
-                <select className="form-control" value={loadForm.operatorEmployee} onChange={(e) => setLoadForm((p) => ({ ...p, operatorEmployee: e.target.value }))} required>
+                <label className="form-label">Operator (Optional)</label>
+                <select className="form-control" value={loadForm.operatorEmployee} onChange={(e) => setLoadForm((p) => ({ ...p, operatorEmployee: e.target.value }))}>
                   <option value="">Select Operator...</option>
                   {branchEmployees.map((emp) => <option key={emp._id} value={emp._id}>{emp.fullName} ({emp.employeeCode})</option>)}
                 </select>
@@ -405,8 +403,8 @@ export default function SetterLoadingStagePanel({
             <div className="form-group"><label className="form-label">Trays Loaded</label><input type="number" min={0} step={1} className="form-control" value={loadForm.traysLoaded} onChange={(e) => setLoadForm((p) => ({ ...p, traysLoaded: e.target.value }))} /></div>
             <div className="form-group"><label className="form-label">Trolley Ref</label><input type="text" className="form-control" value={loadForm.trolleyCode} onChange={(e) => setLoadForm((p) => ({ ...p, trolleyCode: e.target.value }))} /></div>
             <div className="form-group">
-              <label className="form-label">Assigned Operator *</label>
-              <select className="form-control" value={loadForm.operatorEmployee} onChange={(e) => setLoadForm((p) => ({ ...p, operatorEmployee: e.target.value }))} required>
+              <label className="form-label">Assigned Operator (Optional)</label>
+              <select className="form-control" value={loadForm.operatorEmployee} onChange={(e) => setLoadForm((p) => ({ ...p, operatorEmployee: e.target.value }))}>
                 <option value="">Select Operator...</option>
                 {branchEmployees.map((emp) => <option key={emp._id} value={emp._id}>{emp.fullName} ({emp.employeeCode})</option>)}
               </select>

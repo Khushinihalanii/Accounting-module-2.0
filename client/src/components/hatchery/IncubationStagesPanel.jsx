@@ -69,7 +69,7 @@ export function EnvironmentMonitoringStagePanel({
     e.preventDefault();
     if (!companyId || saving) return;
     setFormError('');
-    if (!form.machine || !form.recordedByEmployee) return setFormError('Machine and Recorded By are required.');
+    if (!form.machine) return setFormError('Machine is required.');
     if (form.dryBulbTemp === '' || form.humidityPct === '') return setFormError('Dry bulb temp and humidity (%) are required.');
 
     setSaving(true);
@@ -88,7 +88,7 @@ export function EnvironmentMonitoringStagePanel({
         turningFrequencyCount: form.turningFrequencyCount !== '' ? Number(form.turningFrequencyCount) : null,
         airflowObservation: form.airflowObservation.trim(),
         co2Ppm: form.co2Ppm !== '' ? Number(form.co2Ppm) : null,
-        recordedByEmployee: form.recordedByEmployee,
+        recordedByEmployee: form.recordedByEmployee || null,
         remarks: form.remarks.trim(),
       });
       if (res?.log?.deviations?.hasDeviation) {
@@ -148,8 +148,8 @@ export function EnvironmentMonitoringStagePanel({
             </div>
             <div className="form-group"><label className="form-label">Airflow / Damper</label><input type="text" className="form-control" value={form.airflowObservation} onChange={(e) => setForm((p) => ({ ...p, airflowObservation: e.target.value }))} /></div>
             <div className="form-group">
-              <label className="form-label">Recorded By *</label>
-              <select className="form-control" value={form.recordedByEmployee} onChange={(e) => setForm((p) => ({ ...p, recordedByEmployee: e.target.value }))} required>
+              <label className="form-label">Recorded By (Optional)</label>
+              <select className="form-control" value={form.recordedByEmployee} onChange={(e) => setForm((p) => ({ ...p, recordedByEmployee: e.target.value }))}>
                 <option value="">Select Employee...</option>
                 {branchEmployees.map((emp) => <option key={emp._id} value={emp._id}>{emp.fullName} ({emp.employeeCode})</option>)}
               </select>
@@ -243,7 +243,6 @@ export function CandlingStagePanel({
     e.preventDefault();
     if (!companyId || saving) return;
     setFormError('');
-    if (!form.performedByEmployee) return setFormError('Performed By employee is required.');
     if (recon.inspected <= 0) return setFormError('Eggs inspected must be positive.');
     if (recon.diff !== 0) return setFormError(`Categories sum (${recon.catSum}) must equal Eggs Inspected (${recon.inspected}).`);
     if (recon.exceedsBatch) return setFormError(`Inspected exceeds loaded Setter quantity (${batch.eggsLoadedInSetter}).`);
@@ -259,7 +258,7 @@ export function CandlingStagePanel({
         infertileClearEggs: Number(form.infertileClearEggs || 0),
         earlyDeadEggs: Number(form.earlyDeadEggs || 0),
         rottenExplodedEggs: Number(form.rottenExplodedEggs || 0),
-        performedByEmployee: form.performedByEmployee,
+        performedByEmployee: form.performedByEmployee || null,
         remarks: form.remarks.trim(),
       });
       notify.success('Candling Audit saved; batch moved to Candling Completed.');
@@ -317,8 +316,8 @@ export function CandlingStagePanel({
             <div className="form-group"><label className="form-label">Rotten / Exploded</label><input type="number" min={0} step={1} className="form-control" value={form.rottenExplodedEggs} onChange={(e) => setForm((p) => ({ ...p, rottenExplodedEggs: e.target.value }))} /></div>
             <div className="form-group"><label className="form-label">Fertility %</label><input type="text" className="form-control" value={`${recon.fertilityPct}%`} disabled style={{ fontWeight: 700, color: '#047857', background: '#ecfdf5' }} /></div>
             <div className="form-group">
-              <label className="form-label">Performed By *</label>
-              <select className="form-control" value={form.performedByEmployee} onChange={(e) => setForm((p) => ({ ...p, performedByEmployee: e.target.value }))} required>
+              <label className="form-label">Performed By (Optional)</label>
+              <select className="form-control" value={form.performedByEmployee} onChange={(e) => setForm((p) => ({ ...p, performedByEmployee: e.target.value }))}>
                 <option value="">Select Employee...</option>
                 {branchEmployees.map((emp) => <option key={emp._id} value={emp._id}>{emp.fullName} ({emp.employeeCode})</option>)}
               </select>
@@ -412,7 +411,7 @@ export function HatcherTransferStagePanel({
     e.preventDefault();
     if (!companyId || saving) return;
     setFormError('');
-    if (!form.targetHatcherMachine || !form.operatorEmployee) return setFormError('Hatcher machine and Operator are required.');
+    if (!form.targetHatcherMachine) return setFormError('Hatcher machine is required.');
     const qty = Number(form.eggsTransferred);
     if (!Number.isInteger(qty) || qty < 1 || qty > availableToTransfer) {
       return setFormError(`Transferred eggs (${qty}) must be between 1 and ${availableToTransfer}.`);
@@ -428,7 +427,7 @@ export function HatcherTransferStagePanel({
         transferTime: form.transferTime,
         eggsTransferred: qty,
         basketsUsed: Number(form.basketsUsed || 0),
-        operatorEmployee: form.operatorEmployee,
+        operatorEmployee: form.operatorEmployee || null,
         markInHatcher: form.markInHatcher,
         remarks: form.remarks.trim(),
       });
@@ -485,8 +484,8 @@ export function HatcherTransferStagePanel({
             <div className="form-group"><label className="form-label">Eggs Transferred *</label><input type="number" min={1} max={availableToTransfer} step={1} className="form-control" value={form.eggsTransferred} onChange={(e) => setForm((p) => ({ ...p, eggsTransferred: e.target.value }))} required /></div>
             <div className="form-group"><label className="form-label">Hatch Baskets</label><input type="number" min={0} step={1} className="form-control" value={form.basketsUsed} onChange={(e) => setForm((p) => ({ ...p, basketsUsed: e.target.value }))} /></div>
             <div className="form-group">
-              <label className="form-label">Transfer Operator *</label>
-              <select className="form-control" value={form.operatorEmployee} onChange={(e) => setForm((p) => ({ ...p, operatorEmployee: e.target.value }))} required>
+              <label className="form-label">Transfer Operator (Optional)</label>
+              <select className="form-control" value={form.operatorEmployee} onChange={(e) => setForm((p) => ({ ...p, operatorEmployee: e.target.value }))}>
                 <option value="">Select Operator...</option>
                 {branchEmployees.map((emp) => <option key={emp._id} value={emp._id}>{emp.fullName} ({emp.employeeCode})</option>)}
               </select>
@@ -533,6 +532,7 @@ export function ChickPulloutStagePanel({
   employees = [],
   permissions,
   onChanged,
+  onAdvanceStage,
   notify,
 }) {
   const { canCreate, canUpdate } = permissions;
@@ -609,7 +609,6 @@ export function ChickPulloutStagePanel({
     e.preventDefault();
     if (!companyId || saving) return;
     setFormError('');
-    if (!form.operatorEmployee) return setFormError('Operator / Employee is required.');
     if (recon.categoryExceeds) {
       return setFormError(`Chick categories (${recon.chickCategoryTotal}) exceed total chicks hatched (${recon.totalChicksHathed}).`);
     }
@@ -625,7 +624,7 @@ export function ChickPulloutStagePanel({
       batch: batch._id,
       pulloutDate: form.pulloutDate,
       pulloutTime: form.pulloutTime,
-      operatorEmployee: form.operatorEmployee,
+      operatorEmployee: form.operatorEmployee || null,
       totalChicksHathed: Number(form.totalChicksHathed),
       gradeASaleableDOCs: Number(form.gradeASaleableDOCs),
       weakChicks: Number(form.weakChicks || 0),
@@ -693,11 +692,19 @@ export function ChickPulloutStagePanel({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
             <strong style={{ fontSize: '0.86rem' }}>Saved Pullout {savedPullout.pulloutNumber}</strong>
-            {canUpdate && (
-              <button type="button" className="btn btn-secondary" onClick={startCorrection}>
-                Correct Pullout
-              </button>
-            )}
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {canUpdate && batch.lifecycleStatus === 'Pullout Completed' && (
+                <button type="button" className="btn btn-secondary" onClick={startCorrection}>
+                  Correct Pullout
+                </button>
+              )}
+              {batch.lifecycleStatus === 'Pullout Completed' && onAdvanceStage && (
+                <button type="button" className="btn btn-primary" onClick={() => onAdvanceStage('vaccination_packing')}>
+                  <span>Proceed to Vaccination & Packing</span>
+                  <ArrowRight size={14} />
+                </button>
+              )}
+            </div>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="data-table" style={{ width: '100%' }}>
@@ -737,8 +744,8 @@ export function ChickPulloutStagePanel({
             <div className="form-group"><label className="form-label">Pullout Date *</label><input type="date" className="form-control" value={form.pulloutDate} onChange={(e) => setForm((p) => ({ ...p, pulloutDate: e.target.value }))} required /></div>
             <div className="form-group"><label className="form-label">Pullout Time *</label><input type="time" className="form-control" value={form.pulloutTime} onChange={(e) => setForm((p) => ({ ...p, pulloutTime: e.target.value }))} required /></div>
             <div className="form-group">
-              <label className="form-label">Operator / Employee *</label>
-              <select className="form-control" value={form.operatorEmployee} onChange={(e) => setForm((p) => ({ ...p, operatorEmployee: e.target.value }))} required>
+              <label className="form-label">Operator / Employee (Optional)</label>
+              <select className="form-control" value={form.operatorEmployee} onChange={(e) => setForm((p) => ({ ...p, operatorEmployee: e.target.value }))}>
                 <option value="">Select Operator...</option>
                 {branchEmployees.map((emp) => <option key={emp._id} value={emp._id}>{emp.fullName} ({emp.employeeCode})</option>)}
               </select>
@@ -793,7 +800,7 @@ export function FutureStagePlaceholderPanel({ stageTitle }) {
       <div>
         <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#0f172a' }}>{stageTitle} — Upcoming Hatchery Phase</div>
         <div style={{ fontSize: '0.83rem', marginTop: '0.15rem' }}>
-          This downstream stage will attach directly to the same central Incubation Batch in the next implementation phase (Chick Pullout, Vaccination, Packing & DOC Dispatch).
+          This final stage will attach directly to the same central Incubation Batch in the next implementation phase (DOC Stock & Dispatch).
         </div>
       </div>
     </div>

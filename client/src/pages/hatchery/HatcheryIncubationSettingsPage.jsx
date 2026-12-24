@@ -367,7 +367,7 @@ export default function HatcheryIncubationSettingsPage() {
             <tbody>
               {settings.map((s) => (
                 <tr key={s._id}>
-                  <td style={{ fontWeight: 600, fontFamily: 'monospace' }}>{s.settingCode}</td>
+                  <td style={{ fontWeight: 600, fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{s.settingCode}</td>
                   <td style={{ fontWeight: 600 }}>
                     {s.settingName}{' '}
                     {s.isDefault && (
@@ -396,23 +396,30 @@ export default function HatcheryIncubationSettingsPage() {
                       {s.status === 'active' ? 'Active' : 'Inactive'}
                     </span>
                   </td>
-                  <td>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.35rem' }}>
-                      <button type="button" className="btn-icon" title="View Details" onClick={() => setViewing(s)}>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <div style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: '0.35rem', width: '100%' }}>
+                      <button type="button" className="btn-icon" title="View Details" aria-label={`View ${s.settingCode}`} onClick={() => setViewing(s)}>
                         <Eye size={15} />
                       </button>
                       {canUpdate && (
                         <>
-                          <button type="button" className="btn-icon" title="Edit" onClick={() => openEditModal(s)}>
+                          <button type="button" className="btn-icon" style={{ color: '#2563eb' }} title="Edit" aria-label={`Edit ${s.settingCode}`} onClick={() => openEditModal(s)}>
                             <Edit2 size={15} />
                           </button>
-                          <button type="button" className="btn-icon" title="Toggle Status" onClick={() => handleToggleStatus(s)}>
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            style={{ color: s.status === 'active' ? '#d97706' : '#059669' }}
+                            title={s.status === 'active' ? 'Deactivate' : 'Activate'}
+                            aria-label={`${s.status === 'active' ? 'Deactivate' : 'Activate'} ${s.settingCode}`}
+                            onClick={() => handleToggleStatus(s)}
+                          >
                             <Power size={15} />
                           </button>
                         </>
                       )}
                       {canDelete && (
-                        <button type="button" className="btn-icon" title="Delete" onClick={() => setDeleteTarget(s)}>
+                        <button type="button" className="btn-icon" style={{ color: '#dc2626' }} title="Delete" aria-label={`Delete ${s.settingCode}`} onClick={() => setDeleteTarget(s)}>
                           <Trash2 size={15} />
                         </button>
                       )}

@@ -841,7 +841,7 @@ export async function createFumigation(companyId, branchDoc, payload = {}, userI
     companyId,
     branchDoc,
     payload.performedByEmployee || payload.performedBy,
-    { required: true, label: 'Performed By (Employee)' }
+    { required: false, label: 'Performed By (Employee)' }
   );
 
   const remarks = String(payload.remarks || '').trim().slice(0, 1000);

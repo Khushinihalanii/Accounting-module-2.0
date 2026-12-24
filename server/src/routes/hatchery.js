@@ -15,6 +15,7 @@ import * as hatcheryMasterController from '../controllers/hatcheryMasterControll
 import * as hatcheryEggInwardController from '../controllers/hatcheryEggInwardController.js';
 import * as hatcheryGradingFumigationController from '../controllers/hatcheryGradingFumigationController.js';
 import * as hatcheryIncubationController from '../controllers/hatcheryIncubationController.js';
+import * as hatcheryReportController from '../controllers/hatcheryReportController.js';
 
 const router = Router({ mergeParams: true });
 
@@ -28,6 +29,16 @@ router.get(
   '/context',
   requirePermission(...HATCHERY_READ_PERMISSIONS),
   getHatcheryContext
+);
+router.get(
+  '/dashboard',
+  requirePermission(...HATCHERY_READ_PERMISSIONS),
+  hatcheryReportController.getDashboard
+);
+router.get(
+  '/reports',
+  requirePermission('hatchery_reports.read'),
+  hatcheryReportController.getReports
 );
 router.post(
   '/branch-access-check',
@@ -395,6 +406,49 @@ router.patch(
   '/pullouts/:id',
   requirePermission('hatchery_pullout.update', 'hatchery_pullout.approve'),
   hatcheryIncubationController.updatePullout
+);
+
+router.get(
+  '/vaccination-packings',
+  requirePermission('hatchery_vaccination_packing.read'),
+  hatcheryIncubationController.listVaccinationPackings
+);
+router.post(
+  '/vaccination-packings',
+  requirePermission('hatchery_vaccination_packing.create'),
+  hatcheryIncubationController.createVaccinationPacking
+);
+router.patch(
+  '/vaccination-packings/:id',
+  requirePermission(
+    'hatchery_vaccination_packing.update',
+    'hatchery_vaccination_packing.approve'
+  ),
+  hatcheryIncubationController.updateVaccinationPacking
+);
+
+router.get(
+  '/doc-dispatches/next-code',
+  requirePermission('hatchery_vaccination_packing.create'),
+  hatcheryIncubationController.previewDocDispatchNumber
+);
+router.get(
+  '/doc-dispatches',
+  requirePermission('hatchery_vaccination_packing.read'),
+  hatcheryIncubationController.listDocDispatches
+);
+router.post(
+  '/doc-dispatches',
+  requirePermission('hatchery_vaccination_packing.create'),
+  hatcheryIncubationController.createDocDispatch
+);
+router.patch(
+  '/doc-dispatches/:id',
+  requirePermission(
+    'hatchery_vaccination_packing.update',
+    'hatchery_vaccination_packing.approve'
+  ),
+  hatcheryIncubationController.updateDocDispatch
 );
 
 export default router;

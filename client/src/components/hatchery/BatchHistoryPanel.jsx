@@ -19,6 +19,8 @@ export default function BatchHistoryPanel({
   const candlingAudits = batchDetail?.candlingAudits || [];
   const hatcherTransfers = batchDetail?.hatcherTransfers || [];
   const pullouts = batchDetail?.pullouts || [];
+  const vaccinationPackings = batchDetail?.vaccinationPackings || [];
+  const docDispatches = batchDetail?.docDispatches || [];
 
   const hasAnyData = Boolean(batch || inwardRecord || gradings.length || fumigations.length);
   if (!hasAnyData) {
@@ -96,6 +98,28 @@ export default function BatchHistoryPanel({
                 </div>
               </>
             )}
+            {vaccinationPackings.length > 0 && (
+              <>
+                <div style={{ padding: '0.6rem 0.75rem', borderRadius: '6px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: '0.71rem', color: '#64748b' }}>Chicks Vaccinated</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#1d4ed8' }}>{formatInt(recon.chicksVaccinated)}</div>
+                </div>
+                <div style={{ padding: '0.6rem 0.75rem', borderRadius: '6px', background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+                  <div style={{ fontSize: '0.71rem', color: '#047857' }}>Boxes / Total DOCs Packed</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#047857' }}>
+                    {formatInt(recon.boxesPacked)} boxes / {formatInt(recon.totalChicksPacked)} DOCs
+                  </div>
+                </div>
+              </>
+            )}
+            {docDispatches.length > 0 && (
+              <div style={{ padding: '0.6rem 0.75rem', borderRadius: '6px', background: '#eff6ff', border: '1px solid #bfdbfe' }}>
+                <div style={{ fontSize: '0.71rem', color: '#1d4ed8' }}>DOCs Dispatched / Remaining</div>
+                <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#1d4ed8' }}>
+                  {formatInt(recon.totalDocsDispatched)} / {formatInt(recon.remainingPackedDocs)}
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -137,6 +161,16 @@ export default function BatchHistoryPanel({
           {pullouts.map((p) => (
             <div key={p._id} style={{ padding: '0.35rem 0', borderBottom: '1px solid #f1f5f9' }}>
               <strong>Pullout:</strong> {p.pulloutNumber} ({p.pulloutDateKey} {p.pulloutTime}) — {formatInt(p.totalChicksHathed)} chicks hatched, {formatInt(p.gradeASaleableDOCs)} Grade-A
+            </div>
+          ))}
+          {vaccinationPackings.map((v) => (
+            <div key={v._id} style={{ padding: '0.35rem 0', borderBottom: '1px solid #f1f5f9' }}>
+              <strong>Vaccination & Packing:</strong> {v.recordNumber} ({v.vaccinationDateKey} {v.vaccinationTime}) — {formatInt(v.chicksVaccinated)} vaccinated, {formatInt(v.boxesPacked)} boxes ({formatInt(v.totalChicksPacked)} packed)
+            </div>
+          ))}
+          {docDispatches.map((d) => (
+            <div key={d._id} style={{ padding: '0.35rem 0', borderBottom: '1px solid #f1f5f9' }}>
+              <strong>DOC Dispatch:</strong> {d.dispatchNumber} ({d.dispatchDateKey} {d.dispatchTime}) — {formatInt(d.dispatchQuantity)} DOCs to {d.receiverName} ({d.dispatchStatus})
             </div>
           ))}
           {environmentLogs.length > 0 && (

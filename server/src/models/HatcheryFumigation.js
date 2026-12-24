@@ -91,7 +91,7 @@ const hatcheryFumigationSchema = new Schema(
     performedByEmployee: {
       type: Schema.Types.ObjectId,
       ref: 'Employee',
-      required: [true, 'Performed By (Employee) is required'],
+      default: null,
       index: true,
     },
     remarks: {

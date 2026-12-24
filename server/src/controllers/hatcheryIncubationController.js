@@ -348,3 +348,119 @@ export async function updatePullout(req, res, next) {
     return handleControllerError(res, err, next);
   }
 }
+
+// --- Vaccination & Packing ---
+
+export async function listVaccinationPackings(req, res, next) {
+  try {
+    const readFilter = await resolveReadScope(req);
+    const data = await incubationService.listVaccinationPackings(
+      req.params.companyId,
+      req.query,
+      readFilter
+    );
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function createVaccinationPacking(req, res, next) {
+  try {
+    const branchDoc = await resolveWriteBranch(req, 'record vaccination and packing for');
+    const data = await incubationService.createVaccinationPacking(
+      req.params.companyId,
+      branchDoc,
+      req.body,
+      req.user?._id
+    );
+    return successResponse(
+      res,
+      data,
+      'Vaccination and packing recorded successfully',
+      201
+    );
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function updateVaccinationPacking(req, res, next) {
+  try {
+    const branchDoc = await resolveWriteBranch(req, 'correct vaccination and packing for');
+    const data = await incubationService.updateVaccinationPacking(
+      req.params.companyId,
+      branchDoc,
+      req.params.id,
+      req.body,
+      req.user?._id
+    );
+    return successResponse(
+      res,
+      data,
+      'Vaccination and packing correction saved successfully'
+    );
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+// --- DOC Dispatch ---
+
+export async function previewDocDispatchNumber(req, res, next) {
+  try {
+    const branchId = req.query.branchId || req.branchScope?.defaultBranchId || null;
+    const data = await incubationService.previewDocDispatchNumber(
+      req.params.companyId,
+      branchId
+    );
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function listDocDispatches(req, res, next) {
+  try {
+    const readFilter = await resolveReadScope(req);
+    const data = await incubationService.listDocDispatches(
+      req.params.companyId,
+      req.query,
+      readFilter
+    );
+    return successResponse(res, data);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function createDocDispatch(req, res, next) {
+  try {
+    const branchDoc = await resolveWriteBranch(req, 'dispatch day-old chicks for');
+    const data = await incubationService.createDocDispatch(
+      req.params.companyId,
+      branchDoc,
+      req.body,
+      req.user?._id
+    );
+    return successResponse(res, data, 'DOC dispatch recorded successfully', 201);
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}
+
+export async function updateDocDispatch(req, res, next) {
+  try {
+    const branchDoc = await resolveWriteBranch(req, 'update DOC dispatch details for');
+    const data = await incubationService.updateDocDispatch(
+      req.params.companyId,
+      branchDoc,
+      req.params.id,
+      req.body,
+      req.user?._id
+    );
+    return successResponse(res, data, 'DOC dispatch updated successfully');
+  } catch (err) {
+    return handleControllerError(res, err, next);
+  }
+}

@@ -18,6 +18,11 @@ import CostCategory from '../models/CostCategory.js';
 import CostCentre from '../models/CostCentre.js';
 import Warehouse from '../models/Warehouse.js';
 import Ledger from '../models/Ledger.js';
+import Customer from '../models/Customer.js';
+import Vendor from '../models/Vendor.js';
+import Fpo from '../models/Fpo.js';
+import VillageMaster from '../models/VillageMaster.js';
+import Transporter from '../models/Transporter.js';
 import AuditLog from '../models/AuditLog.js';
 import {
   MASTER_CODE_CONFIG,
@@ -1646,41 +1651,106 @@ export async function getHatcheryLookups(companyId, readFilter, authorizedBranch
     testMasterQuery.branch = { $in: authorizedBranchIds };
   }
 
-  const [company, branches, employees, breeds, costCategories, warehouses, ledgers, testMasters] =
-    await Promise.all([
-      Company.findById(companyId).select('_id name fpoCode currencyCode currencySymbol status').lean(),
-      Branch.find(branchQuery).select('_id name code city state status isPrimary').sort({ name: 1 }).lean(),
-      Employee.find(employeeQuery)
-        .select('_id employeeCode fullName department designation branchId employmentStatus')
-        .sort({ fullName: 1 })
-        .limit(200)
-        .lean(),
-      BreederBreed.find({ company: companyId, status: 'active' })
-        .select('_id breedCode breedName speciesCategory')
-        .sort({ breedName: 1 })
-        .lean(),
-      CostCategory.find({ company: companyId, status: { $ne: 'inactive' } })
-        .select('_id name code status')
-        .sort({ name: 1 })
-        .lean(),
-      Warehouse.find({
-        company: companyId,
-        status: { $ne: 'inactive' },
-        ...(readFilter?.mongoFilter !== undefined ? { branch: readFilter.mongoFilter } : {}),
-      })
-        .select('_id name code branch status')
-        .sort({ name: 1 })
-        .lean(),
-      Ledger.find({ company: companyId, isActive: { $ne: false } })
-        .select('_id name code accountType')
-        .sort({ name: 1 })
-        .limit(300)
-        .lean(),
-      HatcheryTestInventoryMaster.find(testMasterQuery)
-        .select('_id branch optionType code name defaultUnit isTestMaster status')
-        .sort({ optionType: 1, code: 1 })
-        .lean(),
-    ]);
+  const branchFilterValue =
+    readFilter?.mongoFilter !== undefined
+      ? readFilter.mongoFilter
+      : !readFilter?.canAccessAllBranches
+        ? { $in: authorizedBranchIds }
+        : undefined;
+
+  const customerQuery = { companyId, status: 'Active' };
+  const customerVendorQuery = {
+    companyId,
+    status: 'Active',
+    partyRole: { $in: ['Customer', 'Both'] },
+  };
+  const transporterQuery = { companyId, status: 'Active' };
+  if (branchFilterValue !== undefined) {
+    const scopeOr = [{ branchId: null }, { branchId: branchFilterValue }];
+    customerQuery.$or = scopeOr;
+    customerVendorQuery.$or = scopeOr;
+    transporterQuery.$or = scopeOr;
+  }
+
+  const [
+    company,
+    branches,
+    employees,
+    breeds,
+    costCategories,
+    warehouses,
+    ledgers,
+    testMasters,
+    customers,
+    customerVendors,
+    fpos,
+    villages,
+    transporters,
+  ] = await Promise.all([
+    Company.findById(companyId).select('_id name fpoCode currencyCode currencySymbol status').lean(),
+    Branch.find(branchQuery).select('_id name code city state status isPrimary').sort({ name: 1 }).lean(),
+    Employee.find(employeeQuery)
+      .select('_id employeeCode fullName department designation branchId employmentStatus')
+      .sort({ fullName: 1 })
+      .limit(200)
+      .lean(),
+    BreederBreed.find({ company: companyId, status: 'active' })
+      .select('_id breedCode breedName speciesCategory')
+      .sort({ breedName: 1 })
+      .lean(),
+    CostCategory.find({ company: companyId, status: { $ne: 'inactive' } })
+      .select('_id name code status')
+      .sort({ name: 1 })
+      .lean(),
+    Warehouse.find({
+      company: companyId,
+      status: { $ne: 'inactive' },
+      ...(readFilter?.mongoFilter !== undefined ? { branch: readFilter.mongoFilter } : {}),
+    })
+      .select('_id name code branch status')
+      .sort({ name: 1 })
+      .lean(),
+    Ledger.find({ company: companyId, isActive: { $ne: false } })
+      .select('_id name code accountType')
+      .sort({ name: 1 })
+      .limit(300)
+      .lean(),
+    HatcheryTestInventoryMaster.find(testMasterQuery)
+      .select('_id branch optionType code name defaultUnit isTestMaster status')
+      .sort({ optionType: 1, code: 1 })
+      .lean(),
+    Customer.find(customerQuery)
+      .select('_id customerCode customerName customerType contactPerson mobile city district state branchId')
+      .sort({ customerName: 1 })
+      .limit(250)
+      .lean(),
+    Vendor.find(customerVendorQuery)
+      .select('_id vendorCode vendorName mobile city state partyRole branchId')
+      .sort({ vendorName: 1 })
+      .limit(250)
+      .lean(),
+    Fpo.find({
+      status: 'active',
+      $or: [{ company: null }, { company: companyId }],
+    })
+      .select('_id fpoCode fpoName officeAddress mobile officialEmail')
+      .sort({ fpoName: 1 })
+      .limit(200)
+      .lean(),
+    VillageMaster.find({
+      status: 'active',
+      $or: [{ companyId: null }, { companyId }],
+    })
+      .select('_id villageCode villageName tehsilName blockName district stateName pinCode fpoId fpoCode fpoName')
+      .sort({ villageName: 1 })
+      .limit(300)
+      .lean(),
+    Transporter.find(transporterQuery)
+      .select('_id transporterCode transporterName defaultVehicleNumber mobile branchId')
+      .sort({ transporterName: 1 })
+      .limit(200)
+      .lean(),
+  ]);
 
   const testInventoryMasters = {
     vaccine_item: testMasters.filter((t) => t.optionType === 'vaccine_item'),
@@ -1698,5 +1768,10 @@ export async function getHatcheryLookups(companyId, readFilter, authorizedBranch
     warehouses,
     ledgers,
     testInventoryMasters,
+    customers,
+    customerVendors,
+    fpos,
+    villages,
+    transporters,
   };
 }

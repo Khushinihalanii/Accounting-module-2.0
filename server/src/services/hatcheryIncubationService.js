@@ -9,6 +9,17 @@ import HatcheryEnvironmentLog, {
 import HatcheryCandlingAudit from '../models/HatcheryCandlingAudit.js';
 import HatcheryHatcherTransfer from '../models/HatcheryHatcherTransfer.js';
 import HatcheryPullout from '../models/HatcheryPullout.js';
+import HatcheryVaccinationPacking from '../models/HatcheryVaccinationPacking.js';
+import HatcheryDocDispatch, {
+  DOC_DISPATCH_TYPES,
+  DOC_DISPATCH_RECORD_STATUSES,
+} from '../models/HatcheryDocDispatch.js';
+import HatcheryTestInventoryMaster from '../models/HatcheryTestInventoryMaster.js';
+import Customer from '../models/Customer.js';
+import Vendor from '../models/Vendor.js';
+import Fpo from '../models/Fpo.js';
+import VillageMaster from '../models/VillageMaster.js';
+import Transporter from '../models/Transporter.js';
 import HatcheryEggGrading from '../models/HatcheryEggGrading.js';
 import HatcheryFumigation from '../models/HatcheryFumigation.js';
 import HatcheryMachine from '../models/HatcheryMachine.js';
@@ -151,7 +162,7 @@ function parseTimeHHMM(rawTime, fieldLabel, defaultVal = '08:00') {
 
 async function validateEmployeeInBranch(companyId, branchId, employeeId, label = 'Employee') {
   if (!employeeId) {
-    throw createServiceError(`${label} is required.`, 'VALIDATION_ERROR', 400);
+    return null;
   }
   if (!isValidObjectId(employeeId)) {
     throw createServiceError(`Invalid ${label} reference.`, 'INVALID_REFERENCE', 400);
@@ -456,52 +467,82 @@ export async function getIncubationBatchDetail(companyId, id) {
   const inwardIds = (batch.sources || []).map((s) => s.eggInward?._id || s.eggInward).filter(Boolean);
   const gradingIds = (batch.sources || []).map((s) => s.eggGrading?._id || s.eggGrading).filter(Boolean);
 
-  const [setterLoadings, environmentLogs, candlingAudits, hatcherTransfers, pullouts, fumigations] =
-    await Promise.all([
-      HatcherySetterLoading.find({ company: companyId, batch: batch._id })
-        .populate('setterMachine', 'machineCode machineName eggCapacity trayCapacity')
-        .populate('operatorEmployee', 'employeeCode fullName')
-        .sort({ loadingDateKey: 1, loadingTime: 1, createdAt: 1 })
-        .lean(),
-      HatcheryEnvironmentLog.find({ company: companyId, batch: batch._id })
-        .populate('machine', 'machineCode machineName machineType')
-        .populate('recordedByEmployee', 'employeeCode fullName')
-        .sort({ logDateKey: -1, logTime: -1, createdAt: -1 })
-        .lean(),
-      HatcheryCandlingAudit.find({ company: companyId, batch: batch._id })
-        .populate('performedByEmployee', 'employeeCode fullName')
-        .sort({ candlingDateKey: 1, createdAt: 1 })
-        .lean(),
-      HatcheryHatcherTransfer.find({ company: companyId, batch: batch._id })
-        .populate('sourceSetterMachine', 'machineCode machineName')
-        .populate('targetHatcherMachine', 'machineCode machineName eggCapacity')
-        .populate('operatorEmployee', 'employeeCode fullName')
-        .sort({ transferDateKey: 1, transferTime: 1, createdAt: 1 })
-        .lean(),
-      HatcheryPullout.find({ company: companyId, batch: batch._id })
-        .populate('hatcherMachine', 'machineCode machineName machineType')
-        .populate('operatorEmployee', 'employeeCode fullName')
-        .sort({ pulloutDateKey: 1, pulloutTime: 1, createdAt: 1 })
-        .lean(),
-      inwardIds.length > 0 || gradingIds.length > 0
-        ? HatcheryFumigation.find({
-            company: companyId,
-            branch: batch.branch?._id || batch.branch,
-            $or: [
-              ...(gradingIds.length > 0 ? [{ eggGrading: { $in: gradingIds } }] : []),
-              ...(inwardIds.length > 0 ? [{ eggInward: { $in: inwardIds } }] : []),
-            ],
-          })
-            .populate('chemicalItem', 'code name defaultUnit')
-            .populate('performedByEmployee', 'employeeCode fullName')
-            .sort({ fumigationDateKey: -1 })
-            .lean()
-        : Promise.resolve([]),
-    ]);
+  const [
+    setterLoadings,
+    environmentLogs,
+    candlingAudits,
+    hatcherTransfers,
+    pullouts,
+    vaccinationPackings,
+    docDispatches,
+    fumigations,
+  ] = await Promise.all([
+    HatcherySetterLoading.find({ company: companyId, batch: batch._id })
+      .populate('setterMachine', 'machineCode machineName eggCapacity trayCapacity')
+      .populate('operatorEmployee', 'employeeCode fullName')
+      .sort({ loadingDateKey: 1, loadingTime: 1, createdAt: 1 })
+      .lean(),
+    HatcheryEnvironmentLog.find({ company: companyId, batch: batch._id })
+      .populate('machine', 'machineCode machineName machineType')
+      .populate('recordedByEmployee', 'employeeCode fullName')
+      .sort({ logDateKey: -1, logTime: -1, createdAt: -1 })
+      .lean(),
+    HatcheryCandlingAudit.find({ company: companyId, batch: batch._id })
+      .populate('performedByEmployee', 'employeeCode fullName')
+      .sort({ candlingDateKey: 1, createdAt: 1 })
+      .lean(),
+    HatcheryHatcherTransfer.find({ company: companyId, batch: batch._id })
+      .populate('sourceSetterMachine', 'machineCode machineName')
+      .populate('targetHatcherMachine', 'machineCode machineName eggCapacity')
+      .populate('operatorEmployee', 'employeeCode fullName')
+      .sort({ transferDateKey: 1, transferTime: 1, createdAt: 1 })
+      .lean(),
+    HatcheryPullout.find({ company: companyId, batch: batch._id })
+      .populate('hatcherMachine', 'machineCode machineName machineType')
+      .populate('operatorEmployee', 'employeeCode fullName')
+      .sort({ pulloutDateKey: 1, pulloutTime: 1, createdAt: 1 })
+      .lean(),
+    HatcheryVaccinationPacking.find({ company: companyId, batch: batch._id })
+      .populate('pullout', 'pulloutNumber pulloutDateKey totalChicksHathed gradeASaleableDOCs')
+      .populate('vaccineItem', 'code name defaultUnit optionType status')
+      .populate('packingBoxItem', 'code name defaultUnit optionType status')
+      .populate('performedByEmployee', 'employeeCode fullName')
+      .sort({ vaccinationDateKey: 1, vaccinationTime: 1, createdAt: 1 })
+      .lean(),
+    HatcheryDocDispatch.find({ company: companyId, batch: batch._id })
+      .populate('customer', 'customerCode customerName customerType mobile city state')
+      .populate('vendor', 'vendorCode vendorName mobile city state')
+      .populate('fpo', 'fpoCode fpoName mobile')
+      .populate('village', 'villageCode villageName district stateName')
+      .populate('transporter', 'transporterCode transporterName defaultVehicleNumber mobile')
+      .populate('dispatchedByEmployee', 'employeeCode fullName')
+      .sort({ dispatchDateKey: 1, dispatchTime: 1, createdAt: 1 })
+      .lean(),
+    inwardIds.length > 0 || gradingIds.length > 0
+      ? HatcheryFumigation.find({
+          company: companyId,
+          branch: batch.branch?._id || batch.branch,
+          $or: [
+            ...(gradingIds.length > 0 ? [{ eggGrading: { $in: gradingIds } }] : []),
+            ...(inwardIds.length > 0 ? [{ eggInward: { $in: inwardIds } }] : []),
+          ],
+        })
+          .populate('chemicalItem', 'code name defaultUnit')
+          .populate('performedByEmployee', 'employeeCode fullName')
+          .sort({ fumigationDateKey: -1 })
+          .lean()
+      : Promise.resolve([]),
+  ]);
 
   const candlingLosses =
     (batch.infertileClearEggs || 0) + (batch.earlyDeadEggs || 0) + (batch.rottenExplodedEggs || 0);
   const completedPullout = pullouts[0] || null;
+  const completedVaccination = vaccinationPackings[0] || null;
+  const totalChicksPacked = completedVaccination?.totalChicksPacked || 0;
+  const totalDocsDispatched = docDispatches.reduce(
+    (sum, d) => sum + Number(d.dispatchQuantity || 0),
+    0
+  );
   const reconciliation = {
     totalEggsSet: batch.totalEggsSet,
     eggsLoadedInSetter: batch.eggsLoadedInSetter || 0,
@@ -519,6 +560,14 @@ export async function getIncubationBatchDetail(companyId, id) {
     gradeASaleableDOCs: completedPullout?.gradeASaleableDOCs || 0,
     hatchabilityPct: completedPullout?.hatchabilityPct || 0,
     saleableDocPct: completedPullout?.saleableDocPct || 0,
+    chicksVaccinated: completedVaccination?.chicksVaccinated || 0,
+    boxesPacked: completedVaccination?.boxesPacked || 0,
+    chicksPerBox: completedVaccination?.chicksPerBox || 0,
+    extraBufferChicks: completedVaccination?.extraBufferChicks || 0,
+    totalChicksPacked,
+    totalDocsDispatched,
+    remainingPackedDocs: Math.max(0, totalChicksPacked - totalDocsDispatched),
+    dispatchCount: docDispatches.length,
   };
 
   return {
@@ -528,6 +577,8 @@ export async function getIncubationBatchDetail(companyId, id) {
     candlingAudits,
     hatcherTransfers,
     pullouts,
+    vaccinationPackings,
+    docDispatches,
     fumigations,
     reconciliation,
   };
@@ -897,14 +948,21 @@ export async function deleteIncubationBatch(companyId, id, userId = null) {
     );
   }
 
-  const [loadCount, envCount, candlingCount, transferCount] = await Promise.all([
-    HatcherySetterLoading.countDocuments({ company: companyId, batch: existing._id }),
-    HatcheryEnvironmentLog.countDocuments({ company: companyId, batch: existing._id }),
-    HatcheryCandlingAudit.countDocuments({ company: companyId, batch: existing._id }),
-    HatcheryHatcherTransfer.countDocuments({ company: companyId, batch: existing._id }),
-  ]);
+  const [loadCount, envCount, candlingCount, transferCount, pulloutCount, vaccCount, dispatchCount] =
+    await Promise.all([
+      HatcherySetterLoading.countDocuments({ company: companyId, batch: existing._id }),
+      HatcheryEnvironmentLog.countDocuments({ company: companyId, batch: existing._id }),
+      HatcheryCandlingAudit.countDocuments({ company: companyId, batch: existing._id }),
+      HatcheryHatcherTransfer.countDocuments({ company: companyId, batch: existing._id }),
+      HatcheryPullout.countDocuments({ company: companyId, batch: existing._id }),
+      HatcheryVaccinationPacking.countDocuments({ company: companyId, batch: existing._id }),
+      HatcheryDocDispatch.countDocuments({ company: companyId, batch: existing._id }),
+    ]);
 
-  if (loadCount + envCount + candlingCount + transferCount > 0) {
+  if (
+    loadCount + envCount + candlingCount + transferCount + pulloutCount + vaccCount + dispatchCount >
+    0
+  ) {
     throw createServiceError(
       'Cannot delete an incubation batch that already has operational records.',
       'IN_USE',
@@ -2241,6 +2299,1026 @@ export async function updatePullout(companyId, branchDoc, id, payload = {}, user
   return {
     pullout: await populatePulloutQuery(HatcheryPullout.findById(updated._id)).lean(),
     batch: await getIncubationBatchById(companyId, batchDoc._id),
+  };
+}
+
+// ==========================================
+// 7. VACCINATION & PACKING
+// ==========================================
+
+function populateVaccinationPackingQuery(query) {
+  return query
+    .populate('branch', 'name code')
+    .populate('batch', 'batchNumber batchName totalEggsSet lifecycleStatus')
+    .populate('pullout', 'pulloutNumber pulloutDateKey totalChicksHathed gradeASaleableDOCs')
+    .populate('vaccineItem', 'code name defaultUnit optionType status')
+    .populate('packingBoxItem', 'code name defaultUnit optionType status')
+    .populate('performedByEmployee', 'employeeCode fullName');
+}
+
+async function validateTempInventoryItemInBranch(
+  companyId,
+  branchDoc,
+  itemId,
+  expectedType,
+  label
+) {
+  if (!itemId) return null;
+  if (!isValidObjectId(itemId)) {
+    throw createServiceError(`Invalid ${label} reference.`, 'INVALID_REFERENCE', 400);
+  }
+  const itemDoc = await HatcheryTestInventoryMaster.findOne({
+    _id: itemId,
+    company: companyId,
+  }).lean();
+  if (!itemDoc) {
+    throw createServiceError(`Selected ${label} was not found.`, 'INVALID_REFERENCE', 400);
+  }
+  if (itemDoc.optionType !== expectedType) {
+    throw createServiceError(
+      `Selected item "${itemDoc.name}" is not a valid ${label} master.`,
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+  if (itemDoc.status !== 'active') {
+    throw createServiceError(`${label} "${itemDoc.name}" is inactive.`, 'INACTIVE_MASTER', 400);
+  }
+  if (String(itemDoc.branch) !== String(branchDoc._id)) {
+    throw createServiceError(
+      `${label} "${itemDoc.name}" belongs to another branch.`,
+      'BRANCH_MISMATCH',
+      403
+    );
+  }
+  return itemDoc;
+}
+
+async function parseAndValidateVaccinationPackingPayload(
+  companyId,
+  branchDoc,
+  payload,
+  totalSaleableChicksAvailable
+) {
+  const chicksVaccinated = parseStrictInteger(payload.chicksVaccinated, 'Chicks vaccinated', {
+    min: 0,
+    defaultValue: 0,
+  });
+  const boxesPacked = parseStrictInteger(payload.boxesPacked, 'Boxes packed', {
+    min: 0,
+    defaultValue: 0,
+  });
+  const chicksPerBox = parseStrictInteger(payload.chicksPerBox, 'Chicks per box', {
+    min: 0,
+    defaultValue: 0,
+  });
+  const extraBufferChicks = parseStrictInteger(
+    payload.extraBufferChicks,
+    'Extra / buffer chicks',
+    { min: 0, defaultValue: 0 }
+  );
+
+  if (boxesPacked > 0 && chicksPerBox < 1) {
+    throw createServiceError(
+      'Chicks per box must be at least 1 when boxes packed is greater than zero.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  const totalChicksPacked = boxesPacked * chicksPerBox + extraBufferChicks;
+
+  if (chicksVaccinated > totalSaleableChicksAvailable) {
+    throw createServiceError(
+      `Vaccinated chicks (${chicksVaccinated}) exceed available saleable Grade-A chicks (${totalSaleableChicksAvailable}).`,
+      'QUANTITY_EXCEEDS_AVAILABLE',
+      400
+    );
+  }
+  if (totalChicksPacked > totalSaleableChicksAvailable) {
+    throw createServiceError(
+      `Total packed chicks (${totalChicksPacked} = ${boxesPacked} x ${chicksPerBox} + ${extraBufferChicks} buffer) exceed available saleable Grade-A chicks (${totalSaleableChicksAvailable}).`,
+      'QUANTITY_EXCEEDS_AVAILABLE',
+      400
+    );
+  }
+  if (chicksVaccinated === 0 && totalChicksPacked === 0) {
+    throw createServiceError(
+      'At least one vaccinated chick or packed chick quantity greater than zero is required.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  const vaccineDoc = await validateTempInventoryItemInBranch(
+    companyId,
+    branchDoc,
+    payload.vaccineItem,
+    'vaccine_item',
+    'Vaccine'
+  );
+  if (chicksVaccinated > 0 && !vaccineDoc) {
+    throw createServiceError(
+      'Vaccine selection from Temporary Inventory Masters is required when recording vaccinated chicks.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  const packingBoxDoc = await validateTempInventoryItemInBranch(
+    companyId,
+    branchDoc,
+    payload.packingBoxItem,
+    'packing_box_item',
+    'Packing Box'
+  );
+
+  const vaccineQty =
+    parseFiniteNumber(payload.vaccineQty, 'Vaccine quantity', { required: false, min: 0 }) ?? 0;
+  const vaccineUnit = String(payload.vaccineUnit || vaccineDoc?.defaultUnit || '')
+    .trim()
+    .slice(0, 30);
+
+  return {
+    vaccineItem: vaccineDoc?._id || null,
+    vaccineNameSnapshot: vaccineDoc?.name || '',
+    vaccineQty,
+    vaccineUnit,
+    vaccinationDetails: String(payload.vaccinationDetails || '').trim().slice(0, 500),
+    packingBoxItem: packingBoxDoc?._id || null,
+    packingBoxNameSnapshot: packingBoxDoc?.name || '',
+    totalSaleableChicksAvailable,
+    chicksVaccinated,
+    boxesPacked,
+    chicksPerBox,
+    extraBufferChicks,
+    totalChicksPacked,
+    packingDetails: String(payload.packingDetails || '').trim().slice(0, 500),
+    remarks: String(payload.remarks || '').trim().slice(0, 1000),
+  };
+}
+
+export async function listVaccinationPackings(companyId, filters = {}, readFilter) {
+  const baseScope = { company: companyId };
+  if (readFilter?.mongoFilter !== undefined) {
+    baseScope.branch = readFilter.mongoFilter;
+  }
+  const query = { ...baseScope };
+  if (filters.batch && isValidObjectId(filters.batch)) query.batch = filters.batch;
+  if (filters.date) {
+    query.vaccinationDateKey = parseRequiredDate(filters.date, 'Vaccination date').dateKey;
+  }
+  if (filters.search) {
+    const regex = new RegExp(escapeRegex(String(filters.search).trim()), 'i');
+    query.$or = [
+      { recordNumber: regex },
+      { vaccineNameSnapshot: regex },
+      { vaccinationDetails: regex },
+      { packingDetails: regex },
+      { remarks: regex },
+    ];
+  }
+
+  const page = Math.max(1, Number.parseInt(filters.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(filters.limit, 10) || 20));
+  const skip = (page - 1) * limit;
+
+  const [records, total] = await Promise.all([
+    populateVaccinationPackingQuery(
+      HatcheryVaccinationPacking.find(query)
+        .sort({ vaccinationDateKey: -1, vaccinationTime: -1, createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+    ).lean(),
+    HatcheryVaccinationPacking.countDocuments(query),
+  ]);
+
+  return {
+    vaccinationPackings: records,
+    pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
+  };
+}
+
+export async function createVaccinationPacking(companyId, branchDoc, payload = {}, userId = null) {
+  if (!payload.batch || !isValidObjectId(payload.batch)) {
+    throw createServiceError('Incubation batch selection is required.', 'VALIDATION_ERROR', 400);
+  }
+  const batchDoc = await HatcheryIncubationBatch.findOne({
+    _id: payload.batch,
+    company: companyId,
+  });
+  if (!batchDoc) {
+    throw createServiceError('Selected Incubation batch was not found.', 'INVALID_REFERENCE', 400);
+  }
+  if (String(batchDoc.branch) !== String(branchDoc._id)) {
+    throw createServiceError('Selected batch belongs to another branch.', 'BRANCH_MISMATCH', 403);
+  }
+
+  const existingRecord = await HatcheryVaccinationPacking.findOne({
+    company: companyId,
+    branch: branchDoc._id,
+    batch: batchDoc._id,
+  }).lean();
+  if (existingRecord) {
+    throw createServiceError(
+      `A vaccination & packing record already exists for batch ${batchDoc.batchNumber}.`,
+      'DUPLICATE_VACCINATION_PACKING',
+      409
+    );
+  }
+
+  if (batchDoc.lifecycleStatus !== 'Pullout Completed') {
+    throw createServiceError(
+      `Batch ${batchDoc.batchNumber} is in "${batchDoc.lifecycleStatus}" stage. Vaccination & Packing requires "Pullout Completed" status.`,
+      'INVALID_LIFECYCLE_TRANSITION',
+      409
+    );
+  }
+
+  const pulloutDoc = await HatcheryPullout.findOne({
+    company: companyId,
+    branch: branchDoc._id,
+    batch: batchDoc._id,
+  }).lean();
+  if (!pulloutDoc) {
+    throw createServiceError(
+      `No Chick Pullout record found for batch ${batchDoc.batchNumber}. Complete Step 7 first.`,
+      'NO_PULLOUT_RECORD',
+      409
+    );
+  }
+
+  const { date: vaccinationDate, dateKey: vaccinationDateKey } = parseRequiredDate(
+    payload.vaccinationDate,
+    'Vaccination date'
+  );
+  const vaccinationTime = parseTimeHHMM(payload.vaccinationTime, 'Vaccination time', '11:00');
+  const validatedData = await parseAndValidateVaccinationPackingPayload(
+    companyId,
+    branchDoc,
+    payload,
+    Number(pulloutDoc.gradeASaleableDOCs || 0)
+  );
+  const performedByEmployee = await validateEmployeeInBranch(
+    companyId,
+    branchDoc._id,
+    payload.performedByEmployee || payload.performedBy,
+    'Performed By (Employee)'
+  );
+
+  let created;
+  try {
+    created = await saveWithCodeRetry(
+      async (assignedCode) =>
+        HatcheryVaccinationPacking.create({
+          company: companyId,
+          branch: branchDoc._id,
+          recordNumber: assignedCode,
+          batch: batchDoc._id,
+          pullout: pulloutDoc._id,
+          vaccinationDate,
+          vaccinationDateKey,
+          vaccinationTime,
+          performedByEmployee,
+          ...validatedData,
+          inventorySyncStatus: 'not_applicable',
+          createdBy: userId || null,
+        }),
+      () =>
+        allocateNextCode({
+          companyId,
+          branchId: branchDoc._id,
+          ...MASTER_CODE_CONFIG.HatcheryVaccinationPacking,
+          model: HatcheryVaccinationPacking,
+        })
+    );
+  } catch (err) {
+    if (err?.code === 11000) {
+      throw createServiceError(
+        `A vaccination & packing record already exists for batch ${batchDoc.batchNumber}.`,
+        'DUPLICATE_VACCINATION_PACKING',
+        409
+      );
+    }
+    throw err;
+  }
+
+  try {
+    const updatedBatch = await HatcheryIncubationBatch.findOneAndUpdate(
+      {
+        _id: batchDoc._id,
+        company: companyId,
+        branch: branchDoc._id,
+        lifecycleStatus: 'Pullout Completed',
+      },
+      {
+        $set: {
+          lifecycleStatus: 'Vaccination & Packing Completed',
+          updatedBy: userId || null,
+        },
+        $push: {
+          lifecycleHistory: {
+            fromStatus: 'Pullout Completed',
+            toStatus: 'Vaccination & Packing Completed',
+            changedAt: new Date(),
+            changedBy: userId || null,
+            referenceModel: 'HatcheryVaccinationPacking',
+            referenceId: created._id,
+            remarks: `Vaccination & packing ${created.recordNumber} completed (${validatedData.totalChicksPacked} DOCs packed)`,
+          },
+        },
+      },
+      { new: true }
+    );
+    if (!updatedBatch) {
+      throw createServiceError(
+        'Batch lifecycle changed concurrently. Refresh and retry.',
+        'CONCURRENT_WORKFLOW_CONFLICT',
+        409
+      );
+    }
+  } catch (err) {
+    await HatcheryVaccinationPacking.deleteOne({ _id: created._id, company: companyId }).catch(
+      () => {}
+    );
+    throw err;
+  }
+
+  await writeAudit({
+    action: 'HATCHERY_VACCINATION_PACKING_CREATED',
+    targetType: 'HatcheryVaccinationPacking',
+    targetId: created._id,
+    targetName: `${created.recordNumber} (${batchDoc.batchNumber})`,
+    companyId,
+    userId,
+    newValues: created.toObject(),
+  });
+
+  return {
+    vaccinationPacking: await populateVaccinationPackingQuery(
+      HatcheryVaccinationPacking.findById(created._id)
+    ).lean(),
+    batch: await getIncubationBatchById(companyId, batchDoc._id),
+  };
+}
+
+export async function updateVaccinationPacking(
+  companyId,
+  branchDoc,
+  id,
+  payload = {},
+  userId = null
+) {
+  if (!isValidObjectId(id)) {
+    throw createServiceError('Invalid vaccination & packing record ID.', 'INVALID_ID', 400);
+  }
+  const existing = await HatcheryVaccinationPacking.findOne({
+    _id: id,
+    company: companyId,
+    branch: branchDoc._id,
+  }).lean();
+  if (!existing) {
+    throw createServiceError('Vaccination & packing record not found.', 'NOT_FOUND', 404);
+  }
+
+  const expectedUpdatedAt = new Date(payload.expectedUpdatedAt);
+  if (
+    !payload.expectedUpdatedAt ||
+    Number.isNaN(expectedUpdatedAt.getTime()) ||
+    expectedUpdatedAt.getTime() !== new Date(existing.updatedAt).getTime()
+  ) {
+    throw createServiceError(
+      'The vaccination & packing record changed concurrently. Refresh and retry.',
+      'CONCURRENT_WORKFLOW_CONFLICT',
+      409
+    );
+  }
+
+  const batchDoc = await HatcheryIncubationBatch.findOne({
+    _id: existing.batch,
+    company: companyId,
+    branch: branchDoc._id,
+  }).lean();
+  if (!batchDoc || batchDoc.lifecycleStatus !== 'Vaccination & Packing Completed') {
+    throw createServiceError(
+      'Vaccination & packing corrections require the batch to remain in Vaccination & Packing Completed status.',
+      'INVALID_LIFECYCLE_TRANSITION',
+      409
+    );
+  }
+
+  const pulloutDoc = await HatcheryPullout.findOne({
+    _id: existing.pullout,
+    company: companyId,
+    branch: branchDoc._id,
+  }).lean();
+  const availableSaleable = Number(
+    pulloutDoc?.gradeASaleableDOCs ?? existing.totalSaleableChicksAvailable ?? 0
+  );
+
+  const { date: vaccinationDate, dateKey: vaccinationDateKey } = parseRequiredDate(
+    payload.vaccinationDate,
+    'Vaccination date'
+  );
+  const vaccinationTime = parseTimeHHMM(payload.vaccinationTime, 'Vaccination time', '11:00');
+  const validatedData = await parseAndValidateVaccinationPackingPayload(
+    companyId,
+    branchDoc,
+    payload,
+    availableSaleable
+  );
+  const performedByEmployee = await validateEmployeeInBranch(
+    companyId,
+    branchDoc._id,
+    payload.performedByEmployee || payload.performedBy,
+    'Performed By (Employee)'
+  );
+
+  const updated = await HatcheryVaccinationPacking.findOneAndUpdate(
+    {
+      _id: existing._id,
+      company: companyId,
+      branch: branchDoc._id,
+      updatedAt: existing.updatedAt,
+    },
+    {
+      $set: {
+        vaccinationDate,
+        vaccinationDateKey,
+        vaccinationTime,
+        performedByEmployee,
+        ...validatedData,
+        updatedBy: userId || null,
+      },
+    },
+    { new: true }
+  );
+  if (!updated) {
+    throw createServiceError(
+      'The vaccination & packing record changed concurrently. Refresh and retry.',
+      'CONCURRENT_WORKFLOW_CONFLICT',
+      409
+    );
+  }
+
+  await writeAudit({
+    action: 'HATCHERY_VACCINATION_PACKING_CORRECTED',
+    targetType: 'HatcheryVaccinationPacking',
+    targetId: updated._id,
+    targetName: updated.recordNumber,
+    companyId,
+    userId,
+    oldValues: existing,
+    newValues: updated.toObject(),
+  });
+
+  return {
+    vaccinationPacking: await populateVaccinationPackingQuery(
+      HatcheryVaccinationPacking.findById(updated._id)
+    ).lean(),
+    batch: await getIncubationBatchById(companyId, batchDoc._id),
+  };
+}
+
+// ==========================================
+// 8. DOC DISPATCH
+// ==========================================
+
+function populateDocDispatchQuery(query) {
+  return query
+    .populate('branch', 'name code')
+    .populate('batch', 'batchNumber batchName totalEggsSet totalDocsDispatched lifecycleStatus')
+    .populate('vaccinationPacking', 'recordNumber totalChicksPacked boxesPacked chicksPerBox extraBufferChicks')
+    .populate('customer', 'customerCode customerName customerType mobile city state')
+    .populate('vendor', 'vendorCode vendorName mobile city state')
+    .populate('fpo', 'fpoCode fpoName mobile')
+    .populate('village', 'villageCode villageName district stateName')
+    .populate('transporter', 'transporterCode transporterName defaultVehicleNumber mobile')
+    .populate('dispatchedByEmployee', 'employeeCode fullName');
+}
+
+async function resolveDocDispatchPartiesAndTransport(companyId, branchDoc, payload = {}) {
+  let customerDoc = null;
+  if (payload.customer) {
+    if (!isValidObjectId(payload.customer)) {
+      throw createServiceError('Invalid Customer reference.', 'INVALID_REFERENCE', 400);
+    }
+    customerDoc = await Customer.findOne({ _id: payload.customer, companyId }).lean();
+    if (!customerDoc) {
+      throw createServiceError('Selected Customer was not found in this company.', 'INVALID_REFERENCE', 400);
+    }
+    if (customerDoc.status !== 'Active') {
+      throw createServiceError(`Customer "${customerDoc.customerName}" is inactive.`, 'INACTIVE_MASTER', 400);
+    }
+    if (customerDoc.branchId && String(customerDoc.branchId) !== String(branchDoc._id)) {
+      throw createServiceError(`Customer "${customerDoc.customerName}" belongs to another branch.`, 'BRANCH_MISMATCH', 403);
+    }
+  }
+
+  let vendorDoc = null;
+  if (payload.vendor) {
+    if (!isValidObjectId(payload.vendor)) {
+      throw createServiceError('Invalid Buyer/Vendor reference.', 'INVALID_REFERENCE', 400);
+    }
+    vendorDoc = await Vendor.findOne({ _id: payload.vendor, companyId }).lean();
+    if (!vendorDoc) {
+      throw createServiceError('Selected Buyer/Vendor was not found in this company.', 'INVALID_REFERENCE', 400);
+    }
+    if (!['Customer', 'Both'].includes(vendorDoc.partyRole)) {
+      throw createServiceError(`Party "${vendorDoc.vendorName}" is not marked as a Customer/Buyer.`, 'VALIDATION_ERROR', 400);
+    }
+    if (vendorDoc.status !== 'Active') {
+      throw createServiceError(`Buyer "${vendorDoc.vendorName}" is inactive.`, 'INACTIVE_MASTER', 400);
+    }
+    if (vendorDoc.branchId && String(vendorDoc.branchId) !== String(branchDoc._id)) {
+      throw createServiceError(`Buyer "${vendorDoc.vendorName}" belongs to another branch.`, 'BRANCH_MISMATCH', 403);
+    }
+  }
+
+  let fpoDoc = null;
+  if (payload.fpo) {
+    if (!isValidObjectId(payload.fpo)) {
+      throw createServiceError('Invalid Cooperative/FPO reference.', 'INVALID_REFERENCE', 400);
+    }
+    fpoDoc = await Fpo.findOne({
+      _id: payload.fpo,
+      $or: [{ company: null }, { company: companyId }],
+    }).lean();
+    if (!fpoDoc) {
+      throw createServiceError('Selected Cooperative/FPO was not found.', 'INVALID_REFERENCE', 400);
+    }
+    if (fpoDoc.status !== 'active') {
+      throw createServiceError(`Cooperative/FPO "${fpoDoc.fpoName}" is inactive.`, 'INACTIVE_MASTER', 400);
+    }
+  }
+
+  let villageDoc = null;
+  if (payload.village) {
+    if (!isValidObjectId(payload.village)) {
+      throw createServiceError('Invalid Village reference.', 'INVALID_REFERENCE', 400);
+    }
+    villageDoc = await VillageMaster.findOne({
+      _id: payload.village,
+      $or: [{ companyId: null }, { companyId }],
+    }).lean();
+    if (!villageDoc) {
+      throw createServiceError('Selected Village was not found.', 'INVALID_REFERENCE', 400);
+    }
+    if (villageDoc.status !== 'active') {
+      throw createServiceError(`Village "${villageDoc.villageName}" is inactive.`, 'INACTIVE_MASTER', 400);
+    }
+  }
+
+  let transporterDoc = null;
+  if (payload.transporter) {
+    if (!isValidObjectId(payload.transporter)) {
+      throw createServiceError('Invalid Transporter reference.', 'INVALID_REFERENCE', 400);
+    }
+    transporterDoc = await Transporter.findOne({ _id: payload.transporter, companyId }).lean();
+    if (!transporterDoc) {
+      throw createServiceError('Selected Transporter was not found in this company.', 'INVALID_REFERENCE', 400);
+    }
+    if (transporterDoc.status !== 'Active') {
+      throw createServiceError(`Transporter "${transporterDoc.transporterName}" is inactive.`, 'INACTIVE_MASTER', 400);
+    }
+    if (transporterDoc.branchId && String(transporterDoc.branchId) !== String(branchDoc._id)) {
+      throw createServiceError(`Transporter "${transporterDoc.transporterName}" belongs to another branch.`, 'BRANCH_MISMATCH', 403);
+    }
+  }
+
+  const derivedName =
+    String(payload.receiverName || '').trim() ||
+    customerDoc?.customerName ||
+    vendorDoc?.vendorName ||
+    fpoDoc?.fpoName ||
+    villageDoc?.villageName ||
+    '';
+
+  if (!derivedName) {
+    throw createServiceError(
+      'Customer / cooperative / receiver details are required.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  const derivedContact =
+    String(payload.receiverContact || '').trim() ||
+    customerDoc?.mobile ||
+    vendorDoc?.mobile ||
+    fpoDoc?.mobile ||
+    '';
+
+  const villageAddressFallback = villageDoc
+    ? [villageDoc.villageName, villageDoc.blockName, villageDoc.district, villageDoc.stateName]
+        .filter(Boolean)
+        .join(', ')
+    : '';
+  const derivedDestination =
+    String(payload.destinationLocation || '').trim() ||
+    villageAddressFallback ||
+    [customerDoc?.city, customerDoc?.state].filter(Boolean).join(', ') ||
+    [vendorDoc?.city, vendorDoc?.state].filter(Boolean).join(', ') ||
+    fpoDoc?.officeAddress ||
+    '';
+
+  const vehicleNumber = String(payload.vehicleNumber || transporterDoc?.defaultVehicleNumber || '')
+    .trim()
+    .toUpperCase()
+    .slice(0, 40);
+
+  return {
+    customer: customerDoc?._id || null,
+    vendor: vendorDoc?._id || null,
+    fpo: fpoDoc?._id || null,
+    village: villageDoc?._id || null,
+    receiverName: derivedName.slice(0, 200),
+    receiverContact: derivedContact.slice(0, 60),
+    destinationLocation: derivedDestination.slice(0, 250),
+    transporter: transporterDoc?._id || null,
+    transporterNameSnapshot: transporterDoc?.transporterName || '',
+    vehicleNumber,
+  };
+}
+
+export async function previewDocDispatchNumber(companyId, branchId = null) {
+  return previewNextCode({
+    companyId,
+    branchId,
+    ...MASTER_CODE_CONFIG.HatcheryDocDispatch,
+    model: HatcheryDocDispatch,
+  });
+}
+
+export async function listDocDispatches(companyId, filters = {}, readFilter) {
+  const baseScope = { company: companyId };
+  if (readFilter?.mongoFilter !== undefined) {
+    baseScope.branch = readFilter.mongoFilter;
+  }
+  const query = { ...baseScope };
+  if (filters.batch && isValidObjectId(filters.batch)) query.batch = filters.batch;
+  if (filters.dispatchType && DOC_DISPATCH_TYPES.includes(filters.dispatchType)) {
+    query.dispatchType = filters.dispatchType;
+  }
+  if (filters.dispatchStatus && DOC_DISPATCH_RECORD_STATUSES.includes(filters.dispatchStatus)) {
+    query.dispatchStatus = filters.dispatchStatus;
+  }
+  if (filters.date) {
+    query.dispatchDateKey = parseRequiredDate(filters.date, 'Dispatch date').dateKey;
+  }
+  if (filters.search) {
+    const regex = new RegExp(escapeRegex(String(filters.search).trim()), 'i');
+    query.$or = [
+      { dispatchNumber: regex },
+      { receiverName: regex },
+      { deliveryChallanNumber: regex },
+      { vehicleNumber: regex },
+      { destinationLocation: regex },
+      { remarks: regex },
+    ];
+  }
+
+  const page = Math.max(1, Number.parseInt(filters.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(filters.limit, 10) || 20));
+  const skip = (page - 1) * limit;
+
+  const [dispatches, total] = await Promise.all([
+    populateDocDispatchQuery(
+      HatcheryDocDispatch.find(query)
+        .sort({ dispatchDateKey: -1, dispatchTime: -1, createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+    ).lean(),
+    HatcheryDocDispatch.countDocuments(query),
+  ]);
+
+  return {
+    docDispatches: dispatches,
+    pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
+  };
+}
+
+export async function createDocDispatch(companyId, branchDoc, payload = {}, userId = null) {
+  if (!payload.batch || !isValidObjectId(payload.batch)) {
+    throw createServiceError('Incubation batch selection is required.', 'VALIDATION_ERROR', 400);
+  }
+  const batchDoc = await HatcheryIncubationBatch.findOne({
+    _id: payload.batch,
+    company: companyId,
+  });
+  if (!batchDoc) {
+    throw createServiceError('Selected Incubation batch was not found.', 'INVALID_REFERENCE', 400);
+  }
+  if (String(batchDoc.branch) !== String(branchDoc._id)) {
+    throw createServiceError('Selected batch belongs to another branch.', 'BRANCH_MISMATCH', 403);
+  }
+
+  if (batchDoc.lifecycleStatus === 'DOC Dispatched') {
+    throw createServiceError(
+      `Batch ${batchDoc.batchNumber} has already dispatched 100% of packed chicks.`,
+      'BATCH_FULLY_DISPATCHED',
+      409
+    );
+  }
+  if (
+    !['Vaccination & Packing Completed', 'Partially Dispatched'].includes(batchDoc.lifecycleStatus)
+  ) {
+    throw createServiceError(
+      `Batch ${batchDoc.batchNumber} is in "${batchDoc.lifecycleStatus}" stage. DOC Dispatch requires Step 8 Vaccination & Packing to be completed first.`,
+      'INVALID_LIFECYCLE_TRANSITION',
+      409
+    );
+  }
+
+  const vaccDoc = await HatcheryVaccinationPacking.findOne({
+    company: companyId,
+    branch: branchDoc._id,
+    batch: batchDoc._id,
+  }).lean();
+  if (!vaccDoc || Number(vaccDoc.totalChicksPacked || 0) <= 0) {
+    throw createServiceError(
+      `No Vaccination & Packing record with packed chicks found for batch ${batchDoc.batchNumber}. Complete Step 8 first.`,
+      'NO_VACCINATION_PACKING',
+      409
+    );
+  }
+
+  const clientRequestId = String(payload.clientRequestId || '').trim().slice(0, 80) || undefined;
+  if (clientRequestId) {
+    const existingDup = await HatcheryDocDispatch.findOne({
+      company: companyId,
+      batch: batchDoc._id,
+      clientRequestId,
+    }).lean();
+    if (existingDup) {
+      throw createServiceError(
+        `Duplicate DOC dispatch submission detected (${existingDup.dispatchNumber}).`,
+        'DUPLICATE_SUBMISSION',
+        409
+      );
+    }
+  }
+
+  const dispatchType = String(payload.dispatchType || '').trim();
+  if (!DOC_DISPATCH_TYPES.includes(dispatchType)) {
+    throw createServiceError(
+      'Dispatch type must be Village/Cooperative Indent or Direct Commercial Sale.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  const dispatchStatus = payload.dispatchStatus
+    ? String(payload.dispatchStatus).trim()
+    : 'dispatched';
+  if (!DOC_DISPATCH_RECORD_STATUSES.includes(dispatchStatus)) {
+    throw createServiceError(
+      'Dispatch status must be dispatched, in_transit, or delivered.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  const { date: dispatchDate, dateKey: dispatchDateKey } = parseRequiredDate(
+    payload.dispatchDate,
+    'Dispatch date'
+  );
+  const dispatchTime = parseTimeHHMM(payload.dispatchTime, 'Dispatch time', '14:00');
+  const dispatchQuantity = parseStrictInteger(payload.dispatchQuantity, 'Dispatch quantity', {
+    min: 1,
+  });
+  const boxesDispatched =
+    payload.boxesDispatched !== undefined &&
+    payload.boxesDispatched !== null &&
+    String(payload.boxesDispatched).trim() !== ''
+      ? parseStrictInteger(payload.boxesDispatched, 'Boxes dispatched', { min: 0 })
+      : null;
+
+  const totalChicksPacked = Number(vaccDoc.totalChicksPacked || 0);
+  const currentDispatched = Number(batchDoc.totalDocsDispatched || 0);
+  const availablePacked = Math.max(0, totalChicksPacked - currentDispatched);
+
+  if (dispatchQuantity > availablePacked) {
+    throw createServiceError(
+      `Dispatch quantity (${dispatchQuantity}) exceeds remaining available packed chicks (${availablePacked} of ${totalChicksPacked}).`,
+      'QUANTITY_EXCEEDS_AVAILABLE',
+      400
+    );
+  }
+
+  const remainingPackedAfterDispatch = availablePacked - dispatchQuantity;
+  const partyAndTransport = await resolveDocDispatchPartiesAndTransport(
+    companyId,
+    branchDoc,
+    payload
+  );
+  const dispatchedByEmployee = await validateEmployeeInBranch(
+    companyId,
+    branchDoc._id,
+    payload.dispatchedByEmployee || payload.dispatchedBy,
+    'Dispatched By (Employee)'
+  );
+
+  const prevStatus = batchDoc.lifecycleStatus;
+  const nextBatchStatus =
+    remainingPackedAfterDispatch === 0 ? 'DOC Dispatched' : 'Partially Dispatched';
+
+  const updatedBatch = await HatcheryIncubationBatch.findOneAndUpdate(
+    {
+      _id: batchDoc._id,
+      company: companyId,
+      branch: branchDoc._id,
+      lifecycleStatus: { $in: ['Vaccination & Packing Completed', 'Partially Dispatched'] },
+      totalDocsDispatched: currentDispatched,
+    },
+    {
+      $inc: { totalDocsDispatched: dispatchQuantity },
+      $set: {
+        lifecycleStatus: nextBatchStatus,
+        updatedBy: userId || null,
+      },
+      $push: {
+        lifecycleHistory: {
+          fromStatus: prevStatus,
+          toStatus: nextBatchStatus,
+          changedAt: new Date(),
+          changedBy: userId || null,
+          referenceModel: 'HatcheryDocDispatch',
+          remarks: `Dispatched ${dispatchQuantity} DOCs to ${partyAndTransport.receiverName} (${remainingPackedAfterDispatch} remaining)`,
+        },
+      },
+    },
+    { new: true }
+  );
+
+  if (!updatedBatch) {
+    throw createServiceError(
+      'Batch dispatch quantity changed concurrently. Refresh and retry.',
+      'CONCURRENT_WORKFLOW_CONFLICT',
+      409
+    );
+  }
+
+  try {
+    const created = await saveWithCodeRetry(
+      async (assignedCode) =>
+        HatcheryDocDispatch.create({
+          company: companyId,
+          branch: branchDoc._id,
+          dispatchNumber: assignedCode,
+          batch: batchDoc._id,
+          vaccinationPacking: vaccDoc._id,
+          dispatchDate,
+          dispatchDateKey,
+          dispatchTime,
+          dispatchType,
+          ...partyAndTransport,
+          availablePackedBeforeDispatch: availablePacked,
+          dispatchQuantity,
+          remainingPackedAfterDispatch,
+          boxesDispatched,
+          driverName: String(payload.driverName || '').trim().slice(0, 100),
+          driverContact: String(payload.driverContact || '').trim().slice(0, 40),
+          deliveryChallanNumber: String(payload.deliveryChallanNumber || '')
+            .trim()
+            .toUpperCase()
+            .slice(0, 80),
+          dispatchedByEmployee,
+          dispatchStatus,
+          remarks: String(payload.remarks || '').trim().slice(0, 1000),
+          ...(clientRequestId ? { clientRequestId } : {}),
+          inventorySyncStatus: 'pending_integration',
+          gstInvoiceStatus: 'pending_integration',
+          ewayBillStatus: 'pending_integration',
+          accountingSyncStatus: 'pending_integration',
+          createdBy: userId || null,
+        }),
+      () =>
+        allocateNextCode({
+          companyId,
+          branchId: branchDoc._id,
+          ...MASTER_CODE_CONFIG.HatcheryDocDispatch,
+          model: HatcheryDocDispatch,
+        })
+    );
+
+    await writeAudit({
+      action: 'HATCHERY_DOC_DISPATCH_CREATED',
+      targetType: 'HatcheryDocDispatch',
+      targetId: created._id,
+      targetName: `${created.dispatchNumber} (${batchDoc.batchNumber}: ${dispatchQuantity} DOCs)`,
+      companyId,
+      userId,
+      newValues: created.toObject(),
+    });
+
+    return {
+      docDispatch: await populateDocDispatchQuery(HatcheryDocDispatch.findById(created._id)).lean(),
+      batch: await getIncubationBatchById(companyId, batchDoc._id),
+    };
+  } catch (err) {
+    await HatcheryIncubationBatch.updateOne(
+      { _id: batchDoc._id, company: companyId },
+      {
+        $inc: { totalDocsDispatched: -dispatchQuantity },
+        $set: { lifecycleStatus: prevStatus },
+      }
+    ).catch(() => {});
+    if (err?.code === 11000 && clientRequestId) {
+      throw createServiceError(
+        'Duplicate DOC dispatch submission detected.',
+        'DUPLICATE_SUBMISSION',
+        409
+      );
+    }
+    throw err;
+  }
+}
+
+export async function updateDocDispatch(companyId, branchDoc, id, payload = {}, userId = null) {
+  if (!isValidObjectId(id)) {
+    throw createServiceError('Invalid DOC dispatch record ID.', 'INVALID_ID', 400);
+  }
+  const existing = await HatcheryDocDispatch.findOne({
+    _id: id,
+    company: companyId,
+    branch: branchDoc._id,
+  }).lean();
+  if (!existing) {
+    throw createServiceError('DOC dispatch record not found.', 'NOT_FOUND', 404);
+  }
+
+  const nextStatus = payload.dispatchStatus
+    ? String(payload.dispatchStatus).trim()
+    : existing.dispatchStatus;
+  if (!DOC_DISPATCH_RECORD_STATUSES.includes(nextStatus)) {
+    throw createServiceError(
+      'Dispatch status must be dispatched, in_transit, or delivered.',
+      'VALIDATION_ERROR',
+      400
+    );
+  }
+
+  const dispatchedByEmployee =
+    payload.dispatchedByEmployee !== undefined
+      ? await validateEmployeeInBranch(
+          companyId,
+          branchDoc._id,
+          payload.dispatchedByEmployee,
+          'Dispatched By (Employee)'
+        )
+      : existing.dispatchedByEmployee;
+
+  const updated = await HatcheryDocDispatch.findOneAndUpdate(
+    { _id: existing._id, company: companyId, branch: branchDoc._id },
+    {
+      $set: {
+        dispatchStatus: nextStatus,
+        vehicleNumber:
+          payload.vehicleNumber !== undefined
+            ? String(payload.vehicleNumber || '').trim().toUpperCase().slice(0, 40)
+            : existing.vehicleNumber,
+        driverName:
+          payload.driverName !== undefined
+            ? String(payload.driverName || '').trim().slice(0, 100)
+            : existing.driverName,
+        driverContact:
+          payload.driverContact !== undefined
+            ? String(payload.driverContact || '').trim().slice(0, 40)
+            : existing.driverContact,
+        deliveryChallanNumber:
+          payload.deliveryChallanNumber !== undefined
+            ? String(payload.deliveryChallanNumber || '').trim().toUpperCase().slice(0, 80)
+            : existing.deliveryChallanNumber,
+        destinationLocation:
+          payload.destinationLocation !== undefined
+            ? String(payload.destinationLocation || '').trim().slice(0, 250)
+            : existing.destinationLocation,
+        dispatchedByEmployee,
+        remarks:
+          payload.remarks !== undefined
+            ? String(payload.remarks || '').trim().slice(0, 1000)
+            : existing.remarks,
+        updatedBy: userId || null,
+      },
+    },
+    { new: true }
+  );
+
+  await writeAudit({
+    action: 'HATCHERY_DOC_DISPATCH_UPDATED',
+    targetType: 'HatcheryDocDispatch',
+    targetId: updated._id,
+    targetName: updated.dispatchNumber,
+    companyId,
+    userId,
+    oldValues: existing,
+    newValues: updated.toObject(),
+  });
+
+  return {
+    docDispatch: await populateDocDispatchQuery(HatcheryDocDispatch.findById(updated._id)).lean(),
+    batch: await getIncubationBatchById(companyId, existing.batch),
   };
 }
 
