@@ -12,6 +12,17 @@ import {
   saveWithCodeRetry,
 } from './codeGeneratorService.js';
 import { lookupBankByIfsc } from './employeeService.js';
+import {
+  BILL_ALLOCATION_METHODS,
+  GST_TYPES,
+  GST_REQUIRED_TYPES,
+  MSME_STATUSES,
+} from '../config/erpDropdowns.js';
+import {
+  validateBankAccountName,
+  validateBankAccountNumber,
+  validateBankName,
+} from '../utils/bankValidation.js';
 import { escapeRegex } from '../utils/regex.js';
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -33,10 +44,6 @@ const SUPPLIER_CATEGORIES = [
   'Raw Material Supplier',
   'Other',
 ];
-const GST_TYPES = ['Regular', 'Composition', 'Consumer', 'Unregistered', 'Overseas', 'Unknown'];
-const GST_REQUIRED_TYPES = new Set(['Regular', 'Composition']);
-const MSME_STATUSES = ['Micro', 'Small', 'Medium'];
-const BILL_ALLOCATION_METHODS = ['New Ref', 'Agst Ref', 'Advance', 'On Account'];
 
 function errWithCode(message, code = 'VALIDATION_ERROR', statusCode = 400, details = null) {
   const err = new Error(message);
@@ -234,7 +241,12 @@ function normalizeSupplierPayload(data = {}, existing = null) {
     email: data.email !== undefined ? trimStr(data.email).toLowerCase() : trimStr(existing?.email).toLowerCase(),
     accountHolderName:
       data.accountHolderName !== undefined ? trimStr(data.accountHolderName) : trimStr(existing?.accountHolderName),
-    accountNumber: data.accountNumber !== undefined ? trimStr(data.accountNumber) : trimStr(existing?.accountNumber),
+    accountNumber:
+      data.accountNumber !== undefined
+        ? typeof data.accountNumber === 'number'
+          ? data.accountNumber
+          : trimStr(data.accountNumber)
+        : trimStr(existing?.accountNumber),
     ifscCode: data.ifscCode !== undefined ? trimStr(data.ifscCode).toUpperCase() : trimStr(existing?.ifscCode).toUpperCase(),
     bankName: data.bankName !== undefined ? trimStr(data.bankName) : trimStr(existing?.bankName),
     bankBranch: data.bankBranch !== undefined ? trimStr(data.bankBranch) : trimStr(existing?.bankBranch),
@@ -314,9 +326,13 @@ async function validateSupplierFields(companyId, fields) {
   else if (!MOBILE_REGEX.test(fields.mobile)) errors.mobile = 'Mobile Number must be a valid 10-digit Indian number.';
   if (fields.email && !EMAIL_REGEX.test(fields.email)) errors.email = 'Invalid Email ID format.';
 
-  // Step 5
-  if (!fields.accountHolderName) errors.accountHolderName = 'Bank Account Name is required.';
-  if (!fields.accountNumber) errors.accountNumber = 'Bank Account Number is required.';
+  // Step 5 – strict bank validation (preserve accountNumber as string, never coerce or strip)
+  const bankHolderErr = validateBankAccountName(fields.accountHolderName, { required: true });
+  if (bankHolderErr) errors.accountHolderName = bankHolderErr;
+  const bankNumberErr = validateBankAccountNumber(fields.accountNumber, { required: true });
+  if (bankNumberErr) errors.accountNumber = bankNumberErr;
+  const bankNameErr = validateBankName(fields.bankName, { required: false });
+  if (bankNameErr) errors.bankName = bankNameErr;
   if (!fields.ifscCode) errors.ifscCode = 'Bank IFSC is required.';
   else if (!IFSC_REGEX.test(fields.ifscCode)) errors.ifscCode = 'Bank IFSC must follow 11-character format.';
 

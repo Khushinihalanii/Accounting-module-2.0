@@ -15,6 +15,7 @@ import {
 } from './codeGeneratorService.js';
 import { allocateNextCustomerCode } from './partySyncService.js';
 import { lookupBankByIfsc } from './employeeService.js';
+import { BILL_ALLOCATION_METHODS } from '../config/erpDropdowns.js';
 import { escapeRegex } from '../utils/regex.js';
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -26,7 +27,6 @@ const INDIAN_PIN_REGEX = /^[1-9][0-9]{5}$/;
 const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
 const MAPPING_TYPES = ['Trader', 'FPO', 'Both', 'Independent'];
-const BILL_ALLOCATION_METHODS = ['New Ref', 'Agst Ref', 'Advance', 'On Account'];
 const CHEQUE_STATUSES = ['Held', 'Deposited', 'Cleared', 'Returned', 'Cancelled'];
 
 function errWithCode(message, code = 'VALIDATION_ERROR', statusCode = 400, details = null) {

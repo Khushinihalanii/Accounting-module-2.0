@@ -133,4 +133,92 @@ describe('Supplier Profile – Backend API, Conditional Validation & RBAC', () =
     const dd2 = await apiCall(baseUrl, `/api/companies/${company._id}/vendors/dropdown`, { token: supToken });
     assert.equal(dd2.json.data.suppliers.length, 0);
   });
+
+  test('Rejects invalid Bank Account Name, Number & Bank Name on POST/PUT/PATCH and preserves leading zeros', async () => {
+    const base = `/api/companies/${company._id}/vendors/supplier-profiles`;
+
+    // Invalid Bank Account Name cases
+    for (const badHolder of ['nidhidhote9@gmail.com', '@@@###', '123456789', 'Nidhi@2003']) {
+      const r = await apiCall(baseUrl, base, {
+        method: 'POST',
+        token: supToken,
+        body: valid({ pan: 'BNKPA1111A', mobile: '9826055001', accountHolderName: badHolder }),
+      });
+      assert.equal(r.status, 400, `Expected 400 for accountHolderName="${badHolder}", got ${r.status}`);
+      assert.equal(r.json.error.details.fieldErrors.accountHolderName, 'Enter a valid bank account holder name.');
+    }
+
+    // Invalid Bank Account Number cases (incl. empty, <6, >18, alpha, special chars, JS Number coercion)
+    for (const badNum of ['', '12345', '1234567890123456789', 'Nidhi2003', 'Nidhi@2003', 'ABC123456', '1234@5678', 'ACCOUNT123', 1234567890]) {
+      const r = await apiCall(baseUrl, base, {
+        method: 'POST',
+        token: supToken,
+        body: valid({ pan: 'BNKPB2222B', mobile: '9826055002', accountNumber: badNum }),
+      });
+      assert.equal(r.status, 400, `Expected 400 for accountNumber=${JSON.stringify(badNum)}, got ${r.status}`);
+      assert.ok(r.json.error.details.fieldErrors.accountNumber);
+    }
+
+    // Invalid Bank Name cases
+    for (const badBank of ['bank@gmail.com', '@@@###', '1234567']) {
+      const r = await apiCall(baseUrl, base, {
+        method: 'POST',
+        token: supToken,
+        body: valid({ pan: 'BNKPC3333C', mobile: '9826055003', bankName: badBank }),
+      });
+      assert.equal(r.status, 400, `Expected 400 for bankName="${badBank}", got ${r.status}`);
+      assert.equal(r.json.error.details.fieldErrors.bankName, 'Enter a valid bank name.');
+    }
+
+    // Valid Unicode name, company name, leading-zero string account number (6..18 digits)
+    const okRes = await apiCall(baseUrl, base, {
+      method: 'POST',
+      token: supToken,
+      body: valid({
+        pan: 'BNKPD4444D',
+        mobile: '9826055004',
+        accountHolderName: 'Nidhi Dhote',
+        accountNumber: '001234567890',
+        bankName: 'State Bank of India',
+      }),
+    });
+    assert.equal(okRes.status, 201);
+    assert.equal(okRes.json.data.accountNumber, '001234567890');
+    assert.equal(typeof okRes.json.data.accountNumber, 'string');
+
+    const okUnicode = await apiCall(baseUrl, base, {
+      method: 'POST',
+      token: supToken,
+      body: valid({
+        pan: 'BNKPE5555E',
+        mobile: '9826055005',
+        accountHolderName: 'निधि ढोते & Traders',
+        accountNumber: '123456',
+        bankName: 'HDFC Bank Ltd.',
+      }),
+    });
+    assert.equal(okUnicode.status, 201);
+
+    // PUT & PATCH bypass checks against created valid record
+    const targetId = okRes.json.data._id;
+    const badPut = await apiCall(baseUrl, `${base}/${targetId}`, {
+      method: 'PUT',
+      token: supToken,
+      body: { accountNumber: 'ABC123456' },
+    });
+    assert.equal(badPut.status, 400);
+
+    const badPatch = await apiCall(baseUrl, `${base}/${targetId}`, {
+      method: 'PATCH',
+      token: supToken,
+      body: { accountHolderName: 'nidhidhote9@gmail.com' },
+    });
+    assert.equal(badPatch.status, 400);
+
+    // Confirm invalid update did NOT mutate stored DB record
+    const check = await apiCall(baseUrl, `${base}/${targetId}`, { token: supToken });
+    assert.equal(check.status, 200);
+    assert.equal(check.json.data.accountHolderName, 'Nidhi Dhote');
+    assert.equal(check.json.data.accountNumber, '001234567890');
+  });
 });

@@ -240,6 +240,9 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   const fpoMastersNavItems = [
     { label: 'FPO Master', path: '/fpo-management/fpo-master', icon: Building2, permission: 'fpo.read' },
     { label: 'Village Master', path: '/master-records/villages', icon: MapPin, permission: 'village_master.read' },
+    { label: 'Service Provider Profile', path: '/master-management/service-providers', icon: UserCheck, permission: 'service_providers.read' },
+    { label: 'Sundry Debtors Profile', path: '/master-management/sundry-debtors', icon: Users, permission: 'sundry_debtors.read' },
+    { label: 'Sundry Creditor Profile', path: '/master-management/sundry-creditors', icon: Building2, permission: 'sundry_creditors.read' },
   ];
 
   // Voucher Operations Submodules

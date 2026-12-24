@@ -46,6 +46,30 @@ export const MASTER_CODE_CONFIG = {
     companyField: 'companyId',
     codeField: 'accountingCode',
   },
+  ServiceProviderAccounting: {
+    entityType: 'ServiceProviderAccounting',
+    entityPrefix: 'ACC-SPO',
+    unitScoped: false,
+    padLength: 4,
+    companyField: 'companyId',
+    codeField: 'accountCode',
+  },
+  SundryDebtorAccounting: {
+    entityType: 'SundryDebtorAccounting',
+    entityPrefix: 'ACC-SDR',
+    unitScoped: false,
+    padLength: 4,
+    companyField: 'companyId',
+    codeField: 'accountCode',
+  },
+  SundryCreditorAccounting: {
+    entityType: 'SundryCreditorAccounting',
+    entityPrefix: 'ACC-SCR',
+    unitScoped: false,
+    padLength: 4,
+    companyField: 'companyId',
+    codeField: 'accountCode',
+  },
   EmployeeFinancialProfile: {
     entityType: 'EmployeeFinancialProfile',
     entityPrefix: 'EMP-FIN',
@@ -782,6 +806,7 @@ export async function saveWithCodeRetry(createFn, allocateFn, maxAttempts = 4) {
         (err.keyPattern.code ||
           err.keyPattern.employeeCode ||
           err.keyPattern.accountingCode ||
+          err.keyPattern.accountCode ||
           err.keyPattern.profileCode ||
           err.keyPattern.vendorCode ||
           err.keyPattern.serviceCode ||

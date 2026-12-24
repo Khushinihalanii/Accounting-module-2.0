@@ -65,6 +65,9 @@ import fpoRoutes from './routes/fpos.js';
 import fpoBranchMappingRoutes from './routes/fpoBranchMappings.js';
 import villageRoutes from './routes/villages.js';
 import villageMasterRoutes from './routes/villageMasters.js';
+import serviceProviderRoutes from './routes/serviceProviders.js';
+import sundryDebtorRoutes from './routes/sundryDebtors.js';
+import sundryCreditorRoutes from './routes/sundryCreditors.js';
 
 const app = express();
 
@@ -283,6 +286,9 @@ app.use('/api/fpos', fpoRoutes);
 app.use('/api/fpo-branch-mappings', fpoBranchMappingRoutes);
 app.use('/api/villages', villageRoutes);
 app.use('/api/village-masters', villageMasterRoutes);
+app.use('/api/companies/:companyId/service-providers', serviceProviderRoutes);
+app.use('/api/companies/:companyId/sundry-debtors', sundryDebtorRoutes);
+app.use('/api/companies/:companyId/sundry-creditors', sundryCreditorRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {
