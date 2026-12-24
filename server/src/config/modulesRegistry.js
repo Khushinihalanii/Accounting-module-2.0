@@ -441,6 +441,42 @@ export const ERP_MODULES = [
     ],
   },
   {
+    id: 'service_providers',
+    name: 'Service Provider Profile',
+    description: 'Service Provider profiles linked with FPO, SPO, Village Master, bank, nominee, and TDS settings',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Service Providers', description: 'View Service Provider profiles and dropdown options' },
+      { key: 'create', actionType: 'create', name: 'Create Service Providers', description: 'Create new Service Provider profiles' },
+      { key: 'update', actionType: 'edit', name: 'Edit Service Providers', description: 'Update existing Service Provider profiles and status' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Service Providers', description: 'Toggle Service Provider Active / Inactive status' },
+    ],
+  },
+  {
+    id: 'sundry_debtors',
+    name: 'Sundry Debtors Profile',
+    description: 'Sundry Debtor profiles with statutory IDs, bank details, TDS configuration, General Ledger mapping, and bill allocation',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Sundry Debtors', description: 'View Sundry Debtor profiles and dropdown options' },
+      { key: 'create', actionType: 'create', name: 'Create Sundry Debtors', description: 'Create new Sundry Debtor profiles' },
+      { key: 'update', actionType: 'edit', name: 'Edit Sundry Debtors', description: 'Update existing Sundry Debtor profiles and status' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Sundry Debtors', description: 'Toggle Sundry Debtor Active / Inactive status' },
+    ],
+  },
+  {
+    id: 'sundry_creditors',
+    name: 'Sundry Creditor Profile',
+    description: 'Sundry Creditor profiles with GST/MSME, statutory IDs, bank details, TDS configuration, General Ledger mapping, and bill allocation',
+    category: 'Accounting Masters',
+    actions: [
+      { key: 'read', actionType: 'view', name: 'View Sundry Creditors', description: 'View Sundry Creditor profiles and dropdown options' },
+      { key: 'create', actionType: 'create', name: 'Create Sundry Creditors', description: 'Create new Sundry Creditor profiles' },
+      { key: 'update', actionType: 'edit', name: 'Edit Sundry Creditors', description: 'Update existing Sundry Creditor profiles and status' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Sundry Creditors', description: 'Toggle Sundry Creditor Active / Inactive status' },
+    ],
+  },
+  {
     id: 'suppliers',
     name: 'Supplier Profile (Vendor Master)',
     description: 'Supplier profiles, GST/MSME registrations, bank details, TDS settings, and GL/Stock mappings',

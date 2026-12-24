@@ -79,6 +79,9 @@ import FpoMasterPage from '../pages/fpo/FpoMasterPage.jsx';
 import FpoBranchMappingPage from '../pages/fpo/FpoBranchMappingPage.jsx';
 import VillageMasterPage from '../pages/fpo/VillageMasterPage.jsx';
 import MasterRecordVillagePage from '../pages/masters/VillageMasterPage.jsx';
+import ServiceProvidersPage from '../pages/masters/ServiceProvidersPage.jsx';
+import SundryDebtorsPage from '../pages/masters/SundryDebtorsPage.jsx';
+import SundryCreditorsPage from '../pages/masters/SundryCreditorsPage.jsx';
 import HatcheryFoundationPage from '../pages/hatchery/HatcheryFoundationPage.jsx';
 import HatcheryConfigPage from '../pages/hatchery/HatcheryConfigPage.jsx';
 import HatcheryMachinesPage from '../pages/hatchery/HatcheryMachinesPage.jsx';
@@ -982,6 +985,30 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="roles.read" allowSuperAdmin>
               <RolesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="master-management/service-providers"
+          element={
+            <ProtectedRoute permission="service_providers.read">
+              <ServiceProvidersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="master-management/sundry-debtors"
+          element={
+            <ProtectedRoute permission="sundry_debtors.read">
+              <SundryDebtorsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="master-management/sundry-creditors"
+          element={
+            <ProtectedRoute permission="sundry_creditors.read">
+              <SundryCreditorsPage />
             </ProtectedRoute>
           }
         />

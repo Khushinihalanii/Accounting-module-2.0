@@ -4,6 +4,11 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { vendorsApi } from '../../api/vendors.js';
 import { getCountryOptions, getStateOptions, getDistrictOptions } from '../../utils/geoMaster.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import {
+  validateBankAccountName,
+  validateBankAccountNumber,
+  validateBankName,
+} from '../../utils/bankValidation.js';
 import { AlertCircle, Check, Eye, EyeOff, Lock, Search } from 'lucide-react';
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -217,10 +222,36 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
       return next;
     });
     setErrors((prev) => {
-      if (!prev[key]) return prev;
-      const n = { ...prev }; delete n[key]; return n;
+      const nextErr = { ...prev };
+      if (key === 'accountHolderName') {
+        const msg = validateBankAccountName(value, { required: true });
+        if (msg) nextErr.accountHolderName = msg; else delete nextErr.accountHolderName;
+      } else if (key === 'accountNumber') {
+        const msg = validateBankAccountNumber(value, { required: true });
+        if (msg) nextErr.accountNumber = msg; else delete nextErr.accountNumber;
+      } else if (key === 'bankName') {
+        const msg = validateBankName(value, { required: false });
+        if (msg) nextErr.bankName = msg; else delete nextErr.bankName;
+      } else {
+        if (!prev[key]) return prev;
+        delete nextErr[key];
+      }
+      return nextErr;
     });
     setSubmitError('');
+  };
+
+  const handleBankBlur = (key) => {
+    const val = form[key];
+    let msg = '';
+    if (key === 'accountHolderName') msg = validateBankAccountName(val, { required: true });
+    if (key === 'accountNumber') msg = validateBankAccountNumber(val, { required: true });
+    if (key === 'bankName') msg = validateBankName(val, { required: false });
+    setErrors((prev) => {
+      const n = { ...prev };
+      if (msg) n[key] = msg; else delete n[key];
+      return n;
+    });
   };
 
   const toggleMulti = (field, id) => {
@@ -293,8 +324,12 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
       if (form.email && !EMAIL_REGEX.test(form.email.trim())) e.email = 'Invalid email format.';
     }
     if (s === 5) {
-      if (!form.accountHolderName.trim()) e.accountHolderName = 'Bank Account Name is required.';
-      if (!form.accountNumber.trim()) e.accountNumber = 'Bank Account Number is required.';
+      const holderErr = validateBankAccountName(form.accountHolderName, { required: true });
+      if (holderErr) e.accountHolderName = holderErr;
+      const numErr = validateBankAccountNumber(form.accountNumber, { required: true });
+      if (numErr) e.accountNumber = numErr;
+      const bNameErr = validateBankName(form.bankName, { required: false });
+      if (bNameErr) e.bankName = bNameErr;
       if (!form.ifscCode.trim()) e.ifscCode = 'Bank IFSC is required.';
       else if (!IFSC_REGEX.test(form.ifscCode.trim().toUpperCase())) e.ifscCode = 'Invalid IFSC format.';
     }
@@ -461,11 +496,11 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
 
           {step === 5 && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
-              <div><label className="form-label">Bank Account Name <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" value={form.accountHolderName} onChange={(e) => setField('accountHolderName', e.target.value)} placeholder="Account holder name" /><Err msg={errors.accountHolderName} /></div>
+              <div><label className="form-label">Bank Account Name <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" value={form.accountHolderName} onChange={(e) => setField('accountHolderName', e.target.value)} onBlur={() => handleBankBlur('accountHolderName')} placeholder="Account holder name" /><Err msg={errors.accountHolderName} /></div>
               <div>
                 <label className="form-label">Bank Account Number <span style={{ color: '#dc2626' }}>*</span></label>
                 <div style={{ display: 'flex', gap: '0.3rem' }}>
-                  <input type={showAcct ? 'text' : 'password'} className="form-input" value={form.accountNumber} onChange={(e) => setField('accountNumber', e.target.value.replace(/\s+/g, ''))} placeholder="Account number" style={{ fontFamily: 'monospace', flex: 1 }} />
+                  <input type={showAcct ? 'text' : 'password'} inputMode="numeric" className="form-input" value={form.accountNumber} onChange={(e) => setField('accountNumber', e.target.value)} onBlur={() => handleBankBlur('accountNumber')} placeholder="6–18 digit account number" style={{ fontFamily: 'monospace', flex: 1 }} />
                   <button type="button" className="btn btn-secondary" style={{ padding: '0 0.5rem' }} onClick={() => setShowAcct((v) => !v)}>{showAcct ? <EyeOff size={14} /> : <Eye size={14} />}</button>
                 </div>
                 <Err msg={errors.accountNumber} />
@@ -479,7 +514,7 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
                 <Err msg={errors.ifscCode} />
                 {ifscMsg.text && <div style={{ fontSize: '0.72rem', marginTop: '0.2rem', color: ifscMsg.type === 'success' ? '#16a34a' : ifscMsg.type === 'error' ? '#dc2626' : '#b45309' }}>{ifscMsg.text}</div>}
               </div>
-              <div><label className="form-label">Bank Name</label><input className="form-input" value={form.bankName} onChange={(e) => setField('bankName', e.target.value)} placeholder="Auto-filled or manual" /></div>
+              <div><label className="form-label">Bank Name</label><input className="form-input" value={form.bankName} onChange={(e) => setField('bankName', e.target.value)} onBlur={() => handleBankBlur('bankName')} placeholder="Auto-filled or manual" /><Err msg={errors.bankName} /></div>
               <div><label className="form-label">Bank Branch</label><input className="form-input" value={form.bankBranch} onChange={(e) => setField('bankBranch', e.target.value)} placeholder="Auto-filled or manual" /></div>
             </div>
           )}

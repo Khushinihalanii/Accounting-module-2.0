@@ -1,4 +1,10 @@
 import mongoose from 'mongoose';
+import {
+  isValidBankAccountName,
+  isValidBankAccountNumber,
+  isValidBankName,
+  BANK_ERROR_MESSAGES,
+} from '../utils/bankValidation.js';
 
 const vendorSchema = new mongoose.Schema(
   {
@@ -222,18 +228,30 @@ const vendorSchema = new mongoose.Schema(
       trim: true,
       default: '',
       maxlength: [120, 'Bank name cannot exceed 120 characters'],
+      validate: {
+        validator: (v) => !v || isValidBankName(v),
+        message: BANK_ERROR_MESSAGES.bankNameInvalid,
+      },
     },
     accountHolderName: {
       type: String,
       trim: true,
       default: '',
       maxlength: [120, 'Account holder name cannot exceed 120 characters'],
+      validate: {
+        validator: (v) => !v || isValidBankAccountName(v),
+        message: BANK_ERROR_MESSAGES.accountHolderNameInvalid,
+      },
     },
     accountNumber: {
       type: String,
       trim: true,
       default: '',
       maxlength: [40, 'Account number cannot exceed 40 characters'],
+      validate: {
+        validator: (v) => !v || isValidBankAccountNumber(v),
+        message: BANK_ERROR_MESSAGES.accountNumberInvalid,
+      },
     },
     ifscCode: {
       type: String,

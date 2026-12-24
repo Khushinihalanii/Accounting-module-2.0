@@ -58,4 +58,31 @@ describe('Supplier Profile – Frontend Stepper & RBAC Verification', () => {
       globalThis.localStorage = prevStorage;
     }
   });
+
+  test('Frontend bankValidation rejects invalid names, numbers, and bank names while accepting valid & Unicode inputs', async () => {
+    const { validateBankAccountName, validateBankAccountNumber, validateBankName } = await import('../src/utils/bankValidation.js');
+
+    assert.equal(validateBankAccountName('Nidhi Dhote'), '');
+    assert.equal(validateBankAccountName('ABC Traders'), '');
+    assert.equal(validateBankAccountName('निधि ढोते & Co.'), '');
+    assert.equal(validateBankAccountName("O'Brien - Sharma Ltd."), '');
+    for (const bad of ['', 'nidhidhote9@gmail.com', '@@@###', '123456789', 'Nidhi@2003']) {
+      assert.ok(validateBankAccountName(bad).length > 0, `Should reject holder name: ${bad}`);
+    }
+
+    assert.equal(validateBankAccountNumber('123456789012'), '');
+    assert.equal(validateBankAccountNumber('001234567890'), '');
+    assert.equal(validateBankAccountNumber('123456'), '');
+    assert.equal(validateBankAccountNumber('123456789012345678'), '');
+    for (const bad of ['', '12345', '1234567890123456789', 'Nidhi2003', 'Nidhi@2003', '1234@5678', 'ABC123']) {
+      assert.ok(validateBankAccountNumber(bad).length > 0, `Should reject account number: ${bad}`);
+    }
+
+    assert.equal(validateBankName(''), '');
+    assert.equal(validateBankName('State Bank of India'), '');
+    assert.equal(validateBankName('HDFC Bank Ltd.'), '');
+    for (const bad of ['bank@mail.com', '@@@###', '123456']) {
+      assert.ok(validateBankName(bad).length > 0, `Should reject bank name: ${bad}`);
+    }
+  });
 });
