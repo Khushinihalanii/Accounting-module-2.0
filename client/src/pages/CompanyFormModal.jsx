@@ -21,7 +21,7 @@ const STEP_TITLES = ["Company Details", "Financial & Currency", "Contact Informa
 const STEP_DESCRIPTIONS = [
   "Enter verified company identification, address, and location details.",
   "Set financial year dates and synchronized base currency from Currency Master.",
-  "Verify company email via OTP and provide validated contact numbers.",
+  "Provide the company email address and contact numbers.",
   "Review all verified company details before final submission.",
 ];
 
@@ -88,18 +88,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
   const [symbolCandidates, setSymbolCandidates] = useState([]);
   const [selectedSymbolOption, setSelectedSymbolOption] = useState("₹");
 
-  // Email OTP state
-  const [otpInput, setOtpInput] = useState("");
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpSending, setOtpSending] = useState(false);
-  const [otpVerifying, setOtpVerifying] = useState(false);
-  const [otpError, setOtpError] = useState("");
-  const [otpSuccess, setOtpSuccess] = useState("");
-  const [otpCooldown, setOtpCooldown] = useState(0);
-  const [otpExpiryCountdown, setOtpExpiryCountdown] = useState(0);
-  const [emailVerified, setEmailVerified] = useState(false);
-  const [emailVerificationToken, setEmailVerificationToken] = useState("");
-
   const [fieldErrors, setFieldErrors] = useState({});
   const [duplicateErrors, setDuplicateErrors] = useState({ name: "", email: "", gstin: "", pan: "" });
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
@@ -140,16 +128,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     }
     return list;
   }, [currencies]);
-
-  // Countdown timers for OTP resend cooldown and 5-min OTP validity
-  useEffect(() => {
-    if (otpCooldown <= 0 && otpExpiryCountdown <= 0) return;
-    const timer = setInterval(() => {
-      setOtpCooldown((prev) => (prev > 0 ? prev - 1 : 0));
-      setOtpExpiryCountdown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [otpCooldown, otpExpiryCountdown]);
 
   // Load groups and Currency Master when modal opens
   useEffect(() => {
@@ -234,21 +212,12 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         disallowEducationalMode: company.disallowEducationalMode ?? false,
       });
       setSelectedSymbolOption(company.currencySymbol || "₹");
-      setEmailVerified(Boolean(company.emailVerified || company.email));
     } else {
       setForm(initialForm);
       setSelectedSymbolOption("₹");
-      setEmailVerified(false);
     }
 
     setSymbolCandidates([]);
-    setOtpInput("");
-    setOtpSent(false);
-    setOtpError("");
-    setOtpSuccess("");
-    setOtpCooldown(0);
-    setOtpExpiryCountdown(0);
-    setEmailVerificationToken("");
     setFieldErrors({});
     setDuplicateErrors({ name: "", email: "", gstin: "", pan: "" });
     setCheckingDuplicates(false);
@@ -480,14 +449,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
     if (name === "email") {
       const emailCheck = validateStrictEmailClient(value);
-      // Editing email invalidates prior verification immediately
-      setEmailVerified(false);
-      setEmailVerificationToken("");
-      setOtpSent(false);
-      setOtpInput("");
-      setOtpError("");
-      setOtpSuccess("");
-      setOtpExpiryCountdown(0);
       setDuplicateErrors((prev) => ({ ...prev, email: "" }));
       setFieldErrors((prev) => ({
         ...prev,
@@ -542,63 +503,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
     }
   };
 
-  const handleSendOtp = async () => {
-    const emailCheck = validateStrictEmailClient(form.email);
-    if (!emailCheck.valid) {
-      setFieldErrors((prev) => ({ ...prev, email: emailCheck.message }));
-      setOtpError(emailCheck.message);
-      return;
-    }
-    setOtpSending(true);
-    setOtpError("");
-    setOtpSuccess("");
-    try {
-      const res = await companiesApi.sendEmailOtp(emailCheck.normalized);
-      setOtpSent(true);
-      setEmailVerified(false);
-      setEmailVerificationToken("");
-      setOtpCooldown(res.resendCooldownSeconds || 60);
-      setOtpExpiryCountdown(res.expiresInSeconds || 300);
-      setOtpSuccess(`6-digit OTP sent to ${res.email}. Valid for 5 minutes.`);
-    } catch (err) {
-      setOtpError(err.message || "Failed to send verification OTP.");
-      if (err.details?.retryAfterSeconds) {
-        setOtpCooldown(err.details.retryAfterSeconds);
-      }
-    } finally {
-      setOtpSending(false);
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    const emailCheck = validateStrictEmailClient(form.email);
-    if (!emailCheck.valid) {
-      setOtpError(emailCheck.message);
-      return;
-    }
-    const cleanOtp = String(otpInput || "").trim();
-    if (!/^\d{6}$/.test(cleanOtp)) {
-      setOtpError("Enter the 6-digit numeric OTP sent to your email.");
-      return;
-    }
-    setOtpVerifying(true);
-    setOtpError("");
-    try {
-      const res = await companiesApi.verifyEmailOtp(emailCheck.normalized, cleanOtp);
-      setEmailVerified(true);
-      setEmailVerificationToken(res.verificationToken || "");
-      setOtpExpiryCountdown(0);
-      setOtpSuccess(`Email "${res.email}" verified successfully.`);
-      setFieldErrors((prev) => ({ ...prev, email: "" }));
-    } catch (err) {
-      setEmailVerified(false);
-      setEmailVerificationToken("");
-      setOtpError(err.message || "OTP verification failed.");
-    } finally {
-      setOtpVerifying(false);
-    }
-  };
-
   const checkStepReady = (s) => {
     if (s === 0) {
       if (!validateCompanyNameClient(form.name).valid) return false;
@@ -640,7 +544,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       if (!isEditing) {
         if (!validateStrictEmailClient(form.email).valid) return false;
         if (duplicateErrors.email) return false;
-        if (!emailVerified || !emailVerificationToken) return false;
       } else if (form.email?.trim()) {
         if (!validateStrictEmailClient(form.email).valid || duplicateErrors.email) return false;
       }
@@ -809,12 +712,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
           return false;
         }
       }
-      if (!isEditing && (!emailVerified || !emailVerificationToken)) {
-        const msg = "Please verify your Email Address using the 6-digit OTP before proceeding.";
-        setFieldErrors((prev) => ({ ...prev, email: msg }));
-        setError(msg);
-        return false;
-      }
       if (duplicateErrors.email) {
         setError(duplicateErrors.email);
         return false;
@@ -901,7 +798,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         mailingName: (form.mailingName || form.name).trim(),
         address: form.address.trim(),
         email: form.email ? form.email.trim().toLowerCase() : "",
-        emailVerificationToken: emailVerificationToken || undefined,
         group: form.group || null,
       };
       if (!isEditing && form.adminEmail?.trim()) {
@@ -936,7 +832,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       } else if (errCode === "DUPLICATE_COMPANY_EMAIL") {
         setDuplicateErrors((prev) => ({ ...prev, email: msg }));
         setStep(2);
-      } else if (lower.includes("email") || lower.includes("otp") || lower.includes("mobile") || lower.includes("phone")) {
+      } else if (lower.includes("email") || lower.includes("mobile") || lower.includes("phone")) {
         setStep(2);
       } else if (lower.includes("currency") || lower.includes("financial") || lower.includes("books")) {
         setStep(1);
@@ -999,12 +895,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
       </div>
     </div>
   );
-
-  const formatCountdown = (sec) => {
-    const mins = Math.floor(sec / 60);
-    const rem = sec % 60;
-    return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
-  };
 
   const currentStepReady = checkStepReady(step);
   const allStepsReady = checkStepReady(3);
@@ -1453,7 +1343,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
 
     if (step === 2) return (
       <div>
-        <SH>Contact Details &amp; Email OTP Verification</SH>
+        <SH>Contact Details</SH>
         <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr 1fr", gap: "0.75rem" }}>
           <div className="form-group">
             <label className={`form-label ${!isEditing ? "required" : ""}`}>Mobile No.</label>
@@ -1531,58 +1421,32 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
           </div>
         </div>
 
-        {/* Email & OTP Verification Section */}
+        {/* Email, Website & WhatsApp Section */}
         <div
           style={{
             marginTop: "0.75rem",
             padding: "0.75rem 0.9rem",
             borderRadius: 8,
-            backgroundColor: emailVerified ? "#f0fdf4" : "#f8fafc",
-            border: `1px solid ${emailVerified ? "#86efac" : "#e2e8f0"}`,
+            backgroundColor: "#f8fafc",
+            border: "1px solid #e2e8f0",
           }}
         >
           <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr 1fr", gap: "0.75rem", alignItems: "start" }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className={`form-label ${!isEditing ? "required" : ""}`}>
                 E-mail Address
-                {emailVerified && (
-                  <span style={{ marginLeft: 8, fontSize: "0.72rem", fontWeight: 700, color: "#15803d" }}>
-                    ✓ Verified
-                  </span>
-                )}
               </label>
-              <div style={{ display: "flex", gap: "0.4rem" }}>
-                <input
-                  type="email"
-                  name="email"
-                  required={!isEditing}
-                  className="form-input"
-                  placeholder="company@gmail.com or info@company.in"
-                  value={form.email}
-                  onChange={handleChange}
-                  onBlur={() => runDuplicateCheck({ email: form.email })}
-                  style={duplicateErrors.email || fieldErrors.email ? { borderColor: "#ef4444", backgroundColor: "#fef2f2" } : {}}
-                />
-                {!isEditing && (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={handleSendOtp}
-                    disabled={otpSending || otpCooldown > 0 || emailVerified || !validateStrictEmailClient(form.email).valid}
-                    style={{ whiteSpace: "nowrap" }}
-                  >
-                    {otpSending
-                      ? "Sending..."
-                      : emailVerified
-                        ? "Verified"
-                        : otpCooldown > 0
-                          ? `Resend (${otpCooldown}s)`
-                          : otpSent
-                            ? "Resend OTP"
-                            : "Verify Email"}
-                  </button>
-                )}
-              </div>
+              <input
+                type="email"
+                name="email"
+                required={!isEditing}
+                className="form-input"
+                placeholder="company@gmail.com or info@company.in"
+                value={form.email}
+                onChange={handleChange}
+                onBlur={() => runDuplicateCheck({ email: form.email })}
+                style={duplicateErrors.email || fieldErrors.email ? { borderColor: "#ef4444", backgroundColor: "#fef2f2" } : {}}
+              />
               <FieldError message={duplicateErrors.email || fieldErrors.email} />
             </div>
             <div className="form-group" style={{ marginBottom: 0 }}>
@@ -1608,54 +1472,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               <FieldError message={fieldErrors.whatsapp} />
             </div>
           </div>
-
-          {!isEditing && otpSent && !emailVerified && (
-            <div style={{ marginTop: "0.7rem", paddingTop: "0.65rem", borderTop: "1px dashed #cbd5e1", display: "flex", flexWrap: "wrap", gap: "0.6rem", alignItems: "center" }}>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="Enter 6-digit OTP"
-                aria-label="Email Verification OTP"
-                className="form-input"
-                value={otpInput}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/\D/g, "").slice(0, 6);
-                  setOtpInput(val);
-                  if (otpError) setOtpError("");
-                }}
-                style={{ width: "170px", letterSpacing: "0.2em", fontWeight: 700, textAlign: "center" }}
-              />
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={handleVerifyOtp}
-                disabled={otpVerifying || otpInput.length !== 6}
-              >
-                {otpVerifying ? "Verifying..." : "Confirm OTP"}
-              </button>
-              {otpExpiryCountdown > 0 ? (
-                <span style={{ fontSize: "0.75rem", color: "#475569" }}>
-                  Expires in <strong>{formatCountdown(otpExpiryCountdown)}</strong>
-                </span>
-              ) : (
-                <span style={{ fontSize: "0.75rem", color: "#dc2626", fontWeight: 600 }}>
-                  OTP expired — click Resend OTP
-                </span>
-              )}
-            </div>
-          )}
-
-          {otpSuccess && (
-            <div style={{ marginTop: 6, fontSize: "0.76rem", color: "#15803d", fontWeight: 600 }}>
-              {otpSuccess}
-            </div>
-          )}
-          {otpError && (
-            <div style={{ marginTop: 6, fontSize: "0.76rem", color: "#dc2626", fontWeight: 600 }}>
-              {otpError}
-            </div>
-          )}
         </div>
 
         <SH>Organization</SH>
@@ -1767,7 +1583,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
               ["Show in Millions", form.showAmountInMillions ? "Yes" : "No"],
               ["Mobile", form.mobile ? `${form.mobileCountryCode} ${form.mobile}` : ""],
               ["Phone", form.phone], ["Fax", form.fax],
-              ["Email", form.email ? `${form.email}${emailVerified ? " (Verified)" : ""}` : ""],
+              ["Email", form.email],
               ["Website", form.website], ["WhatsApp", form.whatsapp],
               ["Initial Company Admin Name", form.adminName], ["Initial Company Admin Email", form.adminEmail],
             ].filter(([, v]) => v !== "" && v !== undefined && v !== null).map(([k, v]) => (
@@ -1932,12 +1748,6 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
                 setForm(initialForm);
                 setSelectedSymbolOption("₹");
                 setSymbolCandidates([]);
-                setEmailVerified(false);
-                setEmailVerificationToken("");
-                setOtpSent(false);
-                setOtpInput("");
-                setOtpError("");
-                setOtpSuccess("");
                 setFieldErrors({});
                 setDuplicateErrors({ name: "", email: "", gstin: "", pan: "" });
                 setStep(0);

@@ -10,8 +10,6 @@ import User from '../src/models/User.js';
 import { generateToken } from '../src/utils/token.js';
 import { ensureDefaultRoles } from '../src/services/bootstrapService.js';
 import { ensureDefaultCurrencies } from '../src/services/currencyService.js';
-import { setEmailSenderForTests } from '../src/services/emailService.js';
-import EmailOtp from '../src/models/EmailOtp.js';
 
 function getTestDbUri() {
   if (process.env.MONGODB_URI_TEST) return process.env.MONGODB_URI_TEST;
@@ -42,24 +40,7 @@ describe('Accountant Company Creation RBAC & No-Assigned-Company Isolation', () 
   let accountantAssignedToken;
   let accountantWithCreateToken;
 
-  const sentOtps = [];
-  async function verifyEmailFor(token, email) {
-    const sRes = await request(app)
-      .post('/api/companies/email-otp/send')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ email });
-    assert.equal(sRes.status, 200);
-    const otp = sentOtps.filter((m) => m.to === email.toLowerCase()).pop()?.otp;
-    assert.ok(otp);
-    const vRes = await request(app)
-      .post('/api/companies/email-otp/verify')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ email, otp });
-    assert.equal(vRes.status, 200);
-    return vRes.body.data.verificationToken;
-  }
-
-  function companySeedPayload(name, email, emailVerificationToken) {
+  function companySeedPayload(name, email) {
     return {
       name,
       address: 'Plot 10, Industrial Area, Bhopal',
@@ -71,7 +52,6 @@ describe('Accountant Company Creation RBAC & No-Assigned-Company Isolation', () 
       mobileCountryCode: '+91',
       mobile: '9876543210',
       email,
-      emailVerificationToken,
       financialYearFrom: '2026-04-01',
       booksBeginningFrom: '2026-04-01',
       currencyCode: 'INR',
@@ -84,12 +64,6 @@ describe('Accountant Company Creation RBAC & No-Assigned-Company Isolation', () 
     await connectDB(getTestDbUri());
     await ensureDefaultRoles();
     await ensureDefaultCurrencies();
-    setEmailSenderForTests(async ({ to, text }) => {
-      const m = /\b(\d{6})\b/.exec(text);
-      sentOtps.push({ to, otp: m ? m[1] : null });
-      return { accepted: true, to };
-    });
-
     superAdminUser = await User.findOne({ email: 'admin@fids.local' }).populate('roles');
     if (!superAdminUser) {
       await request(app)
@@ -106,21 +80,19 @@ describe('Accountant Company Creation RBAC & No-Assigned-Company Isolation', () 
 
     // 1. Admin (Super Admin) creates two test companies (Test Case 3)
     const c1Email = `rbac1_${ts}@mpwpcl.in`;
-    const c1Token = await verifyEmailFor(superAdminToken, c1Email);
     const c1Res = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(companySeedPayload(`RBAC Co One ${ts}`, c1Email, c1Token));
+      .send(companySeedPayload(`RBAC Co One ${ts}`, c1Email));
     assert.equal(c1Res.status, 201);
     companyOneId = c1Res.body.data.company._id;
     companyOneAdminRoleId = c1Res.body.data.companyAdminRole._id;
 
     const c2Email = `rbac2_${ts}@mpwpcl.in`;
-    const c2Token = await verifyEmailFor(superAdminToken, c2Email);
     const c2Res = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(companySeedPayload(`RBAC Co Two ${ts}`, c2Email, c2Token));
+      .send(companySeedPayload(`RBAC Co Two ${ts}`, c2Email));
     assert.equal(c2Res.status, 201);
     companyTwoId = c2Res.body.data.company._id;
     companyTwoAdminRoleId = c2Res.body.data.companyAdminRole._id;
@@ -205,12 +177,10 @@ describe('Accountant Company Creation RBAC & No-Assigned-Company Isolation', () 
     if (createdByAccountantCompanyId) {
       await Role.deleteMany({ company: createdByAccountantCompanyId });
     }
-    setEmailSenderForTests(null);
     await Promise.all([
       userIds.length ? User.deleteMany({ _id: { $in: userIds } }) : Promise.resolve(),
       roleIds.length ? Role.deleteMany({ _id: { $in: roleIds } }) : Promise.resolve(),
       compIds.length ? Company.deleteMany({ _id: { $in: compIds } }) : Promise.resolve(),
-      EmailOtp.deleteMany({ email: { $regex: String(ts) } }),
     ]).catch(() => {});
 
     await disconnectDB();
@@ -275,11 +245,10 @@ describe('Accountant Company Creation RBAC & No-Assigned-Company Isolation', () 
     assert.equal(meRes.body.data.user.permissions.includes('companies.create'), true);
 
     const acctEmail = `acctco_${ts}@mpwpcl.in`;
-    const acctEmailToken = await verifyEmailFor(accountantWithCreateToken, acctEmail);
     const createRes = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${accountantWithCreateToken}`)
-      .send(companySeedPayload(`Accountant Created Co ${ts}`, acctEmail, acctEmailToken));
+      .send(companySeedPayload(`Accountant Created Co ${ts}`, acctEmail));
     assert.equal(createRes.status, 201);
     createdByAccountantCompanyId = createRes.body.data.company._id;
 

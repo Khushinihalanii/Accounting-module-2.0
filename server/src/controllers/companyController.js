@@ -32,12 +32,6 @@ import {
   validateOptionalWebsite,
 } from '../services/companyValidationService.js';
 import { listCurrencies, validateAndResolveCompanyCurrency } from '../services/currencyService.js';
-import {
-  sendCompanyEmailOtp,
-  verifyCompanyEmailOtp,
-  validateEmailVerificationToken,
-  consumeEmailVerificationToken,
-} from '../services/emailOtpService.js';
 
 export async function listCompanyCurrencies(req, res, next) {
   try {
@@ -45,22 +39,6 @@ export async function listCompanyCurrencies(req, res, next) {
     const data = await listCurrencies({ includeInactive });
     return successResponse(res, data);
   } catch (err) {
-    next(err);
-  }
-}
-
-export async function sendEmailOtp(req, res, next) {
-  try {
-    const { email } = req.body || {};
-    const result = await sendCompanyEmailOtp({
-      email,
-      requestedBy: req.user._id,
-    });
-    return successResponse(res, result);
-  } catch (err) {
-    if (err.code) {
-      return errorResponse(res, err.message, err.code, err.statusCode || 400, err.extra || undefined);
-    }
     next(err);
   }
 }
@@ -167,23 +145,6 @@ export async function checkCompanyDuplicates(req, res, next) {
     });
     return successResponse(res, result);
   } catch (err) {
-    next(err);
-  }
-}
-
-export async function verifyEmailOtp(req, res, next) {
-  try {
-    const { email, otp } = req.body || {};
-    const result = await verifyCompanyEmailOtp({
-      email,
-      otp,
-      requestedBy: req.user._id,
-    });
-    return successResponse(res, result);
-  } catch (err) {
-    if (err.code) {
-      return errorResponse(res, err.message, err.code, err.statusCode || 400, err.extra || undefined);
-    }
     next(err);
   }
 }
@@ -320,7 +281,6 @@ export async function createCompany(req, res, next) {
       mobile,
       fax,
       email,
-      emailVerificationToken,
       website,
       whatsapp,
       financialYearFrom,
@@ -409,7 +369,7 @@ export async function createCompany(req, res, next) {
       return errorResponse(res, websiteCheck.message, 'VALIDATION_ERROR', 400);
     }
 
-    // 6. Strict Email Format, Duplicate Email & OTP Verification Check
+    // 6. Strict Email Format & Duplicate Email Check
     const emailCheck = validateStrictEmailFormat(email);
     if (!emailCheck.valid) {
       return errorResponse(res, emailCheck.message, 'VALIDATION_ERROR', 400);
@@ -424,17 +384,6 @@ export async function createCompany(req, res, next) {
         409,
         { field: 'email' }
       );
-    }
-
-    let verifiedEmailRecord;
-    try {
-      verifiedEmailRecord = await validateEmailVerificationToken({
-        email: normalizedEmail,
-        verificationToken: emailVerificationToken,
-        requestedBy: req.user._id,
-      });
-    } catch (otpErr) {
-      return errorResponse(res, otpErr.message, otpErr.code || 'EMAIL_NOT_VERIFIED', otpErr.statusCode || 400);
     }
 
     // 7. Financial Year & Books Beginning Dates
@@ -604,16 +553,6 @@ export async function createCompany(req, res, next) {
       }
     }
 
-    // Consume OTP verification token atomically right before creating the Company record
-    try {
-      await consumeEmailVerificationToken({
-        recordId: verifiedEmailRecord.recordId,
-        verificationTokenHash: verifiedEmailRecord.verificationTokenHash,
-      });
-    } catch (consumeErr) {
-      return errorResponse(res, consumeErr.message, consumeErr.code || 'OTP_ALREADY_USED', consumeErr.statusCode || 400);
-    }
-
     const company = new Company({
       name: cleanName,
       normalizedName: cleanNormalizedName,
@@ -643,8 +582,6 @@ export async function createCompany(req, res, next) {
       mobile: phoneCheck.values.mobile,
       fax: phoneCheck.values.fax,
       email: normalizedEmail,
-      emailVerified: true,
-      emailVerifiedAt: new Date(),
       website: websiteCheck.value,
       whatsapp: phoneCheck.values.whatsapp,
       financialYearFrom: fyDate,
@@ -740,7 +677,7 @@ export async function createCompany(req, res, next) {
       await company.save();
       initialAdminUser = await User.findById(createdAdmin._id).populate('roles', 'name key code isSystem company');
     } else {
-      // Auto-provision from verified company email if present, or mark pending_email without inventing emails
+      // Auto-provision from the company email if present, or mark pending_email without inventing emails
       const prov = await provisionCompanyAdminForCompany({
         company,
         requirePasswordChange: true,
@@ -1354,7 +1291,7 @@ export async function provisionCompanyAdmin(req, res, next) {
     if (!candidateEmail || !/^\S+@\S+\.\S+$/.test(candidateEmail)) {
       return errorResponse(
         res,
-        'A valid verified company or administrator email address is required to complete provisioning.',
+        'A valid company or administrator email address is required to complete provisioning.',
         'VALIDATION_ERROR',
         400
       );

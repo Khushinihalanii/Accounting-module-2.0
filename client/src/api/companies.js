@@ -15,16 +15,6 @@ export const companiesApi = {
       body: data,
       silent: true,
     }),
-  sendEmailOtp: (email) =>
-    apiRequest('/companies/email-otp/send', {
-      method: 'POST',
-      body: { email },
-    }),
-  verifyEmailOtp: (email, otp) =>
-    apiRequest('/companies/email-otp/verify', {
-      method: 'POST',
-      body: { email, otp },
-    }),
   getById: (id) => apiRequest(`/companies/${id}`),
   create: (data) => apiRequest('/companies', { method: 'POST', body: data }),
   update: (id, data) => apiRequest(`/companies/${id}`, { method: 'PATCH', body: data }),

@@ -9,7 +9,6 @@ import User from '../src/models/User.js';
 import Company from '../src/models/Company.js';
 import { ensureDefaultRoles } from '../src/services/bootstrapService.js';
 import { ensureDefaultCurrencies } from '../src/services/currencyService.js';
-import { setEmailSenderForTests } from '../src/services/emailService.js';
 import { generateToken } from '../src/utils/token.js';
 
 function getTestDbUri() {
@@ -22,15 +21,8 @@ function getTestDbUri() {
 describe('Complete ERP API Connectivity, Auth & Route Mount Smoke Audit', () => {
   let superAdminToken;
   let companyId;
-  let lastOtp = '';
 
   before(async () => {
-    setEmailSenderForTests(async ({ text }) => {
-      const m = /\b(\d{6})\b/.exec(text);
-      lastOtp = m ? m[1] : '';
-      return { accepted: true };
-    });
-
     await connectDB(getTestDbUri());
     await Company.deleteMany({});
     await User.deleteMany({});
@@ -48,18 +40,6 @@ describe('Complete ERP API Connectivity, Auth & Route Mount Smoke Audit', () => 
     superAdminToken = generateToken(sa);
 
     const email = 'audit.co@mpwpcl.in';
-    const otpRes = await request(app)
-      .post('/api/companies/email-otp/send')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email });
-    assert.equal(otpRes.status, 200);
-
-    const verRes = await request(app)
-      .post('/api/companies/email-otp/verify')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email, otp: lastOtp });
-    assert.equal(verRes.status, 200);
-
     const createRes = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
@@ -74,7 +54,6 @@ describe('Complete ERP API Connectivity, Auth & Route Mount Smoke Audit', () => 
         mobileCountryCode: '+91',
         mobile: '9876543210',
         email,
-        emailVerificationToken: verRes.body.data.verificationToken,
         financialYearFrom: '2026-04-01',
         booksBeginningFrom: '2026-04-01',
         currencyCode: 'INR',
@@ -86,7 +65,6 @@ describe('Complete ERP API Connectivity, Auth & Route Mount Smoke Audit', () => 
   });
 
   after(async () => {
-    setEmailSenderForTests(null);
     await mongoose.connection.dropDatabase().catch(() => {});
     await disconnectDB();
   });
@@ -96,8 +74,6 @@ describe('Complete ERP API Connectivity, Auth & Route Mount Smoke Audit', () => 
       ['get', '/api/companies'],
       ['get', '/api/companies/currencies'],
       ['post', '/api/companies/check-duplicates'],
-      ['post', '/api/companies/email-otp/send'],
-      ['post', '/api/companies/email-otp/verify'],
       ['get', '/api/users'],
       ['get', '/api/roles'],
       ['get', '/api/system-settings'],

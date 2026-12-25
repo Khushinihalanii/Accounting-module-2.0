@@ -1,4 +1,4 @@
-import { test, describe, before, after, beforeEach } from 'node:test';
+import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 import app from '../src/app.js';
@@ -6,11 +6,9 @@ import { connectDB, disconnectDB } from '../src/config/db.js';
 import { env } from '../src/config/env.js';
 import User from '../src/models/User.js';
 import Company from '../src/models/Company.js';
-import EmailOtp from '../src/models/EmailOtp.js';
 import Currency from '../src/models/Currency.js';
 import { ensureDefaultRoles } from '../src/services/bootstrapService.js';
 import { ensureDefaultCurrencies } from '../src/services/currencyService.js';
-import { setEmailSenderForTests } from '../src/services/emailService.js';
 import { generateToken } from '../src/utils/token.js';
 
 function getTestDbUri() {
@@ -20,17 +18,15 @@ function getTestDbUri() {
   return 'mongodb://127.0.0.1:27017/fids_company_validation_test';
 }
 
-describe('Company Creation — Complete Validation, OTP, PIN, Currency & Security Suite', () => {
+describe('Company Creation — Complete Validation, PIN, Currency & Security Suite', () => {
   let superAdminUser;
   let superAdminToken;
   let accountantUser;
   let accountantToken;
-  let sentEmails = [];
 
   before(async () => {
     await connectDB(getTestDbUri());
     await Company.deleteMany({});
-    await EmailOtp.deleteMany({});
     await User.deleteMany({});
     await ensureDefaultRoles();
     await ensureDefaultCurrencies();
@@ -58,38 +54,10 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
     accountantToken = generateToken(accountantUser);
   });
 
-  beforeEach(() => {
-    sentEmails = [];
-    setEmailSenderForTests(async ({ to, subject, text }) => {
-      const otpMatch = /\b(\d{6})\b/.exec(text);
-      sentEmails.push({ to, subject, otp: otpMatch ? otpMatch[1] : null });
-      return { accepted: true, to };
-    });
-  });
-
   after(async () => {
-    setEmailSenderForTests(null);
     await Company.deleteMany({});
-    await EmailOtp.deleteMany({});
     await disconnectDB();
   });
-
-  async function obtainVerifiedToken(email) {
-    const sendRes = await request(app)
-      .post('/api/companies/email-otp/send')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email });
-    assert.equal(sendRes.status, 200, `OTP send failed: ${JSON.stringify(sendRes.body)}`);
-    const latestMail = sentEmails.filter((m) => m.to === email.toLowerCase()).pop();
-    assert.ok(latestMail?.otp, '6-digit OTP should be sent to email');
-
-    const verifyRes = await request(app)
-      .post('/api/companies/email-otp/verify')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email, otp: latestMail.otp });
-    assert.equal(verifyRes.status, 200);
-    return verifyRes.body.data.verificationToken;
-  }
 
   function validPayload(overrides = {}) {
     return {
@@ -115,176 +83,88 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
 
   test('A. Company Name & Address validation + duplicate blocking + mailingName default', async () => {
     const email = 'namecheck1@gmail.com';
-    const token = await obtainVerifiedToken(email);
 
     for (const badName of ['', '   ', '123456', '@@@!!!']) {
       const res = await request(app)
         .post('/api/companies')
         .set('Authorization', `Bearer ${superAdminToken}`)
-        .send(validPayload({ name: badName, email, emailVerificationToken: token }));
+        .send(validPayload({ name: badName, email }));
       assert.equal(res.status, 400, `Should reject invalid name: "${badName}"`);
     }
 
     const noAddrRes = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(validPayload({ address: '   ', email, emailVerificationToken: token }));
+      .send(validPayload({ address: '   ', email }));
     assert.equal(noAddrRes.status, 400);
 
     const okRes = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(validPayload({ name: '  MPWPCL Dairy Unit Alpha  ', mailingName: '', email, emailVerificationToken: token }));
+      .send(validPayload({ name: '  MPWPCL Dairy Unit Alpha  ', mailingName: '', email }));
     assert.equal(okRes.status, 201);
     assert.equal(okRes.body.data.company.name, 'MPWPCL Dairy Unit Alpha');
     assert.equal(okRes.body.data.company.mailingName, 'MPWPCL Dairy Unit Alpha');
-    assert.equal(okRes.body.data.company.emailVerified, true);
+    assert.equal(okRes.body.data.company.emailVerified, false);
 
     const email2 = 'namecheck2@mpwpcl.in';
-    const token2 = await obtainVerifiedToken(email2);
     const dupRes = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(validPayload({ name: 'mpwpcl dairy unit alpha', email: email2, emailVerificationToken: token2 }));
+      .send(validPayload({ name: 'mpwpcl dairy unit alpha', email: email2 }));
     assert.equal(dupRes.status, 409);
   });
 
-  test('B. Email format, duplicate email, OTP expiry, cooldown, brute-force, reuse & change invalidation', async () => {
-    for (const badEmail of ['company', 'company@gmail', 'company@', 'company.com', 'company@gmail..com', 'a b@gmail.com']) {
+  test('B. Email is mandatory, strictly formatted and unique; no OTP is needed & custom domains are accepted', async () => {
+    for (const badEmail of ['', '   ', 'company', 'company@gmail', 'company@', 'company.com', 'company@gmail..com', 'a b@gmail.com']) {
       const res = await request(app)
-        .post('/api/companies/email-otp/send')
+        .post('/api/companies')
         .set('Authorization', `Bearer ${superAdminToken}`)
-        .send({ email: badEmail });
+        .send(validPayload({ name: 'Bad Email Co', email: badEmail }));
       assert.equal(res.status, 400, `Should reject malformed email "${badEmail}"`);
     }
 
-    // Duplicate company email blocked at OTP send
     const dupEmailRes = await request(app)
-      .post('/api/companies/email-otp/send')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email: 'namecheck1@gmail.com' });
-    assert.equal(dupEmailRes.status, 409);
-
-    // Resend cooldown enforced
-    const targetEmail = 'finance.team@mpwpcl-erp.org';
-    const send1 = await request(app)
-      .post('/api/companies/email-otp/send')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email: targetEmail });
-    assert.equal(send1.status, 200);
-
-    const send2 = await request(app)
-      .post('/api/companies/email-otp/send')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email: targetEmail });
-    assert.equal(send2.status, 429);
-    assert.equal(send2.body.error.code, 'OTP_COOLDOWN');
-
-    // Incorrect OTP & lockout after 5 failed attempts
-    for (let i = 1; i <= 4; i += 1) {
-      const badVerify = await request(app)
-        .post('/api/companies/email-otp/verify')
-        .set('Authorization', `Bearer ${superAdminToken}`)
-        .send({ email: targetEmail, otp: '000000' });
-      assert.equal(badVerify.status, 400);
-      assert.equal(badVerify.body.error.details.remainingAttempts, 5 - i);
-    }
-    const fifthFail = await request(app)
-      .post('/api/companies/email-otp/verify')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email: targetEmail, otp: '000000' });
-    assert.equal(fifthFail.status, 429);
-    assert.equal(fifthFail.body.error.code, 'OTP_MAX_ATTEMPTS_EXCEEDED');
-
-    // Expired OTP rejected
-    const expEmail = 'expired.test@gmail.com';
-    await request(app)
-      .post('/api/companies/email-otp/send')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email: expEmail });
-    const expOtp = sentEmails.filter((m) => m.to === expEmail).pop().otp;
-    await EmailOtp.updateOne({ email: expEmail }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
-    const expVerify = await request(app)
-      .post('/api/companies/email-otp/verify')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email: expEmail, otp: expOtp });
-    assert.equal(expVerify.status, 400);
-    assert.equal(expVerify.body.error.code, 'OTP_EXPIRED');
-
-    // Verify valid OTP, confirm OTP cannot be verified twice, mismatched email rejected, token consumed once
-    const customEmail = 'treasury@customdomain.co.in';
-    await EmailOtp.deleteMany({ email: customEmail });
-    const sRes = await request(app)
-      .post('/api/companies/email-otp/send')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email: customEmail });
-    assert.equal(sRes.status, 200);
-    const issuedOtp = sentEmails.filter((m) => m.to === customEmail).pop().otp;
-
-    const vRes = await request(app)
-      .post('/api/companies/email-otp/verify')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email: customEmail, otp: issuedOtp });
-    assert.equal(vRes.status, 200);
-    const vToken = vRes.body.data.verificationToken;
-
-    // Reusing the same OTP must fail
-    const reuseOtp = await request(app)
-      .post('/api/companies/email-otp/verify')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send({ email: customEmail, otp: issuedOtp });
-    assert.equal(reuseOtp.status, 400);
-
-    // Submitting different email with the previous verificationToken must fail
-    const swappedEmailRes = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(validPayload({ name: 'Swapped Email Co', email: 'other@gmail.com', emailVerificationToken: vToken }));
-    assert.equal(swappedEmailRes.status, 400);
-    assert.equal(swappedEmailRes.body.error.code, 'EMAIL_NOT_VERIFIED');
+      .send(validPayload({ name: 'Duplicate Email Co', email: 'NAMECHECK1@gmail.com' }));
+    assert.equal(dupEmailRes.status, 409);
+    assert.equal(dupEmailRes.body.error.code, 'DUPLICATE_COMPANY_EMAIL');
 
-    // Consuming verificationToken creates company, then reusing verificationToken fails
     const createOk = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(validPayload({ name: 'Treasury Custom Domain Co', email: customEmail, emailVerificationToken: vToken }));
+      .send(validPayload({ name: 'Treasury Custom Domain Co', email: 'Treasury@customdomain.co.in' }));
     assert.equal(createOk.status, 201);
-
-    const tokenReuseRes = await request(app)
-      .post('/api/companies')
-      .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(validPayload({ name: 'Token Reuse Attempt Co', email: customEmail, emailVerificationToken: vToken }));
-    assert.notEqual(tokenReuseRes.status, 201);
+    assert.equal(createOk.body.data.company.email, 'treasury@customdomain.co.in');
   });
 
   test('C. Mobile & Phone number validation rejects non-digits, wrong lengths, spaces, and empty mobile', async () => {
     const email = 'phone.test@gmail.com';
-    const token = await obtainVerifiedToken(email);
 
     for (const badMobile of ['', '98765ABCDE', '98765@43210', '98765 43210', '12345', '987654321012']) {
       const res = await request(app)
         .post('/api/companies')
         .set('Authorization', `Bearer ${superAdminToken}`)
-        .send(validPayload({ name: 'Phone Test Co', mobile: badMobile, email, emailVerificationToken: token }));
+        .send(validPayload({ name: 'Phone Test Co', mobile: badMobile, email }));
       assert.equal(res.status, 400, `Should reject mobile "${badMobile}"`);
     }
 
     const badLandline = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(validPayload({ name: 'Phone Test Co', phone: '080-ABC', email, emailVerificationToken: token }));
+      .send(validPayload({ name: 'Phone Test Co', phone: '080-ABC', email }));
     assert.equal(badLandline.status, 400);
 
     const validMob = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(validPayload({ name: 'Valid Mobile Co', mobile: '9123456780', phone: '07552551234', email, emailVerificationToken: token }));
+      .send(validPayload({ name: 'Valid Mobile Co', mobile: '9123456780', phone: '07552551234', email }));
     assert.equal(validMob.status, 201);
   });
 
   test('D. Independent PIN Code format validation + manual Country, State & City selection without postal auto-fetch', async () => {
     const email = 'pin.test@gmail.com';
-    const token = await obtainVerifiedToken(email);
 
     // Invalid Indian PIN formats must be rejected
     for (const badPin of ['', '56006', '5600689', '56A068', '560-68', '012345']) {
@@ -299,7 +179,6 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
             city: 'Sehore',
             postOffice: '',
             email,
-            emailVerificationToken: token,
           })
         );
       assert.equal(badRes.status, 400, `Should reject invalid Indian PIN "${badPin}"`);
@@ -317,7 +196,6 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
           city: 'Sehore',
           postOffice: '',
           email,
-          emailVerificationToken: token,
         })
       );
     assert.equal(badStateRes.status, 400);
@@ -333,7 +211,6 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
           city: '',
           postOffice: '',
           email,
-          emailVerificationToken: token,
         })
       );
     assert.equal(noCityRes.status, 400);
@@ -350,7 +227,6 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
           city: 'Bengaluru',
           postOffice: '',
           email,
-          emailVerificationToken: token,
         })
       );
     assert.equal(manualOk.status, 201);
@@ -368,7 +244,6 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
     assert.ok(currRes.body.data.symbolMap['$'].includes('CAD'));
 
     const email = 'currency.test@gmail.com';
-    const token = await obtainVerifiedToken(email);
 
     // Symbol mismatch
     const mismatchRes = await request(app)
@@ -381,7 +256,6 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
           currencySymbol: '₹',
           currencyFormalName: 'US Dollar',
           email,
-          emailVerificationToken: token,
         })
       );
     assert.equal(mismatchRes.status, 400);
@@ -398,7 +272,6 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
           currencySymbol: 'DM',
           currencyFormalName: 'Deutsche Mark',
           email,
-          emailVerificationToken: token,
         })
       );
     assert.equal(inactiveRes.status, 400);
@@ -417,7 +290,6 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
           decimalPlaces: 2,
           wordRepresentingAmountAfterDecimal: 'Cents',
           email,
-          emailVerificationToken: token,
         })
       );
     assert.equal(usdRes.status, 201);
@@ -426,19 +298,21 @@ describe('Company Creation — Complete Validation, OTP, PIN, Currency & Securit
     assert.equal(usdRes.body.data.company.currencyFormalName, 'US Dollar');
   });
 
-  test('F. Security: direct API submission without OTP and unauthorized user creation are blocked', async () => {
-    const noOtpRes = await request(app)
+  test('F. Security: OTP endpoints are gone, clients cannot self-declare a verified email, and unauthorized creation is blocked', async () => {
+    for (const action of ['send', 'verify']) {
+      const res = await request(app)
+        .post(`/api/companies/email-otp/${action}`)
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .send({ email: 'gone@gmail.com', otp: '123456' });
+      assert.equal(res.status, 404);
+    }
+
+    const spoofed = await request(app)
       .post('/api/companies')
       .set('Authorization', `Bearer ${superAdminToken}`)
-      .send(validPayload({ name: 'No OTP Bypass Co', email: 'bypass@gmail.com' }));
-    assert.equal(noOtpRes.status, 400);
-    assert.equal(noOtpRes.body.error.code, 'EMAIL_NOT_VERIFIED');
-
-    const unauthOtp = await request(app)
-      .post('/api/companies/email-otp/send')
-      .set('Authorization', `Bearer ${accountantToken}`)
-      .send({ email: 'acct@gmail.com' });
-    assert.equal(unauthOtp.status, 403);
+      .send(validPayload({ name: 'Spoofed Verified Co', email: 'spoofed@gmail.com', emailVerified: true, emailVerificationToken: 'stale' }));
+    assert.equal(spoofed.status, 201);
+    assert.equal(spoofed.body.data.company.emailVerified, false);
 
     const unauthCreate = await request(app)
       .post('/api/companies')

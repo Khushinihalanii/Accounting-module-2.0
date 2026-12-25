@@ -112,7 +112,6 @@ export const env = {
         : ['http://localhost:5173'],
   jwtSecret: process.env.JWT_SECRET,
   sessionSecret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
-  otpTokenSecret: process.env.OTP_TOKEN_SECRET || '',
   superAdminSetupKey: process.env.SUPER_ADMIN_SETUP_KEY || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '24h',
   breederAllowTestMasters: isBreederTestMastersEnabled(),
