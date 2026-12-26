@@ -151,7 +151,9 @@ app.use((req, _res, next) => {
 // Basic global rate limiter
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 1000,
+  // One office shares a single internet address, so this has to cover all of its users together.
+  // Login and setup keep their own much stricter limiter.
+  max: 10000,
   standardHeaders: true,
   legacyHeaders: false,
   message: {

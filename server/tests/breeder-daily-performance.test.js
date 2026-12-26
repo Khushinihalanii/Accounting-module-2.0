@@ -299,7 +299,7 @@ describe('Breeder Operations – Daily Shed Performance Entry API, Validations, 
     const sa = await request(app)
       .get(`/api/companies/${companyAId}/breeder/daily-logs`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(sa.status, 200);
+    assert.equal(sa.status, 403);
 
     const acc = await request(app)
       .get(`/api/companies/${companyAId}/breeder/daily-logs`)

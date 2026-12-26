@@ -2,9 +2,89 @@ import mongoose from 'mongoose';
 import ServiceOrderRecord from '../models/ServiceOrderRecord.js';
 import Ledger from '../models/Ledger.js';
 import Branch from '../models/Branch.js';
-import Company from '../models/Company.js';
-import ServiceChargeOther from '../models/ServiceChargeOther.js';
-import MasterSequence from '../models/MasterSequence.js';
+import { previewNextCode, allocateNextCode } from './codeGeneratorService.js';
+import { billingError, normalizeIndianState, resolveCounterLedger } from './invoiceBillingHelper.js';
+import { determinePartyNature } from './outstandingService.js';
+import { getCompanyGroupMap, isCashOrBankLedger } from './voucherService.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
+import { requireMoney } from '../utils/money.js';
+import { escapeRegex } from '../utils/regex.js';
+
+const EDITABLE_STATUSES = ['draft', 'pending_approval'];
+
+function readPercent(value, label, blank) {
+  if (value === undefined || value === null || value === '') return blank;
+  const rate = Number(value);
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+    throw billingError(`${label} must be between 0 and 100.`);
+  }
+  return rate;
+}
+
+function readTaxableAmount(value) {
+  const amount = requireMoney(value, 'Taxable amount');
+  if (amount <= 0) throw billingError('Taxable amount must be greater than zero.', 'INVALID_AMOUNT');
+  return amount;
+}
+
+function readQuantity(value) {
+  if (value === undefined || value === null || value === '') return 1;
+  const quantity = Number(value);
+  if (!Number.isFinite(quantity) || quantity <= 0) throw billingError('Quantity must be greater than zero.');
+  return quantity;
+}
+
+async function resolveServiceVendor(companyId, vendorId) {
+  const vendor = mongoose.Types.ObjectId.isValid(vendorId)
+    ? await Ledger.findOne({ _id: vendorId, company: companyId })
+    : null;
+  if (!vendor) {
+    throw billingError('Service Provider / Vendor ledger not found.', 'LEDGER_NOT_FOUND', 404);
+  }
+  const isPayableParty = (await determinePartyNature(companyId, vendor)) === 'payable';
+  if (!isPayableParty || isCashOrBankLedger(vendor, await getCompanyGroupMap(companyId))) {
+    throw billingError(`"${vendor.name}" is not a vendor ledger. Select a ledger under Sundry Creditors.`, 'INVALID_PARTY_LEDGER');
+  }
+  return vendor;
+}
+
+async function resolveServiceBranch(companyId, branchId) {
+  const branch = mongoose.Types.ObjectId.isValid(branchId)
+    ? await Branch.findOne({ _id: branchId, company: companyId })
+    : null;
+  if (!branch) throw billingError('Branch reference not found.', 'BRANCH_NOT_FOUND', 404);
+  return branch;
+}
+
+function readServiceStates(branch, vendor, typed = {}) {
+  const vendorGstin = vendor?.taxDetails?.gstin || String(typed.vendorGstin || '').trim().toUpperCase();
+  return {
+    vendorGstin,
+    vendorStateCode: normalizeIndianState(typed.vendorStateCode || vendor?.mailingDetails?.state, vendorGstin).code,
+    branchStateCode: normalizeIndianState(branch?.stateCode || branch?.state, branch?.gstin).code,
+  };
+}
+
+async function assertSorNumberFree(companyId, sorNumber, exceptId = null) {
+  const taken = await ServiceOrderRecord.exists({
+    company: companyId,
+    sorNumber,
+    ...(exceptId ? { _id: { $ne: exceptId } } : {}),
+  });
+  if (taken) {
+    throw billingError(`SOR number "${sorNumber}" already exists in this company.`, 'DUPLICATE_SOR_NUMBER', 409);
+  }
+}
+
+const sorNumberSequence = (companyId) => ({
+  companyId,
+  entityType: 'ServiceOrderRecord',
+  entityPrefix: `SOR-${new Date().getFullYear()}`,
+  padLength: 4,
+  model: ServiceOrderRecord,
+  companyField: 'company',
+  codeField: 'sorNumber',
+});
 
 /**
  * Calculate inline CGST, SGST, IGST and TDS for a Service Order Record
@@ -78,81 +158,68 @@ export function calculateGstAndTds({
 }
 
 /**
- * Get next sequential SOR number (e.g. SOR-2026-0001)
+ * Preview the next sequential SOR number (e.g. SOR-2026-0001) without using it up
  */
 export async function getNextSorNumber(companyId) {
-  const currentYear = new Date().getFullYear();
-  const seqDoc = await MasterSequence.findOneAndUpdate(
-    { company: companyId, entity: `service_order_${currentYear}` },
-    { $inc: { lastNumber: 1 } },
-    { new: true, upsert: true }
-  );
-
-  const num = String(seqDoc.lastNumber).padStart(4, '0');
-  return `SOR-${currentYear}-${num}`;
+  return (await previewNextCode(sorNumberSequence(companyId))).code;
 }
 
 /**
  * Create a new Service Order Record
  */
-export async function createServiceOrderRecord(companyId, data, userId) {
+export async function createServiceOrderRecord(companyId, data, userId, options = {}) {
+  return withCompanyBooksLock(companyId, () => createServiceOrderRecordLocked(companyId, data, userId, options));
+}
+
+async function createServiceOrderRecordLocked(companyId, data, userId, { canApprove = false } = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
 
-  // Validate Vendor
-  const vendor = await Ledger.findOne({ _id: data.vendor, company: compId });
-  if (!vendor) {
-    const err = new Error('Service Provider / Vendor ledger not found.');
-    err.statusCode = 404;
-    throw err;
+  const status = data.status || 'draft';
+  if (![...EDITABLE_STATUSES, 'approved'].includes(status)) {
+    throw billingError(`A service order cannot be created with status "${status}".`, 'INVALID_STATUS');
+  }
+  if (status === 'approved' && !canApprove) {
+    throw billingError('You do not have permission to approve service orders. Save it as a draft instead.', 'FORBIDDEN', 403);
   }
 
-  // Validate Expense Ledger
-  const expenseLedger = await Ledger.findOne({ _id: data.expenseLedger, company: compId });
-  if (!expenseLedger) {
-    const err = new Error('Expense Account ledger not found.');
-    err.statusCode = 404;
-    throw err;
-  }
+  const vendor = await resolveServiceVendor(compId, data.vendor);
+  const expenseLedger = await resolveCounterLedger(compId, data.expenseLedger, 'Expense Account', { required: true });
 
-  // Validate Branch
   let branchId = data.branch;
   if (!branchId) {
     const defaultBranch = await Branch.findOne({ company: compId, isMain: true }) ||
       await Branch.findOne({ company: compId });
     branchId = defaultBranch?._id;
   }
-  const branch = await Branch.findOne({ _id: branchId, company: compId });
-  if (!branch) {
-    const err = new Error('Branch reference not found.');
-    err.statusCode = 404;
-    throw err;
-  }
+  const branch = await resolveServiceBranch(compId, branchId);
 
-  const vendorStateCode = data.vendorStateCode || vendor.stateCode || '';
-  const branchStateCode = branch.stateCode || '';
+  const { vendorGstin, vendorStateCode, branchStateCode } = readServiceStates(branch, vendor, data);
 
   const calc = calculateGstAndTds({
-    taxableAmount: data.taxableAmount,
-    gstRate: data.gstRate,
+    taxableAmount: readTaxableAmount(data.taxableAmount),
+    gstRate: readPercent(data.gstRate, 'GST rate', 18),
     isGstExempt: Boolean(data.isGstExempt),
     isRcm: Boolean(data.isRcm),
     vendorStateCode,
     branchStateCode,
     tdsSection: data.tdsSection || 'None',
-    tdsRate: data.tdsRate || 0,
+    tdsRate: readPercent(data.tdsRate, 'TDS rate', 0),
   });
+  const quantity = readQuantity(data.quantity);
+  const rate = requireMoney(data.rate, 'Rate') || calc.taxableAmount;
 
-  const sorNumber = data.sorNumber?.trim()?.toUpperCase() || (await getNextSorNumber(companyId));
+  const typedNumber = String(data.sorNumber || '').trim().toUpperCase();
+  if (typedNumber) await assertSorNumberFree(compId, typedNumber);
 
   const sor = new ServiceOrderRecord({
     company: compId,
     branch: branch._id,
-    sorNumber,
+    sorNumber: typedNumber || 'AUTO',
     orderDate: data.orderDate ? new Date(data.orderDate) : new Date(),
     completionDate: data.completionDate ? new Date(data.completionDate) : null,
     vendor: vendor._id,
     vendorName: vendor.name,
-    vendorGstin: vendor.gstin || '',
+    vendorGstin,
     vendorStateCode,
     placeOfSupply: data.placeOfSupply || branch.state || '',
     serviceChargeItem: data.serviceChargeItem || null,
@@ -160,11 +227,11 @@ export async function createServiceOrderRecord(companyId, data, userId) {
     expenseLedgerName: expenseLedger.name,
     sacCode: data.sacCode?.trim() || '',
     description: data.description?.trim() || 'Service procurement order',
-    quantity: parseFloat(data.quantity) || 1,
-    rate: parseFloat(data.rate) || calc.taxableAmount,
+    quantity,
+    rate,
     taxableAmount: calc.taxableAmount,
     isGstExempt: Boolean(data.isGstExempt),
-    exemptionReason: data.exemptionReason?.trim() || '',
+    exemptionReason: String(data.exemptionReason || data.gstExemptionReason || '').trim(),
     isRcm: Boolean(data.isRcm),
     gstRate: calc.gstRate,
     cgstRate: calc.cgstRate,
@@ -180,12 +247,16 @@ export async function createServiceOrderRecord(companyId, data, userId) {
     tdsAmount: calc.tdsAmount,
     netPayableAmount: calc.netPayableAmount,
     costCentreAllocations: Array.isArray(data.costCentreAllocations) ? data.costCentreAllocations : [],
-    status: data.status || 'draft',
+    status,
+    approvedBy: status === 'approved' ? userId || null : null,
+    approvedAt: status === 'approved' ? new Date() : null,
     remarks: data.remarks?.trim() || '',
     createdBy: userId || null,
     updatedBy: userId || null,
   });
 
+  await sor.validate();
+  if (!typedNumber) sor.sorNumber = (await allocateNextCode(sorNumberSequence(companyId))).code;
   await sor.save();
   return sor;
 }
@@ -198,11 +269,15 @@ export async function listServiceOrderRecords(companyId, query = {}) {
   const {
     search,
     status,
-    vendorId,
+    vendor,
+    vendorId = vendor,
     expenseLedgerId,
-    branchId,
-    fromDate,
-    toDate,
+    branch,
+    branchId = branch,
+    startDate,
+    endDate,
+    fromDate = startDate,
+    toDate = endDate,
     page = 1,
     limit = 50,
   } = query;
@@ -218,7 +293,9 @@ export async function listServiceOrderRecords(companyId, query = {}) {
   if (expenseLedgerId && mongoose.Types.ObjectId.isValid(expenseLedgerId)) {
     filter.expenseLedger = new mongoose.Types.ObjectId(expenseLedgerId);
   }
-  if (branchId && branchId !== 'all' && mongoose.Types.ObjectId.isValid(branchId)) {
+  if (query._branchScope?.isFiltered) {
+    filter.branch = query._branchScope.mongoFilter;
+  } else if (branchId && branchId !== 'all' && mongoose.Types.ObjectId.isValid(branchId)) {
     filter.branch = new mongoose.Types.ObjectId(branchId);
   }
 
@@ -233,7 +310,7 @@ export async function listServiceOrderRecords(companyId, query = {}) {
   }
 
   if (search && search.trim()) {
-    const q = search.trim();
+    const q = escapeRegex(search.trim());
     filter.$or = [
       { sorNumber: { $regex: q, $options: 'i' } },
       { vendorName: { $regex: q, $options: 'i' } },
@@ -243,8 +320,8 @@ export async function listServiceOrderRecords(companyId, query = {}) {
     ];
   }
 
-  const p = Math.max(1, parseInt(page, 10));
-  const l = Math.min(100, Math.max(1, parseInt(limit, 10)));
+  const p = Math.max(1, parseInt(page, 10) || 1);
+  const l = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
   const skip = (p - 1) * l;
 
   const [records, total] = await Promise.all([
@@ -263,7 +340,7 @@ export async function listServiceOrderRecords(companyId, query = {}) {
 
   // Aggregate stats
   const statsAggregate = await ServiceOrderRecord.aggregate([
-    { $match: { company: compId } },
+    { $match: { company: compId, ...(filter.branch !== undefined ? { branch: filter.branch } : {}) } },
     {
       $group: {
         _id: null,
@@ -300,6 +377,7 @@ export async function listServiceOrderRecords(companyId, query = {}) {
     page: p,
     limit: l,
     totalPages: Math.ceil(total / l),
+    pagination: { page: p, limit: l, total, pages: Math.max(1, Math.ceil(total / l)) },
     stats,
   };
 }
@@ -334,6 +412,10 @@ export async function getServiceOrderRecordById(companyId, id) {
  * Update an existing Service Order Record
  */
 export async function updateServiceOrderRecord(companyId, id, data, userId) {
+  return withCompanyBooksLock(companyId, () => updateServiceOrderRecordLocked(companyId, id, data, userId));
+}
+
+async function updateServiceOrderRecordLocked(companyId, id, data, userId) {
   const sor = await ServiceOrderRecord.findOne({ _id: id, company: companyId });
   if (!sor) {
     const err = new Error('Service Order Record not found.');
@@ -342,44 +424,79 @@ export async function updateServiceOrderRecord(companyId, id, data, userId) {
   }
 
   if (sor.status === 'billed') {
-    const err = new Error('Cannot modify a Service Order that is already billed.');
-    err.statusCode = 400;
-    throw err;
+    throw billingError('Cannot modify a Service Order that is already billed.', 'SERVICE_ORDER_ALREADY_BILLED');
+  }
+  if (!EDITABLE_STATUSES.includes(sor.status)) {
+    throw billingError(`This service order is ${sor.status} and can no longer be edited.`, 'SERVICE_ORDER_LOCKED');
+  }
+
+  const isChanged = (value, saved) => Boolean(value) && String(value?._id || value) !== String(saved);
+  if (isChanged(data.vendor, sor.vendor)) {
+    const vendor = await resolveServiceVendor(sor.company, data.vendor?._id || data.vendor);
+    sor.vendor = vendor._id;
+    sor.vendorName = vendor.name;
+    sor.vendorGstin = '';
+    sor.vendorStateCode = '';
+  }
+  if (isChanged(data.expenseLedger, sor.expenseLedger)) {
+    const expenseLedger = await resolveCounterLedger(sor.company, data.expenseLedger, 'Expense Account', { required: true });
+    sor.expenseLedger = expenseLedger._id;
+    sor.expenseLedgerName = expenseLedger.name;
+  }
+  if (isChanged(data.branch, sor.branch)) {
+    sor.branch = (await resolveServiceBranch(sor.company, data.branch?._id || data.branch))._id;
+  }
+  const typedNumber = String(data.sorNumber || '').trim().toUpperCase();
+  if (typedNumber && typedNumber !== sor.sorNumber) {
+    await assertSorNumberFree(sor.company, typedNumber, sor._id);
+    sor.sorNumber = typedNumber;
   }
 
   // Recalculate if financial figures changed
-  const taxable = data.taxableAmount !== undefined ? data.taxableAmount : sor.taxableAmount;
-  const gstRate = data.gstRate !== undefined ? data.gstRate : sor.gstRate;
+  const taxable = data.taxableAmount !== undefined ? readTaxableAmount(data.taxableAmount) : sor.taxableAmount;
+  const gstRate = readPercent(data.gstRate, 'GST rate', sor.gstRate);
   const isGstExempt = data.isGstExempt !== undefined ? Boolean(data.isGstExempt) : sor.isGstExempt;
   const isRcm = data.isRcm !== undefined ? Boolean(data.isRcm) : sor.isRcm;
   const tdsSection = data.tdsSection !== undefined ? data.tdsSection : sor.tdsSection;
-  const tdsRate = data.tdsRate !== undefined ? data.tdsRate : sor.tdsRate;
+  const tdsRate = readPercent(data.tdsRate, 'TDS rate', sor.tdsRate);
 
   const branch = await Branch.findById(sor.branch);
+  const vendorLedger = await Ledger.findById(sor.vendor).select('taxDetails mailingDetails').lean();
+  const states = readServiceStates(branch, vendorLedger, {
+    vendorGstin: data.vendorGstin || sor.vendorGstin,
+    vendorStateCode: data.vendorStateCode || sor.vendorStateCode,
+  });
+  sor.vendorGstin = states.vendorGstin;
+  sor.vendorStateCode = states.vendorStateCode;
   const calc = calculateGstAndTds({
     taxableAmount: taxable,
     gstRate,
     isGstExempt,
     isRcm,
-    vendorStateCode: data.vendorStateCode || sor.vendorStateCode,
-    branchStateCode: branch?.stateCode || '',
+    vendorStateCode: states.vendorStateCode,
+    branchStateCode: states.branchStateCode,
     tdsSection,
     tdsRate,
   });
 
   if (data.description) sor.description = data.description.trim();
   if (data.sacCode !== undefined) sor.sacCode = data.sacCode.trim();
-  if (data.quantity !== undefined) sor.quantity = parseFloat(data.quantity) || 1;
-  if (data.rate !== undefined) sor.rate = parseFloat(data.rate) || calc.taxableAmount;
+  if (data.quantity !== undefined) sor.quantity = readQuantity(data.quantity);
+  if (data.rate !== undefined) sor.rate = requireMoney(data.rate, 'Rate') || calc.taxableAmount;
   if (data.orderDate) sor.orderDate = new Date(data.orderDate);
   if (data.completionDate !== undefined) sor.completionDate = data.completionDate ? new Date(data.completionDate) : null;
-  if (data.status && ['draft', 'pending_approval'].includes(data.status)) sor.status = data.status;
+  if (data.status && data.status !== sor.status) {
+    if (!EDITABLE_STATUSES.includes(data.status)) {
+      throw billingError('Use Approve or Cancel to change the status of a service order.', 'INVALID_STATUS');
+    }
+    sor.status = data.status;
+  }
   if (data.remarks !== undefined) sor.remarks = data.remarks.trim();
   if (data.costCentreAllocations) sor.costCentreAllocations = data.costCentreAllocations;
 
   sor.taxableAmount = calc.taxableAmount;
   sor.isGstExempt = isGstExempt;
-  sor.exemptionReason = data.exemptionReason !== undefined ? data.exemptionReason.trim() : sor.exemptionReason;
+  sor.exemptionReason = String(data.exemptionReason ?? data.gstExemptionReason ?? sor.exemptionReason ?? '').trim();
   sor.isRcm = isRcm;
   sor.gstRate = calc.gstRate;
   sor.cgstRate = calc.cgstRate;
@@ -404,6 +521,10 @@ export async function updateServiceOrderRecord(companyId, id, data, userId) {
  * Approve a Service Order Record
  */
 export async function approveServiceOrderRecord(companyId, id, userId) {
+  return withCompanyBooksLock(companyId, () => approveServiceOrderRecordLocked(companyId, id, userId));
+}
+
+async function approveServiceOrderRecordLocked(companyId, id, userId) {
   const sor = await ServiceOrderRecord.findOne({ _id: id, company: companyId });
   if (!sor) {
     const err = new Error('Service Order Record not found.');
@@ -415,6 +536,10 @@ export async function approveServiceOrderRecord(companyId, id, userId) {
     const err = new Error('Cannot approve a cancelled Service Order.');
     err.statusCode = 400;
     throw err;
+  }
+
+  if (!EDITABLE_STATUSES.includes(sor.status)) {
+    throw billingError(`This service order is already ${sor.status}.`, 'ALREADY_APPROVED', 409);
   }
 
   sor.status = 'approved';
@@ -430,6 +555,10 @@ export async function approveServiceOrderRecord(companyId, id, userId) {
  * Cancel a Service Order Record
  */
 export async function cancelServiceOrderRecord(companyId, id, reason = '', userId = null) {
+  return withCompanyBooksLock(companyId, () => cancelServiceOrderRecordLocked(companyId, id, reason, userId));
+}
+
+async function cancelServiceOrderRecordLocked(companyId, id, reason, userId) {
   const sor = await ServiceOrderRecord.findOne({ _id: id, company: companyId });
   if (!sor) {
     const err = new Error('Service Order Record not found.');
@@ -441,6 +570,10 @@ export async function cancelServiceOrderRecord(companyId, id, reason = '', userI
     const err = new Error('Cannot cancel a Service Order that has already been billed.');
     err.statusCode = 400;
     throw err;
+  }
+
+  if (sor.status === 'cancelled') {
+    throw billingError('This service order is already cancelled.', 'ALREADY_CANCELLED');
   }
 
   sor.status = 'cancelled';

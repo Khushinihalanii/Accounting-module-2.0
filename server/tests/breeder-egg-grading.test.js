@@ -360,7 +360,7 @@ describe('Breeder Operations – Daily Egg Grading API, Validations, Workflow & 
     const saRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/egg-gradings`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saRes.status, 200);
+    assert.equal(saRes.status, 403);
 
     const accRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/egg-gradings`)

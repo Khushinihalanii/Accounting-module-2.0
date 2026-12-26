@@ -67,7 +67,7 @@ export default function LocationsPage() {
     if (!companyId) return;
     listBranches(companyId)
       .then((res) => {
-        if (res?.success) setBranches(res.data || []);
+        setBranches(res?.branches || []);
       })
       .catch((err) => console.warn('Could not load branches:', err));
   }, [companyId]);
@@ -86,12 +86,8 @@ export default function LocationsPage() {
       params.limit = 100;
 
       const res = await locationsApi.list(companyId, params);
-      if (res?.success) {
-        setLocations(res.data || []);
-        if (res.stats) setStats(res.stats);
-      } else {
-        setError(res?.error?.message || 'Failed to load locations.');
-      }
+      setLocations(res?.data || []);
+      if (res?.stats) setStats(res.stats);
     } catch (err) {
       setError(err?.message || 'Network error fetching locations.');
     } finally {
@@ -107,13 +103,9 @@ export default function LocationsPage() {
     if (!canUpdate) return;
     const newStatus = loc.status === 'Active' ? 'Inactive' : 'Active';
     try {
-      const res = await locationsApi.toggleStatus(companyId, loc._id, newStatus);
-      if (res?.success) {
-        setSuccessToast(`Location "${loc.locationName}" updated to ${newStatus}.`);
-        fetchLocations();
-      } else {
-        alert(res?.error?.message || 'Failed to update status.');
-      }
+      await locationsApi.toggleStatus(companyId, loc._id, newStatus);
+      setSuccessToast(`Location "${loc.locationName}" updated to ${newStatus}.`);
+      fetchLocations();
     } catch (err) {
       alert(err?.message || 'Network error updating status.');
     }
@@ -123,14 +115,10 @@ export default function LocationsPage() {
     if (!locationToDelete || !canDelete) return;
     setDeleting(true);
     try {
-      const res = await locationsApi.delete(companyId, locationToDelete._id);
-      if (res?.success) {
-        setSuccessToast(`Location "${locationToDelete.locationName}" was deleted.`);
-        setLocationToDelete(null);
-        fetchLocations();
-      } else {
-        alert(res?.error?.message || 'Failed to delete location.');
-      }
+      await locationsApi.delete(companyId, locationToDelete._id);
+      setSuccessToast(`Location "${locationToDelete.locationName}" was deleted.`);
+      setLocationToDelete(null);
+      fetchLocations();
     } catch (err) {
       alert(err?.message || 'Network error deleting location.');
     } finally {

@@ -22,6 +22,7 @@ import InventoryVoucher from '../src/models/InventoryVoucher.js';
 import Voucher from '../src/models/Voucher.js';
 import { ensureDefaultRoles, bootstrapSuperAdmin } from '../src/services/bootstrapService.js';
 import { HATCHERY_ALL_PERMISSIONS } from '../src/config/modulesRegistry.js';
+import { createCompanyAdminToken } from './helpers/companyAdminToken.js';
 
 function buildIsolatedTestDbUri() {
   const baseUri = process.env.MONGODB_URI_TEST || env.mongodbUri;
@@ -29,7 +30,7 @@ function buildIsolatedTestDbUri() {
 }
 
 describe('Hatchery Module – Phase 2: Hatching Egg Inward', () => {
-  let superAdminToken;
+  let companyAdminToken;
   let companyAId;
   let anuppurBranchId;
   let jamaniBranchId;
@@ -65,13 +66,6 @@ describe('Hatchery Module – Phase 2: Hatching Egg Inward', () => {
       setupKey: env.superAdminSetupKey,
     });
 
-    const saLogin = await request(app).post('/api/auth/login').send({
-      email: 'Admin@fids.local',
-      password: 'superadmin',
-    });
-    assert.equal(saLogin.status, 200);
-    superAdminToken = saLogin.body.data.token;
-
     const comp = await Company.create({
       name: 'MP Agro & Poultry Feeds Pvt. Ltd. (P2 Egg Inward Test)',
       country: 'India',
@@ -84,6 +78,7 @@ describe('Hatchery Module – Phase 2: Hatching Egg Inward', () => {
       status: 'active',
     });
     companyAId = comp._id.toString();
+    companyAdminToken = await createCompanyAdminToken([comp]);
 
     const [anuppurBranch, jamaniBranch, breederFarmBranch] = await Promise.all([
       Branch.create({
@@ -292,14 +287,14 @@ describe('Hatchery Module – Phase 2: Hatching Egg Inward', () => {
     // Seed Breeder Breed, Shed, Flock, and 3 BreederEggDispatches using official Breeder APIs
     const breedRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/breeds`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({ breedName: 'Cobb 430Y', speciesCategory: 'Parent Stock - Broiler' });
     assert.equal(breedRes.status, 201);
     breedId = breedRes.body.data._id;
 
     const shedRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/sheds`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({
         shedName: 'Kotma Laying Shed 1',
         branch_id: breederFarmBranchId,
@@ -311,7 +306,7 @@ describe('Hatchery Module – Phase 2: Hatching Egg Inward', () => {
 
     const flockRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/flocks`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({
         flockName: 'Kotma Parent Flock 01',
         breed: breedId,
@@ -326,7 +321,7 @@ describe('Hatchery Module – Phase 2: Hatching Egg Inward', () => {
     // Dispatch 1 -> Approved for Anuppur Hatchery (3600 eggs)
     const d1Create = await request(app)
       .post(`/api/companies/${companyAId}/breeder/dispatches`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({
         flock: flockId,
         destinationBranch: anuppurBranchId,
@@ -340,7 +335,7 @@ describe('Hatchery Module – Phase 2: Hatching Egg Inward', () => {
       (
         await request(app)
           .patch(`/api/companies/${companyAId}/breeder/dispatches/${approvedAnuppurDispatchId}/approve`)
-          .set('Authorization', `Bearer ${superAdminToken}`)
+          .set('Authorization', `Bearer ${companyAdminToken}`)
       ).status,
       200
     );
@@ -348,7 +343,7 @@ describe('Hatchery Module – Phase 2: Hatching Egg Inward', () => {
     // Dispatch 2 -> Approved for Jamani Hatchery (2400 eggs)
     const d2Create = await request(app)
       .post(`/api/companies/${companyAId}/breeder/dispatches`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({
         flock: flockId,
         destinationBranch: jamaniBranchId,
@@ -362,7 +357,7 @@ describe('Hatchery Module – Phase 2: Hatching Egg Inward', () => {
       (
         await request(app)
           .patch(`/api/companies/${companyAId}/breeder/dispatches/${approvedJamaniDispatchId}/approve`)
-          .set('Authorization', `Bearer ${superAdminToken}`)
+          .set('Authorization', `Bearer ${companyAdminToken}`)
       ).status,
       200
     );
@@ -370,7 +365,7 @@ describe('Hatchery Module – Phase 2: Hatching Egg Inward', () => {
     // Dispatch 3 -> Draft (unapproved) for Anuppur Hatchery
     const d3Create = await request(app)
       .post(`/api/companies/${companyAId}/breeder/dispatches`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({
         flock: flockId,
         destinationBranch: anuppurBranchId,

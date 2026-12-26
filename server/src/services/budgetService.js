@@ -9,6 +9,10 @@ import Voucher from '../models/Voucher.js';
 import AccountBranchMapping from '../models/AccountBranchMapping.js';
 import Branch from '../models/Branch.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
+import { parseMoney, requireMoney, roundMoney } from '../utils/money.js';
+import { escapeRegex } from '../utils/regex.js';
+import { withTextFields } from '../utils/textInput.js';
 import {
   MASTER_CODE_CONFIG,
   previewNextCode,
@@ -16,6 +20,76 @@ import {
   syncSequenceFloor,
   assertCodeImmutable,
 } from './codeGeneratorService.js';
+
+const TARGET_FIELDS = {
+  group: 'group',
+  ledger: 'ledger',
+  cost_category: 'costCategory',
+  cost_centre: 'costCentre',
+};
+const TARGET_LABELS = {
+  group: 'accounting group',
+  ledger: 'ledger',
+  cost_category: 'cost category',
+  cost_centre: 'cost centre',
+};
+const BUDGET_TEXT_FIELDS = ['name', 'code', 'financialYear', 'description'];
+
+function budgetError(message, code, statusCode = 400) {
+  const err = new Error(message);
+  err.code = code;
+  err.statusCode = statusCode;
+  return err;
+}
+
+function allocationKey(row) {
+  const target = row?.[TARGET_FIELDS[row?.allocationType]];
+  return `${row?.allocationType}:${target?._id || target}`;
+}
+
+/** Explains why a list of periods does not fit its budget row; empty when it fits. */
+function periodBreakdownProblem(periods, amount, startDate, endDate) {
+  const badDates = periods.some(
+    (p) =>
+      isNaN(p.startDate) ||
+      isNaN(p.endDate) ||
+      p.endDate < p.startDate ||
+      p.startDate < new Date(startDate) ||
+      p.endDate > new Date(endDate)
+  );
+  if (badDates) return 'period dates must be valid and inside the budget dates.';
+  const total = roundMoney(periods.reduce((sum, p) => sum + p.amount, 0));
+  if (total !== roundMoney(amount)) {
+    return `the period amounts add up to ${total}, but the budget amount is ${roundMoney(amount)}.`;
+  }
+  return '';
+}
+
+async function assertNoOverlappingBudget(companyId, budget) {
+  if (budget.status !== 'active') return;
+  const others = await Budget.find({
+    company: companyId,
+    _id: { $ne: budget._id || null },
+    status: 'active',
+    budgetType: budget.budgetType,
+    startDate: { $lte: budget.endDate },
+    endDate: { $gte: budget.startDate },
+  })
+    .select('name allocations')
+    .lean();
+
+  const ownTargets = new Set(budget.allocations.map(allocationKey));
+  for (const other of others) {
+    const clash = (other.allocations || []).find((a) => ownTargets.has(allocationKey(a)));
+    if (clash) {
+      throw budgetError(
+        `Budget "${other.name}" is already active for the same ${TARGET_LABELS[clash.allocationType]} in this period. Deactivate one of them, or change the dates or allocations.`,
+        'OVERLAPPING_BUDGET',
+        409
+      );
+    }
+  }
+}
 
 export async function getNextBudgetCode(companyId) {
   const result = await previewNextCode({
@@ -189,16 +263,16 @@ export function generatePeriodBreakdowns(budgetPeriod, startDate, endDate, total
  * Validate and process budget allocation rows
  */
 export async function validateAndProcessAllocations(companyId, allocations, budgetPeriod, startDate, endDate) {
-  if (!Array.isArray(allocations)) {
-    return [];
+  if (!Array.isArray(allocations) || allocations.length === 0) {
+    throw budgetError('Add at least one budget allocation.', 'ALLOCATIONS_REQUIRED');
   }
 
   const processed = [];
   const seen = new Set();
 
   for (let idx = 0; idx < allocations.length; idx++) {
-    const row = allocations[idx];
-    const { allocationType, amount, notes = '', periodBreakdown } = row;
+    const row = allocations[idx] || {};
+    const { allocationType, amount, notes, periodBreakdown } = row;
 
     if (!['group', 'ledger', 'cost_category', 'cost_centre'].includes(allocationType)) {
       const err = new Error(`Row ${idx + 1}: Invalid allocation type "${allocationType}".`);
@@ -207,13 +281,7 @@ export async function validateAndProcessAllocations(companyId, allocations, budg
       throw err;
     }
 
-    const numAmount = Number(amount);
-    if (isNaN(numAmount) || numAmount < 0) {
-      const err = new Error(`Row ${idx + 1}: Allocation amount must be zero or a positive number.`);
-      err.code = 'INVALID_AMOUNT';
-      err.statusCode = 400;
-      throw err;
-    }
+    const numAmount = requireMoney(amount, `Row ${idx + 1}: Allocation amount`, { blank: NaN });
 
     let targetId = null;
     let group = null;
@@ -300,12 +368,16 @@ export async function validateAndProcessAllocations(companyId, allocations, budg
     let finalBreakdowns = [];
     if (Array.isArray(periodBreakdown) && periodBreakdown.length > 0) {
       finalBreakdowns = periodBreakdown.map((pb, pIdx) => ({
-        periodIndex: pb.periodIndex || pIdx + 1,
-        periodLabel: (pb.periodLabel || `Period ${pIdx + 1}`).trim(),
-        startDate: new Date(pb.startDate),
-        endDate: new Date(pb.endDate),
-        amount: Math.round((Number(pb.amount) || 0) * 100) / 100,
+        periodIndex: pb?.periodIndex || pIdx + 1,
+        periodLabel: String(pb?.periodLabel || `Period ${pIdx + 1}`).trim(),
+        startDate: new Date(pb?.startDate),
+        endDate: new Date(pb?.endDate),
+        amount: requireMoney(pb?.amount, `Row ${idx + 1}: Period ${pIdx + 1} amount`),
       }));
+      const problem = periodBreakdownProblem(finalBreakdowns, numAmount, startDate, endDate);
+      if (problem) {
+        throw budgetError(`Row ${idx + 1}: ${problem}`, 'INVALID_PERIOD_BREAKDOWN');
+      }
     } else {
       finalBreakdowns = generatePeriodBreakdowns(budgetPeriod, startDate, endDate, numAmount);
     }
@@ -316,9 +388,9 @@ export async function validateAndProcessAllocations(companyId, allocations, budg
       ledger,
       costCategory,
       costCentre,
-      amount: Math.round(numAmount * 100) / 100,
+      amount: numAmount,
       periodBreakdown: finalBreakdowns,
-      notes: notes.trim(),
+      notes: String(notes ?? '').trim(),
     });
   }
 
@@ -329,6 +401,12 @@ export async function validateAndProcessAllocations(companyId, allocations, budg
  * Create a new Budget
  */
 export async function createBudget(companyId, data, userId = null) {
+  return withCompanyBooksLock(companyId, () =>
+    createBudgetLocked(companyId, withTextFields(data, BUDGET_TEXT_FIELDS), userId)
+  );
+}
+
+async function createBudgetLocked(companyId, data, userId) {
   const {
     name,
     code = '',
@@ -400,6 +478,21 @@ export async function createBudget(companyId, data, userId = null) {
     throw err;
   }
 
+  const processedAllocations = await validateAndProcessAllocations(
+    companyId,
+    allocations,
+    budgetPeriod,
+    sDate,
+    eDate
+  );
+  await assertNoOverlappingBudget(companyId, {
+    status,
+    budgetType,
+    startDate: sDate,
+    endDate: eDate,
+    allocations: processedAllocations,
+  });
+
   // Auto-generate code when requested or omitted; otherwise validate explicit code
   const shouldAutoGenerate = Boolean(data.autoGenerateCode) || !code || !code.trim();
   let finalCode;
@@ -430,14 +523,6 @@ export async function createBudget(companyId, data, userId = null) {
       codeValue: finalCode,
     });
   }
-
-  const processedAllocations = await validateAndProcessAllocations(
-    companyId,
-    allocations,
-    budgetPeriod,
-    sDate,
-    eDate
-  );
 
   const budget = new Budget({
     company: companyId,
@@ -521,7 +606,7 @@ export async function getBudgets(companyId, query = {}) {
   }
 
   if (search && search.trim()) {
-    const regex = new RegExp(search.trim(), 'i');
+    const regex = new RegExp(escapeRegex(search), 'i');
     filter.$or = [{ name: regex }, { code: regex }, { description: regex }];
   }
 
@@ -611,6 +696,12 @@ export async function getBudgetById(companyId, budgetId) {
  * Update Budget
  */
 export async function updateBudget(companyId, budgetId, data, userId = null) {
+  return withCompanyBooksLock(companyId, () =>
+    updateBudgetLocked(companyId, budgetId, withTextFields(data, BUDGET_TEXT_FIELDS), userId)
+  );
+}
+
+async function updateBudgetLocked(companyId, budgetId, data, userId) {
   const budget = await Budget.findOne({ _id: budgetId, company: companyId });
   if (!budget) {
     const err = new Error('Budget not found.');
@@ -685,7 +776,7 @@ export async function updateBudget(companyId, budgetId, data, userId = null) {
   const newStartDate = startDate ? new Date(startDate) : budget.startDate;
   const newEndDate = endDate ? new Date(endDate) : budget.endDate;
 
-  if (newEndDate < newStartDate) {
+  if (isNaN(newStartDate) || isNaN(newEndDate) || newEndDate < newStartDate) {
     const err = new Error('End date must be greater than or equal to start date.');
     err.code = 'INVALID_DATE_RANGE';
     err.statusCode = 400;
@@ -711,16 +802,44 @@ export async function updateBudget(companyId, budgetId, data, userId = null) {
     budget.status = status;
   }
 
+  const periodsChanged = ['startDate', 'endDate', 'budgetPeriod'].some((path) => budget.isModified(path));
+
   if (allocations !== undefined) {
+    // A row sent without periods keeps its saved split while the amount and the periods are unchanged
+    const rows =
+      periodsChanged || !Array.isArray(allocations)
+        ? allocations
+        : allocations.map((row) => {
+            if (row?.periodBreakdown?.length) return row;
+            const saved = budget.allocations.find(
+              (a) => allocationKey(a) === allocationKey(row) && a.amount === parseMoney(row?.amount)
+            );
+            const periods = saved?.toObject().periodBreakdown || [];
+            const usable =
+              periods.length > 0 &&
+              !periodBreakdownProblem(periods, saved.amount, budget.startDate, budget.endDate);
+            return usable ? { ...row, periodBreakdown: periods } : row;
+          });
     const processedAllocations = await validateAndProcessAllocations(
       companyId,
-      allocations,
+      rows,
       budget.budgetPeriod,
       budget.startDate,
       budget.endDate
     );
     budget.allocations = processedAllocations;
+  } else if (periodsChanged) {
+    for (const allocation of budget.allocations) {
+      allocation.periodBreakdown = generatePeriodBreakdowns(
+        budget.budgetPeriod,
+        budget.startDate,
+        budget.endDate,
+        allocation.amount
+      );
+    }
   }
+
+  await assertNoOverlappingBudget(companyId, budget);
 
   budget.updatedBy = userId;
   await budget.save();
@@ -737,6 +856,10 @@ export async function updateBudget(companyId, budgetId, data, userId = null) {
  * Toggle Budget status between active and inactive
  */
 export async function toggleBudgetStatus(companyId, budgetId, userId = null) {
+  return withCompanyBooksLock(companyId, () => toggleBudgetStatusLocked(companyId, budgetId, userId));
+}
+
+async function toggleBudgetStatusLocked(companyId, budgetId, userId) {
   const budget = await Budget.findOne({ _id: budgetId, company: companyId });
   if (!budget) {
     const err = new Error('Budget not found.');
@@ -746,6 +869,7 @@ export async function toggleBudgetStatus(companyId, budgetId, userId = null) {
   }
 
   budget.status = budget.status === 'active' ? 'inactive' : 'active';
+  await assertNoOverlappingBudget(companyId, budget);
   budget.updatedBy = userId;
   await budget.save();
 
@@ -813,7 +937,14 @@ export async function getAllDescendantGroupIds(companyId, rootGroupId) {
 /**
  * Calculate actual transaction amount from POSTED vouchers for a given allocation target
  */
-export async function calculateActualAmount(companyId, allocation, startDate, endDate, branchFilterRes = null) {
+export async function calculateActualAmount(
+  companyId,
+  allocation,
+  startDate,
+  endDate,
+  branchFilterRes = null,
+  excludeVoucherId = null
+) {
   const { allocationType, group, ledger, costCategory, costCentre } = allocation;
   const companyObjectId = new mongoose.Types.ObjectId(companyId);
 
@@ -826,6 +957,9 @@ export async function calculateActualAmount(companyId, allocation, startDate, en
     status: 'posted',
     date: { $gte: new Date(startDate), $lte: new Date(endDate) },
     ...(branchFilterRes?.isFiltered ? { branch: { $in: branchFilterRes.branchIds } } : {}),
+    ...(excludeVoucherId && mongoose.Types.ObjectId.isValid(excludeVoucherId)
+      ? { _id: { $ne: new mongoose.Types.ObjectId(excludeVoucherId) } }
+      : {}),
   };
 
   // 1. Ledger-wise
@@ -1039,6 +1173,12 @@ export async function getBudgetVsActualReport(companyId, query = {}) {
     search,
   } = query;
 
+  const rangeStart = fromDate ? new Date(fromDate) : null;
+  const rangeEnd = toDate ? new Date(toDate) : null;
+  if ((rangeStart && isNaN(rangeStart)) || (rangeEnd && isNaN(rangeEnd)) || (rangeStart && rangeEnd && rangeEnd < rangeStart)) {
+    throw budgetError('Enter a valid date range: the To date cannot be before the From date.', 'INVALID_DATE_RANGE');
+  }
+
   const branchFilterRes = await resolveReportBranchFilter(companyId, query);
 
   const budgetFilter = { company: new mongoose.Types.ObjectId(companyId) };
@@ -1099,8 +1239,10 @@ export async function getBudgetVsActualReport(companyId, query = {}) {
   let grandTotalOverBudget = 0;
 
   for (const b of budgets) {
-    const bStart = fromDate ? new Date(fromDate) : b.startDate;
-    const bEnd = toDate ? new Date(toDate) : b.endDate;
+    // Spending outside the budget's own dates does not belong to it
+    const bStart = rangeStart && rangeStart > b.startDate ? rangeStart : b.startDate;
+    const bEnd = rangeEnd && rangeEnd < b.endDate ? rangeEnd : b.endDate;
+    if (bEnd < bStart) continue;
 
     for (const alloc of b.allocations || []) {
       if (allocationType && allocationType !== 'all' && alloc.allocationType !== allocationType) {
@@ -1348,6 +1490,30 @@ export async function calculatePostedExpenseForLedger({
   return Math.max(0, Math.round(netExpense * 100) / 100);
 }
 
+function evaluateBudget(allocatedBudget, previousExpenses, currentVoucherAmount) {
+  const projectedUtilization = roundMoney(previousExpenses + currentVoucherAmount);
+  const exceededAmount = Math.max(0, roundMoney(projectedUtilization - allocatedBudget));
+  let status = 'within_budget';
+  let statusLabel = 'Within Budget';
+  if (exceededAmount > 0) {
+    status = 'exceeded';
+    statusLabel = 'Budget Exceeded';
+  } else if (projectedUtilization === allocatedBudget) {
+    status = 'fully_utilized';
+    statusLabel = 'Budget Fully Utilized';
+  }
+  return {
+    availableBudget: Math.max(0, roundMoney(allocatedBudget - previousExpenses)),
+    projectedUtilization,
+    remainingBudget: roundMoney(allocatedBudget - projectedUtilization),
+    utilizationPercentage:
+      allocatedBudget > 0 ? Math.round((projectedUtilization / allocatedBudget) * 10000) / 100 : 0,
+    status,
+    statusLabel,
+    exceededAmount,
+  };
+}
+
 /**
  * Check budget impact for candidate voucher entries.
  * Evaluates both AccountBranchMapping (branch allocations) and Budget Master collections.
@@ -1367,11 +1533,14 @@ export async function checkVoucherBudgetImpact(companyId, voucherData) {
   const resolvedBranchId = branchId || branch || null;
   const resolvedExcludeId = excludeVoucherId || voucherId || null;
   const vDate = date ? new Date(date) : new Date();
+  if (isNaN(vDate)) {
+    throw budgetError('Voucher date is not a valid date.', 'INVALID_DATE');
+  }
 
   const companyObjectId = new mongoose.Types.ObjectId(companyId);
 
   // If no entries, return early
-  if (!entries || entries.length === 0) {
+  if (!Array.isArray(entries) || entries.length === 0) {
     return {
       hasWarnings: false,
       overallStatus: 'no_entries',
@@ -1419,17 +1588,30 @@ export async function checkVoucherBudgetImpact(companyId, voucherData) {
       .lean();
   }
 
-  // Filter and group entries by ledger
+  // Net amounts per target: a credit on an expense lowers the spending, on an income it raises the income
   const ledgerAmounts = new Map();
+  const costAmounts = { cost_centre: new Map(), cost_category: new Map() };
+  const addNet = (map, id, amount) => {
+    const key = (id?._id || id)?.toString();
+    if (key) map.set(key, roundMoney((map.get(key) || 0) + amount));
+  };
   for (const entry of entries) {
     const lId = (entry.ledger?._id || entry.ledger)?.toString();
     if (!lId || !ledgerMap.has(lId)) continue;
-    const amt = Number(entry.amount || (entry.type === 'Dr' ? entry.debit : entry.credit) || 0);
-    if (amt <= 0) continue;
-    ledgerAmounts.set(lId, (ledgerAmounts.get(lId) || 0) + amt);
+    const amt = parseMoney(entry.amount || (entry.type === 'Dr' ? entry.debit : entry.credit));
+    if (!(amt > 0)) continue;
+    const increasesOnCredit = ['Income', 'Liabilities'].includes(ledgerMap.get(lId).group?.nature);
+    addNet(ledgerAmounts, lId, (entry.type === 'Cr') === increasesOnCredit ? amt : -amt);
+    for (const row of entry.costCentreAllocations || []) {
+      const share = parseMoney(row?.amount) || 0;
+      const signed = entry.type === 'Cr' ? -share : share;
+      addNet(costAmounts.cost_centre, row?.costCentre, signed);
+      addNet(costAmounts.cost_category, row?.costCategory, signed);
+    }
   }
 
-  if (ledgerAmounts.size === 0) {
+  const allNets = [ledgerAmounts, costAmounts.cost_centre, costAmounts.cost_category].flatMap((m) => [...m.values()]);
+  if (!allNets.some((amount) => amount > 0)) {
     return {
       hasWarnings: false,
       overallStatus: 'no_entries',
@@ -1444,7 +1626,74 @@ export async function checkVoucherBudgetImpact(companyId, voucherData) {
   const details = [];
   const warnings = [];
 
+  const activeBudgets = await Budget.find({
+    company: companyObjectId,
+    status: 'active',
+    startDate: { $lte: vDate },
+    endDate: { $gte: vDate },
+  })
+    .populate('allocations.group', 'name code nature parent')
+    .populate('allocations.ledger', 'name code alias group')
+    .populate('allocations.costCategory', 'name code')
+    .populate('allocations.costCentre', 'name code')
+    .lean();
+  const activeAllocations = activeBudgets.flatMap((b) => (b.allocations || []).map((alloc) => ({ b, alloc })));
+
+  // Ledgers of one voucher under the same group budget share it: lines already looked at count as spent
+  for (const item of activeAllocations) {
+    if (item.alloc.allocationType !== 'group' || !item.alloc.group) continue;
+    const ids = await getAllDescendantGroupIds(companyId, item.alloc.group._id);
+    item.groupIds = new Set(ids.map((id) => id.toString()));
+    item.earlierLines = 0;
+    for (const [lId, amount] of ledgerAmounts) {
+      if (amount < 0 && item.groupIds.has(ledgerMap.get(lId).group?._id?.toString())) item.earlierLines += amount;
+    }
+  }
+
+  const checkAllocation = async ({ b, alloc, earlierLines = 0 }, currentVoucherAmount, target) => {
+    const allocatedBudget = roundMoney(alloc.amount);
+    const actual = await calculateActualAmount(companyId, alloc, b.startDate, b.endDate, null, resolvedExcludeId);
+    const previousExpenses = roundMoney(actual + earlierLines);
+    const result = evaluateBudget(allocatedBudget, previousExpenses, currentVoucherAmount);
+
+    if (result.status === 'exceeded') {
+      warnings.push({
+        budgetId: b._id,
+        budgetName: b.name,
+        allocationType: alloc.allocationType,
+        targetName: target.ledgerName,
+        budgetAmount: allocatedBudget,
+        currentActual: previousExpenses,
+        voucherAmount: currentVoucherAmount,
+        projectedActual: result.projectedUtilization,
+        remainingBudget: result.remainingBudget,
+        exceededBy: result.exceededAmount,
+        source: 'budget_master',
+        message: `Entry for ${target.label || ''}"${target.ledgerName}" (₹${currentVoucherAmount.toLocaleString('en-IN')}) causes budget "${b.name}" to be exceeded by ₹${result.exceededAmount.toLocaleString('en-IN')} (Budget: ₹${allocatedBudget.toLocaleString('en-IN')}, Projected: ₹${result.projectedUtilization.toLocaleString('en-IN')}).`,
+      });
+    }
+
+    return {
+      budgetId: b._id,
+      budgetName: b.name,
+      allocationType: alloc.allocationType,
+      ledgerId: target.ledgerId || '',
+      ledgerName: target.ledgerName,
+      ledgerCode: target.ledgerCode || '',
+      groupName: target.groupName || '',
+      branchId: resolvedBranchId || '',
+      branchName: branchDoc?.name || 'All Branches',
+      allocatedBudget,
+      previousExpenses,
+      currentVoucherAmount,
+      ...result,
+      source: 'budget_master',
+      periodLabel: `${b.financialYear} (${new Date(b.startDate).toLocaleDateString('en-IN')} to ${new Date(b.endDate).toLocaleDateString('en-IN')})`,
+    };
+  };
+
   for (const [ledgerId, currentVoucherAmount] of ledgerAmounts.entries()) {
+    if (currentVoucherAmount <= 0) continue;
     const ledgerDoc = ledgerMap.get(ledgerId);
     const ledgerObjectId = new mongoose.Types.ObjectId(ledgerId);
     const branchObjectId =
@@ -1453,29 +1702,17 @@ export async function checkVoucherBudgetImpact(companyId, voucherData) {
         : null;
 
     // 1. Check AccountBranchMapping first (Branch-specific Account Allocation)
-    let mappingQuery = {
+    // The branch's own mapping wins over one that applies to all branches
+    const mappings = await AccountBranchMapping.find({
       company: companyObjectId,
       account: ledgerObjectId,
       status: 'active',
-    };
-
-    if (branchObjectId) {
-      mappingQuery.$or = [{ branch: branchObjectId }, { budgetApplicableToAll: true }];
-    }
-
-    let activeMapping = await AccountBranchMapping.findOne(mappingQuery)
+      $or: [...(branchObjectId ? [{ branch: branchObjectId }] : []), { budgetApplicableToAll: true }],
+    })
       .populate('branch', 'name code')
       .lean();
-
-    if (!activeMapping) {
-      activeMapping = await AccountBranchMapping.findOne({
-        company: companyObjectId,
-        account: ledgerObjectId,
-        status: 'active',
-      })
-        .populate('branch', 'name code')
-        .lean();
-    }
+    const activeMapping =
+      mappings.find((m) => branchObjectId && branchObjectId.equals(m.branch?._id)) || mappings[0] || null;
 
     if (activeMapping && Number(activeMapping.budget) > 0) {
       const allocatedBudget = Math.round(Number(activeMapping.budget) * 100) / 100;
@@ -1554,105 +1791,29 @@ export async function checkVoucherBudgetImpact(companyId, voucherData) {
       continue;
     }
 
-    // 2. Check Budget Master collection
-    const activeBudgets = await Budget.find({
-      company: companyObjectId,
-      status: 'active',
-      startDate: { $lte: vDate },
-      endDate: { $gte: vDate },
-    })
-      .populate('allocations.group', 'name code nature parent')
-      .populate('allocations.ledger', 'name code alias group')
-      .lean();
+    // 2. Check Budget Master collection: every matching budget can warn, the tightest one is shown
+    let tightest = null;
+    for (const item of activeAllocations) {
+      const { alloc } = item;
+      const isMatch =
+        alloc.allocationType === 'group'
+          ? item.groupIds?.has(ledgerDoc.group?._id?.toString())
+          : alloc.allocationType === 'ledger' && alloc.ledger?._id?.toString() === ledgerId;
+      if (!isMatch) continue;
 
-    let foundInBudget = false;
-    for (const b of activeBudgets) {
-      for (const alloc of b.allocations || []) {
-        let isMatch = false;
-        if (alloc.allocationType === 'ledger' && alloc.ledger) {
-          const aLedgerId = (alloc.ledger._id || alloc.ledger).toString();
-          if (aLedgerId === ledgerId) isMatch = true;
-        } else if (alloc.allocationType === 'group' && alloc.group) {
-          const aGroupId = alloc.group._id || alloc.group;
-          const descendantGroupIds = await getAllDescendantGroupIds(companyId, aGroupId);
-          const groupSet = new Set(descendantGroupIds.map((id) => id.toString()));
-          if (ledgerDoc.group && groupSet.has(ledgerDoc.group._id?.toString() || ledgerDoc.group.toString())) {
-            isMatch = true;
-          }
-        }
-
-        if (isMatch) {
-          foundInBudget = true;
-          const allocatedBudget = Math.round(Number(alloc.amount) * 100) / 100;
-          const currentActual = await calculateActualAmount(companyId, alloc, b.startDate, b.endDate);
-          const availableBudget = Math.max(0, Math.round((allocatedBudget - currentActual) * 100) / 100);
-          const projectedUtilization = Math.round((currentActual + currentVoucherAmount) * 100) / 100;
-          const remainingBudget = Math.round((allocatedBudget - projectedUtilization) * 100) / 100;
-          const utilizationPercentage =
-            allocatedBudget > 0 ? Math.round((projectedUtilization / allocatedBudget) * 10000) / 100 : 0;
-
-          let status = 'within_budget';
-          let statusLabel = 'Within Budget';
-          let exceededAmount = 0;
-
-          if (projectedUtilization > allocatedBudget) {
-            status = 'exceeded';
-            statusLabel = 'Budget Exceeded';
-            exceededAmount = Math.round((projectedUtilization - allocatedBudget) * 100) / 100;
-          } else if (projectedUtilization === allocatedBudget) {
-            status = 'fully_utilized';
-            statusLabel = 'Budget Fully Utilized';
-          }
-
-          const itemDetail = {
-            budgetId: b._id,
-            budgetName: b.name,
-            ledgerId,
-            ledgerName: ledgerDoc.name,
-            ledgerCode: ledgerDoc.code || '',
-            groupName: ledgerDoc.group?.name || '',
-            branchId: resolvedBranchId || '',
-            branchName: branchDoc?.name || 'All Branches',
-            allocatedBudget,
-            previousExpenses: currentActual,
-            currentVoucherAmount,
-            availableBudget,
-            projectedUtilization,
-            remainingBudget,
-            utilizationPercentage,
-            status,
-            statusLabel,
-            exceededAmount,
-            source: 'budget_master',
-            periodLabel: `${b.financialYear} (${new Date(b.startDate).toLocaleDateString('en-IN')} to ${new Date(b.endDate).toLocaleDateString('en-IN')})`,
-          };
-
-          details.push(itemDetail);
-
-          if (status === 'exceeded') {
-            warnings.push({
-              budgetId: b._id,
-              budgetName: b.name,
-              allocationType: alloc.allocationType,
-              targetName: ledgerDoc.name,
-              budgetAmount: allocatedBudget,
-              currentActual,
-              voucherAmount: currentVoucherAmount,
-              projectedActual: projectedUtilization,
-              remainingBudget,
-              exceededBy: exceededAmount,
-              source: 'budget_master',
-              message: `Entry for "${ledgerDoc.name}" (₹${currentVoucherAmount.toLocaleString('en-IN')}) causes budget "${b.name}" to be exceeded by ₹${exceededAmount.toLocaleString('en-IN')} (Budget: ₹${allocatedBudget.toLocaleString('en-IN')}, Projected: ₹${projectedUtilization.toLocaleString('en-IN')}).`,
-            });
-          }
-          break;
-        }
-      }
-      if (foundInBudget) break;
+      const detail = await checkAllocation(item, currentVoucherAmount, {
+        ledgerId,
+        ledgerName: ledgerDoc.name,
+        ledgerCode: ledgerDoc.code,
+        groupName: ledgerDoc.group?.name,
+      });
+      if (item.groupIds) item.earlierLines = roundMoney(item.earlierLines + currentVoucherAmount);
+      if (!tightest || detail.remainingBudget < tightest.remainingBudget) tightest = detail;
     }
+    if (tightest) details.push(tightest);
 
     // 3. Neither AccountBranchMapping nor Budget Master found
-    if (!foundInBudget) {
+    if (!tightest) {
       details.push({
         ledgerId,
         ledgerName: ledgerDoc.name,
@@ -1677,6 +1838,27 @@ export async function checkVoucherBudgetImpact(companyId, voucherData) {
     }
   }
 
+  const costDetails = [];
+  for (const item of activeAllocations) {
+    const type = item.alloc.allocationType;
+    const target = costAmounts[type] && item.alloc[TARGET_FIELDS[type]];
+    const amount = target ? costAmounts[type].get(target._id.toString()) || 0 : 0;
+    if (amount <= 0) continue;
+    costDetails.push(
+      await checkAllocation(item, amount, {
+        ledgerName: target.name,
+        ledgerCode: target.code,
+        groupName: type === 'cost_centre' ? 'Cost Centre' : 'Cost Category',
+        label: `${TARGET_LABELS[type]} `,
+      })
+    );
+  }
+
+  // Cost centre rows describe the same money as the ledger rows, so the totals use only one of the two
+  const budgetedLedgers = details.filter((d) => d.status !== 'no_budget');
+  const targetDetails = [budgetedLedgers, costDetails, details].find((list) => list.length > 0) || [];
+  details.push(...costDetails);
+
   // Determine overall status
   let overallStatus = 'within_budget';
   let overallStatusLabel = 'Within Budget';
@@ -1694,10 +1876,6 @@ export async function checkVoucherBudgetImpact(companyId, voucherData) {
     overallStatus = 'within_budget';
     overallStatusLabel = 'Within Budget';
   }
-
-  // Summary aggregation: only aggregate across items that have an active budget (or all if none)
-  const budgetedDetails = details.filter((d) => d.status !== 'no_budget');
-  const targetDetails = budgetedDetails.length > 0 ? budgetedDetails : details;
 
   const totalAllocated = targetDetails.reduce((sum, d) => sum + d.allocatedBudget, 0);
   const totalPrevious = targetDetails.reduce((sum, d) => sum + d.previousExpenses, 0);

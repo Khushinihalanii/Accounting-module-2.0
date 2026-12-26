@@ -779,10 +779,16 @@ export async function validateVillageImportRows(rows = [], { isSuperAdmin = fals
     throw new VillageServiceError('Maximum 2,000 village rows can be validated per batch.', 'IMPORT_LIMIT_EXCEEDED', 400);
   }
 
+  // Codes are matched only within the user's own companies: another company may use the same branch code
+  const own = { $in: assignedCompanyIds };
   const [fpos, branches, activeMappings, existingVillages] = await Promise.all([
-    Fpo.find({ status: 'active' }).select('_id fpoCode fpoName company').lean(),
-    Branch.find({ status: 'active' }).select('_id code name company').lean(),
-    FpoBranchMapping.find({ status: 'active' }).select('fpo_id branch_id company_id').lean(),
+    Fpo.find({ status: 'active', ...(isSuperAdmin ? {} : { $or: [{ company: null }, { company: own }] }) })
+      .select('_id fpoCode fpoName company')
+      .lean(),
+    Branch.find({ status: 'active', ...(isSuperAdmin ? {} : { company: own }) }).select('_id code name company').lean(),
+    FpoBranchMapping.find({ status: 'active', ...(isSuperAdmin ? {} : { company_id: own }) })
+      .select('fpo_id branch_id company_id')
+      .lean(),
     Village.find({}).select('fpo_id state_normalized district_normalized tehsil_normalized normalized_village_name').lean(),
   ]);
 
@@ -976,10 +982,11 @@ export async function bulkImportVillages(rows = [], { actorUserId, ipAddress = n
     }
   }
 
+  const companyIds = [...new Set(preview.validRows.map((row) => String(row.company_id)))];
   await AuditLog.create({
     action: 'VILLAGE_BULK_IMPORTED',
     performedBy: actorUserId || null,
-    company: null,
+    company: companyIds.length === 1 ? companyIds[0] : null,
     details: {
       totalSubmitted: rows.length,
       importedCount: imported.length,

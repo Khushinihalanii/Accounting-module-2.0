@@ -7,6 +7,8 @@ import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
+import UnauthorizedPage from '../UnauthorizedPage.jsx';
+import { todayInput } from '../../utils/localDate.js';
 import {
   Landmark,
   Calendar,
@@ -51,7 +53,7 @@ export default function BankReconciliationReportPage() {
 
   const [bankAccounts, setBankAccounts] = useState([]);
   const [selectedBankLedgerId, setSelectedBankLedgerId] = useState('');
-  const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [asOfDate, setAsOfDate] = useState(() => todayInput());
   const [activePreset, setActivePreset] = useState('today');
   const [selectedFY, setSelectedFY] = useState('');
 
@@ -151,6 +153,15 @@ export default function BankReconciliationReportPage() {
 
     downloadCsvBlob(`BRS_Report_${asOfDate}.csv`, buildCsvText([], rows));
   };
+
+  if (!hasPermission('banking.read') && !hasPermission('reports.read')) {
+    return (
+      <UnauthorizedPage
+        reason="You do not have permission to see the bank reconciliation report."
+        requiredPermission="banking.read or reports.read"
+      />
+    );
+  }
 
   return (
     <div className="report-page-container">

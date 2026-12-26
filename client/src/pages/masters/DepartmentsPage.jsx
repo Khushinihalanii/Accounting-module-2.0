@@ -65,7 +65,7 @@ export default function DepartmentsPage() {
     if (!companyId) return;
     listBranches(companyId)
       .then((res) => {
-        if (res?.success) setBranches(res.data || []);
+        setBranches(res?.branches || []);
       })
       .catch((err) => console.warn('Could not load branches:', err));
   }, [companyId]);
@@ -83,12 +83,8 @@ export default function DepartmentsPage() {
       params.limit = 100;
 
       const res = await departmentsApi.list(companyId, params);
-      if (res?.success) {
-        setDepartments(res.data || []);
-        if (res.stats) setStats(res.stats);
-      } else {
-        setError(res?.error?.message || 'Failed to load departments.');
-      }
+      setDepartments(res?.data || []);
+      if (res?.stats) setStats(res.stats);
     } catch (err) {
       setError(err?.message || 'Network error fetching departments.');
     } finally {
@@ -104,13 +100,9 @@ export default function DepartmentsPage() {
     if (!canUpdate) return;
     const newStatus = dept.status === 'Active' ? 'Inactive' : 'Active';
     try {
-      const res = await departmentsApi.toggleStatus(companyId, dept._id, newStatus);
-      if (res?.success) {
-        setSuccessToast(`Department "${dept.departmentName}" updated to ${newStatus}.`);
-        fetchDepartments();
-      } else {
-        alert(res?.error?.message || 'Failed to update status.');
-      }
+      await departmentsApi.toggleStatus(companyId, dept._id, newStatus);
+      setSuccessToast(`Department "${dept.departmentName}" updated to ${newStatus}.`);
+      fetchDepartments();
     } catch (err) {
       alert(err?.message || 'Network error updating status.');
     }
@@ -120,14 +112,10 @@ export default function DepartmentsPage() {
     if (!deptToDelete || !canDelete) return;
     setDeleting(true);
     try {
-      const res = await departmentsApi.delete(companyId, deptToDelete._id);
-      if (res?.success) {
-        setSuccessToast(`Department "${deptToDelete.departmentName}" was deleted.`);
-        setDeptToDelete(null);
-        fetchDepartments();
-      } else {
-        alert(res?.error?.message || 'Failed to delete department.');
-      }
+      await departmentsApi.delete(companyId, deptToDelete._id);
+      setSuccessToast(`Department "${deptToDelete.departmentName}" was deleted.`);
+      setDeptToDelete(null);
+      fetchDepartments();
     } catch (err) {
       alert(err?.message || 'Network error deleting department.');
     } finally {

@@ -29,14 +29,16 @@ import { branchesApi } from '../../api/branches.js';
 import ServiceOrderRecordModal from './ServiceOrderRecordModal.jsx';
 import Modal from '../../components/common/Modal.jsx';
 
+const isAwaitingApproval = (sor) => ['draft', 'pending_approval'].includes(sor.status);
+
 export default function ServiceOrderRecordsPage() {
   const { selectedCompany } = useCompany();
   const { hasPermission } = useAuth();
   const companyId = selectedCompany?._id || '';
   const canCreate = hasPermission('vouchers.create');
   const canEdit = hasPermission('vouchers.update');
-  const canApprove = hasPermission('vouchers.approve') || hasPermission('vouchers.update');
-  const canCancel = hasPermission('vouchers.cancel') || hasPermission('vouchers.delete') || hasPermission('vouchers.update');
+  const canApprove = hasPermission('vouchers.approve');
+  const canCancel = hasPermission('vouchers.cancel') || hasPermission('vouchers.reverse');
 
   const [branches, setBranches] = useState([]);
   const [selectedBranch, setSelectedBranch] = useState('');
@@ -144,7 +146,7 @@ export default function ServiceOrderRecordsPage() {
   const totalSorCount = pagination.total || records.length;
   const totalBilledValue = records.reduce((sum, r) => sum + (r.totalAmount || 0), 0);
   const totalTdsDeducted = records.reduce((sum, r) => sum + (r.tdsAmount || 0), 0);
-  const pendingApprovals = records.filter((r) => r.status === 'draft').length;
+  const pendingApprovals = records.filter(isAwaitingApproval).length;
 
   const getStatusBadgeStyle = (status) => {
     switch (status) {
@@ -655,7 +657,7 @@ export default function ServiceOrderRecordsPage() {
                           <Eye size={14} />
                         </button>
 
-                        {canEdit && sor.status === 'draft' && (
+                        {canEdit && isAwaitingApproval(sor) && (
                           <button
                             type="button"
                             className="btn-icon"
@@ -677,7 +679,7 @@ export default function ServiceOrderRecordsPage() {
                           </button>
                         )}
 
-                        {canApprove && sor.status === 'draft' && (
+                        {canApprove && isAwaitingApproval(sor) && (
                           <button
                             type="button"
                             className="btn-icon"
@@ -767,17 +769,19 @@ export default function ServiceOrderRecordsPage() {
       </div>
 
       {/* SOR Create / Edit Modal */}
-      <ServiceOrderRecordModal
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setEditingSor(null);
-        }}
-        companyId={companyId}
-        selectedBranchId={selectedBranch}
-        editingSor={editingSor}
-        onSaved={() => fetchRecords(pagination.page)}
-      />
+      {isModalOpen && (
+        <ServiceOrderRecordModal
+          isOpen
+          onClose={() => {
+            setIsModalOpen(false);
+            setEditingSor(null);
+          }}
+          companyId={companyId}
+          selectedBranchId={selectedBranch}
+          editingSor={editingSor}
+          onSaved={() => fetchRecords(pagination.page)}
+        />
+      )}
 
       {/* Details View Modal */}
       {viewingSor && (

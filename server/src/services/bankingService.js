@@ -11,6 +11,93 @@ import { formatLedgerParticulars } from './ledgerReportService.js';
 import { isCashOrBankLedger } from './voucherService.js';
 import { escapeRegex } from '../utils/regex.js';
 import { sanitizeScalarFilter } from '../utils/dto.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
+import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
+import { MAX_MONEY, parseMoney, requireMoney, roundMoney } from '../utils/money.js';
+import { withTextFields } from '../utils/textInput.js';
+import { PARTY_ACCOUNT_TYPES, hasCompanyBankNumber } from '../utils/bankLedger.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BANK_TEXT_FIELDS = [
+  'name',
+  'code',
+  'accountNumber',
+  'ifscCode',
+  'bankName',
+  'branchName',
+  'accountType',
+  'accountHolderName',
+  'chequeBookName',
+  'chequeFrom',
+  'chequeTo',
+];
+
+function bankingError(message, code = 'VALIDATION_ERROR', statusCode = 400) {
+  const err = new Error(message);
+  err.code = code;
+  err.statusCode = statusCode;
+  return err;
+}
+
+function requireId(value, label) {
+  if (!value || !mongoose.Types.ObjectId.isValid(String(value))) {
+    throw bankingError(`Please select a valid ${label}.`);
+  }
+  return new mongoose.Types.ObjectId(String(value));
+}
+
+function isInScope(scope, branchId) {
+  if (!scope?.isFiltered) return true;
+  return (scope.branchIds || []).some((id) => String(id || '') === String(branchId || ''));
+}
+
+function assertVoucherInScope(voucher, scope) {
+  if (!isInScope(scope, voucher.branch)) {
+    throw bankingError('Access denied. You do not have permission to reconcile vouchers of this branch.', 'FORBIDDEN', 403);
+  }
+}
+
+/** Bank ledger of this company. A ledger without a branch is shared by all branches. */
+async function requireBankLedger(companyId, ledgerId, scope = null) {
+  const ledger = await Ledger.findOne({ _id: requireId(ledgerId, 'bank account'), company: companyId })
+    .populate('group', 'name nature')
+    .lean();
+  if (!ledger) throw bankingError('Bank ledger not found.', 'NOT_FOUND', 404);
+  if (!(await isBankLedger(companyId, ledger))) {
+    throw bankingError(`"${ledger.name}" is not a bank account.`, 'NOT_A_BANK_LEDGER');
+  }
+  if (ledger.branch && !isInScope(scope, ledger.branch)) {
+    throw bankingError('Access denied. This bank account belongs to another branch.', 'FORBIDDEN', 403);
+  }
+  return ledger;
+}
+
+async function refreshStatementCounts(statementId) {
+  if (!statementId) return;
+  const [reconciledRows, unreconciledRows] = await Promise.all([
+    BankStatementEntry.countDocuments({ statement: statementId, status: { $in: ['matched', 'partially_matched'] } }),
+    BankStatementEntry.countDocuments({ statement: statementId, status: 'unmatched' }),
+  ]);
+  await BankStatement.findByIdAndUpdate(statementId, { reconciledRows, unreconciledRows });
+}
+
+async function clearReconciliation(recon, action, userId, remarks) {
+  recon.auditTrail.push({
+    action,
+    performedBy: userId,
+    performedAt: new Date(),
+    previousBankDate: recon.bankDate,
+    newBankDate: null,
+    remarks,
+  });
+  recon.status = 'unreconciled';
+  recon.bankDate = null;
+  recon.matchedStatementEntry = null;
+  recon.matchType = '';
+  recon.reconciledAt = null;
+  recon.reconciledBy = null;
+  await recon.save();
+}
 
 /**
  * Determine if a ledger is a Bank Account (vs Cash or General)
@@ -18,12 +105,12 @@ import { sanitizeScalarFilter } from '../utils/dto.js';
 export async function isBankLedger(companyId, ledgerDoc) {
   if (!ledgerDoc) return false;
   if (ledgerDoc.accountType === 'Bank') return true;
-  if (ledgerDoc.bankingDetails?.accountNumber && ledgerDoc.bankingDetails.accountNumber.trim().length > 0) return true;
+  // A party's own bank details do not make its ledger one of the company's bank accounts
+  if (PARTY_ACCOUNT_TYPES.includes(ledgerDoc.accountType)) return false;
 
   const groupId = ledgerDoc.group?._id || ledgerDoc.group;
-  if (!groupId) return false;
-
-  const group = await AccountingGroup.findById(groupId).lean();
+  const group = groupId ? await AccountingGroup.findById(groupId).lean() : null;
+  if (hasCompanyBankNumber(ledgerDoc, [group?.name])) return true;
   if (!group) return false;
 
   const gName = (group.name || '').toLowerCase();
@@ -56,7 +143,7 @@ export async function isCashLedger(companyId, ledgerDoc) {
 /**
  * Calculate dynamic current book balance for a ledger up to asOfDate
  */
-export async function calculateDynamicLedgerBalance(companyId, ledgerId, asOfDate = new Date()) {
+export async function calculateDynamicLedgerBalance(companyId, ledgerId, asOfDate = new Date(), scope = null) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const lId = new mongoose.Types.ObjectId(ledgerId);
   const toDate = new Date(asOfDate);
@@ -65,15 +152,14 @@ export async function calculateDynamicLedgerBalance(companyId, ledgerId, asOfDat
   const ledger = await Ledger.findOne({ _id: lId, company: compId }).lean();
   if (!ledger) return { bookBalance: 0, openingBalance: 0, totalDebit: 0, totalCredit: 0 };
 
-  const opBal = Number(ledger.openingBalance) || 0;
-  const opType = ledger.openingBalanceType || 'Dr';
-  const initialBalance = opType === 'Dr' ? opBal : -opBal;
+  const initialBalance = getLedgerOpeningForScope(ledger, scope).signed;
 
   const vouchers = await Voucher.find({
     company: compId,
     status: 'posted',
     date: { $lte: toDate },
     'entries.ledger': lId,
+    ...(scope?.isFiltered ? { branch: { $in: scope.branchIds } } : {}),
   })
     .select('entries date')
     .lean();
@@ -111,7 +197,7 @@ export async function calculateDynamicLedgerBalance(companyId, ledgerId, asOfDat
  */
 export async function getBankAccounts(companyId, query = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
-  const { includeInactive = false, search } = query;
+  const { includeInactive = false, search, _branchScope: scope = null } = query;
 
   const filter = { company: compId };
   if (!includeInactive) filter.isActive = true;
@@ -144,7 +230,7 @@ export async function getBankAccounts(companyId, query = {}) {
 
     if (!isBank && !isCash) continue;
 
-    const balanceInfo = await calculateDynamicLedgerBalance(compId, l._id);
+    const balanceInfo = await calculateDynamicLedgerBalance(compId, l._id, new Date(), scope);
 
     // Count unreconciled transactions for bank ledgers
     let unreconciledCount = 0;
@@ -156,32 +242,34 @@ export async function getBankAccounts(companyId, query = {}) {
         company: compId,
         status: 'posted',
         'entries.ledger': l._id,
+        ...(scope?.isFiltered ? { branch: { $in: scope.branchIds } } : {}),
       })
         .select('_id entries')
         .lean();
 
-      let totalBankEntriesCount = 0;
+      const reconciledEntryIds = new Set(
+        (
+          await BankReconciliation.distinct('voucherEntryId', {
+            company: compId,
+            bankLedger: l._id,
+            status: 'reconciled',
+          })
+        ).map(String)
+      );
+
       for (const bv of bankVouchers) {
         for (const e of bv.entries) {
-          if ((e.ledger?._id || e.ledger).toString() === l._id.toString()) {
-            totalBankEntriesCount++;
+          if ((e.ledger?._id || e.ledger).toString() === l._id.toString() && !reconciledEntryIds.has(String(e._id))) {
+            unreconciledCount++;
           }
         }
       }
-
-      const reconciledCount = await BankReconciliation.countDocuments({
-        company: compId,
-        bankLedger: l._id,
-        status: 'reconciled',
-      });
-
-      unreconciledCount = Math.max(0, totalBankEntriesCount - reconciledCount);
 
       latestStatement = await BankStatement.findOne({
         company: compId,
         bankLedger: l._id,
       })
-        .sort({ createdAt: -1 })
+        .sort({ statementToDate: -1, createdAt: -1 })
         .select('fileName closingBalance importedAt totalRows reconciledRows')
         .lean();
     }
@@ -192,6 +280,7 @@ export async function getBankAccounts(companyId, query = {}) {
       code: l.code || '',
       accountType: l.accountType,
       group: l.group,
+      branch: l.branch || null,
       openingBalance: l.openingBalance || 0,
       openingBalanceType: l.openingBalanceType || 'Dr',
       currentBalance: balanceInfo.bookBalance,
@@ -241,6 +330,29 @@ export async function getBankAccounts(companyId, query = {}) {
  * 1. Bank Account Management: Create a new Bank Account Ledger
  */
 export async function createBankAccount(companyId, data, userId = null) {
+  return withCompanyBooksLock(companyId, () => createBankAccountLocked(companyId, data, userId));
+}
+
+function requireBankOpening(value) {
+  return requireMoney(value, 'Opening balance (select Cr for an overdrawn account)');
+}
+
+async function assertAccountNumberFree(compId, accountNumber, excludeId = null) {
+  const number = (accountNumber || '').trim();
+  if (!number) return;
+  const existing = await Ledger.findOne({
+    company: compId,
+    accountType: 'Bank',
+    'bankingDetails.accountNumber': number,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  }).lean();
+  if (existing) {
+    throw bankingError(`Account number ${number} is already used by "${existing.name}".`, 'DUPLICATE_ACCOUNT_NUMBER', 409);
+  }
+}
+
+async function createBankAccountLocked(companyId, rawData, userId) {
+  const data = withTextFields(rawData || {}, BANK_TEXT_FIELDS);
   const compId = new mongoose.Types.ObjectId(companyId);
   const {
     name,
@@ -295,6 +407,7 @@ export async function createBankAccount(companyId, data, userId = null) {
     err.statusCode = 400;
     throw err;
   }
+  await assertAccountNumberFree(compId, accountNumber);
 
   const ledger = new Ledger({
     company: compId,
@@ -302,7 +415,7 @@ export async function createBankAccount(companyId, data, userId = null) {
     code: code ? code.trim() : '',
     accountType: 'Bank',
     group: targetGroup._id,
-    openingBalance: Math.max(0, Number(openingBalance) || 0),
+    openingBalance: requireBankOpening(openingBalance),
     openingBalanceType: openingBalanceType === 'Cr' ? 'Cr' : 'Dr',
     bankingDetails: {
       accountHolderName: accountHolderName ? accountHolderName.trim() : name.trim(),
@@ -326,9 +439,14 @@ export async function createBankAccount(companyId, data, userId = null) {
 /**
  * 1. Bank Account Management: Update Bank Account Details
  */
-export async function updateBankAccount(companyId, ledgerId, data, userId = null) {
+export async function updateBankAccount(companyId, ledgerId, data, userId = null, scope = null) {
+  return withCompanyBooksLock(companyId, () => updateBankAccountLocked(companyId, ledgerId, data, userId, scope));
+}
+
+async function updateBankAccountLocked(companyId, ledgerId, rawData, userId, scope) {
+  const data = withTextFields(rawData || {}, BANK_TEXT_FIELDS);
   const compId = new mongoose.Types.ObjectId(companyId);
-  const lId = new mongoose.Types.ObjectId(ledgerId);
+  const lId = (await requireBankLedger(compId, ledgerId, scope))._id;
 
   const ledger = await Ledger.findOne({ _id: lId, company: compId });
   if (!ledger) {
@@ -356,9 +474,22 @@ export async function updateBankAccount(companyId, ledgerId, data, userId = null
     chequeTo,
   } = data;
 
-  if (name && name.trim()) ledger.name = name.trim();
+  if (name && name.trim()) {
+    const sameName = await Ledger.findOne({
+      _id: { $ne: lId },
+      company: compId,
+      name: new RegExp(`^${escapeRegex(name, 200)}$`, 'i'),
+    }).lean();
+    if (sameName) {
+      throw bankingError(`A ledger with the name "${name.trim()}" already exists in this company.`, 'DUPLICATE_NAME');
+    }
+    ledger.name = name.trim();
+  }
+  if (accountNumber !== undefined && accountNumber.trim() !== (ledger.bankingDetails?.accountNumber || '')) {
+    await assertAccountNumberFree(compId, accountNumber, lId);
+  }
   if (code !== undefined) ledger.code = code ? code.trim() : '';
-  if (openingBalance !== undefined) ledger.openingBalance = Math.max(0, Number(openingBalance) || 0);
+  if (openingBalance !== undefined) ledger.openingBalance = requireBankOpening(openingBalance);
   if (openingBalanceType) ledger.openingBalanceType = openingBalanceType;
   if (isActive !== undefined) ledger.isActive = Boolean(isActive);
 
@@ -399,18 +530,8 @@ export async function getBankReconciliation(companyId, query = {}) {
     throw err;
   }
 
-  const bId = new mongoose.Types.ObjectId(bankLedgerId);
-
-  const bankLedger = await Ledger.findOne({ _id: bId, company: compId })
-    .populate('group', 'name nature')
-    .lean();
-
-  if (!bankLedger) {
-    const err = new Error('Bank ledger not found.');
-    err.code = 'NOT_FOUND';
-    err.statusCode = 404;
-    throw err;
-  }
+  const bankLedger = await requireBankLedger(compId, bankLedgerId);
+  const bId = bankLedger._id;
 
   const toDate = rawToDate ? new Date(rawToDate) : new Date();
   toDate.setHours(23, 59, 59, 999);
@@ -424,11 +545,32 @@ export async function getBankReconciliation(companyId, query = {}) {
     fromDate = new Date(toDate.getFullYear(), 3, 1);
     if (toDate < fromDate) fromDate = new Date(toDate.getFullYear() - 1, 3, 1);
   }
+  if (isNaN(toDate.getTime()) || isNaN(fromDate.getTime())) {
+    throw bankingError('Please enter valid From and To dates.');
+  }
+  if (fromDate > toDate) throw bankingError('From date cannot be after To date.');
 
-  // 1. Calculate opening book balance at fromDate
-  const opBal = Number(bankLedger.openingBalance) || 0;
-  const initialBal = bankLedger.openingBalanceType === 'Dr' ? opBal : -opBal;
+  // 1. Reconciliation records of this bank ledger
+  const reconciliations = await BankReconciliation.find({
+    company: compId,
+    bankLedger: bId,
+  })
+    .populate('reconciledBy', 'name email username')
+    .populate('matchedStatementEntry', 'date narration referenceNumber amount type')
+    .lean();
+
+  const reconMap = new Map();
+  for (const r of reconciliations) {
+    const key = `${r.voucher.toString()}_${r.voucherEntryId.toString()}`;
+    reconMap.set(key, r);
+  }
+  // An entry the bank cleared after the closing date was still outstanding on that date
+  const isClearedByToDate = (recon) =>
+    Boolean(recon && recon.status === 'reconciled' && recon.bankDate && new Date(recon.bankDate) <= toDate);
+
+  // 2. Calculate opening book balance at fromDate
   const branchResolved = await resolveReportBranchFilter(companyId, query);
+  const initialBal = getLedgerOpeningForScope(bankLedger, branchResolved).signed;
   const brsBranchFilter = branchResolved.isFiltered ? { branch: { $in: branchResolved.branchIds } } : {};
 
   const priorVouchers = await Voucher.find({
@@ -443,22 +585,24 @@ export async function getBankReconciliation(companyId, query = {}) {
 
   let priorDebit = 0;
   let priorCredit = 0;
+  const priorOpenVoucherIds = new Set();
   for (const v of priorVouchers) {
     for (const e of v.entries) {
       if ((e.ledger?._id || e.ledger).toString() === bId.toString()) {
         if (e.type === 'Dr') priorDebit += Number(e.amount) || 0;
         else priorCredit += Number(e.amount) || 0;
+        if (!isClearedByToDate(reconMap.get(`${v._id}_${e._id}`))) priorOpenVoucherIds.add(v._id);
       }
     }
   }
 
   const periodOpeningBalance = Math.round((initialBal + priorDebit - priorCredit) * 100) / 100;
 
-  // 2. Fetch all posted vouchers for this bank ledger up to toDate
+  // 3. Posted vouchers of the period, plus older ones the bank has still not cleared
   const vouchers = await Voucher.find({
     company: compId,
     status: 'posted',
-    date: { $gte: fromDate, $lte: toDate },
+    $or: [{ date: { $gte: fromDate, $lte: toDate } }, { _id: { $in: [...priorOpenVoucherIds] } }],
     'entries.ledger': bId,
     ...brsBranchFilter,
   })
@@ -466,21 +610,6 @@ export async function getBankReconciliation(companyId, query = {}) {
     .populate('entries.ledger', 'name code accountType')
     .sort({ date: 1, createdAt: 1 })
     .lean();
-
-  // 3. Fetch all reconciliation records for this bank ledger
-  const reconciliations = await BankReconciliation.find({
-    company: compId,
-    bankLedger: bId,
-  })
-    .populate('reconciledBy', 'name email username')
-    .populate('matchedStatementEntry', 'date narration referenceNumber amount type')
-    .lean();
-
-  const reconMap = new Map();
-  for (const r of reconciliations) {
-    const key = `${r.voucher.toString()}_${r.voucherEntryId.toString()}`;
-    reconMap.set(key, r);
-  }
 
   const rawTransactions = [];
   let periodDebit = 0;
@@ -494,6 +623,7 @@ export async function getBankReconciliation(companyId, query = {}) {
 
   for (const v of vouchers) {
     const counterParticulars = formatLedgerParticulars(v, bId);
+    const isBroughtForward = new Date(v.date) < fromDate;
 
     for (const e of v.entries) {
       const eLedgerId = (e.ledger?._id || e.ledger).toString();
@@ -503,16 +633,17 @@ export async function getBankReconciliation(companyId, query = {}) {
       const key = `${v._id.toString()}_${e._id.toString()}`;
       const recon = reconMap.get(key);
 
-      const isReconciled = recon && recon.status === 'reconciled' && recon.bankDate;
+      const isReconciled = isClearedByToDate(recon);
+      if (isBroughtForward && isReconciled) continue;
 
       if (e.type === 'Dr') {
-        periodDebit += amt;
+        if (!isBroughtForward) periodDebit += amt;
         if (!isReconciled) {
           depositsNotCredited += amt;
           depositsCount++;
         }
       } else {
-        periodCredit += amt;
+        if (!isBroughtForward) periodCredit += amt;
         if (!isReconciled) {
           chequesIssuedNotPresented += amt;
           chequesIssuedCount++;
@@ -543,6 +674,8 @@ export async function getBankReconciliation(companyId, query = {}) {
         debit: e.type === 'Dr' ? amt : 0,
         credit: e.type === 'Cr' ? amt : 0,
         status: isReconciled ? 'reconciled' : 'unreconciled',
+        isBroughtForward,
+        clearedOn: recon?.status === 'reconciled' ? recon.bankDate : null,
         bankDate: isReconciled ? recon.bankDate : null,
         reconciledAt: isReconciled ? recon.reconciledAt : null,
         reconciledBy: isReconciled ? recon.reconciledBy : null,
@@ -565,18 +698,26 @@ export async function getBankReconciliation(companyId, query = {}) {
   const bankStatementBalanceCalculated =
     Math.round((bookClosingBalance + chequesIssuedNotPresented - depositsNotCredited) * 100) / 100;
 
-  // Fetch latest statement closing balance if available
+  // Latest statement that had started by toDate; its balance is taken back to toDate
   const latestStatement = await BankStatement.findOne({
     company: compId,
     bankLedger: bId,
+    closingBalance: { $ne: null },
+    statementFromDate: { $lte: toDate },
   })
-    .sort({ createdAt: -1 })
+    .sort({ statementToDate: -1, createdAt: -1 })
     .select('fileName closingBalance statementToDate totalRows reconciledRows')
     .lean();
 
-  const actualStatementBalance = latestStatement?.closingBalance !== null && latestStatement?.closingBalance !== undefined
-    ? latestStatement.closingBalance
-    : null;
+  let actualStatementBalance = null;
+  if (latestStatement) {
+    const laterRows = await BankStatementEntry.find({ statement: latestStatement._id, date: { $gt: toDate } })
+      .select('amount type')
+      .lean();
+    actualStatementBalance = roundMoney(
+      laterRows.reduce((sum, r) => sum - (r.type === 'Cr' ? r.amount : -r.amount), latestStatement.closingBalance)
+    );
+  }
 
   const difference = actualStatementBalance !== null
     ? Math.round(Math.abs(actualStatementBalance - bankStatementBalanceCalculated) * 100) / 100
@@ -642,7 +783,11 @@ export async function getBankReconciliation(companyId, query = {}) {
 /**
  * 2. Bank Reconciliation: Mark transactions as reconciled
  */
-export async function reconcileTransactions(companyId, data, userId = null) {
+export async function reconcileTransactions(companyId, data, userId = null, scope = null) {
+  return withCompanyBooksLock(companyId, () => reconcileTransactionsLocked(companyId, data, userId, scope));
+}
+
+async function reconcileTransactionsLocked(companyId, data, userId, scope) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const { items = [] } = data;
 
@@ -653,16 +798,14 @@ export async function reconcileTransactions(companyId, data, userId = null) {
     throw err;
   }
 
-  const results = [];
+  // Every row is checked before the first one is saved
+  const checked = [];
 
   for (const item of items) {
-    const { voucherId, voucherEntryId, bankDate, remarks } = item;
-    if (!voucherId || !voucherEntryId || !bankDate) {
-      continue;
-    }
-
-    const vId = new mongoose.Types.ObjectId(voucherId);
-    const veId = new mongoose.Types.ObjectId(voucherEntryId);
+    const { voucherId, voucherEntryId, bankDate, remarks } = item || {};
+    const vId = requireId(voucherId, 'voucher');
+    const veId = requireId(voucherEntryId, 'voucher row');
+    if (!bankDate) throw bankingError('Bank date is required.');
     const bDate = new Date(bankDate);
 
     if (isNaN(bDate.getTime())) {
@@ -679,20 +822,48 @@ export async function reconcileTransactions(companyId, data, userId = null) {
       status: 'posted',
     }).populate('voucherType', 'name category').lean();
 
-    if (!voucher) continue;
-
-    const entry = voucher.entries.find((e) => e._id.toString() === veId.toString());
-    if (!entry) continue;
+    const entry = voucher?.entries.find((e) => e._id.toString() === veId.toString());
+    if (!entry) throw bankingError('Posted voucher not found. It may have been cancelled.', 'NOT_FOUND', 404);
+    assertVoucherInScope(voucher, scope);
 
     const bankLedgerId = entry.ledger?._id || entry.ledger;
+    await requireBankLedger(compId, bankLedgerId);
+
+    const bankDay = bDate.toISOString().slice(0, 10);
+    if (bankDay < new Date(voucher.date).toISOString().slice(0, 10)) {
+      throw bankingError(`Bank date of ${voucher.voucherNumber} cannot be before its voucher date.`, 'INVALID_BANK_DATE');
+    }
+    if (bankDay > new Date(Date.now() + DAY_MS).toISOString().slice(0, 10)) {
+      throw bankingError(`Bank date of ${voucher.voucherNumber} cannot be in the future.`, 'INVALID_BANK_DATE');
+    }
 
     // Check existing reconciliation
-    let recon = await BankReconciliation.findOne({
+    const recon = await BankReconciliation.findOne({
       company: compId,
       bankLedger: bankLedgerId,
       voucher: vId,
       voucherEntryId: veId,
     });
+    if (
+      recon?.status === 'reconciled' &&
+      recon.matchedStatementEntry &&
+      recon.bankDate?.toISOString().slice(0, 10) !== bankDay
+    ) {
+      throw bankingError(
+        `${voucher.voucherNumber} is already matched with a bank statement row. Unmatch it before changing its bank date.`,
+        'ALREADY_MATCHED',
+        409
+      );
+    }
+
+    checked.push({ vId, veId, bDate, remarks, voucher, entry, bankLedgerId, recon });
+  }
+
+  const results = [];
+
+  for (const item of checked) {
+    const { vId, veId, bDate, remarks, voucher, entry, bankLedgerId } = item;
+    let { recon } = item;
 
     const previousBankDate = recon?.bankDate || null;
     const counterPart = formatLedgerParticulars(voucher, bankLedgerId);
@@ -752,7 +923,11 @@ export async function reconcileTransactions(companyId, data, userId = null) {
 /**
  * 2. Bank Reconciliation: Unmatch / reverse reconciliation
  */
-export async function unmatchTransaction(companyId, data, userId = null) {
+export async function unmatchTransaction(companyId, data, userId = null, scope = null) {
+  return withCompanyBooksLock(companyId, () => unmatchTransactionLocked(companyId, data, userId, scope));
+}
+
+async function unmatchTransactionLocked(companyId, data, userId, scope) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const { voucherId, voucherEntryId, reason = 'Reconciliation reversed' } = data;
 
@@ -763,8 +938,8 @@ export async function unmatchTransaction(companyId, data, userId = null) {
     throw err;
   }
 
-  const vId = new mongoose.Types.ObjectId(voucherId);
-  const veId = new mongoose.Types.ObjectId(voucherEntryId);
+  const vId = requireId(voucherId, 'voucher');
+  const veId = requireId(voucherEntryId, 'voucher row');
 
   const recon = await BankReconciliation.findOne({
     company: compId,
@@ -779,11 +954,17 @@ export async function unmatchTransaction(companyId, data, userId = null) {
     throw err;
   }
 
+  const voucher = await Voucher.findOne({ _id: vId, company: compId }).select('branch').lean();
+  if (voucher) assertVoucherInScope(voucher, scope);
+  if (recon.status !== 'reconciled' && !recon.matchedStatementEntry) {
+    throw bankingError('This transaction is not reconciled.', 'NOT_RECONCILED', 409);
+  }
+
   const prevBankDate = recon.bankDate;
 
   // If this reconciliation was linked to a statement entry, unmatch that statement entry too
   if (recon.matchedStatementEntry) {
-    await BankStatementEntry.findOneAndUpdate(
+    const releasedEntry = await BankStatementEntry.findOneAndUpdate(
       { _id: recon.matchedStatementEntry, company: compId },
       {
         status: 'unmatched',
@@ -795,6 +976,7 @@ export async function unmatchTransaction(companyId, data, userId = null) {
         matchType: '',
       }
     );
+    await refreshStatementCounts(releasedEntry?.statement);
   }
 
   recon.status = 'unreconciled';
@@ -821,417 +1003,361 @@ export async function unmatchTransaction(companyId, data, userId = null) {
   };
 }
 
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+function calendarDate(year, month, day) {
+  const d = new Date(year, month, day);
+  return d.getFullYear() === year && d.getMonth() === month && d.getDate() === day ? d : null;
+}
+
 /**
- * Robust date parser supporting DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD, ISO, etc.
+ * Reads a statement date: DD/MM/YYYY, DD-MM-YY, 05-Jun-2026, YYYY-MM-DD or ISO, with an
+ * optional time after it. Returns null for anything else, including dates that do not exist.
  */
 export function parseBankDate(rawDateStr) {
   if (!rawDateStr) return null;
-  const str = String(rawDateStr).trim();
+  if (rawDateStr instanceof Date) return isNaN(rawDateStr.getTime()) ? null : rawDateStr;
+  const str = String(rawDateStr).trim().replace(/[T\s]+\d{1,2}:\d{2}.*$/i, '');
+  const fullYear = (y) => (y.length === 2 ? 2000 + Number(y) : Number(y));
 
-  // Check DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
-  const ddmmyyyy = str.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/);
-  if (ddmmyyyy) {
-    const day = parseInt(ddmmyyyy[1], 10);
-    const month = parseInt(ddmmyyyy[2], 10) - 1;
-    const year = parseInt(ddmmyyyy[3], 10);
-    const d = new Date(year, month, day);
-    if (!isNaN(d.getTime())) return d;
+  const ddmmyyyy = str.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4}|\d{2})$/);
+  if (ddmmyyyy) return calendarDate(fullYear(ddmmyyyy[3]), Number(ddmmyyyy[2]) - 1, Number(ddmmyyyy[1]));
+
+  const yyyymmdd = str.match(/^(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})$/);
+  if (yyyymmdd) return calendarDate(Number(yyyymmdd[1]), Number(yyyymmdd[2]) - 1, Number(yyyymmdd[3]));
+
+  const ddMonyyyy = str.match(/^(\d{1,2})[\s/\-.]*([a-z]{3})[a-z]*[\s/\-.,]*(\d{4}|\d{2})$/i);
+  if (ddMonyyyy) {
+    const month = MONTHS.indexOf(ddMonyyyy[2].toLowerCase());
+    return month < 0 ? null : calendarDate(fullYear(ddMonyyyy[3]), month, Number(ddMonyyyy[1]));
   }
 
-  // Check YYYY-MM-DD or YYYY/MM/DD
-  const yyyymmdd = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
-  if (yyyymmdd) {
-    const year = parseInt(yyyymmdd[1], 10);
-    const month = parseInt(yyyymmdd[2], 10) - 1;
-    const day = parseInt(yyyymmdd[3], 10);
-    const d = new Date(year, month, day);
-    if (!isNaN(d.getTime())) return d;
-  }
-
-  // Fallback to standard JS Date
-  const d = new Date(str);
-  return isNaN(d.getTime()) ? null : d;
+  return null;
 }
 
 /**
  * 3. Bank Statement Import: Parse and preview CSV rows before importing
  */
 export function parseCsvRows(csvString) {
-  const lines = csvString
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
+  const text = String(csvString).replace(/^\uFEFF/, '');
+  const records = [];
+  let record = [];
+  let field = '';
+  let inQuotes = false;
 
-  if (lines.length < 2) {
-    throw new Error('CSV content must contain at least a header row and one data row.');
-  }
-
-  // Parse CSV line taking quotes into account
-  const parseLine = (line) => {
-    const result = [];
-    let cur = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      if (c === '"') {
-        inQuotes = !inQuotes;
-      } else if (c === ',' && !inQuotes) {
-        result.push(cur.trim());
-        cur = '';
-      } else {
-        cur += c;
-      }
-    }
-    result.push(cur.trim());
-    return result;
+  const endField = () => {
+    record.push(field.trim());
+    field = '';
+  };
+  const endRecord = () => {
+    endField();
+    if (record.some((value) => value !== '')) records.push(record);
+    record = [];
   };
 
-  const headers = parseLine(lines[0]);
-  const rows = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c !== '"') field += c;
+      else if (text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else inQuotes = false;
+    } else if (c === '"' && field.trim() === '') {
+      field = '';
+      inQuotes = true;
+    } else if (c === ',') endField();
+    else if (c === '\n') endRecord();
+    else if (c !== '\r') field += c;
+  }
+  if (inQuotes) throw bankingError('The CSV file has a quotation mark that is never closed.', 'INVALID_CSV');
+  endRecord();
 
-  for (let idx = 1; idx < lines.length; idx++) {
-    const vals = parseLine(lines[idx]);
-    if (vals.length === 0 || (vals.length === 1 && !vals[0])) continue;
-    const rowObj = {};
-    headers.forEach((h, hIdx) => {
-      rowObj[h] = vals[hIdx] !== undefined ? vals[hIdx] : '';
-    });
-    rows.push(rowObj);
+  if (records.length < 2) {
+    throw bankingError('CSV content must contain at least a header row and one data row.', 'INVALID_CSV');
   }
 
+  const headers = records[0];
+  const rows = records.slice(1).map((vals) =>
+    Object.fromEntries(headers.map((h, idx) => [h, vals[idx] !== undefined ? vals[idx] : '']))
+  );
+
   return { headers, rows };
+}
+
+/** Reads "1,250.50", "(500)", "15,000.00 Cr", "Rs. 500"; `amount` is NaN when it is not an amount. */
+function readStatementAmount(value) {
+  if (typeof value !== 'string') return { amount: parseMoney(value), side: '' };
+  let text = value.trim();
+  const side = (text.match(/(cr|dr)\.?$/i)?.[1] || '').toUpperCase();
+  text = text
+    .replace(/(cr|dr)\.?$/i, '')
+    .replace(/^(inr|rs\.?)/i, '')
+    .trim();
+  if (/^-*$/.test(text) || /^(nil|n\/?a)$/i.test(text)) return { amount: 0, side };
+  if (/^\(.*\)$/.test(text)) text = `-${text.slice(1, -1)}`;
+  return { amount: parseMoney(text), side };
+}
+
+function parseStatementRow(r, columnMapping) {
+  const cell = (fallback, ...keys) => {
+    const mapped = keys.map((k) => columnMapping[k]).find((v) => v !== undefined && v !== null);
+    const value = r[mapped ?? fallback];
+    return value === undefined || value === null ? '' : value;
+  };
+
+  const rawDate = cell('Date', 'date');
+  const date = parseBankDate(rawDate);
+  if (!date) return { problem: `Invalid or missing date: "${rawDate}"` };
+  if (date.getTime() > Date.now() + DAY_MS) return { problem: `Date "${rawDate}" is in the future.` };
+
+  const narration = String(cell('Description', 'narration', 'description')).trim();
+  const referenceNumber = String(cell('Reference', 'referenceNumber', 'chequeNumber')).trim();
+  if (narration.length > 1000) return { problem: 'Description is longer than 1000 characters.' };
+  if (referenceNumber.length > 100) return { problem: 'Reference is longer than 100 characters.' };
+
+  const rawWithdrawal = cell('Debit', 'withdrawal', 'debit');
+  const rawDeposit = cell('Credit', 'deposit', 'credit');
+  let withdrawal = Math.abs(readStatementAmount(rawWithdrawal).amount);
+  let deposit = readStatementAmount(rawDeposit).amount;
+  if (Number.isNaN(withdrawal)) return { problem: `"${rawWithdrawal}" is not a valid withdrawal amount.` };
+  if (Number.isNaN(deposit)) return { problem: `"${rawDeposit}" is not a valid deposit amount.` };
+  if (deposit < 0) return { problem: `Deposit "${rawDeposit}" is negative.` };
+
+  const amountColumn = columnMapping.amount || columnMapping.transactionAmount;
+  if (!withdrawal && !deposit && amountColumn) {
+    const { amount, side } = readStatementAmount(r[amountColumn] ?? '');
+    if (Number.isNaN(amount)) return { problem: `"${r[amountColumn]}" is not a valid amount.` };
+    const type = String(r[columnMapping.type || columnMapping.transactionType || columnMapping.drCr] ?? '')
+      .trim()
+      .toUpperCase() || side;
+    if (type.startsWith('CR') || type.startsWith('DEP') || type === '+') deposit = Math.abs(amount);
+    else if (type.startsWith('DR') || type.startsWith('WITH') || type === '-' || type.startsWith('DEB') || amount < 0) {
+      withdrawal = Math.abs(amount);
+    } else deposit = amount;
+  }
+
+  withdrawal = roundMoney(withdrawal);
+  deposit = roundMoney(deposit);
+  if (withdrawal && deposit) return { problem: 'Row has both a withdrawal and a deposit amount.' };
+  if (!withdrawal && !deposit) return { problem: 'Row has neither debit nor credit amount.' };
+  if (Math.max(withdrawal, deposit) > MAX_MONEY) return { problem: 'Amount is too large.' };
+
+  const rawBalance = cell('Balance', 'balance');
+  let balance = null;
+  if (!/^-*$/.test(String(rawBalance).trim())) {
+    const read = readStatementAmount(rawBalance);
+    if (Number.isNaN(read.amount)) return { problem: `"${rawBalance}" is not a valid balance.` };
+    balance = roundMoney(read.side === 'DR' ? -Math.abs(read.amount) : read.amount);
+  }
+
+  return {
+    row: {
+      date,
+      narration,
+      referenceNumber,
+      withdrawal,
+      deposit,
+      amount: deposit || withdrawal,
+      type: deposit ? 'Cr' : 'Dr', // Dr = bank withdrawal; Cr = bank deposit
+      balance,
+    },
+  };
+}
+
+/** Splits the file into usable rows, rows that already exist, and rows that cannot be read. */
+async function readStatementRows(compId, bankLedgerId, rows, columnMapping) {
+  const valid = [];
+  const invalid = [];
+  rows.forEach((r, idx) => {
+    const rowNumber = idx + 1;
+    if (!r || typeof r !== 'object') {
+      invalid.push({ rowNumber, message: 'Row is empty.' });
+      return;
+    }
+    if (Object.values(r).every((v) => v === null || v === undefined || String(v).trim() === '')) return;
+    const { row, problem } = parseStatementRow(r, columnMapping || {});
+    if (problem) invalid.push({ rowNumber, message: problem });
+    else valid.push({ rowNumber, ...row });
+  });
+
+  const keyOf = (e) => [new Date(e.date).getTime(), e.amount, e.type, e.referenceNumber || ''].join('|');
+  const alreadyImported = new Map();
+  if (valid.length > 0) {
+    const existing = await BankStatementEntry.find({
+      company: compId,
+      bankLedger: bankLedgerId,
+      date: { $in: [...new Set(valid.map((e) => e.date.getTime()))].map((t) => new Date(t)) },
+    })
+      .select('date amount type referenceNumber')
+      .lean();
+    for (const e of existing) alreadyImported.set(keyOf(e), (alreadyImported.get(keyOf(e)) || 0) + 1);
+  }
+
+  // Two equal withdrawals on one day are both real: only as many rows as already exist are duplicates
+  const fresh = [];
+  const duplicates = [];
+  for (const e of valid) {
+    const count = alreadyImported.get(keyOf(e)) || 0;
+    if (count > 0) {
+      alreadyImported.set(keyOf(e), count - 1);
+      duplicates.push(e);
+    } else fresh.push(e);
+  }
+
+  return { valid, fresh, duplicates, invalid };
+}
+
+/** Balance before the first and after the last transaction, for oldest-first and newest-first files. */
+function resolveStatementBalances(rows) {
+  const signed = (r) => (r.type === 'Cr' ? r.amount : -r.amount);
+  const follows = (older, newer) =>
+    older.balance !== null &&
+    newer.balance !== null &&
+    Math.abs(older.balance + signed(newer) - newer.balance) < 0.01;
+
+  const first = rows[0];
+  const last = rows[rows.length - 1];
+  const sameDay = first.date.getTime() === last.date.getTime();
+  const newestFirst = sameDay
+    ? rows.length > 1 && follows(rows[1], first) && !follows(first, rows[1])
+    : first.date > last.date;
+  const ordered = newestFirst ? [...rows].reverse() : rows;
+
+  const withBalance = ordered.filter((r) => r.balance !== null);
+  if (withBalance.length === 0) return { openingBalance: null, closingBalance: null };
+  const firstKnown = ordered.indexOf(withBalance[0]);
+  const lastKnown = ordered.lastIndexOf(withBalance[withBalance.length - 1]);
+  const total = (list) => list.reduce((sum, r) => sum + signed(r), 0);
+  return {
+    openingBalance: roundMoney(ordered[firstKnown].balance - total(ordered.slice(0, firstKnown + 1))),
+    closingBalance: roundMoney(ordered[lastKnown].balance + total(ordered.slice(lastKnown + 1))),
+  };
 }
 
 /**
  * 3. Bank Statement Import: Validate rows and check for duplicates prior to persisting
  */
-export async function validateStatementRows(companyId, data) {
+export async function validateStatementRows(companyId, data, scope = null) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const { bankLedgerId, rows = [], columnMapping = {} } = data;
+  if (!Array.isArray(rows)) throw bankingError('No rows provided for bank statement import.');
 
-  if (!bankLedgerId) {
-    const err = new Error('Bank Ledger ID is required.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
-  }
-
-  const bId = new mongoose.Types.ObjectId(bankLedgerId);
-  const dateKey = columnMapping.date || 'Date';
-  const narrationKey = columnMapping.narration || columnMapping.description || 'Description';
-  const refKey = columnMapping.referenceNumber || columnMapping.chequeNumber || 'Reference';
-  const withdrawalKey = columnMapping.withdrawal || columnMapping.debit || 'Debit';
-  const depositKey = columnMapping.deposit || columnMapping.credit || 'Credit';
-  const balanceKey = columnMapping.balance || 'Balance';
-  const amountKey = columnMapping.amount || columnMapping.transactionAmount;
-  const typeKey = columnMapping.type || columnMapping.transactionType || columnMapping.drCr;
-
-  const cleanNum = (val) => {
-    if (!val) return 0;
-    const clean = String(val).replace(/[^0-9.-]/g, '');
-    return Number(clean) || 0;
-  };
-
-  let validCount = 0;
-  let duplicateCount = 0;
-  let invalidCount = 0;
-  const duplicates = [];
-  const warnings = [];
-  const sampleParsed = [];
-
-  for (let idx = 0; idx < rows.length; idx++) {
-    const r = rows[idx];
-    const rowNum = idx + 1;
-
-    const rawDate = r[dateKey];
-    const parsedDate = parseBankDate(rawDate);
-    if (!parsedDate) {
-      invalidCount++;
-      warnings.push({ rowNumber: rowNum, message: `Invalid or missing date: "${rawDate || ''}"` });
-      continue;
-    }
-
-    let withdrawal = Math.abs(cleanNum(r[withdrawalKey]));
-    let deposit = Math.abs(cleanNum(r[depositKey]));
-    const balance = r[balanceKey] !== undefined && r[balanceKey] !== '' ? cleanNum(r[balanceKey]) : null;
-    const narration = (r[narrationKey] || '').toString().trim();
-    const referenceNumber = (r[refKey] || '').toString().trim();
-
-    if (!withdrawal && !deposit && amountKey && r[amountKey] !== undefined) {
-      const rawAmt = cleanNum(r[amountKey]);
-      const rawType = (r[typeKey] || '').toString().trim().toUpperCase();
-      if (rawType.startsWith('CR') || rawType.startsWith('DEP') || rawType === '+') {
-        deposit = Math.abs(rawAmt);
-      } else if (rawType.startsWith('DR') || rawType.startsWith('WITH') || rawType === '-') {
-        withdrawal = Math.abs(rawAmt);
-      } else if (rawAmt < 0) {
-        withdrawal = Math.abs(rawAmt);
-      } else {
-        deposit = Math.abs(rawAmt);
-      }
-    }
-
-    let amount = 0;
-    let type = 'Dr';
-    if (deposit > 0) {
-      amount = deposit;
-      type = 'Cr';
-    } else if (withdrawal > 0) {
-      amount = withdrawal;
-      type = 'Dr';
-    } else {
-      invalidCount++;
-      warnings.push({ rowNumber: rowNum, message: 'Row has neither debit nor credit amount.' });
-      continue;
-    }
-
-    // Check duplicate
-    const isDup = await BankStatementEntry.findOne({
-      company: compId,
-      bankLedger: bId,
-      date: parsedDate,
-      amount,
-      type,
-      referenceNumber: referenceNumber || '',
-    }).lean();
-
-    if (isDup) {
-      duplicateCount++;
-      duplicates.push({ rowNumber: rowNum, date: parsedDate, amount, type, referenceNumber, narration });
-    } else {
-      validCount++;
-      if (sampleParsed.length < 15) {
-        sampleParsed.push({
-          rowNumber: rowNum,
-          date: parsedDate,
-          narration,
-          referenceNumber,
-          withdrawal,
-          deposit,
-          amount,
-          type,
-          balance,
-        });
-      }
-    }
-  }
+  const bankLedger = await requireBankLedger(compId, bankLedgerId, scope);
+  const { fresh, duplicates, invalid } = await readStatementRows(compId, bankLedger._id, rows, columnMapping);
 
   return {
     totalRows: rows.length,
-    validCount,
-    duplicateCount,
-    invalidCount,
-    duplicates,
-    warnings: warnings.slice(0, 20),
-    sampleParsed,
+    validCount: fresh.length,
+    duplicateCount: duplicates.length,
+    invalidCount: invalid.length,
+    duplicates: duplicates.map(({ rowNumber, date, amount, type, referenceNumber, narration }) => ({
+      rowNumber,
+      date,
+      amount,
+      type,
+      referenceNumber,
+      narration,
+    })),
+    warnings: invalid.slice(0, 20),
+    sampleParsed: fresh.slice(0, 15),
   };
 }
 
 /**
  * 3. Bank Statement Import: Save imported statement and entries
  */
-export async function importBankStatement(companyId, data, userId = null) {
-  const compId = new mongoose.Types.ObjectId(companyId);
-  const {
-    bankLedgerId,
-    fileName = 'bank_statement.csv',
-    rows = [],
-    columnMapping = {},
-    duplicateCheck = true,
-    notes = '',
-  } = data;
+export async function importBankStatement(companyId, data, userId = null, scope = null) {
+  return withCompanyBooksLock(companyId, () => importBankStatementLocked(companyId, data, userId, scope));
+}
 
-  if (!bankLedgerId) {
-    const err = new Error('Bank Ledger ID is required.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
-  }
+async function importBankStatementLocked(companyId, data, userId, scope) {
+  const compId = new mongoose.Types.ObjectId(companyId);
+  const { bankLedgerId, rows = [], columnMapping = {}, duplicateCheck = true } = data;
+  const fileName = String(data.fileName || 'bank_statement.csv').trim().slice(0, 255);
+  const notes = String(data.notes || '').trim();
 
   if (!Array.isArray(rows) || rows.length === 0) {
-    const err = new Error('No rows provided for bank statement import.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
+    throw bankingError('No rows provided for bank statement import.');
   }
+  if (notes.length > 1000) throw bankingError('Notes cannot be longer than 1000 characters.');
 
-  const bId = new mongoose.Types.ObjectId(bankLedgerId);
-  const ledger = await Ledger.findOne({ _id: bId, company: compId });
-  if (!ledger) {
-    const err = new Error('Bank ledger not found.');
-    err.code = 'NOT_FOUND';
-    err.statusCode = 404;
-    throw err;
-  }
+  const bId = (await requireBankLedger(compId, bankLedgerId, scope))._id;
+  const { valid, fresh, duplicates, invalid } = await readStatementRows(compId, bId, rows, columnMapping);
+  const newRows = duplicateCheck ? fresh : valid;
+  const duplicateEntries = duplicateCheck
+    ? duplicates.map((e) => ({
+        rowNum: e.rowNumber,
+        date: e.date,
+        amount: e.amount,
+        type: e.type,
+        referenceNumber: e.referenceNumber,
+      }))
+    : [];
 
-  // Column Mapping defaults
-  const dateKey = columnMapping.date || 'Date';
-  const narrationKey = columnMapping.narration || columnMapping.description || 'Description';
-  const refKey = columnMapping.referenceNumber || columnMapping.chequeNumber || 'Reference';
-  const withdrawalKey = columnMapping.withdrawal || columnMapping.debit || 'Debit';
-  const depositKey = columnMapping.deposit || columnMapping.credit || 'Credit';
-  const balanceKey = columnMapping.balance || 'Balance';
-  const amountKey = columnMapping.amount || columnMapping.transactionAmount;
-  const typeKey = columnMapping.type || columnMapping.transactionType || columnMapping.drCr;
-
-  const validEntries = [];
-  const duplicateEntries = [];
-  let minDate = null;
-  let maxDate = null;
-  let lastBalance = null;
-  let firstBalance = null;
-
-  for (let idx = 0; idx < rows.length; idx++) {
-    const r = rows[idx];
-    const rowNum = idx + 1;
-
-    // Date
-    const rawDate = r[dateKey];
-    if (!rawDate) continue;
-    const parsedDate = parseBankDate(rawDate);
-    if (!parsedDate || isNaN(parsedDate.getTime())) continue;
-
-    if (!minDate || parsedDate < minDate) minDate = parsedDate;
-    if (!maxDate || parsedDate > maxDate) maxDate = parsedDate;
-
-    // Narration & Reference
-    const narration = (r[narrationKey] || '').toString().trim();
-    const referenceNumber = (r[refKey] || '').toString().trim();
-
-    // Amounts
-    const cleanNum = (val) => {
-      if (!val) return 0;
-      const clean = String(val).replace(/[^0-9.-]/g, '');
-      return Number(clean) || 0;
-    };
-
-    let withdrawal = Math.abs(cleanNum(r[withdrawalKey]));
-    let deposit = Math.abs(cleanNum(r[depositKey]));
-    const balance = r[balanceKey] !== undefined && r[balanceKey] !== '' ? cleanNum(r[balanceKey]) : null;
-
-    if (!withdrawal && !deposit && amountKey && r[amountKey] !== undefined) {
-      const rawAmt = cleanNum(r[amountKey]);
-      const rawType = (r[typeKey] || '').toString().trim().toUpperCase();
-      if (rawType.startsWith('CR') || rawType.startsWith('DEP') || rawType === '+') {
-        deposit = Math.abs(rawAmt);
-      } else if (rawType.startsWith('DR') || rawType.startsWith('WITH') || rawType === '-') {
-        withdrawal = Math.abs(rawAmt);
-      } else if (rawAmt < 0) {
-        withdrawal = Math.abs(rawAmt);
-      } else {
-        deposit = Math.abs(rawAmt);
-      }
-    }
-
-    if (firstBalance === null && balance !== null) firstBalance = balance;
-    if (balance !== null) lastBalance = balance;
-
-    let amount = 0;
-    let type = 'Dr'; // Dr = bank withdrawal; Cr = bank deposit
-
-    if (deposit > 0) {
-      amount = deposit;
-      type = 'Cr';
-    } else if (withdrawal > 0) {
-      amount = withdrawal;
-      type = 'Dr';
-    } else {
-      continue; // Skip zero amount rows
-    }
-
-    // Duplicate Check
-    if (duplicateCheck) {
-      const isDup = await BankStatementEntry.findOne({
-        company: compId,
-        bankLedger: bId,
-        date: parsedDate,
-        amount,
-        type,
-        referenceNumber: referenceNumber || '',
-      }).lean();
-
-      if (isDup) {
-        duplicateEntries.push({ rowNum, date: parsedDate, amount, type, referenceNumber });
-        continue; // skip duplicate row
-      }
-    }
-
-    validEntries.push({
-      company: compId,
-      bankLedger: bId,
-      rowNumber: rowNum,
-      date: parsedDate,
-      narration,
-      referenceNumber,
-      withdrawal,
-      deposit,
-      amount,
-      type,
-      balance,
-      status: 'unmatched',
-    });
-  }
-
-  if (validEntries.length === 0) {
-    const err = new Error(
-      duplicateEntries.length > 0
+  if (newRows.length === 0) {
+    const firstProblem = invalid[0] ? ` Row ${invalid[0].rowNumber}: ${invalid[0].message}` : '';
+    throw bankingError(
+      (duplicateEntries.length > 0
         ? `All ${duplicateEntries.length} statement rows were skipped as duplicates.`
-        : 'No valid transaction rows found in the imported statement.'
+        : 'No valid transaction rows found in the imported statement.') + firstProblem,
+      'NO_VALID_ROWS'
     );
-    err.code = 'NO_VALID_ROWS';
-    err.statusCode = 400;
-    throw err;
   }
 
-  // Create BankStatement header
+  const times = valid.map((e) => e.date.getTime());
   const statement = new BankStatement({
     company: compId,
     bankLedger: bId,
     fileName,
-    statementFromDate: minDate,
-    statementToDate: maxDate,
-    openingBalance: firstBalance,
-    closingBalance: lastBalance,
+    statementFromDate: new Date(Math.min(...times)),
+    statementToDate: new Date(Math.max(...times)),
+    ...resolveStatementBalances(valid),
     totalRows: rows.length,
     reconciledRows: 0,
-    unreconciledRows: validEntries.length,
+    unreconciledRows: newRows.length,
     importedBy: userId,
     notes,
   });
-
   await statement.save();
 
-  // Attach statement ID to entries and bulk insert
-  const entryDocs = validEntries.map((e) => ({
-    ...e,
-    statement: statement._id,
-  }));
-
-  const insertedEntries = await BankStatementEntry.insertMany(entryDocs);
+  let insertedEntries;
+  try {
+    insertedEntries = await BankStatementEntry.insertMany(
+      newRows.map((e) => ({ ...e, company: compId, bankLedger: bId, statement: statement._id, status: 'unmatched' }))
+    );
+  } catch (err) {
+    await BankStatementEntry.deleteMany({ statement: statement._id });
+    await BankStatement.deleteOne({ _id: statement._id });
+    throw err;
+  }
 
   return {
     statement,
     importedCount: insertedEntries.length,
     skippedDuplicatesCount: duplicateEntries.length,
     duplicates: duplicateEntries,
+    invalidCount: invalid.length,
+    invalidRows: invalid.slice(0, 20),
   };
 }
 
 /**
  * 3. Auto-Matching: Match unreconciled book transactions with unmatched statement entries
  */
-export async function autoMatchBankStatement(companyId, data, userId = null) {
-  const compId = new mongoose.Types.ObjectId(companyId);
-  const { bankLedgerId, statementId, maxDaysDiff = 15 } = data;
+export async function autoMatchBankStatement(companyId, data, userId = null, scope = null) {
+  return withCompanyBooksLock(companyId, () => autoMatchBankStatementLocked(companyId, data, userId, scope));
+}
 
-  if (!bankLedgerId) {
-    const err = new Error('Bank Ledger ID is required.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
+async function autoMatchBankStatementLocked(companyId, data, userId, scope) {
+  const compId = new mongoose.Types.ObjectId(companyId);
+  const { bankLedgerId, statementId } = data;
+  const maxDaysDiff = Number(data.maxDaysDiff ?? 15);
+  if (!Number.isFinite(maxDaysDiff) || maxDaysDiff < 0 || maxDaysDiff > 366) {
+    throw bankingError('Maximum days difference must be between 0 and 366.');
   }
 
-  const bId = new mongoose.Types.ObjectId(bankLedgerId);
+  const bId = (await requireBankLedger(compId, bankLedgerId, scope))._id;
 
   // Unmatched statement entries query
   const stmtFilter = {
@@ -1240,7 +1366,7 @@ export async function autoMatchBankStatement(companyId, data, userId = null) {
     status: 'unmatched',
   };
   if (statementId) {
-    stmtFilter.statement = new mongoose.Types.ObjectId(statementId);
+    stmtFilter.statement = requireId(statementId, 'statement');
   }
 
   const statementEntries = await BankStatementEntry.find(stmtFilter)
@@ -1256,6 +1382,7 @@ export async function autoMatchBankStatement(companyId, data, userId = null) {
     company: compId,
     status: 'posted',
     'entries.ledger': bId,
+    ...(scope?.isFiltered ? { branch: { $in: scope.branchIds } } : {}),
   })
     .populate('voucherType', 'name category')
     .sort({ date: 1 })
@@ -1504,16 +1631,24 @@ export async function autoMatchBankStatement(companyId, data, userId = null) {
   };
 }
 
+async function getBankLedgerIdsInScope(compId, scope) {
+  return Ledger.find({ company: compId, branch: { $in: [null, ...scope.branchIds] } }).distinct('_id');
+}
+
 /**
  * 3. Bank Statement Import: Get statement batches (Batch Import History)
  */
 export async function getBankStatements(companyId, query = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
-  const { bankLedgerId, search, limit = 50, page = 1 } = query;
+  const { bankLedgerId, search, _branchScope: scope = null } = query;
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.max(1, parseInt(query.limit, 10) || 50);
 
   const filter = { company: compId };
   if (bankLedgerId && mongoose.Types.ObjectId.isValid(bankLedgerId)) {
-    filter.bankLedger = new mongoose.Types.ObjectId(bankLedgerId);
+    filter.bankLedger = (await requireBankLedger(compId, bankLedgerId, scope))._id;
+  } else if (scope?.isFiltered) {
+    filter.bankLedger = { $in: await getBankLedgerIdsInScope(compId, scope) };
   }
   const safeSearch = escapeRegex(search);
   if (safeSearch) {
@@ -1572,9 +1707,10 @@ export async function getBankStatementEntries(companyId, query = {}) {
     search,
     fromDate,
     toDate,
-    page = 1,
-    limit = 100,
+    _branchScope: scope = null,
   } = query;
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.max(1, parseInt(query.limit, 10) || 100);
 
   const filter = { company: compId };
 
@@ -1582,7 +1718,9 @@ export async function getBankStatementEntries(companyId, query = {}) {
     filter.statement = new mongoose.Types.ObjectId(statementId);
   }
   if (bankLedgerId && mongoose.Types.ObjectId.isValid(bankLedgerId)) {
-    filter.bankLedger = new mongoose.Types.ObjectId(bankLedgerId);
+    filter.bankLedger = (await requireBankLedger(compId, bankLedgerId, scope))._id;
+  } else if (scope?.isFiltered) {
+    filter.bankLedger = { $in: await getBankLedgerIdsInScope(compId, scope) };
   }
   const statusFilter = sanitizeScalarFilter(status);
   if (statusFilter && statusFilter !== 'all') {
@@ -1623,7 +1761,7 @@ export async function getBankStatementEntries(companyId, query = {}) {
       .populate('bankLedger', 'name code')
       .populate({
         path: 'matchedVoucher',
-        select: 'voucherNumber date voucherType referenceNumber referenceDate narration entries',
+        select: 'voucherNumber date voucherType referenceNumber referenceDate narration entries branch',
         populate: { path: 'voucherType', select: 'name category' },
       })
       .populate('matchedBy', 'name email username')
@@ -1636,8 +1774,8 @@ export async function getBankStatementEntries(companyId, query = {}) {
       {
         $match: {
           company: compId,
-          ...(statementId ? { statement: new mongoose.Types.ObjectId(statementId) } : {}),
-          ...(bankLedgerId ? { bankLedger: new mongoose.Types.ObjectId(bankLedgerId) } : {}),
+          ...(filter.statement ? { statement: filter.statement } : {}),
+          ...(filter.bankLedger ? { bankLedger: filter.bankLedger } : {}),
         },
       },
       {
@@ -1666,6 +1804,9 @@ export async function getBankStatementEntries(companyId, query = {}) {
   // Enrich each statement entry with matched voucher summary details
   const formattedEntries = entries.map((entry) => {
     let matchedVoucherInfo = null;
+    if (entry.matchedVoucher && !isInScope(scope, entry.matchedVoucher.branch)) {
+      return { ...entry, matchedVoucher: null, matchedVoucherInfo: null };
+    }
     if (entry.matchedVoucher) {
       const v = entry.matchedVoucher;
       let matchedEntry = null;
@@ -1706,7 +1847,7 @@ export async function getBankStatementEntries(companyId, query = {}) {
  */
 export async function getCandidateVouchersForMatching(companyId, statementEntryId, query = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
-  const seId = new mongoose.Types.ObjectId(statementEntryId);
+  const seId = requireId(statementEntryId, 'statement row');
 
   const stmtEntry = await BankStatementEntry.findOne({ _id: seId, company: compId })
     .populate('statement', 'fileName')
@@ -1830,7 +1971,11 @@ export async function getCandidateVouchersForMatching(companyId, statementEntryI
 /**
  * 3. Bank Statement Import: Manual Match statement entry to posted voucher
  */
-export async function manualMatchStatementEntry(companyId, data, userId = null) {
+export async function manualMatchStatementEntry(companyId, data, userId = null, scope = null) {
+  return withCompanyBooksLock(companyId, () => manualMatchStatementEntryLocked(companyId, data, userId, scope));
+}
+
+async function manualMatchStatementEntryLocked(companyId, data, userId, scope) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const {
     statementEntryId,
@@ -1848,9 +1993,9 @@ export async function manualMatchStatementEntry(companyId, data, userId = null) 
     throw err;
   }
 
-  const seId = new mongoose.Types.ObjectId(statementEntryId);
-  const vId = new mongoose.Types.ObjectId(voucherId);
-  const veId = new mongoose.Types.ObjectId(voucherEntryId);
+  const seId = requireId(statementEntryId, 'statement row');
+  const vId = requireId(voucherId, 'voucher');
+  const veId = requireId(voucherEntryId, 'voucher row');
 
   const stmtEntry = await BankStatementEntry.findOne({ _id: seId, company: compId });
   if (!stmtEntry) {
@@ -1869,6 +2014,7 @@ export async function manualMatchStatementEntry(companyId, data, userId = null) 
     err.statusCode = 404;
     throw err;
   }
+  assertVoucherInScope(voucher, scope);
 
   const targetEntry = voucher.entries.find((e) => e._id.toString() === veId.toString());
   if (!targetEntry) {
@@ -1914,11 +2060,29 @@ export async function manualMatchStatementEntry(companyId, data, userId = null) 
     throw err;
   }
 
-  // Determine resolved status and match type
-  const amountDiff = Math.abs(Number(targetEntry.amount) - Number(stmtEntry.amount));
-  const isExact = amountDiff < 0.01;
-  const resolvedStatus = isExact ? 'matched' : 'partially_matched';
-  const resolvedMatchType = isExact ? (matchType || 'manual') : 'partial';
+  if (Math.abs(Number(targetEntry.amount) - Number(stmtEntry.amount)) >= 0.01) {
+    throw bankingError(
+      `Amounts do not match: the bank statement shows ₹${Number(stmtEntry.amount).toFixed(2)} and voucher ${voucher.voucherNumber} has ₹${Number(targetEntry.amount).toFixed(2)}. Correct the voucher or record the difference first.`,
+      'AMOUNT_MISMATCH'
+    );
+  }
+  const resolvedStatus = 'matched';
+  const resolvedMatchType = matchType || 'manual';
+
+  // Rematch: the voucher matched earlier goes back to unreconciled
+  const previousRecon = await BankReconciliation.findOne({
+    company: compId,
+    matchedStatementEntry: seId,
+    voucherEntryId: { $ne: veId },
+  });
+  if (previousRecon) {
+    await clearReconciliation(
+      previousRecon,
+      'statement_unmatched',
+      userId,
+      `Statement row matched with voucher ${voucher.voucherNumber} instead`
+    );
+  }
 
   // Find or create BankReconciliation
   let recon = await BankReconciliation.findOne({
@@ -2016,10 +2180,16 @@ export async function manualMatchStatementEntry(companyId, data, userId = null) 
 /**
  * 3. Bank Statement Import: Unmatch statement entry
  */
-export async function unmatchStatementEntry(companyId, statementEntryId, data = {}, userId = null) {
+export async function unmatchStatementEntry(companyId, statementEntryId, data = {}, userId = null, scope = null) {
+  return withCompanyBooksLock(companyId, () =>
+    unmatchStatementEntryLocked(companyId, statementEntryId, data, userId, scope)
+  );
+}
+
+async function unmatchStatementEntryLocked(companyId, statementEntryId, data, userId, scope) {
   const compId = new mongoose.Types.ObjectId(companyId);
-  const seId = new mongoose.Types.ObjectId(statementEntryId);
-  const { reason = 'Unmatched by user' } = data;
+  const seId = requireId(statementEntryId, 'statement row');
+  const { reason = 'Unmatched by user' } = data || {};
 
   const stmtEntry = await BankStatementEntry.findOne({ _id: seId, company: compId });
   if (!stmtEntry) {
@@ -2029,8 +2199,14 @@ export async function unmatchStatementEntry(companyId, statementEntryId, data = 
     throw err;
   }
 
+  if (stmtEntry.status === 'unmatched') {
+    throw bankingError('This statement row is not matched.', 'NOT_MATCHED', 409);
+  }
+
   const prevVoucher = stmtEntry.matchedVoucher;
   const prevEntryId = stmtEntry.matchedEntryId;
+  const matchedVoucher = await Voucher.findOne({ _id: prevVoucher, company: compId }).select('branch').lean();
+  if (matchedVoucher) assertVoucherInScope(matchedVoucher, scope);
 
   // If linked to BankReconciliation
   if (stmtEntry.matchedBankReconciliation || (prevVoucher && prevEntryId)) {
@@ -2043,19 +2219,7 @@ export async function unmatchStatementEntry(companyId, statementEntryId, data = 
       ],
     });
 
-    if (recon) {
-      recon.matchedStatementEntry = null;
-      recon.matchType = '';
-      recon.auditTrail.push({
-        action: 'statement_unmatched',
-        performedBy: userId,
-        performedAt: new Date(),
-        previousBankDate: recon.bankDate,
-        newBankDate: recon.bankDate,
-        remarks: reason,
-      });
-      await recon.save();
-    }
+    if (recon) await clearReconciliation(recon, 'statement_unmatched', userId, reason);
   }
 
   stmtEntry.status = 'unmatched';
@@ -2095,9 +2259,13 @@ export async function unmatchStatementEntry(companyId, statementEntryId, data = 
 /**
  * 3. Bank Statement Import: Delete Statement Batch
  */
-export async function deleteBankStatement(companyId, statementId, userId = null) {
+export async function deleteBankStatement(companyId, statementId, userId = null, scope = null) {
+  return withCompanyBooksLock(companyId, () => deleteBankStatementLocked(companyId, statementId, userId, scope));
+}
+
+async function deleteBankStatementLocked(companyId, statementId, userId, scope) {
   const compId = new mongoose.Types.ObjectId(companyId);
-  const sId = new mongoose.Types.ObjectId(statementId);
+  const sId = requireId(statementId, 'statement');
 
   const statement = await BankStatement.findOne({ _id: sId, company: compId });
   if (!statement) {
@@ -2105,6 +2273,10 @@ export async function deleteBankStatement(companyId, statementId, userId = null)
     err.code = 'NOT_FOUND';
     err.statusCode = 404;
     throw err;
+  }
+  const statementLedger = await Ledger.findById(statement.bankLedger).select('branch').lean();
+  if (statementLedger?.branch && !isInScope(scope, statementLedger.branch)) {
+    throw bankingError('Access denied. This bank account belongs to another branch.', 'FORBIDDEN', 403);
   }
 
   // Get all entries for this statement
@@ -2159,13 +2331,17 @@ export async function deleteBankStatement(companyId, statementId, userId = null)
  * 4. BRS Reports: Official Bank Reconciliation Statement
  */
 export async function getBrsReport(companyId, query = {}) {
-  const { bankLedgerId, asOfDate: rawAsOfDate } = query;
+  const { bankLedgerId, asOfDate: rawAsOfDate, branchId, branch, _authBranchScope } = query;
   const asOfDate = rawAsOfDate ? new Date(rawAsOfDate) : new Date();
+  if (isNaN(asOfDate.getTime())) throw bankingError('Please enter a valid As of date.');
 
+  // A bank statement covers the whole account, so only branch-restricted users get a part of it
+  const isRestricted = _authBranchScope && !_authBranchScope.canAccessAllBranches;
   const reconData = await getBankReconciliation(companyId, {
     bankLedgerId,
     toDate: asOfDate,
     status: 'all',
+    ...(isRestricted ? { branchId, branch, _authBranchScope } : {}),
   });
 
   const pendingPayments = reconData.transactions.filter(
@@ -2240,9 +2416,7 @@ export async function getCashOrBankBook(companyId, type = 'bank', query = {}) {
   // Compute opening balance before fromDate
   let totalOpeningBal = 0;
   for (const l of candidateLedgers) {
-    const op = Number(l.openingBalance) || 0;
-    const initial = l.openingBalanceType === 'Dr' ? op : -op;
-    totalOpeningBal += initial;
+    totalOpeningBal += getLedgerOpeningForScope(l, branchResolved).signed;
   }
 
   const priorVouchers = await Voucher.find({
@@ -2352,11 +2526,16 @@ export async function getCashOrBankBook(companyId, type = 'bank', query = {}) {
  */
 export async function getBankingAuditTrail(companyId, query = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
-  const { bankLedgerId, page = 1, limit = 50 } = query;
+  const { bankLedgerId, page = 1, limit = 50, _branchScope: scope = null } = query;
 
   const filter = { company: compId };
   if (bankLedgerId && bankLedgerId !== 'all') {
-    filter.bankLedger = new mongoose.Types.ObjectId(bankLedgerId);
+    filter.bankLedger = requireId(bankLedgerId, 'bank account');
+  }
+  if (scope?.isFiltered) {
+    filter.voucher = {
+      $in: await Voucher.find({ company: compId, branch: { $in: scope.branchIds } }).distinct('_id'),
+    };
   }
 
   const pageNum = Math.max(1, parseInt(page, 10) || 1);

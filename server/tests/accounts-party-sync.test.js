@@ -664,6 +664,12 @@ describe('Accounts Master <-> Customer & Vendor Party Synchronization', () => {
     );
     assert.equal(store.customers[0].status, 'Inactive');
 
+    // An account with an opening balance is kept until that balance is cleared
+    let deleteError = null;
+    await deleteLedger({ params: { companyId, id: ledgerId }, user: { _id: userId } }, makeMockRes(), (err) => { deleteError = err; });
+    assert.equal(deleteError?.code, 'LEDGER_HAS_OPENING_BALANCE');
+    store.ledgers.find((l) => String(l._id) === String(ledgerId)).openingBalance = 0;
+
     await deleteLedger({ params: { companyId, id: ledgerId }, user: { _id: userId } }, makeMockRes(), (err) => { if (err) throw err; });
     assert.equal(store.customers[0].linkedLedgerId, null);
     assert.equal(store.vendors[0].linkedLedgerId, null);

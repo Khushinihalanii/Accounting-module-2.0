@@ -20,6 +20,7 @@ import {
   Save,
   Send,
 } from 'lucide-react';
+import { todayInput } from '../../utils/localDate.js';
 
 const VOUCHER_TYPES = [
   { value: 'Stock Receipt', label: 'Stock Receipt (Inward)' },
@@ -51,7 +52,7 @@ export default function InventoryVoucherModal({
   // Form State
   const [voucherType, setVoucherType] = useState(defaultVoucherType);
   const [voucherNumber, setVoucherNumber] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(todayInput());
   const [branch, setBranch] = useState('');
   const [party, setParty] = useState('');
   const [referenceNumber, setReferenceNumber] = useState('');
@@ -60,7 +61,6 @@ export default function InventoryVoucherModal({
   const [destinationWarehouse, setDestinationWarehouse] = useState('');
   const [commonWarehouse, setCommonWarehouse] = useState('');
   const [narration, setNarration] = useState('');
-  const [autoGenerateAccounting, setAutoGenerateAccounting] = useState(false);
 
   // Items State
   const [items, setItems] = useState([
@@ -121,16 +121,20 @@ export default function InventoryVoucherModal({
           }
         }
 
-        const branchList = branchRes?.data || branchRes || [];
-        if (Array.isArray(branchList) && branchList.length > 0) {
+        const branchData = branchRes?.data || branchRes || [];
+        const branchList = Array.isArray(branchData) ? branchData : branchData.branches || [];
+        if (branchList.length > 0) {
           setBranches(branchList);
-          const activeBranch = branchList.find((b) => b.isHeadOffice) || branchList[0];
+          const activeBranch =
+            branchList.find((b) => b._id === localStorage.getItem('fids_active_branch_id')) ||
+            branchList.find((b) => b.isHeadOffice) ||
+            branchList[0];
           setBranch(activeBranch._id);
         }
 
         const numData = nextNumRes?.data || nextNumRes;
-        if (numData?.voucherNumber) {
-          setVoucherNumber(numData.voucherNumber);
+        if (numData?.nextNumber) {
+          setVoucherNumber(numData.nextNumber);
         }
       } catch (err) {
         console.error('Error loading inventory masters:', err);
@@ -152,8 +156,8 @@ export default function InventoryVoucherModal({
     try {
       const res = await getNextInventoryVoucherNumber(selectedCompany._id, newType, date);
       const resData = res?.data || res;
-      if (resData?.voucherNumber) {
-        setVoucherNumber(resData.voucherNumber);
+      if (resData?.nextNumber) {
+        setVoucherNumber(resData.nextNumber);
       }
     } catch (err) {
       console.warn('Could not fetch next number:', err);
@@ -171,8 +175,8 @@ export default function InventoryVoucherModal({
         updated.itemCode = selectedItem.code || '';
         updated.itemName = selectedItem.name || '';
         updated.uom = selectedItem.uom?.symbol || selectedItem.uom || 'PCS';
-        updated.rate = selectedItem.standardSellingPrice || selectedItem.standardCostPrice || 0;
-        updated.gstRate = selectedItem.gstRate || 18;
+        updated.rate = selectedItem.standardPurchaseRate || selectedItem.openingRate || 0;
+        updated.gstRate = selectedItem.gstRate ?? 18;
         updated.systemQuantity = selectedItem.currentStock || 0;
         updated.countedQuantity = selectedItem.currentStock || 0;
         updated.varianceQuantity = 0;
@@ -307,7 +311,7 @@ export default function InventoryVoucherModal({
         if (!item.stockItem) {
           throw new Error(`Row ${i + 1}: Please select a stock item`);
         }
-        if (voucherType !== 'Physical Stock Verification' && Number(item.quantity || 0) <= 0) {
+        if (!isVerificationOrRecon && Number(item.quantity || 0) <= 0) {
           throw new Error(`Row ${i + 1}: Quantity must be greater than zero`);
         }
       }
@@ -325,8 +329,6 @@ export default function InventoryVoucherModal({
         destinationWarehouse: destinationWarehouse || null,
         narration: narration.trim(),
         status: targetStatus,
-        autoGenerateAccounting:
-          autoGenerateAccounting && (voucherType === 'Stock Receipt' || voucherType === 'Stock Issue'),
         items: items.map((it) => ({
           stockItem: it.stockItem,
           itemCode: it.itemCode,
@@ -834,36 +836,6 @@ export default function InventoryVoucherModal({
               style={{ fontSize: '0.82rem' }}
               disabled={loading}
             />
-
-            {(voucherType === 'Stock Receipt' || voucherType === 'Stock Issue') && (
-              <div
-                style={{
-                  marginTop: '0.75rem',
-                  padding: '0.65rem 0.85rem',
-                  background: '#f5f3ff',
-                  border: '1px solid #ddd6fe',
-                  borderRadius: '6px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  id="autoAccountingCheckbox"
-                  checked={autoGenerateAccounting}
-                  onChange={(e) => setAutoGenerateAccounting(e.target.checked)}
-                  disabled={loading}
-                />
-                <label
-                  htmlFor="autoAccountingCheckbox"
-                  style={{ fontSize: '0.8rem', fontWeight: 600, color: '#6d28d9', cursor: 'pointer' }}
-                >
-                  Hybrid Auto-Link: Generate corresponding{' '}
-                  {voucherType === 'Stock Receipt' ? 'Accounting Purchase Voucher' : 'Accounting Sales Voucher'} automatically
-                </label>
-              </div>
-            )}
           </div>
 
           {/* Valuation Summary Card */}

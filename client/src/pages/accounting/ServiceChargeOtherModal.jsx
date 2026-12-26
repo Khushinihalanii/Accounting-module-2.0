@@ -27,6 +27,7 @@ import GroupLedgerCascadingSelect, { getDescendantGroupIds } from '../../compone
 import tdsConfigurationsApi from '../../api/tdsConfigurations.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import { todayInput } from '../../utils/localDate.js';
 
 export const SERVICE_TYPE_PRESETS = [
   { code: 'MSC', label: 'Maintenance Services', category: 'Maintenance & Repairs', defaultNature: '194C', defaultTdsPct: 2 },
@@ -345,7 +346,7 @@ export default function ServiceChargeOtherModal({
         serviceNature: '194C',
         tdsAccount: '',
         tdsPercentage: 2,
-        effectiveFrom: new Date().toISOString().split('T')[0],
+        effectiveFrom: todayInput(),
         effectiveTo: '',
         poojaType: 'NONE',
         subscriptionType: 'NONE',
@@ -471,7 +472,7 @@ export default function ServiceChargeOtherModal({
         tdsApplicable: true,
         serviceNature: prev.serviceNature || preset?.defaultNature || '',
         tdsPercentage: prev.serviceNature ? prev.tdsPercentage : (preset?.defaultTdsPct ?? 0),
-        effectiveFrom: prev.effectiveFrom || new Date().toISOString().split('T')[0],
+        effectiveFrom: prev.effectiveFrom || todayInput(),
       }));
     }
   };

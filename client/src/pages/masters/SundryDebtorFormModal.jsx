@@ -81,7 +81,7 @@ export default function SundryDebtorFormModal({ isOpen, onClose, companyId, init
     sundryDebtorsApi.getOptions(companyId)
       .then((res) => {
         if (!active) return;
-        const payload = res?.data?.data || res?.data || {};
+        const payload = res?.data || res || {};
         setOptions({
           ledgers: Array.isArray(payload.ledgers) ? payload.ledgers : [],
           tdsSections: Array.isArray(payload.tdsSections) ? payload.tdsSections : [],
@@ -130,7 +130,7 @@ export default function SundryDebtorFormModal({ isOpen, onClose, companyId, init
       sundryDebtorsApi.getNextCode(companyId)
         .then((res) => {
           if (!active) return;
-          const code = res?.data?.data?.nextAccountCode || res?.data?.nextAccountCode || '';
+          const code = res?.data?.nextAccountCode || res?.nextAccountCode || '';
           setForm((prev) => ({ ...prev, accountCode: code }));
         })
         .catch(() => {});
@@ -163,7 +163,7 @@ export default function SundryDebtorFormModal({ isOpen, onClose, companyId, init
     setIfscMsg('');
     try {
       const res = await sundryDebtorsApi.lookupIfsc(companyId, code);
-      const d = res?.data?.data || res?.data || {};
+      const d = res?.data || res || {};
       const branchLabel = [d.bankName, d.branch].filter(Boolean).join(' - ') || d.branch || '';
       setForm((prev) => ({ ...prev, bankIfscCode: code, bankBranch: branchLabel }));
       setIfscMsg(branchLabel ? `Auto-filled: ${branchLabel}` : 'IFSC verified.');

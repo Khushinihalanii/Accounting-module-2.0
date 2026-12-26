@@ -2,12 +2,14 @@ import mongoose from 'mongoose';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import Ledger from '../models/Ledger.js';
 import Voucher from '../models/Voucher.js';
+import VendorBill from '../models/VendorBill.js';
 import {
   getNextDocumentNumber,
   allocateNextDocumentNumber,
   calculateTdsDashboardStats,
   listTdsConfigurations,
   checkRuleOverlap,
+  assertRuleLedgers,
 } from '../services/tdsConfigurationService.js';
 import {
   calculateApplicableTds,
@@ -24,10 +26,60 @@ import {
   linkPriorAdvanceToPurchaseInvoices,
 } from '../services/advancePaymentTdsService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { parseMoney } from '../utils/money.js';
+import {
+  extractRawBranchParam,
+  resolveAuthorizedBranchReadFilter,
+  resolveAuthorizedWritableBranch,
+  assertDocumentBranchAccess,
+} from '../utils/branchAccess.js';
 import {
   syncSequenceFloor,
   assertCodeImmutable,
 } from '../services/codeGeneratorService.js';
+
+/** Percentages and limits sent for a rule; returns the first problem as text. */
+function findInvalidRuleNumber(body) {
+  const checks = [
+    ['tdsPercentage', 'TDS percentage', 100],
+    ['nonPanTdsPercentage', 'TDS percentage without PAN', 100],
+    ['thresholdAmount', 'Threshold amount', Infinity],
+    ['singleTransactionThreshold', 'Single transaction threshold', Infinity],
+  ];
+  for (const [field, label, max] of checks) {
+    if (body[field] === undefined || body[field] === null) continue;
+    const value = parseMoney(body[field]);
+    if (Number.isNaN(value) || value < 0 || value > max) {
+      return max === 100 ? `${label} must be between 0 and 100.` : `${label} must be zero or more.`;
+    }
+  }
+  return '';
+}
+
+function ledgersOnRule({ tdsAccount, tdsPayableLedger, expenseLedger, vendorLedger, adjustmentLedger, taxDetails }) {
+  const rowLedgers = (Array.isArray(taxDetails) ? taxDetails : []).map((row, i) => [
+    `the TDS account of rate row ${i + 1}`,
+    row?.tdsAccount,
+  ]);
+  return {
+    taxLedgers: {
+      'TDS Account': tdsAccount,
+      'TDS Payable ledger': tdsPayableLedger,
+      ...Object.fromEntries(rowLedgers),
+    },
+    otherLedgers: {
+      'Expense ledger': expenseLedger,
+      'Vendor ledger': vendorLedger,
+      'Adjustment ledger': adjustmentLedger,
+    },
+  };
+}
+
+async function assertAdvanceBranchAccess(req, companyId, voucherId, actionLabel) {
+  if (!mongoose.Types.ObjectId.isValid(voucherId)) return;
+  const voucher = await Voucher.findOne({ _id: voucherId, company: companyId }).select('branch').lean();
+  if (voucher) assertDocumentBranchAccess(req, voucher, actionLabel);
+}
 
 /**
  * GET /api/companies/:companyId/tds-configurations/dashboard-stats
@@ -180,6 +232,11 @@ export async function createRule(req, res, next) {
     if (tdsPercentage === undefined || tdsPercentage === null || isNaN(parseFloat(tdsPercentage)) || parseFloat(tdsPercentage) < 0) {
       return errorResponse(res, 'Valid TDS percentage is required (cannot be negative)', 'INVALID_TDS_PERCENTAGE', 400);
     }
+    const invalidNumber = findInvalidRuleNumber(req.body);
+    if (invalidNumber) {
+      return errorResponse(res, invalidNumber, 'INVALID_TDS_PERCENTAGE', 400);
+    }
+    await assertRuleLedgers(companyId, ledgersOnRule(req.body));
     if (!effectiveFrom) {
       return errorResponse(res, 'Effective From date is required', 'MISSING_REQUIRED_FIELD', 400);
     }
@@ -374,10 +431,18 @@ export async function updateRule(req, res, next) {
     if (tdsPercentage !== undefined && (isNaN(parseFloat(tdsPercentage)) || parseFloat(tdsPercentage) < 0)) {
       return errorResponse(res, 'Valid TDS percentage is required', 'INVALID_TDS_PERCENTAGE', 400);
     }
+    const invalidNumber = findInvalidRuleNumber(req.body);
+    if (invalidNumber) {
+      return errorResponse(res, invalidNumber, 'INVALID_TDS_PERCENTAGE', 400);
+    }
+    await assertRuleLedgers(companyId, ledgersOnRule(req.body));
 
     const startDate = effectiveFrom ? new Date(effectiveFrom) : existingRule.effectiveFrom;
     const endDate = effectiveTo !== undefined ? (effectiveTo ? new Date(effectiveTo) : null) : existingRule.effectiveTo;
 
+    if (isNaN(new Date(startDate).getTime()) || (endDate && isNaN(new Date(endDate).getTime()))) {
+      return errorResponse(res, 'Invalid effective date', 'INVALID_DATE', 400);
+    }
     if (endDate && endDate < startDate) {
       return errorResponse(res, 'Effective To date cannot be earlier than Effective From date', 'INVALID_DATE_RANGE', 400);
     }
@@ -486,6 +551,16 @@ export async function deleteRule(req, res, next) {
       return errorResponse(res, 'Invalid TDS configuration ID', 'INVALID_ID', 400);
     }
 
+    const usage = { company: companyId, tdsConfiguration: id };
+    if ((await VendorBill.exists(usage)) || (await Voucher.exists(usage))) {
+      return errorResponse(
+        res,
+        'This TDS rule is already used on bills or advance payments and cannot be deleted. Make it inactive instead.',
+        'TDS_RULE_IN_USE',
+        409
+      );
+    }
+
     const rule = await TdsConfiguration.findOneAndDelete({ _id: id, company: companyId });
     if (!rule) {
       return errorResponse(res, 'TDS configuration not found', 'NOT_FOUND', 404);
@@ -528,9 +603,16 @@ export async function simulateCalculation(req, res, next) {
       };
     }
 
+    // Unless told otherwise, purchases below the limit are taken as not yet taxed
+    const previousAmount = Math.max(0, Number(previousCumulativeAmount) || 0);
+    const previousUndeductedAmount =
+      req.body.previousUndeductedAmount ??
+      (previousAmount <= (Number(targetRule.thresholdAmount) || 0) ? previousAmount : 0);
+
     const result = calculateApplicableTds({
       rule: targetRule,
       previousCumulativeAmount,
+      previousUndeductedAmount,
       taxableAmount,
       gstAmount,
       isPanAvailable,
@@ -584,10 +666,17 @@ export async function createAdvancePayment(req, res, next) {
   try {
     const { companyId } = req.params;
     const userId = req.user?._id || null;
-    const result = await createAdvancePaymentVoucher(companyId, req.body, userId);
-    const statusCode = req.body?.status === 'posted' ? 201 : 201;
+    const verifiedBranch = await resolveAuthorizedWritableBranch(
+      req,
+      companyId,
+      extractRawBranchParam(req, { preferBody: true }),
+      { required: false, actionLabel: 'create advance payments for' }
+    );
+    const payload = { ...(req.body || {}), branchId: verifiedBranch ? verifiedBranch._id.toString() : null, branch: null };
+    const result = await createAdvancePaymentVoucher(companyId, payload, userId);
+    const statusCode = 201;
     const msg =
-      req.body?.status === 'posted'
+      result.voucher.status === 'posted'
         ? `Advance Payment #${result.voucher.voucherNumber} posted successfully.`
         : `Advance Payment #${result.voucher.voucherNumber} saved as draft.`;
     return successResponse(res, result, msg, statusCode);
@@ -604,6 +693,7 @@ export async function postAdvancePayment(req, res, next) {
   try {
     const { companyId, voucherId } = req.params;
     const userId = req.user?._id || null;
+    await assertAdvanceBranchAccess(req, companyId, voucherId, 'post advance payments for');
     const voucher = await postAdvancePaymentDraft(companyId, voucherId, userId);
     return successResponse(res, { voucher }, `Advance Payment #${voucher.voucherNumber} posted successfully.`);
   } catch (err) {
@@ -618,7 +708,8 @@ export async function postAdvancePayment(req, res, next) {
 export async function listAdvancePayments(req, res, next) {
   try {
     const { companyId } = req.params;
-    const data = await listAdvancePaymentsWithHistory(companyId, req.query);
+    const branchScope = await resolveAuthorizedBranchReadFilter(req, companyId, extractRawBranchParam(req));
+    const data = await listAdvancePaymentsWithHistory(companyId, req.query, branchScope);
     return successResponse(res, data, 'Advance payment history retrieved successfully');
   } catch (err) {
     next(err);
@@ -632,6 +723,7 @@ export async function listAdvancePayments(req, res, next) {
 export async function getAdvancePaymentById(req, res, next) {
   try {
     const { companyId, voucherId } = req.params;
+    await assertAdvanceBranchAccess(req, companyId, voucherId, 'view advance payments for');
     const data = await getAdvancePaymentDetails(companyId, voucherId);
     return successResponse(res, data, 'Advance payment TDS details retrieved successfully');
   } catch (err) {
@@ -665,7 +757,12 @@ export async function getPartyAdvancesWithTds(req, res, next) {
   try {
     const { companyId, partyId } = req.params;
     const includeFullyAdjusted = req.query.includeAdjusted === 'true';
+    if (!mongoose.Types.ObjectId.isValid(partyId)) {
+      return errorResponse(res, 'Invalid party ledger ID', 'INVALID_ID', 400);
+    }
+    const branchScope = await resolveAuthorizedBranchReadFilter(req, companyId, extractRawBranchParam(req));
     const filter = {
+      ...(branchScope.isFiltered ? { branch: branchScope.mongoFilter } : {}),
       company: companyId,
       party: partyId,
       isAdvance: true,
@@ -717,6 +814,7 @@ export async function linkPartyAdvanceToBills(req, res, next) {
       advanceAdjustments,
       remarks,
       userId: req.user?._id || null,
+      authorizeVoucher: (voucher) => assertDocumentBranchAccess(req, voucher, 'allocate bills for'),
     });
     return successResponse(res, result, 'Prior advance linked to purchase invoice(s) successfully.', 201);
   } catch (err) {

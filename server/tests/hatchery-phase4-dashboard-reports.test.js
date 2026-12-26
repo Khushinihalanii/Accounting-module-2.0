@@ -15,6 +15,7 @@ import HatcheryIncubationSetting from '../src/models/HatcheryIncubationSetting.j
 import HatcheryTestInventoryMaster from '../src/models/HatcheryTestInventoryMaster.js';
 import { ensureDefaultRoles, bootstrapSuperAdmin } from '../src/services/bootstrapService.js';
 import { HATCHERY_ALL_PERMISSIONS } from '../src/config/modulesRegistry.js';
+import { createCompanyAdminToken } from './helpers/companyAdminToken.js';
 
 function buildIsolatedTestDbUri() {
   const baseUri = process.env.MONGODB_URI_TEST || env.mongodbUri;
@@ -22,7 +23,7 @@ function buildIsolatedTestDbUri() {
 }
 
 describe('Hatchery Module – Dashboard & All 9 Operational Reports', () => {
-  let superAdminToken;
+  let companyAdminToken;
   let companyAId;
   let anuppurBranchId;
   let jamaniBranchId;
@@ -57,13 +58,6 @@ describe('Hatchery Module – Dashboard & All 9 Operational Reports', () => {
       setupKey: env.superAdminSetupKey,
     });
 
-    const saLogin = await request(app).post('/api/auth/login').send({
-      email: 'Admin@fids.local',
-      password: 'superadmin',
-    });
-    assert.equal(saLogin.status, 200);
-    superAdminToken = saLogin.body.data.token;
-
     const comp = await Company.create({
       name: 'MP Hatchery Reports Test Co.',
       country: 'India',
@@ -76,6 +70,7 @@ describe('Hatchery Module – Dashboard & All 9 Operational Reports', () => {
       status: 'active',
     });
     companyAId = comp._id.toString();
+    companyAdminToken = await createCompanyAdminToken([comp]);
 
     const [anuppurBranch, jamaniBranch] = await Promise.all([
       Branch.create({ company: companyAId, name: 'Anuppur Hatchery', code: 'ANU-001', status: 'active' }),
@@ -616,14 +611,14 @@ describe('Hatchery Module – Dashboard & All 9 Operational Reports', () => {
       403
     );
 
-    // Consolidated Super Admin Dashboard aggregates Anuppur + Jamani (1000+500 = 1500 received)
-    const saDash = await request(app)
+    // Consolidated Company Admin Dashboard aggregates Anuppur + Jamani (1000+500 = 1500 received)
+    const adminDash = await request(app)
       .get(`/api/companies/${companyAId}/hatchery/dashboard?branchId=all`)
-      .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saDash.status, 200);
-    assert.equal(saDash.body.data.kpis.totalEggsReceived, 1500);
-    assert.equal(saDash.body.data.kpis.eggsSetInSetters, 1380);
-    assert.equal(saDash.body.data.batchSummaries.length, 2);
+      .set('Authorization', `Bearer ${companyAdminToken}`);
+    assert.equal(adminDash.status, 200);
+    assert.equal(adminDash.body.data.kpis.totalEggsReceived, 1500);
+    assert.equal(adminDash.body.data.kpis.eggsSetInSetters, 1380);
+    assert.equal(adminDash.body.data.batchSummaries.length, 2);
 
     // Verify all 9 Reports for Anuppur
     const anuRpt = await request(app)
@@ -655,10 +650,10 @@ describe('Hatchery Module – Dashboard & All 9 Operational Reports', () => {
     assert.equal(deliveredOnly.body.data.reports.docDispatch.summary.totalDispatchedQty, 150);
     assert.equal(deliveredOnly.body.data.reports.docDispatch.summary.remainingPackedQty, 130);
 
-    // Verify Batch filter (`batchId=jamBatchId` by Super Admin)
+    // Verify Batch filter (`batchId=jamBatchId` by Company Admin)
     const jamOnlyRpt = await request(app)
       .get(`/api/companies/${companyAId}/hatchery/reports?branchId=all&batchId=${jamBatchId}`)
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${companyAdminToken}`);
     assert.equal(jamOnlyRpt.status, 200);
     assert.equal(jamOnlyRpt.body.data.reports.batchSummary.rows.length, 1);
     assert.equal(String(jamOnlyRpt.body.data.reports.batchSummary.rows[0]._id), jamBatchId);

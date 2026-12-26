@@ -12,12 +12,14 @@ import BreederFlock from '../src/models/BreederFlock.js';
 import { ensureDefaultRoles, bootstrapSuperAdmin } from '../src/services/bootstrapService.js';
 import { env } from '../src/config/env.js';
 import { generateToken } from '../src/utils/token.js';
+import { createCompanyAdminToken } from './helpers/companyAdminToken.js';
 
 const TEST_DB_URI = 'mongodb://127.0.0.1:27017/fids_breeder_shed_master_test';
 const TEST_PASS = 'ShedPass123!';
 
 describe('MPWPCL Breeder-Shed Master – Schema, PK/FK, Validations & Safe Deactivation', () => {
   let superAdminToken;
+  let companyAdminToken;
   let companyAId;
   let companyBId;
   let branchA1Id;
@@ -139,6 +141,7 @@ describe('MPWPCL Breeder-Shed Master – Schema, PK/FK, Validations & Safe Deact
     });
     await accUser.populate('roles');
     accountantToken = generateToken(accUser);
+    companyAdminToken = await createCompanyAdminToken([{ _id: companyAId }]);
 
     const breedRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/breeds`)
@@ -153,14 +156,14 @@ describe('MPWPCL Breeder-Shed Master – Schema, PK/FK, Validations & Safe Deact
     await disconnectDB();
   });
 
-  test('1. Authorization: Super Admin is allowed (200) while Accountant-only users are blocked (403) from Breeder-Shed Master', async () => {
+  test('1. Authorization: Super Admin and Accountant-only users are blocked (403) from Breeder-Shed Master', async () => {
     const unauth = await request(app).get(`/api/companies/${companyAId}/breeder/sheds`);
     assert.equal(unauth.status, 401);
 
     const sa = await request(app)
       .get(`/api/companies/${companyAId}/breeder/sheds`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(sa.status, 200);
+    assert.equal(sa.status, 403);
 
     const acc = await request(app)
       .post(`/api/companies/${companyAId}/breeder/sheds`)
@@ -567,7 +570,7 @@ describe('MPWPCL Breeder-Shed Master – Schema, PK/FK, Validations & Safe Deact
     // Approve Daily Log on Flock 1 (+20 additions, -5 mortality, -10 culling = net +5 birds -> occupied = 1505, available = 3495)
     const dailyRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/daily-logs`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({
         logDate: '2026-12-05',
         shed: capShedId,
@@ -580,13 +583,13 @@ describe('MPWPCL Breeder-Shed Master – Schema, PK/FK, Validations & Safe Deact
     assert.equal(dailyRes.status, 201);
     const approveDaily = await request(app)
       .patch(`/api/companies/${companyAId}/breeder/daily-logs/${dailyRes.body.data._id}/approve`)
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${companyAdminToken}`);
     assert.equal(approveDaily.status, 200);
 
     // Editing Flock 1 name must NOT cause duplicate capacity deductions
     const editFlockRes = await request(app)
       .put(`/api/companies/${companyAId}/breeder/flocks/${f1Id}`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({ flockName: 'Cap Batch 1 Edited' });
     assert.equal(editFlockRes.status, 200);
 

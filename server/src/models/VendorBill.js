@@ -283,6 +283,22 @@ const vendorBillSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.Mixed,
       default: null,
     },
+    // TDS typed by hand; null means "use the calculated amount"
+    tdsAmountOverride: { type: Number, default: null, min: 0 },
+    tdsRateOverride: { type: Number, default: null, min: 0, max: 100 },
+    // TDS already deducted on the vendor's advances and therefore not deducted again here
+    tdsAdvanceCredit: { type: Number, default: 0, min: 0 },
+    tdsAdvanceCredits: {
+      type: [
+        {
+          _id: false,
+          advanceVoucher: { type: mongoose.Schema.Types.ObjectId, ref: 'Voucher' },
+          voucherNumber: { type: String, default: '' },
+          amount: { type: Number, default: 0, min: 0 },
+        },
+      ],
+      default: [],
+    },
     netPayableAmount: {
       type: Number,
       required: true,

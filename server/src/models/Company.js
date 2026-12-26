@@ -273,6 +273,21 @@ const companySchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    // Soft delete: the document stays, but every query skips it unless it asks with { withDeleted: true }
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    deletedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    // Name, email, GSTIN, PAN, group and status at deletion, so the company can be brought back
+    deletedIdentity: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -297,6 +312,15 @@ companySchema.pre('validate', function (next) {
   }
   next();
 });
+
+companySchema.pre(
+  ['find', 'findOne', 'findOneAndUpdate', 'countDocuments', 'distinct', 'updateOne', 'updateMany'],
+  { query: true, document: false },
+  function () {
+    if (this.getOptions().withDeleted || this.getFilter().deletedAt !== undefined) return;
+    this.where({ deletedAt: null });
+  }
+);
 
 // Indexes (partial unique indexes safely ignore empty optional strings on legacy documents)
 companySchema.index({ name: 1 });

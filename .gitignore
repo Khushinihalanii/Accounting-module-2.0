@@ -9,6 +9,10 @@ node_modules/
 .env.*.local
 *.env
 
+# Private keys
+*.pem
+*.ppk
+
 # Build outputs
 dist/
 build/

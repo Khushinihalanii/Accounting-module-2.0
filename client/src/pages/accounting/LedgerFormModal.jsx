@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
+import AmountInput from '../../components/common/AmountInput.jsx';
+import CreditLimitRules from '../../components/common/CreditLimitRules.jsx';
 import { createLedger, updateLedger, getNextLedgerCode } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { branchesApi } from '../../api/branches.js';
@@ -9,6 +11,8 @@ import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
 import { INDIAN_STATES, getCitiesForState } from '../../data/indiaLocations.js';
 import { normalizeIndianState } from '../../utils/gstUtils.js';
+import { partyAccountType } from '../../utils/partyLedger.js';
+import { INVALID_AMOUNT_MESSAGE, hasInvalidAmount } from '../../utils/voucherEntry.js';
 import {
   Shield,
   MapPin,
@@ -360,9 +364,11 @@ export default function LedgerFormModal({
     return groups.find((g) => g._id === groupId || (g._id && g._id.toString() === String(groupId)));
   }, [groups, groupId]);
 
+  const partyType = useMemo(() => partyAccountType(groups, groupId), [groups, groupId]);
+
   const ledgerContextType = useMemo(() => {
-    return resolveLedgerContextType(selectedGroupDoc);
-  }, [selectedGroupDoc]);
+    return partyType ? 'PARTY' : resolveLedgerContextType(selectedGroupDoc);
+  }, [partyType, selectedGroupDoc]);
 
   const isAssetLedger = useMemo(() => {
     if (!selectedGroupDoc) return false;
@@ -564,7 +570,7 @@ export default function LedgerFormModal({
     let active = true;
     if (isOpen && companyId && !ledger) {
       setCodeLoading(true);
-      getNextLedgerCode(companyId, { accountType: 'General Ledger' })
+      getNextLedgerCode(companyId, { accountType: partyType || 'General Ledger' })
         .then((res) => {
           const next = res?.nextCode || res?.data?.nextCode;
           if (active && next) setCode(next);
@@ -579,7 +585,7 @@ export default function LedgerFormModal({
     return () => {
       active = false;
     };
-  }, [isOpen, companyId, ledger?._id]);
+  }, [isOpen, companyId, ledger?._id, partyType]);
 
   // When group selection changes, auto-suggest Dr/Cr type and defaults safely
   const handleGroupChange = (newGroupId) => {
@@ -608,8 +614,7 @@ export default function LedgerFormModal({
 
         // Default Bill-by-bill for Sundry Debtors and Creditors
         if (
-          newGroupDoc.name === 'Sundry Debtors' ||
-          newGroupDoc.name === 'Sundry Creditors' ||
+          partyAccountType(groups, newGroupId) ||
           newGroupDoc.isSubLedger
         ) {
           setMaintainBalancesBillByBill(true);
@@ -662,6 +667,11 @@ export default function LedgerFormModal({
 
       if (!groupId) {
         setError('Please select an Accounting Group.');
+        return false;
+      }
+
+      if (hasInvalidAmount()) {
+        setError(INVALID_AMOUNT_MESSAGE);
         return false;
       }
 
@@ -736,6 +746,11 @@ export default function LedgerFormModal({
       return;
     }
 
+    if (creditLimit === '') {
+      setError('Enter a valid credit limit, or 0 for no limit.');
+      return;
+    }
+
     isSubmittingRef.current = true;
     setSubmitting(true);
 
@@ -744,6 +759,8 @@ export default function LedgerFormModal({
       const isGstEnabled = isGstEligible ? gstApplicable === 'Applicable' : true;
       const finalHsnSac = (isGstEligible && isGstEnabled) || ledgerContextType === 'TAX' ? hsnSacCode.trim() : '';
 
+      const isUntypedLedger = !isEditing || !ledger.accountType || ledger.accountType === 'General Ledger';
+
       const payload = {
         name: name.trim(),
         alias: alias.trim(),
@@ -751,6 +768,7 @@ export default function LedgerFormModal({
         branch: branchId || null,
         openingBalance: numBalance,
         ...(isEditing ? {} : { autoGenerateCode: true }),
+        ...(partyType && isUntypedLedger ? { accountType: partyType } : {}),
         openingBalanceType,
         description: description.trim(),
         isActive,
@@ -799,14 +817,18 @@ export default function LedgerFormModal({
         },
         maintainBalancesBillByBill,
         defaultCreditPeriod: Math.max(0, parseInt(defaultCreditPeriod, 10) || 0),
-        creditLimit: Math.max(0, parseFloat(creditLimit) || 0),
+        creditLimit: parseFloat(creditLimit) || 0,
+        creditLimitAction,
+        allowCreditOverride,
         costCentresApplicable,
         hsnSacCode: finalHsnSac,
       };
 
       let savedLedger;
+      let warnings = [];
       if (isEditing) {
         const res = await updateLedger(companyId, ledger._id, payload);
+        warnings = res.warnings || [];
         savedLedger = res.data?.ledger || res.ledger;
       } else {
         const res = await createLedger(companyId, payload);
@@ -817,6 +839,7 @@ export default function LedgerFormModal({
         `Ledger "${savedLedger?.name || name.trim()}" ${isEditing ? 'updated' : 'created'} successfully.`,
         { title: isEditing ? 'Ledger Updated' : 'Ledger Created' }
       );
+      if (warnings.length > 0) notify.warning(warnings.join(' '), { duration: 12000 });
       if (onSaved) onSaved(savedLedger);
       onClose();
     } catch (err) {
@@ -1307,14 +1330,11 @@ export default function LedgerFormModal({
                 <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>
                   Opening Balance Amount (₹)
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
+                <AmountInput
                   className="form-input"
                   placeholder="0.00"
                   value={openingBalance}
-                  onChange={(e) => setOpeningBalance(e.target.value)}
+                  onChange={setOpeningBalance}
                 />
               </div>
 
@@ -1853,17 +1873,23 @@ export default function LedgerFormModal({
                       <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.375rem', display: 'block' }}>
                         Credit Limit Amount (₹)
                       </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
+                      <AmountInput
                         className="form-input"
                         placeholder="e.g., 500000 (0 for no limit)"
                         value={creditLimit}
-                        onChange={(e) => setCreditLimit(e.target.value)}
+                        onChange={setCreditLimit}
                       />
                     </div>
                   </div>
+                )}
+
+                {maintainBalancesBillByBill && Number(creditLimit) > 0 && (
+                  <CreditLimitRules
+                    action={creditLimitAction}
+                    onActionChange={setCreditLimitAction}
+                    allowOverride={allowCreditOverride}
+                    onAllowOverrideChange={setAllowCreditOverride}
+                  />
                 )}
 
                 {/* Optional Vendor/Customer Payout Banking Particulars */}

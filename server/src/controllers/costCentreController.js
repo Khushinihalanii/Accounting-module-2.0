@@ -7,7 +7,21 @@ import Ledger from '../models/Ledger.js';
 import Company from '../models/Company.js';
 import Branch from '../models/Branch.js';
 import AuditLog from '../models/AuditLog.js';
+import Budget from '../models/Budget.js';
+import Agent from '../models/Agent.js';
+import BreederFlock from '../models/BreederFlock.js';
+import BreederShed from '../models/BreederShed.js';
+import Department from '../models/Department.js';
+import Employee from '../models/Employee.js';
+import EmployeeFinancialProfile from '../models/EmployeeFinancialProfile.js';
+import HatcheryIncubationBatch from '../models/HatcheryIncubationBatch.js';
+import HatcheryMachine from '../models/HatcheryMachine.js';
+import OperationalBatch from '../models/OperationalBatch.js';
+import ServiceOrderRecord from '../models/ServiceOrderRecord.js';
+import Transporter from '../models/Transporter.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { escapeRegex } from '../utils/regex.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
 import { resolveReportBranchFilter } from '../services/branchFilterResolver.js';
 import {
   MASTER_CODE_CONFIG,
@@ -17,6 +31,27 @@ import {
   assertCodeImmutable,
   saveWithCodeRetry,
 } from '../services/codeGeneratorService.js';
+
+const COST_CENTRE_USES = [
+  [Voucher, 'entries.costCentreAllocations.costCentre', 'vouchers'],
+  [Budget, 'allocations.costCentre', 'budgets'],
+  [Agent, 'costCentreId', 'agents'],
+  [Transporter, 'costCentreId', 'transporters'],
+  [Department, 'costCentreId', 'departments'],
+  [Employee, 'costCentreId', 'employees'],
+  [EmployeeFinancialProfile, 'costCentreId', 'employee financial profiles'],
+  [ServiceOrderRecord, 'costCentreAllocations.costCentre', 'service orders'],
+  [OperationalBatch, 'costCentre', 'batches'],
+  [BreederFlock, 'costCentre', 'breeder flocks'],
+  [BreederShed, 'costCentre', 'breeder sheds'],
+  [HatcheryIncubationBatch, 'costCentre', 'hatchery batches'],
+  [HatcheryMachine, 'costCentre', 'hatchery machines'],
+];
+
+async function findCostCentreUses(centreId) {
+  const found = await Promise.all(COST_CENTRE_USES.map(([Model, path]) => Model.exists({ [path]: centreId })));
+  return COST_CENTRE_USES.filter((_, idx) => found[idx]).map(([, , label]) => label);
+}
 
 function resolveCompanyId(req) {
   return (
@@ -94,8 +129,8 @@ export async function listCostCentres(req, res, next) {
       filter.status = status.toLowerCase();
     }
 
-    if (search && search.trim()) {
-      const q = search.trim();
+    const q = escapeRegex(search);
+    if (q) {
       filter.$or = [
         { name: { $regex: q, $options: 'i' } },
         { code: { $regex: q, $options: 'i' } },
@@ -146,7 +181,15 @@ export async function listCostCentres(req, res, next) {
         {
           $group: {
             _id: null,
-            totalAmount: { $sum: '$entries.costCentreAllocations.amount' },
+            totalAmount: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$entries.type', 'Cr'] },
+                  { $multiply: ['$entries.costCentreAllocations.amount', -1] },
+                  '$entries.costCentreAllocations.amount',
+                ],
+              },
+            },
             count: { $sum: 1 },
           },
         },
@@ -598,7 +641,20 @@ export async function deleteCostCentre(req, res, next) {
       );
     }
 
-    await CostCentre.deleteOne({ _id: centre._id, company: companyId });
+    const uses = await withCompanyBooksLock(companyId, async () => {
+      const found = await findCostCentreUses(centre._id);
+      if (found.length === 0) await CostCentre.deleteOne({ _id: centre._id, company: companyId });
+      return found;
+    });
+    if (uses.length > 0) {
+      return errorResponse(
+        res,
+        `Cannot delete cost centre '${centre.name}' because it is used in ${uses.join(', ')}. Deactivate it instead.`,
+        'COST_CENTRE_IN_USE',
+        409,
+        { usedIn: uses, canDeactivate: true }
+      );
+    }
 
     await AuditLog.create({
       action: 'COST_CENTRE_DELETED',
@@ -708,10 +764,12 @@ export async function getCostAllocationsReport(req, res, next) {
           const cName = a.costCentre?.name || 'Unassigned';
           const cCode = a.costCentre?.code || '';
 
-          const allocAmount = parseFloat(a.amount) || 0;
+          const rowAmount = parseFloat(a.amount) || 0;
+          // Credits (refunds, reversals) lower the cost
+          const allocAmount = entryType === 'Cr' ? -rowAmount : rowAmount;
           const allocPct = a.percentage !== undefined && a.percentage !== null
             ? parseFloat(a.percentage)
-            : (entryAmount > 0 ? Math.round((allocAmount / entryAmount) * 10000) / 100 : 0);
+            : (entryAmount > 0 ? Math.round((rowAmount / entryAmount) * 10000) / 100 : 0);
           const narration = a.narration || e.narration || v.narration || '';
 
           // Apply Category filter
@@ -933,8 +991,9 @@ export async function getBidirectionalCostReport(req, res, next) {
             continue;
           }
 
-          const allocAmt = parseFloat(a.amount) || 0;
-          if (allocAmt <= 0) continue;
+          const rowAmount = parseFloat(a.amount) || 0;
+          if (rowAmount <= 0) continue;
+          const allocAmt = e.type === 'Cr' ? -rowAmount : rowAmount;
 
           const narration = a.narration || e.narration || v.narration || '';
 

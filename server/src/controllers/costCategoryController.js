@@ -2,10 +2,12 @@ import mongoose from 'mongoose';
 import CostCategory from '../models/CostCategory.js';
 import CostCentre from '../models/CostCentre.js';
 import Voucher from '../models/Voucher.js';
+import Budget from '../models/Budget.js';
 import Company from '../models/Company.js';
 import AuditLog from '../models/AuditLog.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import { escapeRegex } from '../utils/regex.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
 import { sanitizeScalarFilter } from '../utils/dto.js';
 import {
   MASTER_CODE_CONFIG,
@@ -96,7 +98,15 @@ export async function listCostCategories(req, res, next) {
         {
           $group: {
             _id: null,
-            totalAmount: { $sum: '$entries.costCentreAllocations.amount' },
+            totalAmount: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$entries.type', 'Cr'] },
+                  { $multiply: ['$entries.costCentreAllocations.amount', -1] },
+                  '$entries.costCentreAllocations.amount',
+                ],
+              },
+            },
             count: { $sum: 1 },
           },
         },
@@ -148,7 +158,15 @@ export async function getCostCategoryStats(req, res, next) {
         {
           $group: {
             _id: null,
-            totalAmount: { $sum: '$entries.costCentreAllocations.amount' },
+            totalAmount: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$entries.type', 'Cr'] },
+                  { $multiply: ['$entries.costCentreAllocations.amount', -1] },
+                  '$entries.costCentreAllocations.amount',
+                ],
+              },
+            },
             count: { $sum: 1 },
           },
         },
@@ -487,7 +505,24 @@ export async function deleteCostCategory(req, res, next) {
       );
     }
 
-    await CostCategory.deleteOne({ _id: category._id, company: companyId });
+    const uses = await withCompanyBooksLock(companyId, async () => {
+      const [inVouchers, inBudgets] = await Promise.all([
+        Voucher.exists({ company: companyId, 'entries.costCentreAllocations.costCategory': category._id }),
+        Budget.exists({ company: companyId, 'allocations.costCategory': category._id }),
+      ]);
+      const found = [inVouchers && 'vouchers', inBudgets && 'budgets'].filter(Boolean);
+      if (found.length === 0) await CostCategory.deleteOne({ _id: category._id, company: companyId });
+      return found;
+    });
+    if (uses.length > 0) {
+      return errorResponse(
+        res,
+        `Cannot delete cost category '${category.name}' because it is used in ${uses.join(', ')}. Deactivate it instead.`,
+        'COST_CATEGORY_IN_USE',
+        409,
+        { usedIn: uses, canDeactivate: true }
+      );
+    }
 
     await AuditLog.create({
       action: 'COST_CATEGORY_DELETED',

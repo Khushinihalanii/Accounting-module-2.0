@@ -16,7 +16,7 @@ export const serviceOrderRecordsApi = {
     if (params.endDate) searchParams.set('endDate', params.endDate);
 
     const qs = searchParams.toString();
-    return apiRequest(`/companies/${companyId}/service-order-records${qs ? `?${qs}` : ''}`);
+    return apiRequest(`/companies/${companyId}/service-order-records${qs ? `?${qs}` : ''}`, { envelope: true });
   },
 
   /**

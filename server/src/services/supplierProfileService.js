@@ -12,6 +12,13 @@ import {
   saveWithCodeRetry,
 } from './codeGeneratorService.js';
 import { lookupBankByIfsc } from './employeeService.js';
+import { withLedgerMasterLock } from './ledgerService.js';
+import {
+  listFreePartyLedgers,
+  resolveProfileLedgerChoice,
+  savePartyDocument,
+  savePartyWithLedger,
+} from './partyLedgerService.js';
 import {
   BILL_ALLOCATION_METHODS,
   GST_TYPES,
@@ -122,7 +129,7 @@ export async function getSupplierProfileDropdownData(companyId) {
   }
   const cId = new mongoose.Types.ObjectId(companyId);
 
-  const [ledgers, stockCategories, stockItems, tdsSections] = await Promise.all([
+  const [ledgers, stockCategories, stockItems, tdsSections, partyLedgers] = await Promise.all([
     Ledger.find({ company: cId, isActive: { $ne: false } }).select('_id name code').sort({ name: 1 }).lean(),
     ItemCategory.find({ company: cId, status: 'active' }).select('_id name code').sort({ name: 1 }).lean(),
     StockItem.find({ company: cId, status: 'active' }).select('_id name code category').sort({ name: 1 }).lean(),
@@ -130,10 +137,12 @@ export async function getSupplierProfileDropdownData(companyId) {
       .select('_id tdsNature ruleName sectionDescription tdsPercentage thresholdAmount')
       .sort({ tdsNature: 1 })
       .lean(),
+    listFreePartyLedgers(cId, 'Vendor'),
   ]);
 
   return {
     ledgers,
+    partyLedgers,
     stockCategories,
     stockItems,
     tdsSections,
@@ -257,10 +266,6 @@ function normalizeSupplierPayload(data = {}, existing = null) {
         : trimStr(existing?.tdsSection)
       : '',
     mappedLedgerIds,
-    linkedLedgerId:
-      data.linkedLedgerId !== undefined
-        ? data.linkedLedgerId || mappedLedgerIds[0] || null
-        : existing?.linkedLedgerId || mappedLedgerIds[0] || null,
     mappedStockCategoryIds:
       data.mappedStockCategoryIds !== undefined
         ? toIdList(data.mappedStockCategoryIds)
@@ -415,16 +420,21 @@ async function assertNoDuplicatePan(companyId, pan, excludeId = null) {
 }
 
 export async function createSupplierProfile(companyId, payload, userId = null) {
+  return withLedgerMasterLock(companyId, () => createSupplierProfileLocked(companyId, payload, userId));
+}
+
+async function createSupplierProfileLocked(companyId, payload, userId) {
   const cId = new mongoose.Types.ObjectId(companyId);
   const fields = normalizeSupplierPayload(payload, null);
   await validateSupplierFields(cId, fields);
   await assertNoDuplicatePan(cId, fields.pan);
+  const requestedLedgerId = await resolveProfileLedgerChoice(cId, 'Vendor', payload.linkedLedgerId, fields);
 
   try {
     const saved = await saveWithCodeRetry(
       async (assignedVendorCode) => {
         const accountingCode = await allocateNextSupplierAccountingCode(cId);
-        const doc = new Vendor({
+        const record = {
           companyId: cId,
           vendorCode: assignedVendorCode,
           accountingCode,
@@ -434,8 +444,15 @@ export async function createSupplierProfile(companyId, payload, userId = null) {
           status: 'Active',
           createdBy: userId || null,
           updatedBy: userId || null,
+        };
+        const result = await savePartyWithLedger(cId, 'Vendor', {
+          party: new Vendor(record).toObject(),
+          requestedLedgerId,
+          isNew: true,
+          userId,
+          save: ({ session, link }) => new Vendor({ ...record, ...link }).save(session ? { session } : undefined),
         });
-        return doc.save();
+        return result.saved;
       },
       () =>
         allocateNextCode({
@@ -460,7 +477,7 @@ export async function createSupplierProfile(companyId, payload, userId = null) {
 export async function getSupplierProfileById(companyId, id) {
   if (!id || !mongoose.Types.ObjectId.isValid(id)) throw errWithCode('Invalid Supplier ID.', 'INVALID_ID', 400);
   const doc = await Vendor.findOne({ _id: id, companyId: new mongoose.Types.ObjectId(companyId) })
-    .populate('linkedLedgerId', 'name code')
+    .populate('linkedLedgerId', 'name code accountType')
     .populate('mappedLedgerIds', 'name code')
     .populate('mappedStockCategoryIds', 'name code')
     .populate('mappedStockItemIds', 'name code category')
@@ -504,6 +521,10 @@ export async function listSupplierProfiles(companyId, query = {}) {
 }
 
 export async function updateSupplierProfile(companyId, id, payload, userId = null) {
+  return withLedgerMasterLock(companyId, () => updateSupplierProfileLocked(companyId, id, payload, userId));
+}
+
+async function updateSupplierProfileLocked(companyId, id, payload, userId) {
   if (!id || !mongoose.Types.ObjectId.isValid(id)) throw errWithCode('Invalid Supplier ID.', 'INVALID_ID', 400);
   const cId = new mongoose.Types.ObjectId(companyId);
   const existing = await Vendor.findOne({ _id: id, companyId: cId });
@@ -517,6 +538,10 @@ export async function updateSupplierProfile(companyId, id, payload, userId = nul
   const fields = normalizeSupplierPayload(payload, existing);
   await validateSupplierFields(cId, fields);
   await assertNoDuplicatePan(cId, fields.pan, existing._id);
+  const requestedLedgerId = await resolveProfileLedgerChoice(cId, 'Vendor', payload.linkedLedgerId, {
+    mappedLedgerIds: fields.mappedLedgerIds,
+    existing,
+  });
 
   if (!existing.accountingCode) {
     existing.accountingCode = await allocateNextSupplierAccountingCode(cId);
@@ -530,7 +555,7 @@ export async function updateSupplierProfile(companyId, id, payload, userId = nul
   });
 
   try {
-    await existing.save();
+    await savePartyDocument(cId, 'Vendor', existing, { requestedLedgerId, userId });
   } catch (err) {
     if (err?.code === 11000 && err?.keyPattern?.pan) {
       throw errWithCode('A Supplier Profile with this PAN already exists in this company.', 'DUPLICATE_SUPPLIER_PAN', 409);
@@ -543,10 +568,12 @@ export async function updateSupplierProfile(companyId, id, payload, userId = nul
 
 export async function toggleSupplierProfileStatus(companyId, id, userId = null) {
   if (!id || !mongoose.Types.ObjectId.isValid(id)) throw errWithCode('Invalid Supplier ID.', 'INVALID_ID', 400);
-  const existing = await Vendor.findOne({ _id: id, companyId: new mongoose.Types.ObjectId(companyId) });
-  if (!existing) throw errWithCode('Supplier Profile not found.', 'NOT_FOUND', 404);
-  existing.status = existing.status === 'Active' ? 'Inactive' : 'Active';
-  existing.updatedBy = userId || existing.updatedBy;
-  await existing.save();
-  return getSupplierProfileById(companyId, existing._id);
+  return withLedgerMasterLock(companyId, async () => {
+    const existing = await Vendor.findOne({ _id: id, companyId: new mongoose.Types.ObjectId(companyId) });
+    if (!existing) throw errWithCode('Supplier Profile not found.', 'NOT_FOUND', 404);
+    existing.status = existing.status === 'Active' ? 'Inactive' : 'Active';
+    existing.updatedBy = userId || existing.updatedBy;
+    await savePartyDocument(existing.companyId, 'Vendor', existing, { userId });
+    return getSupplierProfileById(companyId, existing._id);
+  });
 }

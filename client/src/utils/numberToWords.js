@@ -29,24 +29,25 @@ export function numberToWords(amount, options = {}) {
     return `${ones[Math.floor(n / 100)]} Hundred ${n % 100 !== 0 ? convertUnderThousand(n % 100) : ''}`;
   }
 
+  function convertWhole(n) {
+    const crore = Math.floor(n / 10000000);
+    const lakh = Math.floor((n % 10000000) / 100000);
+    const thousand = Math.floor((n % 100000) / 1000);
+    const remainder = n % 1000;
+
+    let text = '';
+    if (crore > 0) text += `${convertWhole(crore)}Crore `;
+    if (lakh > 0) text += `${convertUnderThousand(lakh)}Lakh `;
+    if (thousand > 0) text += `${convertUnderThousand(thousand)}Thousand `;
+    if (remainder > 0) text += convertUnderThousand(remainder);
+    return text;
+  }
+
   const totalPaise = Math.round(Math.abs(numeric) * 100);
   const whole = Math.floor(totalPaise / 100);
   const paise = totalPaise % 100;
 
-  let words = '';
-  if (whole === 0) {
-    words = 'Zero';
-  } else {
-    const crore = Math.floor(whole / 10000000);
-    const lakh = Math.floor((whole % 10000000) / 100000);
-    const thousand = Math.floor((whole % 100000) / 1000);
-    const remainder = whole % 1000;
-
-    if (crore > 0) words += `${convertUnderThousand(crore)}Crore `;
-    if (lakh > 0) words += `${convertUnderThousand(lakh)}Lakh `;
-    if (thousand > 0) words += `${convertUnderThousand(thousand)}Thousand `;
-    if (remainder > 0) words += convertUnderThousand(remainder);
-  }
+  const words = whole === 0 ? 'Zero' : convertWhole(whole);
 
   let result = `${words.trim()} ${currencyWord}`;
   if (paise > 0) {

@@ -12,6 +12,7 @@ import {
   calculateMappingStats,
 } from '../services/accountBranchMappingService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+import { requireMoney } from '../utils/money.js';
 
 /**
  * List all divisions for a company (seeds defaults if first time)
@@ -291,13 +292,20 @@ export async function createOrUpdateMapping(req, res, next) {
 
     // Mode A: Multi-branch allocations table provided
     if (Array.isArray(allocations) && allocations.length > 0) {
-      for (const item of allocations) {
-        if (!item.branch || !mongoose.Types.ObjectId.isValid(item.branch)) continue;
+      if (allocations.some((item) => !item?.branch || !mongoose.Types.ObjectId.isValid(item.branch))) {
+        return errorResponse(res, 'Select a valid branch in every row.', 'BRANCH_REQUIRED', 400);
+      }
+      const branchIds = [...new Set(allocations.map((item) => String(item.branch)))];
+      const known = await Branch.countDocuments({ _id: { $in: branchIds }, company: companyId });
+      if (known !== branchIds.length) {
+        return errorResponse(res, 'Specified branch does not exist in this company.', 'BRANCH_NOT_FOUND', 404);
+      }
+      const budgets = allocations.map((item, idx) =>
+        requireMoney(budgetApplicableToAll ? budget : item.budget, `Row ${idx + 1}: Budget`)
+      );
 
-        const allocBudget = budgetApplicableToAll
-          ? Math.max(0, Number(budget) || 0)
-          : Math.max(0, Number(item.budget) || 0);
-
+      for (const [idx, item] of allocations.entries()) {
+        const allocBudget = budgets[idx];
         const allocStatus = item.status === 'inactive' ? 'inactive' : 'active';
 
         const updated = await AccountBranchMapping.findOneAndUpdate(
@@ -331,7 +339,7 @@ export async function createOrUpdateMapping(req, res, next) {
         return errorResponse(res, 'Specified branch does not exist in this company.', 'BRANCH_NOT_FOUND', 404);
       }
 
-      const numBudget = Math.max(0, Number(budget) || 0);
+      const numBudget = requireMoney(budget, 'Budget');
       const strStatus = status === 'inactive' ? 'inactive' : 'active';
 
       const updated = await AccountBranchMapping.findOneAndUpdate(
@@ -387,11 +395,7 @@ export async function updateMapping(req, res, next) {
     }
 
     if (typeof budget !== 'undefined') {
-      const numBudget = Number(budget);
-      if (isNaN(numBudget) || numBudget < 0) {
-        return errorResponse(res, 'Budget must be a non-negative number.', 'INVALID_BUDGET', 400);
-      }
-      mapping.budget = numBudget;
+      mapping.budget = requireMoney(budget, 'Budget');
     }
 
     if (status && ['active', 'inactive'].includes(status.toLowerCase())) {

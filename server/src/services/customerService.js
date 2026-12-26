@@ -6,8 +6,15 @@ import { getPartyOutstanding } from './outstandingService.js';
 import {
   getNextCustomerCode,
   allocateNextCustomerCode,
-  syncPartyToLinkedLedger,
+  resolveOpeningChange,
 } from './partySyncService.js';
+import { withLedgerMasterLock } from './ledgerService.js';
+import {
+  assertMayEnterOpening,
+  deletePartyKeepLedger,
+  readRequestedLedgerId,
+  savePartyWithLedger,
+} from './partyLedgerService.js';
 import { escapeRegex } from '../utils/regex.js';
 import { pickAllowedFields, sanitizeScalarFilter, safeSortField } from '../utils/dto.js';
 
@@ -304,10 +311,16 @@ export async function validateCustomerData(companyId, data, currentCustomerId = 
 }
 
 /**
- * Create a new Customer with concurrency-safe atomic code generation.
+ * Create a new Customer with concurrency-safe atomic code generation, together with its ledger
+ * under Sundry Debtors.
  */
-export async function createCustomer(companyId, data, userId = null) {
+export async function createCustomer(companyId, data, userId = null, options = {}) {
+  return withLedgerMasterLock(companyId, () => createCustomerLocked(companyId, data, userId, options));
+}
+
+async function createCustomerLocked(companyId, data, userId, { canEditOpeningBalance = true } = {}) {
   await validateCustomerData(companyId, data);
+  assertMayEnterOpening(data, canEditOpeningBalance);
 
   // Customer Code is always auto-assigned from the atomic sequence counter and permanently locked
   const assignedCode = await allocateNextCustomerCode(companyId);
@@ -317,6 +330,7 @@ export async function createCustomer(companyId, data, userId = null) {
   const payload = {
     ...safeInput,
     companyId,
+    linkedLedgerId: null, // set together with the ledger when the record is saved
     customerCode: assignedCode, // Strictly enforce auto-assigned sequence code
     customerName: data.customerName.trim(),
     legalName: data.legalName ? data.legalName.trim() : '',
@@ -335,8 +349,14 @@ export async function createCustomer(companyId, data, userId = null) {
   while (attempts < maxAttempts) {
     attempts++;
     try {
-      const customer = new Customer(payload);
-      const saved = await customer.save();
+      const { saved } = await savePartyWithLedger(companyId, 'Customer', {
+        party: new Customer(payload).toObject(),
+        requestedLedgerId: readRequestedLedgerId(data.linkedLedgerId),
+        syncOpening: Number(data.openingBalance) > 0,
+        isNew: true,
+        userId,
+        save: ({ session, link }) => new Customer({ ...payload, ...link }).save(session ? { session } : undefined),
+      });
       return await getCustomerById(companyId, saved._id);
     } catch (saveErr) {
       // Handle MongoDB E11000 duplicate key race on customerCode
@@ -481,10 +501,27 @@ export async function getCustomerById(companyId, customerId) {
   return customer;
 }
 
+/** Stores the changed fields and brings the customer's ledger in line in the same transaction. */
+function saveCustomerChanges(companyId, customer, updateFields, options = {}) {
+  return savePartyWithLedger(companyId, 'Customer', {
+    ...options,
+    party: { ...customer, ...updateFields },
+    save: async ({ session, link }) => {
+      const filter = { _id: customer._id, companyId };
+      await Customer.updateOne(filter, { $set: { ...updateFields, ...link } }, { runValidators: true, ...(session ? { session } : {}) });
+      return Customer.findOne(filter, null, session ? { session } : undefined).lean();
+    },
+  });
+}
+
 /**
  * Update an existing customer record.
  */
-export async function updateCustomer(companyId, customerId, data, userId = null) {
+export async function updateCustomer(companyId, customerId, data, userId = null, options = {}) {
+  return withLedgerMasterLock(companyId, () => updateCustomerLocked(companyId, customerId, data, userId, options));
+}
+
+async function updateCustomerLocked(companyId, customerId, data, userId, { canEditOpeningBalance = true } = {}) {
   const existingCustomer = await getCustomerById(companyId, customerId);
 
   // Strict immutability protection: reject any attempt to modify customerCode
@@ -508,12 +545,14 @@ export async function updateCustomer(companyId, customerId, data, userId = null)
     branchId: data.branchId !== undefined ? data.branchId : existingCustomer.branchId?._id,
   };
   await validateCustomerData(companyId, merged, customerId);
+  const syncOpening = resolveOpeningChange(existingCustomer, data, canEditOpeningBalance);
 
   const safeUpdate = pickAllowedFields(data, CUSTOMER_WRITABLE_FIELDS);
   const updateFields = {
     ...safeUpdate,
     updatedBy: userId,
   };
+  delete updateFields.linkedLedgerId;
 
   if (updateFields.customerName) {
     updateFields.customerName = updateFields.customerName.trim();
@@ -525,10 +564,11 @@ export async function updateCustomer(companyId, customerId, data, userId = null)
     updateFields.pan = updateFields.pan ? updateFields.pan.trim().toUpperCase() : '';
   }
 
-  await Customer.updateOne({ _id: customerId, companyId }, { $set: updateFields }, { runValidators: true });
-
-  const updatedCustomer = await getCustomerById(companyId, customerId);
-  await syncPartyToLinkedLedger(companyId, updatedCustomer, 'Customer');
+  await saveCustomerChanges(companyId, existingCustomer, updateFields, {
+    requestedLedgerId: readRequestedLedgerId(data.linkedLedgerId),
+    syncOpening,
+    userId,
+  });
   return await getCustomerById(companyId, customerId);
 }
 
@@ -536,17 +576,12 @@ export async function updateCustomer(companyId, customerId, data, userId = null)
  * Toggle customer status between Active and Inactive.
  */
 export async function toggleCustomerStatus(companyId, customerId, userId = null) {
-  const customer = await getCustomerById(companyId, customerId);
-  const newStatus = customer.status === 'Active' ? 'Inactive' : 'Active';
-
-  await Customer.updateOne(
-    { _id: customerId, companyId },
-    { $set: { status: newStatus, updatedBy: userId } }
-  );
-
-  const updatedCustomer = await getCustomerById(companyId, customerId);
-  await syncPartyToLinkedLedger(companyId, updatedCustomer, 'Customer');
-  return updatedCustomer;
+  return withLedgerMasterLock(companyId, async () => {
+    const customer = await getCustomerById(companyId, customerId);
+    const newStatus = customer.status === 'Active' ? 'Inactive' : 'Active';
+    await saveCustomerChanges(companyId, customer, { status: newStatus, updatedBy: userId }, { userId });
+    return getCustomerById(companyId, customerId);
+  });
 }
 
 /**
@@ -566,12 +601,11 @@ export async function deleteCustomer(companyId, customerId, userId = null) {
     throw err;
   }
 
-  // Perform deletion
-  await Customer.deleteOne({ _id: customerId, companyId });
+  const ledgerNote = await deletePartyKeepLedger(companyId, 'Customer', customer, `customer "${customer.customerName}"`);
 
   return {
     deleted: true,
-    message: `Customer "${customer.customerName}" (${customer.customerCode}) has been successfully deleted.`,
+    message: `Customer "${customer.customerName}" (${customer.customerCode}) has been successfully deleted.${ledgerNote}`,
     customerId,
   };
 }

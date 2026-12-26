@@ -1,5 +1,10 @@
 import * as interestService from '../services/interestService.js';
+import { extractRawBranchParam, resolveAuthorizedBranchReadFilter } from '../utils/branchAccess.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+
+function resolveBranchScope(req) {
+  return resolveAuthorizedBranchReadFilter(req, req.params.companyId, extractRawBranchParam(req));
+}
 
 export async function listRules(req, res, next) {
   try {
@@ -54,7 +59,10 @@ export async function deleteRule(req, res, next) {
 export async function calculateInterest(req, res, next) {
   try {
     const { companyId } = req.params;
-    const result = await interestService.calculateInterest(companyId, req.query);
+    const result = await interestService.calculateInterest(companyId, {
+      ...req.query,
+      _branchScope: await resolveBranchScope(req),
+    });
     return successResponse(res, result);
   } catch (err) {
     next(err);
@@ -64,7 +72,12 @@ export async function calculateInterest(req, res, next) {
 export async function postVoucher(req, res, next) {
   try {
     const { companyId } = req.params;
-    const result = await interestService.postInterestVoucher(companyId, req.body, req.user?._id);
+    const result = await interestService.postInterestVoucher(
+      companyId,
+      req.body,
+      req.user?._id,
+      await resolveBranchScope(req)
+    );
     return successResponse(res, result, 201);
   } catch (err) {
     next(err);
@@ -74,7 +87,10 @@ export async function postVoucher(req, res, next) {
 export async function listPostingsHistory(req, res, next) {
   try {
     const { companyId } = req.params;
-    const result = await interestService.getInterestPostingsHistory(companyId, req.query);
+    const result = await interestService.getInterestPostingsHistory(companyId, {
+      ...req.query,
+      _branchScope: await resolveBranchScope(req),
+    });
     return successResponse(res, result);
   } catch (err) {
     next(err);

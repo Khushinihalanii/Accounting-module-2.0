@@ -1,6 +1,8 @@
 import AccountingGroup from '../models/AccountingGroup.js';
 import Company from '../models/Company.js';
 import AuditLog from '../models/AuditLog.js';
+import Ledger from '../models/Ledger.js';
+import Voucher from '../models/Voucher.js';
 import { getClientIp } from '../utils/tenantScope.js';
 import {
   seedCompanyPredefinedGroups,
@@ -19,7 +21,36 @@ import {
   assertCodeImmutable,
 } from '../services/codeGeneratorService.js';
 import { resolveGroupClassification } from '../utils/accountingNature.js';
+import { withKeyedLock } from '../utils/keyedLock.js';
+import { cleanName, nameKey, nameMatcher, withTextFields } from '../utils/textInput.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+
+const NATURES = ['Assets', 'Liabilities', 'Income', 'Expenses'];
+const EXPANDED_NATURES = {
+  'Direct Expenses': ['Expenses', true],
+  'Indirect Expenses': ['Expenses', false],
+  'Direct Income': ['Income', true],
+  'Indirect Income': ['Income', false],
+};
+const GROUP_TEXT_FIELDS = ['alias', 'code', 'description', 'scheduleNumber'];
+
+function withGroupLock(companyId, work) {
+  return withKeyedLock(`group-master:${companyId}`, work);
+}
+
+/** Every group below `groupId`, at any depth. */
+async function getDescendantGroupIds(companyId, groupId) {
+  const found = [];
+  const seen = new Set([String(groupId)]);
+  let level = [groupId];
+  while (level.length > 0) {
+    const children = await AccountingGroup.find({ company: companyId, parent: { $in: level } }).select('_id').lean();
+    level = children.map((c) => c._id).filter((id) => !seen.has(String(id)));
+    level.forEach((id) => seen.add(String(id)));
+    found.push(...level);
+  }
+  return found;
+}
 
 /**
  * List accounting groups for a company.
@@ -46,7 +77,7 @@ export async function listAccountingGroups(req, res, next) {
 
     const filter = { company: companyId };
 
-    if (search) {
+    if (typeof search === 'string' && search) {
       const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       filter.$or = [{ name: regex }, { alias: regex }, { code: regex }];
     }
@@ -129,6 +160,10 @@ export async function getAccountingGroup(req, res, next) {
  * Create a new custom accounting group.
  */
 export async function createAccountingGroup(req, res, next) {
+  return withGroupLock(req.params.companyId, () => createAccountingGroupLocked(req, res, next));
+}
+
+async function createAccountingGroupLocked(req, res, next) {
   try {
     const { companyId } = req.params;
     const {
@@ -145,20 +180,20 @@ export async function createAccountingGroup(req, res, next) {
       scheduleRequired,
       scheduleNumber,
       nettBalance,
-    } = req.body;
+    } = withTextFields(req.body || {}, GROUP_TEXT_FIELDS);
 
-    if (!name || !name.trim()) {
+    const trimmedName = cleanName(name, 'Group name');
+    if (!trimmedName) {
       return errorResponse(res, 'Group name is required.', 'VALIDATION_ERROR', 400);
     }
 
-    const trimmedName = name.trim();
     const trimmedCode = (code || '').trim();
     const shouldAutoGenerate = Boolean(autoGenerateCode) || !trimmedCode;
 
     // Check duplicate name within this company (case-insensitive)
     const existing = await AccountingGroup.findOne({
       company: companyId,
-      name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      name: { $regex: nameMatcher(trimmedName) },
     });
 
     if (existing) {
@@ -196,18 +231,8 @@ export async function createAccountingGroup(req, res, next) {
     let parentDoc = null;
 
     // Normalize expanded nature types if provided
-    if (resolvedNature === 'Direct Expenses') {
-      resolvedNature = 'Expenses';
-      resolvedAffectsGross = true;
-    } else if (resolvedNature === 'Indirect Expenses') {
-      resolvedNature = 'Expenses';
-      resolvedAffectsGross = false;
-    } else if (resolvedNature === 'Direct Income') {
-      resolvedNature = 'Income';
-      resolvedAffectsGross = true;
-    } else if (resolvedNature === 'Indirect Income') {
-      resolvedNature = 'Income';
-      resolvedAffectsGross = false;
+    if (Object.hasOwn(EXPANDED_NATURES, resolvedNature)) {
+      [resolvedNature, resolvedAffectsGross] = EXPANDED_NATURES[resolvedNature];
     }
 
     if (parent) {
@@ -230,7 +255,7 @@ export async function createAccountingGroup(req, res, next) {
       }
       // For Income / Expenses primary groups, affectsGrossProfit defines Trading vs P&L
       if (resolvedNature === 'Income' || resolvedNature === 'Expenses') {
-        resolvedAffectsGross = affectsGrossProfit ?? false;
+        resolvedAffectsGross = resolvedAffectsGross ?? false;
       } else {
         resolvedAffectsGross = false;
       }
@@ -271,6 +296,10 @@ export async function createAccountingGroup(req, res, next) {
  * Multiple Group creation workflow (Tally feature: creating bulk groups under a common parent).
  */
 export async function createMultipleAccountingGroups(req, res, next) {
+  return withGroupLock(req.params.companyId, () => createMultipleAccountingGroupsLocked(req, res, next));
+}
+
+async function createMultipleAccountingGroupsLocked(req, res, next) {
   try {
     const { companyId } = req.params;
     const { parentId, groups } = req.body;
@@ -291,18 +320,24 @@ export async function createMultipleAccountingGroups(req, res, next) {
     const errors = [];
 
     for (let i = 0; i < groups.length; i++) {
-      const item = groups[i];
-      if (!item.name || !item.name.trim()) {
+      let item;
+      let trimmedName;
+      try {
+        item = withTextFields(groups[i] || {}, ['alias', 'code', 'description']);
+        trimmedName = cleanName(item.name, 'Group name');
+      } catch (inputError) {
+        errors.push({ row: i + 1, error: inputError.message });
+        continue;
+      }
+      if (!trimmedName) {
         errors.push({ row: i + 1, error: 'Group name is required' });
         continue;
       }
 
-      const trimmedName = item.name.trim();
-
       // Check existing in DB or batch
       const exists = await AccountingGroup.findOne({
         company: companyId,
-        name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+        name: { $regex: nameMatcher(trimmedName) },
       });
 
       if (exists || created.some((c) => c.name.toLowerCase() === trimmedName.toLowerCase())) {
@@ -314,7 +349,11 @@ export async function createMultipleAccountingGroups(req, res, next) {
       let targetParent = parentDoc;
 
       if (item.parentId && item.parentId !== parentId) {
-        targetParent = await AccountingGroup.findOne({ _id: item.parentId, company: companyId });
+        targetParent = await AccountingGroup.findOne({ _id: item.parentId, company: companyId }).catch(() => null);
+        if (!targetParent) {
+          errors.push({ row: i + 1, name: trimmedName, error: 'Specified parent group was not found' });
+          continue;
+        }
       }
 
       // Resolve accounting nature and affectsGrossProfit deterministically
@@ -342,6 +381,10 @@ export async function createMultipleAccountingGroups(req, res, next) {
       if (item.autoGenerateCode || !codeToUse) {
         codeToUse = await allocateNextAccountingGroupCode(companyId);
       } else {
+        if (await AccountingGroup.exists({ company: companyId, code: codeToUse })) {
+          errors.push({ row: i + 1, name: trimmedName, error: `Group code "${codeToUse}" is already used` });
+          continue;
+        }
         await syncSequenceFloor({
           companyId,
           ...MASTER_CODE_CONFIG.AccountingGroup,
@@ -500,10 +543,14 @@ export async function handleCopyMultipleGroups(req, res, next) {
  * Alter an existing accounting group with protection for system groups and circularity checks.
  */
 export async function updateAccountingGroup(req, res, next) {
+  return withGroupLock(req.params.companyId, () => updateAccountingGroupLocked(req, res, next));
+}
+
+async function updateAccountingGroupLocked(req, res, next) {
   try {
     const { companyId, id } = req.params;
     const {
-      name,
+      name: rawName,
       alias,
       code,
       parent,
@@ -515,7 +562,11 @@ export async function updateAccountingGroup(req, res, next) {
       scheduleRequired,
       scheduleNumber,
       nettBalance,
-    } = req.body;
+    } = withTextFields(req.body || {}, GROUP_TEXT_FIELDS);
+    const name = cleanName(rawName, 'Group name');
+    if (rawName !== undefined && !name) {
+      return errorResponse(res, 'Group name is required.', 'VALIDATION_ERROR', 400);
+    }
 
     const group = await AccountingGroup.findOne({ _id: id, company: companyId });
     if (!group) {
@@ -525,7 +576,7 @@ export async function updateAccountingGroup(req, res, next) {
     // System group protections
     if (group.isSystem) {
       // In Tally, system groups cannot be renamed, reparented, or nature altered
-      if (name && name.trim() !== group.name) {
+      if (name && nameKey(name) !== nameKey(group.name)) {
         return errorResponse(res, `Cannot rename standard predefined Tally group "${group.name}".`, 'PROTECTED_SYSTEM_GROUP', 400);
       }
       if (parent !== undefined && String(parent) !== String(group.parent || '')) {
@@ -533,6 +584,10 @@ export async function updateAccountingGroup(req, res, next) {
       }
       if (nature && nature !== group.nature) {
         return errorResponse(res, `Cannot change accounting nature of standard predefined Tally group "${group.name}".`, 'PROTECTED_SYSTEM_GROUP', 400);
+      }
+
+      if (status === 'inactive') {
+        return errorResponse(res, `Standard predefined group "${group.name}" cannot be deactivated.`, 'PROTECTED_SYSTEM_GROUP', 400);
       }
 
       // Safe fields on system groups
@@ -557,12 +612,12 @@ export async function updateAccountingGroup(req, res, next) {
     }
 
     // Custom user group alteration
-    if (name && name.trim() !== group.name) {
-      const trimmedName = name.trim();
+    if (name && name !== group.name) {
+      const trimmedName = name;
       const duplicate = await AccountingGroup.findOne({
         _id: { $ne: group._id },
         company: companyId,
-        name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+        name: { $regex: nameMatcher(trimmedName) },
       });
 
       if (duplicate) {
@@ -594,9 +649,12 @@ export async function updateAccountingGroup(req, res, next) {
       }
     }
 
+    const previousNature = group.nature;
+    const previousAffectsGross = Boolean(group.affectsGrossProfit);
+
     // Handle parent change with circular hierarchy prevention
     if (parent !== undefined) {
-      const newParentId = parent ? parent.toString() : null;
+      const newParentId = parent ? (parent._id || parent).toString() : null;
       const currentParentId = group.parent ? group.parent.toString() : null;
 
       if (newParentId !== currentParentId) {
@@ -623,31 +681,24 @@ export async function updateAccountingGroup(req, res, next) {
         } else {
           // Changed to Primary group
           group.parent = null;
-          let updatedNature = nature;
-          let updatedAffectsGross = affectsGrossProfit;
-          if (updatedNature === 'Direct Expenses') {
-            updatedNature = 'Expenses';
-            updatedAffectsGross = true;
-          } else if (updatedNature === 'Indirect Expenses') {
-            updatedNature = 'Expenses';
-            updatedAffectsGross = false;
-          } else if (updatedNature === 'Direct Income') {
-            updatedNature = 'Income';
-            updatedAffectsGross = true;
-          } else if (updatedNature === 'Indirect Income') {
-            updatedNature = 'Income';
-            updatedAffectsGross = false;
-          }
-
-          if (updatedNature && ['Assets', 'Liabilities', 'Income', 'Expenses'].includes(updatedNature)) {
-            group.nature = updatedNature;
-          }
-          if (updatedAffectsGross !== undefined) {
-            group.affectsGrossProfit = Boolean(updatedAffectsGross);
-          }
         }
       }
     }
+
+    // Only a primary group has its own nature; a subgroup always follows its parent
+    if (!group.parent && (nature || affectsGrossProfit !== undefined)) {
+      let updatedNature = nature || group.nature;
+      let updatedAffectsGross = affectsGrossProfit;
+      if (Object.hasOwn(EXPANDED_NATURES, updatedNature)) {
+        [updatedNature, updatedAffectsGross] = EXPANDED_NATURES[updatedNature];
+      }
+      if (!NATURES.includes(updatedNature)) {
+        return errorResponse(res, 'Nature must be Assets, Liabilities, Income or Expenses.', 'VALIDATION_ERROR', 400);
+      }
+      group.nature = updatedNature;
+      if (updatedAffectsGross !== undefined) group.affectsGrossProfit = Boolean(updatedAffectsGross);
+    }
+    if (!['Income', 'Expenses'].includes(group.nature)) group.affectsGrossProfit = false;
 
     if (alias !== undefined) group.alias = alias.trim();
     if (isSubLedger !== undefined) group.isSubLedger = Boolean(isSubLedger);
@@ -663,8 +714,33 @@ export async function updateAccountingGroup(req, res, next) {
     if (nettBalance !== undefined) group.nettBalance = Boolean(nettBalance);
 
     await group.save();
+
+    const warnings = [];
+    if (group.nature !== previousNature || Boolean(group.affectsGrossProfit) !== previousAffectsGross) {
+      const descendantIds = await getDescendantGroupIds(companyId, group._id);
+      await AccountingGroup.updateMany(
+        { company: companyId, _id: { $in: descendantIds } },
+        { $set: { nature: group.nature, affectsGrossProfit: Boolean(group.affectsGrossProfit) } }
+      );
+      if (group.nature !== previousNature) {
+        const ledgers = await Ledger.find({ company: companyId, group: { $in: [group._id, ...descendantIds] } })
+          .select('_id')
+          .lean();
+        const used = await Voucher.exists({
+          company: companyId,
+          status: 'posted',
+          'entries.ledger': { $in: ledgers.map((l) => l._id) },
+        });
+        if (used) {
+          warnings.push(
+            `"${group.name}" moved from ${previousNature} to ${group.nature}. Earlier vouchers of its ledgers will now appear under ${group.nature} in every report, including past periods.`
+          );
+        }
+      }
+    }
+
     const updated = await AccountingGroup.findById(group._id).populate('parent', 'name nature affectsGrossProfit');
-    return successResponse(res, { group: updated, message: 'Accounting group altered successfully.' });
+    return successResponse(res, { group: updated, message: 'Accounting group altered successfully.', warnings });
   } catch (error) {
     if (error.code === 11000) {
       const isDupCode = error.keyPattern && error.keyPattern.code;

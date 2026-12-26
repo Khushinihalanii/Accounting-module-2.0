@@ -15,19 +15,11 @@ export const companiesApi = {
       body: data,
       silent: true,
     }),
-  sendEmailOtp: (email) =>
-    apiRequest('/companies/email-otp/send', {
-      method: 'POST',
-      body: { email },
-    }),
-  verifyEmailOtp: (email, otp) =>
-    apiRequest('/companies/email-otp/verify', {
-      method: 'POST',
-      body: { email, otp },
-    }),
   getById: (id) => apiRequest(`/companies/${id}`),
   create: (data) => apiRequest('/companies', { method: 'POST', body: data }),
   update: (id, data) => apiRequest(`/companies/${id}`, { method: 'PATCH', body: data }),
   updateStatus: (id, status) => apiRequest(`/companies/${id}/status`, { method: 'PATCH', body: { status } }),
+  getDeletionCheck: (id) => apiRequest(`/companies/${id}/deletion-check`),
+  remove: (id) => apiRequest(`/companies/${id}`, { method: 'DELETE' }),
   getLastEntry: (id) => apiRequest(`/companies/${id}/last-entry`),
 };

@@ -17,6 +17,12 @@ import { authenticate, requirePermission, requireCompanyAccess, requireBranchAcc
 
 const router = Router({ mergeParams: true });
 
+/** A voucher saved without a status is posted, so everything except an explicit draft needs posting rights. */
+const requirePostUnlessDraft = (req, res, next) =>
+  String(req.body?.status ?? '').trim().toLowerCase() === 'draft'
+    ? next()
+    : requirePermission('vouchers.post')(req, res, next);
+
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
 
@@ -53,10 +59,7 @@ router.get(
 router.post(
   '/',
   requirePermission('vouchers.create'),
-  (req, res, next) =>
-    String(req.body?.status || '').trim().toLowerCase() === 'posted'
-      ? requirePermission('vouchers.post')(req, res, next)
-      : next(),
+  requirePostUnlessDraft,
   createVoucher
 );
 
@@ -88,7 +91,8 @@ router.post(
   '/:id/correct',
   requirePermission('vouchers.update'),
   requirePermission('vouchers.cancel', 'vouchers.reverse'),
-  requirePermission('vouchers.create', 'vouchers.post'),
+  // The replacement voucher is posted straight away
+  requirePermission('vouchers.post'),
   correctPostedVoucher
 );
 

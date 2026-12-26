@@ -32,6 +32,7 @@ import { costCategoriesApi } from '../../api/costCategories.js';
 import { listBranches } from '../../api/branches.js';
 import { listLedgers } from '../../api/ledgers.js';
 import VoucherFormModal from '../accounting/VoucherFormModal.jsx';
+import { todayInput } from '../../utils/localDate.js';
 
 function formatINR(val) {
   const num = Number(val) || 0;
@@ -73,7 +74,7 @@ export default function CostCentreReportsPage() {
     const currentYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
     return `${currentYear}-04-01`;
   });
-  const [toDate, setToDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [toDate, setToDate] = useState(() => todayInput());
   const [selectedBranch, setSelectedBranch] = useState('all');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedCentre, setSelectedCentre] = useState('all');
@@ -107,13 +108,13 @@ export default function CostCentreReportsPage() {
       costCentresApi.list(companyId).catch(() => ({ data: [] })),
       listLedgers(companyId, { limit: 1000, isActive: true }).catch(() => ({ data: [] })),
     ]).then(([bRes, cRes, ccRes, lRes]) => {
-      const bList = bRes?.data || bRes || [];
+      const bList = bRes?.branches || bRes?.data || bRes || [];
       setBranches(Array.isArray(bList) ? bList : []);
 
       const catList = cRes?.data?.categories || cRes?.categories || cRes?.data || [];
       setCategories(Array.isArray(catList) ? catList : []);
 
-      const centreList = ccRes?.data?.costCentres || ccRes?.costCentres || ccRes?.data || [];
+      const centreList = ccRes?.data?.centres || ccRes?.centres || ccRes?.data || [];
       setCentres(Array.isArray(centreList) ? centreList : []);
 
       const ledList = lRes?.data?.ledgers || lRes?.ledgers || lRes?.data || [];
@@ -520,7 +521,7 @@ export default function CostCentreReportsPage() {
               className="btn btn-secondary"
               onClick={() => {
                 setFromDate('2026-04-01');
-                setToDate(new Date().toISOString().split('T')[0]);
+                setToDate(todayInput());
                 setSelectedBranch('all');
                 setSelectedCategory('all');
                 setSelectedCentre('all');

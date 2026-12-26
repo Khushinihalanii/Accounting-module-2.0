@@ -5,6 +5,7 @@ import {
   allocateNextServiceCode,
   calculateServiceChargeStats,
   listServiceCharges,
+  validateServiceCharge,
 } from '../services/serviceChargeOtherService.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 import {
@@ -144,6 +145,18 @@ export async function createCharge(req, res, next) {
       return errorResponse(res, 'Expense Account ledger is required', 'MISSING_REQUIRED_FIELD', 400);
     }
 
+    const rates = await validateServiceCharge(companyId, {
+      serviceName,
+      branch,
+      serviceProvider,
+      expenseAccount,
+      tdsApplicable,
+      tdsConfiguration,
+      tdsAccount,
+      tdsPercentage,
+      defaultTaxRate,
+    });
+
     // Auto-generate serviceCode atomically when requested or omitted
     const shouldAutoGenerate = Boolean(req.body.autoGenerateCode) || !serviceCode || !serviceCode.trim();
     let finalCode;
@@ -175,14 +188,6 @@ export async function createCharge(req, res, next) {
     }
 
     const isTdsApplicable = Boolean(tdsApplicable);
-    const parsedTdsPct = tdsPercentage !== undefined && tdsPercentage !== null && tdsPercentage !== ''
-      ? parseFloat(tdsPercentage)
-      : 0;
-    const resolvedTdsPct = isTdsApplicable && Number.isFinite(parsedTdsPct) ? parsedTdsPct : 0;
-    const parsedTaxRate = defaultTaxRate !== undefined && defaultTaxRate !== null && defaultTaxRate !== ''
-      ? parseFloat(defaultTaxRate)
-      : 18;
-    const resolvedTaxRate = Number.isFinite(parsedTaxRate) ? parsedTaxRate : 18;
 
     const created = await ServiceChargeOther.create({
       company: companyId,
@@ -199,12 +204,12 @@ export async function createCharge(req, res, next) {
       tdsConfiguration: isTdsApplicable ? (tdsConfiguration || null) : null,
       serviceNature: isTdsApplicable ? (serviceNature ? serviceNature.trim() : '194C') : '',
       tdsAccount: isTdsApplicable ? (tdsAccount || null) : null,
-      tdsPercentage: resolvedTdsPct,
+      tdsPercentage: rates.tdsPercentage,
       effectiveFrom: isTdsApplicable && effectiveFrom ? new Date(effectiveFrom) : (isTdsApplicable ? new Date() : null),
       effectiveTo: isTdsApplicable && effectiveTo ? new Date(effectiveTo) : null,
       poojaType,
       subscriptionType,
-      defaultTaxRate: resolvedTaxRate,
+      defaultTaxRate: rates.defaultTaxRate,
       createdBy: userId,
     });
 
@@ -270,6 +275,7 @@ export async function updateCharge(req, res, next) {
     }
 
     assertCodeImmutable(existing.serviceCode, serviceCode, 'Service Charge');
+    const rates = await validateServiceCharge(companyId, req.body, existing);
 
     if (serviceName !== undefined) existing.serviceName = serviceName.trim();
     if (serviceType !== undefined) existing.serviceType = serviceType.trim();
@@ -292,20 +298,14 @@ export async function updateCharge(req, res, next) {
       if (tdsConfiguration !== undefined) existing.tdsConfiguration = tdsConfiguration || null;
       if (serviceNature !== undefined) existing.serviceNature = serviceNature.trim();
       if (tdsAccount !== undefined) existing.tdsAccount = tdsAccount || null;
-      if (tdsPercentage !== undefined) {
-        const parsedTds = parseFloat(tdsPercentage);
-        existing.tdsPercentage = Number.isFinite(parsedTds) ? parsedTds : 0;
-      }
+      if (tdsPercentage !== undefined) existing.tdsPercentage = rates.tdsPercentage;
       if (effectiveFrom !== undefined) existing.effectiveFrom = effectiveFrom ? new Date(effectiveFrom) : null;
       if (effectiveTo !== undefined) existing.effectiveTo = effectiveTo ? new Date(effectiveTo) : null;
     }
 
     if (poojaType !== undefined) existing.poojaType = poojaType;
     if (subscriptionType !== undefined) existing.subscriptionType = subscriptionType;
-    if (defaultTaxRate !== undefined) {
-      const parsedTax = parseFloat(defaultTaxRate);
-      existing.defaultTaxRate = Number.isFinite(parsedTax) ? parsedTax : 0;
-    }
+    if (defaultTaxRate !== undefined) existing.defaultTaxRate = rates.defaultTaxRate;
 
     existing.updatedBy = userId;
     await existing.save();

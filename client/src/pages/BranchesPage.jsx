@@ -7,6 +7,7 @@ import { useCompany } from '../context/CompanyContext.jsx';
 import Badge from '../components/common/Badge.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../components/common/Feedback.jsx';
 import BranchFormModal from './BranchFormModal.jsx';
+import FpoLogoPreview from './fpo/FpoLogoPreview.jsx';
 import BranchGroupFormModal from './BranchGroupFormModal.jsx';
 import BranchNumberingModal from './accounting/BranchNumberingModal.jsx';
 
@@ -453,7 +454,14 @@ export default function BranchesPage() {
                     <tr key={branch._id}>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                          {(branch.effectiveLogo || branch.logo) && (
+                          {branch.effectiveLogo?.startsWith('/api/') ? (
+                            <FpoLogoPreview
+                              logoUrl={branch.effectiveLogo}
+                              alt={`${branch.name} logo`}
+                              size={30}
+                              rounded={6}
+                            />
+                          ) : (branch.effectiveLogo || branch.logo) && (
                             <img
                               src={branch.effectiveLogo || branch.logo}
                               alt={`${branch.name} logo`}

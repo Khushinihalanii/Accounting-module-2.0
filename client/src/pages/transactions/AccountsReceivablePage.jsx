@@ -48,6 +48,8 @@ export default function AccountsReceivablePage() {
   const canCreate = isSuperAdmin || hasPermission('vouchers.create') || hasPermission('transactions.create');
   const canUpdate = isSuperAdmin || hasPermission('vouchers.update') || hasPermission('vouchers.create');
   const canDelete = isSuperAdmin || hasPermission('vouchers.delete');
+  const canPost = isSuperAdmin || hasPermission('vouchers.post');
+  const canCancel = isSuperAdmin || hasPermission('vouchers.cancel') || hasPermission('vouchers.reverse');
 
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
@@ -778,16 +780,18 @@ export default function AccountsReceivablePage() {
                                   >
                                     <Edit2 size={14} aria-hidden="true" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    className="ar-icon-btn ar-icon-btn--emerald"
-                                    title="Post Draft"
-                                    aria-label={`Post draft ${inv.invoiceNumber}`}
-                                    onClick={() => handlePostDraft(inv)}
-                                  >
-                                    <Send size={14} aria-hidden="true" />
-                                  </button>
                                 </>
+                              )}
+                              {inv.status === 'draft' && canPost && (
+                                <button
+                                  type="button"
+                                  className="ar-icon-btn ar-icon-btn--emerald"
+                                  title="Post Draft"
+                                  aria-label={`Post draft ${inv.invoiceNumber}`}
+                                  onClick={() => handlePostDraft(inv)}
+                                >
+                                  <Send size={14} aria-hidden="true" />
+                                </button>
                               )}
                               {inv.status === 'draft' && canDelete && (
                                 <button
@@ -940,8 +944,8 @@ export default function AccountsReceivablePage() {
         onPostDraft={handlePostDraft}
         onCancelInvoice={handleCancelInvoice}
         onRecordReceipt={() => navigate('/transaction/accounts-receivable/cash-receipt')}
-        canPost={canUpdate}
-        canCancel={canDelete}
+        canPost={canPost}
+        canCancel={canCancel}
       />
     </div>
   );

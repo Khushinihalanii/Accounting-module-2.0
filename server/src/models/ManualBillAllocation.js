@@ -87,6 +87,17 @@ const adjustedAdvanceItemSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    // Journal that moves the amount to the party when the advance was booked to a separate advance ledger
+    transferVoucher: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Voucher',
+      default: null,
+    },
+    transferVoucherNumber: {
+      type: String,
+      trim: true,
+      default: '',
+    },
   },
   { _id: true }
 );

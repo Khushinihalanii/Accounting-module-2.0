@@ -15,11 +15,13 @@ import User from '../src/models/User.js';
 import Fpo from '../src/models/Fpo.js';
 import FpoBranchMapping from '../src/models/FpoBranchMapping.js';
 import AuditLog from '../src/models/AuditLog.js';
+import { createCompanyAdminToken } from './helpers/companyAdminToken.js';
 
 const TEST_DB_URI = process.env.MONGODB_URI_TEST || 'mongodb://127.0.0.1:27018/fids_fpo_phase2_test';
 
 describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
   let superAdminToken;
+  let fpoOperatorToken;
   let companyAOfficerToken;
   let companyBOfficerToken;
   let readOnlyToken;
@@ -268,6 +270,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     companyBOfficerToken = generateToken(userB);
     readOnlyToken = generateToken(viewerA);
     supervisorToken = generateToken(supA);
+    fpoOperatorToken = await createCompanyAdminToken([companyA, companyB, inactiveCompany]);
   });
 
   after(async () => {
@@ -313,14 +316,14 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     assert.ok(fpoTree && fpoTree.submodules.some((s) => s.id === 'fpo_branch_mapping'));
   });
 
-  test('2. Lookups return scoped active FPOs, Companies & Branches for Super Admin and Company Officer', async () => {
-    const saLookups = await request(app)
+  test('2. Lookups return scoped active FPOs, Companies & Branches for a multi-company admin and Company Officer', async () => {
+    const adminLookups = await request(app)
       .get('/api/fpo-branch-mappings/lookups')
-      .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saLookups.status, 200);
-    assert.equal(saLookups.body.data.fpos.length, 2); // excludes inactive FPO
-    assert.equal(saLookups.body.data.companies.length, 2); // excludes archived company
-    assert.equal(saLookups.body.data.branches.length, 4); // excludes inactive branch
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
+    assert.equal(adminLookups.status, 200);
+    assert.equal(adminLookups.body.data.fpos.length, 2); // excludes inactive FPO
+    assert.equal(adminLookups.body.data.companies.length, 2); // excludes archived company
+    assert.equal(adminLookups.body.data.branches.length, 4); // excludes inactive branch
 
     const officerALookups = await request(app)
       .get('/api/fpo-branch-mappings/lookups')
@@ -335,7 +338,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Reject non-primary first mapping for active FPO
     const nonPrimaryFirst = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpo1._id,
         company_id: companyA._id,
@@ -349,7 +352,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Valid first Primary mapping
     const firstRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpo1._id,
         company_id: companyA._id,
@@ -372,7 +375,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Secondary mapping succeeds as non-primary
     const secondRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpo1._id,
         company_id: companyA._id,
@@ -388,7 +391,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Third mapping for concurrency test
     const thirdRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpo1._id,
         company_id: companyA._id,
@@ -404,7 +407,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Duplicate active pair
     const dupRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpo1._id,
         company_id: companyA._id,
@@ -418,7 +421,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Cross-company Branch vs Company mismatch
     const crossBranchRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpo1._id,
         company_id: companyA._id,
@@ -432,7 +435,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Cross-company FPO vs Company mismatch
     const crossFpoRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpoScopedA._id,
         company_id: companyB._id,
@@ -446,7 +449,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Inactive FPO, inactive Company, inactive Branch
     const inactFpoRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: inactiveFpo._id,
         company_id: companyA._id,
@@ -458,7 +461,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
 
     const inactCompRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpo1._id,
         company_id: inactiveCompany._id,
@@ -470,7 +473,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
 
     const inactBranchRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpo1._id,
         company_id: companyA._id,
@@ -483,7 +486,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Invalid date range (effective_to < effective_from)
     const badDatesRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpoScopedA._id,
         company_id: companyA._id,
@@ -499,14 +502,14 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
   test('5. Edit mapping updates mutable fields & enforces immutable identity fields', async () => {
     const immutableRes = await request(app)
       .patch(`/api/fpo-branch-mappings/${mapping2Id}`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ branch_id: branchA3._id });
     assert.equal(immutableRes.status, 400);
     assert.equal(immutableRes.body.error.code, 'IMMUTABLE_FIELD');
 
     const updateRes = await request(app)
       .patch(`/api/fpo-branch-mappings/${mapping2Id}`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         effective_from: '2026-04-06',
         effective_to: '2027-03-31',
@@ -522,10 +525,10 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     const [r2, r3] = await Promise.all([
       request(app)
         .patch(`/api/fpo-branch-mappings/${mapping2Id}/set-primary`)
-        .set('Authorization', `Bearer ${superAdminToken}`),
+        .set('Authorization', `Bearer ${fpoOperatorToken}`),
       request(app)
         .patch(`/api/fpo-branch-mappings/${mapping3Id}/set-primary`)
-        .set('Authorization', `Bearer ${superAdminToken}`),
+        .set('Authorization', `Bearer ${fpoOperatorToken}`),
     ]);
     assert.equal(r2.status, 200);
     assert.equal(r3.status, 200);
@@ -542,7 +545,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Disabling current Primary WITHOUT replacement MUST be blocked (409)
     const blockedDisable = await request(app)
       .patch(`/api/fpo-branch-mappings/${currentPrimaryId}/disable`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({});
     assert.equal(blockedDisable.status, 409);
     assert.equal(blockedDisable.body.error.code, 'PRIMARY_BRANCH_REPLACEMENT_REQUIRED');
@@ -550,7 +553,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // Disabling current Primary WITH valid replacement atomically swaps & disables
     const disableWithSwap = await request(app)
       .patch(`/api/fpo-branch-mappings/${currentPrimaryId}/disable`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ replacementMappingId: mapping1Id });
     assert.equal(disableWithSwap.status, 200);
     assert.equal(disableWithSwap.body.data.mapping.status, 'inactive');
@@ -568,7 +571,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     const disabledDoc = await FpoBranchMapping.findById(currentPrimaryId).lean();
     const remapRes = await request(app)
       .post('/api/fpo-branch-mappings')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpo_id: fpo1._id,
         company_id: companyA._id,
@@ -582,7 +585,7 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // History returns active + inactive records & AuditLog entries
     const histRes = await request(app)
       .get(`/api/fpo-branch-mappings/history?fpoId=${fpo1._id}`)
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(histRes.status, 200);
     assert.ok(histRes.body.data.history.some((h) => h.status === 'inactive'));
     assert.ok(histRes.body.data.history.some((h) => h.status === 'active'));
@@ -594,6 +597,10 @@ describe('MPWPCL ERP – FPO Phase 2 (FPO Branch Mapping)', () => {
     // 401 unauthenticated
     const unauth = await request(app).get('/api/fpo-branch-mappings');
     assert.equal(unauth.status, 401);
+
+    // 403 Super Admin: FPO mapping is an operational module
+    const superRes = await request(app).get('/api/fpo-branch-mappings').set('Authorization', `Bearer ${superAdminToken}`);
+    assert.equal(superRes.status, 403);
 
     // 403 Supervisor context
     const supRes = await request(app)

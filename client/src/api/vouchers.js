@@ -1,4 +1,5 @@
 import { apiRequest } from './client.js';
+import { todayInput } from '../utils/localDate.js';
 
 function getActiveCompanyId() {
   return localStorage.getItem('fids_active_company_id') || '';
@@ -112,7 +113,7 @@ export async function getNextVoucherNumber(companyIdOrParams, voucherTypeId, dat
 
     if (isHex24(date) && (!branchId || isDateLike(branchId))) {
       bId = date;
-      vDate = branchId || new Date().toISOString().split('T')[0];
+      vDate = branchId || todayInput();
     } else if (isDateLike(date) && isHex24(branchId)) {
       vDate = date;
       bId = branchId;
@@ -236,7 +237,7 @@ export async function correctPostedVoucher(companyIdOrId, idOrData, maybeData) {
   });
 }
 
-export async function postVoucher(companyIdOrId, maybeId) {
+export async function postVoucher(companyIdOrId, maybeId, data) {
   let companyId = companyIdOrId;
   let id = maybeId;
 
@@ -256,6 +257,7 @@ export async function postVoucher(companyIdOrId, maybeId) {
 
   return apiRequest(`/companies/${companyId}/vouchers/${id}/post`, {
     method: 'POST',
+    body: data,
   });
 }
 

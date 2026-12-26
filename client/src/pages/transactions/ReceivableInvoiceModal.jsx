@@ -11,6 +11,7 @@ import { outstandingApi } from '../../api/outstanding.js';
 import { normalizeIndianState } from '../../utils/gstUtils.js';
 import { formatINR } from '../../utils/currency.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import {
   FileText,
   Users,
@@ -33,6 +34,7 @@ import {
   Printer,
   Eye,
 } from 'lucide-react';
+import { todayInput } from '../../utils/localDate.js';
 
 const STEPS = [
   { id: 1, label: 'Customer & Header', icon: Users, subtitle: 'Party, Dates & Supply' },
@@ -110,7 +112,7 @@ export default function ReceivableInvoiceModal({
   const [branch, setBranch] = useState(selectedBranchId || '');
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [isManualNumber, setIsManualNumber] = useState(false);
-  const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [invoiceDate, setInvoiceDate] = useState(() => todayInput());
   const [dueDate, setDueDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 30);
@@ -144,6 +146,9 @@ export default function ReceivableInvoiceModal({
   const [creditLimitInfo, setCreditLimitInfo] = useState(null);
   const [overrideCreditLimit, setOverrideCreditLimit] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
+  const { hasPermission, isSuperAdmin } = useAuth() || {};
+  const canOverrideCredit =
+    Boolean(isSuperAdmin || hasPermission?.('credit_limits.override')) && creditLimitInfo?.allowCreditOverride !== false;
   const [idempotencyKey, setIdempotencyKey] = useState(() => `inv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
 
   // Derived Customer Ledgers (Debtors)
@@ -367,8 +372,8 @@ export default function ReceivableInvoiceModal({
           setPdfError('');
           setBranch(editingInvoice.branch?._id || editingInvoice.branch || '');
           setInvoiceNumber(editingInvoice.invoiceNumber || '');
-          setInvoiceDate(editingInvoice.invoiceDate ? new Date(editingInvoice.invoiceDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
-          setDueDate(editingInvoice.dueDate ? new Date(editingInvoice.dueDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
+          setInvoiceDate(editingInvoice.invoiceDate ? new Date(editingInvoice.invoiceDate).toISOString().slice(0, 10) : todayInput());
+          setDueDate(editingInvoice.dueDate ? new Date(editingInvoice.dueDate).toISOString().slice(0, 10) : todayInput());
           setBillingType(editingInvoice.billingType || 'Bill-to-Bill');
           setReferenceNumber(editingInvoice.referenceNumber || '');
           setCustomerLedger(editingInvoice.customerLedger?._id || editingInvoice.customerLedger || '');
@@ -412,8 +417,8 @@ export default function ReceivableInvoiceModal({
                 const parsed = JSON.parse(savedRaw);
                 if (parsed && (parsed.customerLedger || parsed.items?.some((i) => i.itemName || i.description || Number(i.rate) > 0))) {
                   setBranch(parsed.branch ?? (selectedBranchId || ''));
-                  setInvoiceDate(parsed.invoiceDate || new Date().toISOString().slice(0, 10));
-                  setDueDate(parsed.dueDate || new Date().toISOString().slice(0, 10));
+                  setInvoiceDate(parsed.invoiceDate || todayInput());
+                  setDueDate(parsed.dueDate || todayInput());
                   setBillingType(parsed.billingType || 'Bill-to-Bill');
                   setReferenceNumber(parsed.referenceNumber || '');
                   setCustomerLedger(parsed.customerLedger || '');
@@ -517,6 +522,7 @@ export default function ReceivableInvoiceModal({
   // Auto-adjust dueDate & billing/shipping addresses when customer changes (new invoice)
   const handleCustomerChange = (val) => {
     setCustomerLedger(val);
+    setSupplyTypeOverride('');
     const opt = customerLedgerOptions.find((o) => o.value === val);
     if (opt) {
       const addr = formatDefaultPartyAddress(opt.master, opt.ledger);
@@ -639,7 +645,11 @@ export default function ReceivableInvoiceModal({
     }
 
     if (targetStatus === 'posted' && creditLimitInfo?.requiresOverride && (!overrideCreditLimit || !overrideReason.trim())) {
-      setError('Credit limit exceeded for this customer. Please check "Authorize Override" and provide a reason.');
+      setError(
+        canOverrideCredit
+          ? 'Credit limit exceeded for this customer. Please check "Authorize Override" and provide a reason.'
+          : 'Credit limit exceeded for this customer. You cannot override it; save the invoice as a draft or ask an authorised user.'
+      );
       return;
     }
 
@@ -978,7 +988,7 @@ export default function ReceivableInvoiceModal({
                   </div>
                   <div>
                     <label style={labelStyle}>Branch</label>
-                    <select value={branch} onChange={(e) => setBranch(e.target.value)} style={inputStyle}>
+                    <select value={branch} onChange={(e) => { setBranch(e.target.value); setSupplyTypeOverride(''); }} style={inputStyle}>
                       <option value="">Head Office / Consolidated</option>
                       {branches.map((b) => (
                         <option key={b._id} value={b._id}>
@@ -1473,11 +1483,13 @@ export default function ReceivableInvoiceModal({
                     <div style={{ fontSize: '0.78rem', color: '#7f1d1d', marginBottom: '0.5rem' }}>
                       Limit: {formatINR(creditLimitInfo.creditLimit)} | Current: {formatINR(creditLimitInfo.currentOutstanding)} | Projected: {formatINR(creditLimitInfo.projectedOutstanding)}
                     </div>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', fontWeight: 600, color: '#991b1b', marginBottom: '0.4rem' }}>
-                      <input type="checkbox" checked={overrideCreditLimit} onChange={(e) => setOverrideCreditLimit(e.target.checked)} />
-                      <span>Authorize Credit Limit Override for this Invoice</span>
-                    </label>
-                    {overrideCreditLimit && (
+                    {canOverrideCredit && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', fontWeight: 600, color: '#991b1b', marginBottom: '0.4rem' }}>
+                        <input type="checkbox" checked={overrideCreditLimit} onChange={(e) => setOverrideCreditLimit(e.target.checked)} />
+                        <span>Authorize Credit Limit Override for this Invoice</span>
+                      </label>
+                    )}
+                    {canOverrideCredit && overrideCreditLimit && (
                       <input
                         type="text"
                         value={overrideReason}

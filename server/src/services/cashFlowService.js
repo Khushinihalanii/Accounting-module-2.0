@@ -8,6 +8,18 @@ import { parseDateBounds } from './dayBookService.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
+import { getYearStart } from './yearCarryForward.js';
+import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
+import { hasCompanyBankNumber } from '../utils/bankLedger.js';
+
+const toDay = (date) => date.toISOString().split('T')[0];
+
+/** First and last day of the company's financial year that contains `date`. */
+function getYearDays(date, financialYearFrom) {
+  const start = getYearStart(date, financialYearFrom);
+  const end = new Date(Date.UTC(start.getUTCFullYear() + 1, start.getUTCMonth(), start.getUTCDate() - 1));
+  return { start: toDay(start), end: toDay(end) };
+}
 
 /**
  * Checks if a ledger is a Bank Account
@@ -15,7 +27,7 @@ import { seedCompanyPredefinedLedgers } from './ledgerService.js';
 function isBankLedger(ledgerDoc) {
   if (!ledgerDoc) return false;
   if (ledgerDoc.accountType === 'Bank') return true;
-  if (ledgerDoc.bankingDetails?.accountNumber && ledgerDoc.bankingDetails.accountNumber.trim().length > 0) return true;
+  if (hasCompanyBankNumber(ledgerDoc, [ledgerDoc.group?.name, ledgerDoc.group?.parent?.name])) return true;
 
   const gName = (ledgerDoc.group?.name || '').toLowerCase();
   const gNature = ledgerDoc.group?.nature || '';
@@ -81,24 +93,13 @@ export async function getCashFlowStatement(companyId, query = {}) {
   let effectiveTo = query.toDate || query.date;
 
   if (!effectiveFrom && !effectiveTo) {
-    // Default to company current financial year
-    const now = new Date();
-    let fyStartYear;
-    if (company.financialYearFrom) {
-      const fyDate = new Date(company.financialYearFrom);
-      fyStartYear = fyDate.getFullYear();
-      if (now.getMonth() < 3 && now.getFullYear() === fyStartYear) {
-        fyStartYear -= 1;
-      }
-    } else {
-      fyStartYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
-    }
-    effectiveFrom = `${fyStartYear}-04-01`;
-    effectiveTo = `${fyStartYear + 1}-03-31`;
+    // Default to the financial year running today
+    const year = getYearDays(new Date(), company.financialYearFrom);
+    effectiveFrom = year.start;
+    effectiveTo = year.end;
   } else if (!effectiveFrom && effectiveTo) {
-    const d = new Date(effectiveTo);
-    const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-    effectiveFrom = `${y}-04-01`;
+    const { to: lastDay } = parseDateBounds(null, effectiveTo);
+    effectiveFrom = getYearDays(lastDay || new Date(), company.financialYearFrom).start;
   } else if (effectiveFrom && !effectiveTo) {
     effectiveTo = new Date().toISOString().split('T')[0];
   }
@@ -136,9 +137,7 @@ export async function getCashFlowStatement(companyId, query = {}) {
   // Master Opening Balance: Dr is positive, Cr is negative (overdraft)
   const openingBalancesByLedger = new Map();
   for (const cb of cashBankLedgers) {
-    const opVal = Number(cb.openingBalance) || 0;
-    const opType = cb.openingBalanceType || 'Dr';
-    openingBalancesByLedger.set(cb._id.toString(), opType === 'Dr' ? opVal : -opVal);
+    openingBalancesByLedger.set(cb._id.toString(), getLedgerOpeningForScope(cb, branchFilter).signed);
   }
 
   // Prior posted vouchers (date < from) affecting cash & bank ledgers

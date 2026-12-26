@@ -20,6 +20,7 @@ import InventoryVoucher from '../src/models/InventoryVoucher.js';
 import Voucher from '../src/models/Voucher.js';
 import { ensureDefaultRoles, bootstrapSuperAdmin } from '../src/services/bootstrapService.js';
 import { HATCHERY_ALL_PERMISSIONS } from '../src/config/modulesRegistry.js';
+import { createCompanyAdminToken } from './helpers/companyAdminToken.js';
 
 function buildIsolatedTestDbUri() {
   const baseUri = process.env.MONGODB_URI_TEST || env.mongodbUri;
@@ -27,7 +28,7 @@ function buildIsolatedTestDbUri() {
 }
 
 describe('Hatchery Module – Phase 1: Masters & Configuration', () => {
-  let superAdminToken;
+  let companyAdminToken;
   let companyAId;
   let anuppurBranchId;
   let jamaniBranchId;
@@ -55,13 +56,6 @@ describe('Hatchery Module – Phase 1: Masters & Configuration', () => {
       setupKey: env.superAdminSetupKey,
     });
 
-    const saLogin = await request(app).post('/api/auth/login').send({
-      email: 'Admin@fids.local',
-      password: 'superadmin',
-    });
-    assert.equal(saLogin.status, 200);
-    superAdminToken = saLogin.body.data.token;
-
     const compA = await Company.create({
       name: 'MP Agro & Poultry Feeds Pvt. Ltd. (P1 Test)',
       country: 'India',
@@ -74,6 +68,7 @@ describe('Hatchery Module – Phase 1: Masters & Configuration', () => {
       status: 'active',
     });
     companyAId = compA._id.toString();
+    companyAdminToken = await createCompanyAdminToken([compA]);
 
     const anuppurBranch = await Branch.create({
       company: companyAId,
@@ -275,7 +270,7 @@ describe('Hatchery Module – Phase 1: Masters & Configuration', () => {
       });
     assert.equal(crossPut.status, 403);
 
-    // Verify listConfigs isolates Anuppur user to Anuppur only, while Super Admin sees both
+    // Verify listConfigs isolates Anuppur user to Anuppur only, while a Company Admin sees both
     const anuConfigs = await request(app)
       .get(`/api/companies/${companyAId}/hatchery/configs`)
       .set('Authorization', `Bearer ${anuppurManagerToken}`);
@@ -283,11 +278,11 @@ describe('Hatchery Module – Phase 1: Masters & Configuration', () => {
     assert.equal(anuConfigs.body.data.configs.length, 1);
     assert.equal(anuConfigs.body.data.configs[0].unitCode, 'ANU-HAT');
 
-    const saConfigs = await request(app)
+    const adminConfigs = await request(app)
       .get(`/api/companies/${companyAId}/hatchery/configs`)
-      .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saConfigs.status, 200);
-    assert.equal(saConfigs.body.data.configs.length, 2);
+      .set('Authorization', `Bearer ${companyAdminToken}`);
+    assert.equal(adminConfigs.status, 200);
+    assert.equal(adminConfigs.body.data.configs.length, 2);
     assert.equal(await HatcheryConfig.countDocuments({ company: companyAId }), 2);
   });
 

@@ -42,6 +42,8 @@ export default function AccountsPayablePage() {
   const canCreate = isSuperAdmin || hasPermission('vouchers.create') || hasPermission('transactions.create');
   const canUpdate = isSuperAdmin || hasPermission('vouchers.update') || hasPermission('vouchers.create');
   const canDelete = isSuperAdmin || hasPermission('vouchers.delete');
+  const canPost = isSuperAdmin || hasPermission('vouchers.post');
+  const canCancel = isSuperAdmin || hasPermission('vouchers.cancel') || hasPermission('vouchers.reverse');
 
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
@@ -568,16 +570,18 @@ export default function AccountsPayablePage() {
                                 >
                                   <Edit2 size={14} />
                                 </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary"
-                                  style={{ padding: '0.25rem 0.45rem', color: '#059669' }}
-                                  title="Post Draft"
-                                  onClick={() => handlePostDraft(bill)}
-                                >
-                                  <Send size={14} />
-                                </button>
                               </>
+                            )}
+                            {bill.status === 'draft' && canPost && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                style={{ padding: '0.25rem 0.45rem', color: '#059669' }}
+                                title="Post Draft"
+                                onClick={() => handlePostDraft(bill)}
+                              >
+                                <Send size={14} />
+                              </button>
                             )}
                             {bill.status === 'draft' && canDelete && (
                               <button
@@ -676,8 +680,8 @@ export default function AccountsPayablePage() {
         bill={viewingBill}
         onPostDraft={handlePostDraft}
         onCancelBill={handleCancelBill}
-        canPost={canUpdate}
-        canCancel={canDelete}
+        canPost={canPost}
+        canCancel={canCancel}
       />
       <AdvanceTdsCalculatorModal
         isOpen={isAdvanceTdsOpen}

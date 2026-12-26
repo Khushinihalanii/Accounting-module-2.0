@@ -15,12 +15,14 @@ import BreederTestInventoryMaster from '../src/models/BreederTestInventoryMaster
 import { ensureDefaultRoles, bootstrapSuperAdmin } from '../src/services/bootstrapService.js';
 import { env } from '../src/config/env.js';
 import { generateToken } from '../src/utils/token.js';
+import { createCompanyAdminToken } from './helpers/companyAdminToken.js';
 
 const TEST_DB_URI = 'mongodb://127.0.0.1:27017/fids_breeder_feed_detail_test';
 const TEST_PASS = 'FeedDetailPass123!';
 
 describe('Breeder Operations – Shed Daily Feed Detail API, Workflow & Inventory Isolation', () => {
   let superAdminToken;
+  let companyAdminToken;
   let companyAId;
   let companyBId;
   let branchAId;
@@ -99,6 +101,7 @@ describe('Breeder Operations – Shed Daily Feed Detail API, Workflow & Inventor
       status: 'active',
     });
     branchAId = branchA._id.toString();
+    companyAdminToken = await createCompanyAdminToken([{ _id: companyAId }]);
 
     const branchB = await Branch.create({
       company: companyBId,
@@ -278,7 +281,7 @@ describe('Breeder Operations – Shed Daily Feed Detail API, Workflow & Inventor
     const sa = await request(app)
       .get(`/api/companies/${companyAId}/breeder/feed-details`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(sa.status, 200);
+    assert.equal(sa.status, 403);
 
     const acc = await request(app)
       .get(`/api/companies/${companyAId}/breeder/feed-details`)
@@ -645,7 +648,7 @@ describe('Breeder Operations – Shed Daily Feed Detail API, Workflow & Inventor
     // Consolidated report must hydrate the approved test feed item without crashing or nulling
     const reportRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/reports/consolidated?date=2026-12-14`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .set('X-Branch-Id', branchAId);
     assert.equal(reportRes.status, 200);
     const reportFeedLine = reportRes.body.data.sections.feedAndMedicineSummary.feedByItem.find(

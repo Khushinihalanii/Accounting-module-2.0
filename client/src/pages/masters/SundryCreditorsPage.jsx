@@ -7,9 +7,9 @@ import SundryCreditorFormModal from './SundryCreditorFormModal.jsx';
 import SundryCreditorDisplayModal from './SundryCreditorDisplayModal.jsx';
 
 export default function SundryCreditorsPage() {
-  const { activeCompany } = useCompany();
+  const { selectedCompany } = useCompany();
   const { hasPermission } = useAuth();
-  const companyId = activeCompany?._id;
+  const companyId = selectedCompany?._id;
 
   const canCreate = hasPermission('sundry_creditors.create');
   const canUpdate = hasPermission('sundry_creditors.update');

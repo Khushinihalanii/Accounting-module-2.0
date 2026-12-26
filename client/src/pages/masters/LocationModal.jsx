@@ -35,6 +35,7 @@ export default function LocationModal({
     description: '',
   });
 
+  const [suggestedCode, setSuggestedCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -62,8 +63,9 @@ export default function LocationModal({
     } else if (isOpen && companyId) {
       locationsApi.getNextCode(companyId)
         .then((res) => {
-          if (res?.success && res.data?.nextCode) {
-            setFormData((prev) => ({ ...prev, locationCode: res.data.nextCode }));
+          if (res?.nextCode) {
+            setSuggestedCode(res.nextCode);
+            setFormData((prev) => ({ ...prev, locationCode: prev.locationCode || res.nextCode }));
           }
         })
         .catch((err) => console.warn('Could not allocate next location code:', err));
@@ -88,21 +90,14 @@ export default function LocationModal({
     try {
       const payload = {
         ...formData,
+        locationCode: !isEditing && formData.locationCode === suggestedCode ? '' : formData.locationCode,
         branchId: formData.branchId || null,
       };
 
-      let res;
-      if (isEditing) {
-        res = await locationsApi.update(companyId, location._id, payload);
-      } else {
-        res = await locationsApi.create(companyId, payload);
-      }
-
-      if (res?.success) {
-        onSuccess(res.data);
-      } else {
-        setError(res?.error?.message || 'Failed to save location.');
-      }
+      const saved = isEditing
+        ? await locationsApi.update(companyId, location._id, payload)
+        : await locationsApi.create(companyId, payload);
+      onSuccess(saved);
     } catch (err) {
       setError(err?.message || 'Network error saving location.');
     } finally {

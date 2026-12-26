@@ -88,14 +88,8 @@ export default function AgentsPage() {
       params.limit = 100;
 
       const res = await agentsApi.list(companyId, params);
-      if (res?.success) {
-        setAgents(res.data || []);
-        if (res.stats) {
-          setStats(res.stats);
-        }
-      } else {
-        setError(res?.error?.message || 'Failed to load agents.');
-      }
+      setAgents(res?.agents || []);
+      if (res?.stats) setStats(res.stats);
     } catch (err) {
       setError(err?.message || 'Network error fetching agents.');
     } finally {
@@ -112,13 +106,9 @@ export default function AgentsPage() {
     if (!canUpdate) return;
     const newStatus = agent.status === 'Active' ? 'Inactive' : 'Active';
     try {
-      const res = await agentsApi.toggleStatus(companyId, agent._id, newStatus);
-      if (res?.success) {
-        setSuccessToast(`Agent "${agent.agentName}" is now ${newStatus}.`);
-        fetchAgents();
-      } else {
-        alert(res?.error?.message || 'Failed to update agent status.');
-      }
+      await agentsApi.toggleStatus(companyId, agent._id);
+      setSuccessToast(`Agent "${agent.agentName}" is now ${newStatus}.`);
+      fetchAgents();
     } catch (err) {
       alert(err?.message || 'Network error updating status.');
     }
@@ -129,14 +119,10 @@ export default function AgentsPage() {
     if (!agentToDelete || !canDelete) return;
     setDeleting(true);
     try {
-      const res = await agentsApi.delete(companyId, agentToDelete._id);
-      if (res?.success) {
-        setSuccessToast(`Agent "${agentToDelete.agentName}" was deleted.`);
-        setAgentToDelete(null);
-        fetchAgents();
-      } else {
-        alert(res?.error?.message || 'Failed to delete agent.');
-      }
+      await agentsApi.delete(companyId, agentToDelete._id);
+      setSuccessToast(`Agent "${agentToDelete.agentName}" was deleted.`);
+      setAgentToDelete(null);
+      fetchAgents();
     } catch (err) {
       alert(err?.message || 'Network error deleting agent.');
     } finally {
@@ -713,7 +699,8 @@ export default function AgentsPage() {
           setIsFormModalOpen(false);
           setSelectedAgent(null);
         }}
-        agent={selectedAgent}
+        companyId={companyId}
+        initialAgent={selectedAgent}
         onSuccess={() => {
           setSuccessToast(
             selectedAgent

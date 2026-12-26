@@ -14,6 +14,14 @@ import {
   saveWithCodeRetry,
 } from './codeGeneratorService.js';
 import { allocateNextCustomerCode } from './partySyncService.js';
+import { withLedgerMasterLock } from './ledgerService.js';
+import {
+  deletePartyKeepLedger,
+  listFreePartyLedgers,
+  resolveProfileLedgerChoice,
+  savePartyDocument,
+  savePartyWithLedger,
+} from './partyLedgerService.js';
 import { lookupBankByIfsc } from './employeeService.js';
 import { BILL_ALLOCATION_METHODS } from '../config/erpDropdowns.js';
 import { escapeRegex } from '../utils/regex.js';
@@ -109,7 +117,7 @@ export async function getBuyerProfileDropdownData(companyId) {
   }
   const cId = new mongoose.Types.ObjectId(companyId);
 
-  const [fpos, ledgers, stockCategories, stockItems, tdsSections, mainBuyers, branches] = await Promise.all([
+  const [fpos, ledgers, stockCategories, stockItems, tdsSections, mainBuyers, branches, partyLedgers] = await Promise.all([
     Fpo.find({ status: 'active' }).select('_id fpoCode fpoName status').sort({ fpoCode: 1 }).lean(),
     Ledger.find({ company: cId, isActive: { $ne: false } }).select('_id name code').sort({ name: 1 }).lean(),
     ItemCategory.find({ company: cId, status: 'active' }).select('_id name code').sort({ name: 1 }).lean(),
@@ -123,11 +131,13 @@ export async function getBuyerProfileDropdownData(companyId) {
       .sort({ customerName: 1 })
       .lean(),
     Branch.find({ companyId: cId }).select('_id name code').sort({ name: 1 }).lean(),
+    listFreePartyLedgers(cId, 'Customer'),
   ]);
 
   return {
     fpos,
     ledgers,
+    partyLedgers,
     stockCategories,
     stockItems,
     tdsSections,
@@ -288,7 +298,9 @@ function normalizeBuyerPayload(data = {}, existing = null) {
     agreementDate:
       data.agreementDate !== undefined ? parseDateOrNull(data.agreementDate) : existing?.agreementDate || null,
     agreementPeriodMonths:
-      data.agreementPeriodMonths !== undefined && data.agreementPeriodMonths !== ''
+      data.agreementPeriodMonths === null
+        ? null
+        : data.agreementPeriodMonths !== undefined && data.agreementPeriodMonths !== ''
         ? Number(data.agreementPeriodMonths)
         : existing?.agreementPeriodMonths ?? null,
     securityChequeCollected,
@@ -298,10 +310,6 @@ function normalizeBuyerPayload(data = {}, existing = null) {
     tdsSection: data.tdsSection !== undefined ? trimStr(data.tdsSection) : trimStr(existing?.tdsSection),
     tcsSection: data.tcsSection !== undefined ? trimStr(data.tcsSection) : trimStr(existing?.tcsSection),
     mappedLedgerIds,
-    linkedLedgerId:
-      data.linkedLedgerId !== undefined
-        ? data.linkedLedgerId || mappedLedgerIds[0] || null
-        : existing?.linkedLedgerId || mappedLedgerIds[0] || null,
     mappedStockCategoryIds:
       data.mappedStockCategoryIds !== undefined
         ? toIdStrings(data.mappedStockCategoryIds)
@@ -539,17 +547,22 @@ export async function createBuyerProfile(companyId, payload, userId = null) {
   if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) {
     throw errWithCode('Valid company ID is required.', 'VALIDATION_ERROR', 400);
   }
+  return withLedgerMasterLock(companyId, () => createBuyerProfileLocked(companyId, payload, userId));
+}
+
+async function createBuyerProfileLocked(companyId, payload, userId) {
   const cId = new mongoose.Types.ObjectId(companyId);
 
   const fields = normalizeBuyerPayload(payload, null);
   await validateBuyerProfileFields(cId, fields);
   await assertNoDuplicatePan(cId, fields.pan, null);
+  const requestedLedgerId = await resolveProfileLedgerChoice(cId, 'Customer', payload.linkedLedgerId, fields);
 
   try {
     const saved = await saveWithCodeRetry(
       async (assignedCustomerCode) => {
         const accountingCode = await allocateNextBuyerAccountingCode(cId);
-        const doc = new Customer({
+        const record = {
           companyId: cId,
           customerCode: assignedCustomerCode,
           accountingCode,
@@ -561,8 +574,15 @@ export async function createBuyerProfile(companyId, payload, userId = null) {
           status: 'Active',
           createdBy: userId || null,
           updatedBy: userId || null,
+        };
+        const result = await savePartyWithLedger(cId, 'Customer', {
+          party: new Customer(record).toObject(),
+          requestedLedgerId,
+          isNew: true,
+          userId,
+          save: ({ session, link }) => new Customer({ ...record, ...link }).save(session ? { session } : undefined),
         });
-        return doc.save();
+        return result.saved;
       },
       async () => {
         const allocated = await allocateNextCustomerCode(cId);
@@ -597,7 +617,7 @@ export async function getBuyerProfileById(companyId, id) {
     .populate('branchId', 'name code')
     .populate('mainBuyerId', 'customerCode customerName accountingCode')
     .populate('mappedFpoIds', 'fpoCode fpoName status')
-    .populate('linkedLedgerId', 'name code')
+    .populate('linkedLedgerId', 'name code accountType')
     .populate('mappedLedgerIds', 'name code')
     .populate('mappedStockCategoryIds', 'name code')
     .populate('mappedStockItemIds', 'name code category')
@@ -660,6 +680,10 @@ export async function getBuyerProfiles(companyId, query = {}) {
 }
 
 export async function updateBuyerProfile(companyId, id, payload, userId = null) {
+  return withLedgerMasterLock(companyId, () => updateBuyerProfileLocked(companyId, id, payload, userId));
+}
+
+async function updateBuyerProfileLocked(companyId, id, payload, userId) {
   if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) {
     throw errWithCode('Valid company ID is required.', 'VALIDATION_ERROR', 400);
   }
@@ -681,6 +705,10 @@ export async function updateBuyerProfile(companyId, id, payload, userId = null) 
   const fields = normalizeBuyerPayload(payload, existing);
   await validateBuyerProfileFields(cId, fields);
   await assertNoDuplicatePan(cId, fields.pan, existing._id);
+  const requestedLedgerId = await resolveProfileLedgerChoice(cId, 'Customer', payload.linkedLedgerId, {
+    mappedLedgerIds: fields.mappedLedgerIds,
+    existing,
+  });
 
   const limitChanged = Number(fields.creditLimit) !== Number(existing.creditLimit);
   const limitProvidedChanged = fields.creditLimitProvided !== existing.creditLimitProvided;
@@ -706,7 +734,7 @@ export async function updateBuyerProfile(companyId, id, payload, userId = null) 
   });
 
   try {
-    await existing.save();
+    await savePartyDocument(cId, 'Customer', existing, { requestedLedgerId, userId });
   } catch (err) {
     if (err?.code === 11000 && err?.keyPattern?.pan) {
       throw errWithCode('A Buyer Profile with this PAN Number already exists in this company.', 'DUPLICATE_BUYER_PAN', 409);
@@ -718,6 +746,10 @@ export async function updateBuyerProfile(companyId, id, payload, userId = null) 
 }
 
 export async function approveBuyerCreditLimit(companyId, id, decision, approverUserId) {
+  return withLedgerMasterLock(companyId, () => approveBuyerCreditLimitLocked(companyId, id, decision, approverUserId));
+}
+
+async function approveBuyerCreditLimitLocked(companyId, id, decision, approverUserId) {
   if (!companyId || !mongoose.Types.ObjectId.isValid(companyId)) {
     throw errWithCode('Valid company ID is required.', 'VALIDATION_ERROR', 400);
   }
@@ -737,7 +769,8 @@ export async function approveBuyerCreditLimit(companyId, id, decision, approverU
   buyer.creditLimitApprovalStatus = decision;
   buyer.creditLimitApprovedBy = approverUserId || null;
   buyer.updatedBy = approverUserId || buyer.updatedBy;
-  await buyer.save();
+  // An approved limit also applies to the buyer's ledger, where new sales are checked
+  await savePartyDocument(buyer.companyId, 'Customer', buyer, { userId: approverUserId });
 
   return getBuyerProfileById(companyId, buyer._id);
 }
@@ -764,9 +797,9 @@ export async function deleteBuyerProfile(companyId, id) {
   }
 
   // Mapped FPOs, Ledgers, Stock Categories, and Stock Items are NEVER cascade-deleted
-  await Customer.deleteOne({ _id: id, companyId: cId });
+  const ledgerNote = await deletePartyKeepLedger(cId, 'Customer', buyer, `Buyer Profile "${buyer.customerName}"`);
   return {
     success: true,
-    message: `Buyer Profile "${buyer.customerName}" (${buyer.customerCode}) deleted successfully.`,
+    message: `Buyer Profile "${buyer.customerName}" (${buyer.customerCode}) deleted successfully.${ledgerNote}`,
   };
 }

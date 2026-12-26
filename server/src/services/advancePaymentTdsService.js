@@ -27,8 +27,10 @@ import {
   postVoucher,
   getCompanyGroupMap,
   isCashOrBankLedger,
+  resolveRequestedStatus,
 } from './voucherService.js';
 import { executeManualBillAllocation } from './billAllocationService.js';
+import { requireMoney } from '../utils/money.js';
 
 const round2 = (val) => Math.round((Number(val) || 0) * 100) / 100;
 
@@ -347,13 +349,7 @@ export async function calculateAndValidateAdvanceTds(companyId, payload = {}) {
     excludeVoucherId = null,
   } = payload;
 
-  const numericAmount = round2(parseFloat(amount) || 0);
-  if (numericAmount < 0) {
-    const err = new Error('Advance payment amount cannot be negative.');
-    err.code = 'INVALID_AMOUNT';
-    err.statusCode = 400;
-    throw err;
-  }
+  const numericAmount = requireMoney(amount, 'Advance payment amount');
 
   if (!['Normal', 'GrossUp'].includes(calculationMode)) {
     const err = new Error('Calculation mode must be either Normal (Agreed Gross) or GrossUp.');
@@ -401,7 +397,14 @@ export async function calculateAndValidateAdvanceTds(companyId, payload = {}) {
   }
 
   const manualRateProvided = tdsRate !== undefined && tdsRate !== null && tdsRate !== '';
-  let effectiveRate = manualRateProvided ? Math.max(0, parseFloat(tdsRate) || 0) : configuredRate;
+  const manualRate = manualRateProvided ? requireMoney(tdsRate, 'TDS rate') : 0;
+  if (manualRate > 100) {
+    const err = new Error('TDS rate must be between 0 and 100.');
+    err.code = 'INVALID_TDS_RATE';
+    err.statusCode = 400;
+    throw err;
+  }
+  let effectiveRate = manualRateProvided ? manualRate : configuredRate;
 
   if (!isPanValid && !manualRateProvided) {
     effectiveRate = Math.max(configuredRate, nonPanRate);
@@ -555,7 +558,7 @@ export async function createAdvancePaymentVoucher(companyId, payload = {}, userI
     idempotencyKey = '',
   } = payload;
 
-  const targetStatus = status === 'posted' ? 'posted' : 'draft';
+  const targetStatus = status ? resolveRequestedStatus(status) : 'draft';
   const effectiveBranchId = branchId || branch || null;
 
   if (!vendorLedgerId || !mongoose.Types.ObjectId.isValid(vendorLedgerId)) {
@@ -572,7 +575,7 @@ export async function createAdvancePaymentVoucher(companyId, payload = {}, userI
     throw err;
   }
 
-  const numericAmt = round2(parseFloat(payload.amount) || 0);
+  const numericAmt = requireMoney(payload.amount, 'Advance payment amount');
   if (numericAmt <= 0) {
     const err = new Error('Advance payment amount must be greater than zero.');
     err.code = 'VALIDATION_ERROR';
@@ -598,8 +601,10 @@ export async function createAdvancePaymentVoucher(companyId, payload = {}, userI
 
   // Validate optional dedicated Vendor Advance Debit ledger (defaults to vendorLedgerId)
   let debitLedgerId = vendorLedgerId;
-  if (advanceLedgerId && mongoose.Types.ObjectId.isValid(advanceLedgerId)) {
-    const advLedger = await Ledger.findOne({ _id: advanceLedgerId, company: companyId }).lean();
+  if (advanceLedgerId) {
+    const advLedger = mongoose.Types.ObjectId.isValid(advanceLedgerId)
+      ? await Ledger.findOne({ _id: advanceLedgerId, company: companyId }).lean()
+      : null;
     if (!advLedger) {
       const err = new Error('Selected Vendor Advance ledger not found.');
       err.code = 'LEDGER_NOT_FOUND';
@@ -805,7 +810,7 @@ export async function postAdvancePaymentDraft(companyId, voucherId, userId = nul
 /**
  * List Advance Payment Vouchers & TDS Deduction History.
  */
-export async function listAdvancePaymentsWithHistory(companyId, query = {}) {
+export async function listAdvancePaymentsWithHistory(companyId, query = {}, branchScope = null) {
   const { vendorLedgerId, status, financialYear, fromDate, toDate, page = 1, limit = 50 } = query;
   const filter = {
     company: new mongoose.Types.ObjectId(companyId),
@@ -817,6 +822,9 @@ export async function listAdvancePaymentsWithHistory(companyId, query = {}) {
     ],
   };
 
+  if (branchScope?.isFiltered) {
+    filter.branch = branchScope.mongoFilter;
+  }
   if (vendorLedgerId && mongoose.Types.ObjectId.isValid(vendorLedgerId)) {
     filter.party = new mongoose.Types.ObjectId(vendorLedgerId);
   }
@@ -879,7 +887,7 @@ export async function getAdvancePaymentDetails(companyId, voucherId) {
     throw err;
   }
 
-  const voucher = await Voucher.findOne({ _id: voucherId, company: companyId })
+  const voucher = await Voucher.findOne({ _id: voucherId, company: companyId, isAdvance: true })
     .populate('party', 'name code taxDetails')
     .populate('bankAccount', 'name code')
     .populate('tdsLedger', 'name code')
@@ -919,7 +927,7 @@ export async function getAdvancePaymentDetails(companyId, voucherId) {
 export async function linkPriorAdvanceToPurchaseInvoices(
   companyId,
   partyId,
-  { allocations = [], advanceAdjustments = [], remarks = '', userId = null } = {}
+  { allocations = [], advanceAdjustments = [], remarks = '', userId = null, authorizeVoucher = null } = {}
 ) {
   return executeManualBillAllocation({
     companyId,
@@ -928,5 +936,6 @@ export async function linkPriorAdvanceToPurchaseInvoices(
     advanceAdjustments,
     remarks: remarks || 'Prior advance linked to purchase invoice(s) from TDS Advance Workflow',
     userId,
+    authorizeVoucher,
   });
 }

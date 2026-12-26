@@ -4,6 +4,7 @@ import { execSync } from 'node:child_process';
 import app from './app.js';
 import { env, validateEnv, getMongoTargetSummary } from './config/env.js';
 import { connectDB, scheduleReconnect, classifyDbError } from './config/db.js';
+import { hasSuperAdmin } from './services/bootstrapService.js';
 
 function killProcessOnPort(port) {
   if (process.platform !== 'win32') return;
@@ -118,6 +119,18 @@ async function startServer() {
       console.log(` Database Check: http://localhost:${env.port}/api/health/db`);
     }
     console.log(`====================================================`);
+
+    if (dbReadyAtStartup) {
+      try {
+        if (!(await hasSuperAdmin())) {
+          console.warn(
+            `[Security Warning] No Super Admin exists in database "${dbTarget.databaseName}". Verify MONGODB_URI points to the correct database before running "npm run setup:admin".`
+          );
+        }
+      } catch (checkErr) {
+        console.warn('[Security Warning] Super Admin check could not be completed:', checkErr.message);
+      }
+    }
 
     // Handle graceful shutdown
     const handleShutdown = async (signal) => {

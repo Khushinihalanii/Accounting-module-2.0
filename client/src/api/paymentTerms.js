@@ -11,7 +11,8 @@ export const paymentTermsApi = {
     if (params.limit) query.append('limit', params.limit);
 
     const qs = query.toString();
-    return apiRequest(`/companies/${companyId}/payment-terms${qs ? `?${qs}` : ''}`);
+    // The list answer carries its totals next to `data`
+    return apiRequest(`/companies/${companyId}/payment-terms${qs ? `?${qs}` : ''}`, { envelope: true });
   },
 
   get: (companyId, id) => {

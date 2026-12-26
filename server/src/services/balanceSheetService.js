@@ -8,6 +8,7 @@ import { parseDateBounds } from './dayBookService.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
+import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
 import { getFinancialYearBounds, getFinancialYearLabel } from './invoiceBillingHelper.js';
 
 /**
@@ -227,7 +228,7 @@ export async function getBalanceSheet(companyId, query = {}) {
       const pIdStr = pLedger._id.toString();
       const mov = pnlMovementsMap.get(pIdStr) || { totalDebit: 0, totalCredit: 0 };
       const nature = pLedger.group?.nature || 'Expenses';
-      const openAmt = Number(pLedger.openingBalance) || 0;
+      const openAmt = getLedgerOpeningForScope(pLedger, branchFilter).amount;
       const openType = pLedger.openingBalanceType || (nature === 'Income' ? 'Cr' : 'Dr');
 
       if (nature === 'Income') {
@@ -271,8 +272,9 @@ export async function getBalanceSheet(companyId, query = {}) {
     const group = ledger.group || {};
     const nature = group.nature || 'Assets';
 
+    const openingAmt = getLedgerOpeningForScope(ledger, branchFilter).amount;
     const { closingBalance, closingBalanceType, closingSignedBalance } = calculateClosingBalance(
-      ledger.openingBalance || 0,
+      openingAmt,
       ledger.openingBalanceType || (nature === 'Assets' ? 'Dr' : 'Cr'),
       mov.totalDebit,
       mov.totalCredit
@@ -347,7 +349,6 @@ export async function getBalanceSheet(companyId, query = {}) {
       }
     }
 
-    const openingAmt = Number(ledger.openingBalance) || 0;
     const openingType = ledger.openingBalanceType || (nature === 'Assets' ? 'Dr' : 'Cr');
     const openingSignedDr = openingType === 'Cr' ? -openingAmt : openingAmt;
 

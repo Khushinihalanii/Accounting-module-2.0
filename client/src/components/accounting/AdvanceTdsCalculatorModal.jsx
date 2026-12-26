@@ -22,6 +22,7 @@ import { listLedgers } from '../../api/ledgers.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import { todayInput } from '../../utils/localDate.js';
 
 const formatINR = (val) =>
   new Intl.NumberFormat('en-IN', {
@@ -69,7 +70,7 @@ export default function AdvanceTdsCalculatorModal({
   const [activeTab, setActiveTab] = useState(initialTab); // 'calculator' | 'advances' | 'history'
   const [calculationMode, setCalculationMode] = useState('Normal'); // 'Normal' | 'GrossUp'
   const [transactionDate, setTransactionDate] = useState(
-    () => initialDate || new Date().toISOString().split('T')[0]
+    () => initialDate || todayInput()
   );
   const [amount, setAmount] = useState(initialAmount || 50000);
   const [selectedVendorId, setSelectedVendorId] = useState(partyId || '');
@@ -212,7 +213,9 @@ export default function AdvanceTdsCalculatorModal({
       const aType = (l.accountType || '').toLowerCase();
       const gName = (l.group?.name || l.groupName || '').toLowerCase();
       const name = (l.name || '').toLowerCase();
-      const isBank = aType === 'bank' || gName.includes('bank') || Boolean(l.bankingDetails?.accountNumber);
+      // The bank details of a supplier, buyer or employee are not one of the company's accounts
+      const isParty = ['vendor', 'customer', 'employee'].includes(aType) || /sundry (creditors|debtors)/.test(gName);
+      const isBank = aType === 'bank' || gName.includes('bank') || (!isParty && Boolean(l.bankingDetails?.accountNumber));
       const isCash = aType === 'cash' || gName.includes('cash') || name === 'cash';
       if (paymentMode === 'Bank') return isBank;
       if (paymentMode === 'Cash') return isCash;

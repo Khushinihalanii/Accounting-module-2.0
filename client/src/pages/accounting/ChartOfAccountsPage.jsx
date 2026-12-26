@@ -28,6 +28,7 @@ import {
   ArrowUpDown,
   ChevronsDown,
   ChevronsUp,
+  AlertCircle,
 } from 'lucide-react';
 
 const NATURE_COLORS = {

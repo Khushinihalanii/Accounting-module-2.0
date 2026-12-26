@@ -2,6 +2,36 @@ import mongoose from 'mongoose';
 import Voucher from '../models/Voucher.js';
 import Company from '../models/Company.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
+import { escapeRegex } from '../utils/textInput.js';
+
+const DAY_BOOK_SORT_FIELDS = new Set(['date', 'voucherNumber', 'totalDebit', 'totalCredit', 'status', 'createdAt', '_id']);
+
+function badDate(message) {
+  const err = new Error(message);
+  err.code = 'INVALID_DATE';
+  err.statusCode = 400;
+  return err;
+}
+
+function readDay(value, label, endOfDay) {
+  if (!value || value === 'null' || value === 'undefined') return null;
+  const time = endOfDay ? [23, 59, 59, 999] : [0, 0, 0, 0];
+
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    const [y, m, d] = value.trim().split('-').map(Number);
+    const day = new Date(Date.UTC(y, m - 1, d, ...time));
+    // Date.UTC rolls 2026-02-30 over to March, so the parts must still match
+    if (day.getUTCMonth() !== m - 1 || day.getUTCDate() !== d) {
+      throw badDate(`${label} "${value}" is not a valid date.`);
+    }
+    return day;
+  }
+
+  const dt = typeof value === 'string' || value instanceof Date ? new Date(value) : new Date(NaN);
+  if (isNaN(dt.getTime())) throw badDate(`${label} is not a valid date. Use YYYY-MM-DD.`);
+  dt.setHours(...time);
+  return dt;
+}
 
 /**
  * Format ledger particulars for Day Book display.
@@ -80,35 +110,13 @@ export function formatDayBookParticulars(voucher) {
  * Robust date boundary parser.
  * Handles both date strings (YYYY-MM-DD) and ISO timestamp strings.
  * Ensures the entire span from 00:00:00.000 to 23:59:59.999 is covered.
+ * Blank values mean "no limit"; invalid dates and reversed ranges are refused with a 400 error.
  */
 export function parseDateBounds(fromDateStr, toDateStr) {
-  let from = null;
-  let to = null;
-
-  if (fromDateStr) {
-    if (typeof fromDateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fromDateStr.trim())) {
-      const [y, m, d] = fromDateStr.trim().split('-').map(Number);
-      from = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
-    } else {
-      const dt = new Date(fromDateStr);
-      if (!isNaN(dt.getTime())) {
-        dt.setHours(0, 0, 0, 0);
-        from = dt;
-      }
-    }
-  }
-
-  if (toDateStr) {
-    if (typeof toDateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(toDateStr.trim())) {
-      const [y, m, d] = toDateStr.trim().split('-').map(Number);
-      to = new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999));
-    } else {
-      const dt = new Date(toDateStr);
-      if (!isNaN(dt.getTime())) {
-        dt.setHours(23, 59, 59, 999);
-        to = dt;
-      }
-    }
+  const from = readDay(fromDateStr, 'From date', false);
+  const to = readDay(toDateStr, 'To date', true);
+  if (from && to && from > to) {
+    throw badDate('From date cannot be after To date.');
   }
 
   return { from, to };
@@ -184,12 +192,12 @@ export async function getDayBook(companyId, query = {}) {
     }
   }
 
-  if (status && ['posted', 'draft', 'cancelled'].includes(status.toLowerCase())) {
+  if (typeof status === 'string' && ['posted', 'draft', 'cancelled'].includes(status.toLowerCase())) {
     filter.status = status.toLowerCase();
   }
 
-  if (search && search.trim()) {
-    const term = search.trim();
+  if (typeof search === 'string' && search.trim()) {
+    const term = escapeRegex(search.trim());
     filter.$or = [
       { voucherNumber: { $regex: term, $options: 'i' } },
       { referenceNumber: { $regex: term, $options: 'i' } },
@@ -203,9 +211,10 @@ export async function getDayBook(companyId, query = {}) {
   const skip = (pageNum - 1) * limitNum;
 
   const sortObj = {};
-  sortObj[sortBy] = sortOrder === 'desc' ? -1 : 1;
-  if (sortBy !== '_id') {
-    sortObj.voucherNumber = 1;
+  const sortField = DAY_BOOK_SORT_FIELDS.has(sortBy) ? sortBy : 'date';
+  sortObj[sortField] = sortOrder === 'desc' ? -1 : 1;
+  if (sortField !== '_id') {
+    if (sortField !== 'voucherNumber') sortObj.voucherNumber = 1;
     sortObj._id = 1;
   }
 

@@ -1,9 +1,14 @@
 import mongoose from 'mongoose';
 import VoucherLink from '../models/VoucherLink.js';
 import Voucher from '../models/Voucher.js';
+import VoucherType from '../models/VoucherType.js';
 import InventoryVoucher from '../models/InventoryVoucher.js';
 import StockItem from '../models/StockItem.js';
 import AuditLog from '../models/AuditLog.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
+
+// Money-only vouchers never correspond to a movement of goods
+const NON_STOCK_CATEGORIES = new Set(['payment', 'receipt', 'contra']);
 
 /**
  * Get Voucher Link Register with search & filters
@@ -174,6 +179,12 @@ export async function getUnlinkedCandidates(companyId, { accountingVoucherId, in
       candidateFilter.$or = [{ party: invVoucher.party._id }, { party: null }];
     }
 
+    const moneyTypes = await VoucherType.find({
+      company: compId,
+      category: { $in: [/^payment$/i, /^receipt$/i, /^contra$/i] },
+    }).distinct('_id');
+    candidateFilter.voucherType = { $nin: moneyTypes };
+
     const candidates = await Voucher.find(candidateFilter)
       .populate('voucherType', 'name category')
       .populate('party', 'name code alias')
@@ -193,7 +204,11 @@ export async function getUnlinkedCandidates(companyId, { accountingVoucherId, in
 /**
  * Manually link an existing Accounting Voucher with an existing Inventory Voucher
  */
-export async function manualLinkVouchers(companyId, { accountingVoucherId, inventoryVoucherId }, userId = null) {
+export async function manualLinkVouchers(companyId, ids, userId = null) {
+  return withCompanyBooksLock(companyId, () => manualLinkVouchersLocked(companyId, ids, userId));
+}
+
+async function manualLinkVouchersLocked(companyId, { accountingVoucherId, inventoryVoucherId }, userId) {
   const compId = new mongoose.Types.ObjectId(companyId);
 
   const [accVoucher, invVoucher] = await Promise.all([
@@ -222,6 +237,11 @@ export async function manualLinkVouchers(companyId, { accountingVoucherId, inven
     err.statusCode = 400;
     throw err;
   }
+  if (NON_STOCK_CATEGORIES.has((accVoucher.voucherType?.category || '').toLowerCase())) {
+    const err = new Error(`A ${accVoucher.voucherType.name} voucher cannot be linked to a stock voucher.`);
+    err.statusCode = 400;
+    throw err;
+  }
 
   // Check if either is already linked
   if (accVoucher.linkingStatus === 'linked') {
@@ -239,9 +259,8 @@ export async function manualLinkVouchers(companyId, { accountingVoucherId, inven
   const existingLink = await VoucherLink.findOne({
     accountingVoucher: accVoucher._id,
     inventoryVoucher: invVoucher._id,
-    status: 'linked',
   });
-  if (existingLink) {
+  if (existingLink?.status === 'linked') {
     const err = new Error('These vouchers are already linked together.');
     err.statusCode = 400;
     throw err;
@@ -275,24 +294,30 @@ export async function manualLinkVouchers(companyId, { accountingVoucherId, inven
     });
   }
 
-  const link = new VoucherLink({
-    company: compId,
+  // One record per voucher pair: linking again after an unlink reopens it
+  const link =
+    existingLink ||
+    new VoucherLink({
+      company: compId,
+      accountingVoucher: accVoucher._id,
+      inventoryVoucher: invVoucher._id,
+    });
+  link.set({
     branch: accVoucher.branch || invVoucher.branch || null,
-    accountingVoucher: accVoucher._id,
-    inventoryVoucher: invVoucher._id,
     linkType: 'MANUAL',
     status: 'linked',
     itemMatchSummary,
     linkedBy: userId,
     linkedAt: new Date(),
-    auditHistory: [
-      {
-        action: 'MANUAL_LINK_CREATED',
-        performedBy: userId,
-        timestamp: new Date(),
-        notes: `Manually linked Accounting Voucher ${accVoucher.voucherNumber} with Inventory Voucher ${invVoucher.voucherNumber}`,
-      },
-    ],
+    unlinkReason: null,
+    unlinkedBy: null,
+    unlinkedAt: null,
+  });
+  link.auditHistory.push({
+    action: 'MANUAL_LINK_CREATED',
+    performedBy: userId,
+    timestamp: new Date(),
+    notes: `Manually linked Accounting Voucher ${accVoucher.voucherNumber} with Inventory Voucher ${invVoucher.voucherNumber}`,
   });
 
   await link.save();
@@ -314,7 +339,69 @@ export async function manualLinkVouchers(companyId, { accountingVoucherId, inven
 /**
  * Unlink vouchers
  */
-export async function unlinkVouchers(companyId, linkId, { reason = '' }, userId = null) {
+export async function unlinkVouchers(companyId, linkId, options = {}, userId = null) {
+  return withCompanyBooksLock(companyId, () => unlinkVouchersLocked(companyId, linkId, options, userId));
+}
+
+/**
+ * Closes the links of an accounting voucher that was cancelled or deleted and
+ * frees the linked inventory vouchers.
+ */
+export async function releaseVoucherLinks(companyId, voucherId, userId = null) {
+  const links = await VoucherLink.find({
+    company: companyId,
+    accountingVoucher: voucherId,
+    status: { $in: ['linked', 'partially_linked'] },
+  });
+  for (const link of links) {
+    await closeLink(link, {
+      status: 'reversed',
+      reason: 'Accounting voucher cancelled or deleted',
+      action: 'ACCOUNTING_VOUCHER_REVERSED',
+      userId,
+    });
+  }
+  return links.length;
+}
+
+/** Same as releaseVoucherLinks, for a cancelled inventory voucher. */
+export async function releaseInventoryVoucherLinks(companyId, inventoryVoucherId, reason = '', userId = null) {
+  const links = await VoucherLink.find({
+    company: companyId,
+    inventoryVoucher: inventoryVoucherId,
+    status: { $in: ['linked', 'partially_linked'] },
+  });
+  for (const link of links) {
+    await closeLink(link, {
+      status: 'reversed',
+      reason: `Inventory voucher cancelled: ${reason}`,
+      action: 'INVENTORY_VOUCHER_REVERSED',
+      userId,
+    });
+  }
+  return links.length;
+}
+
+async function closeLink(link, { status, reason, action, userId }) {
+  link.status = status;
+  link.unlinkReason = reason;
+  link.unlinkedBy = userId;
+  link.unlinkedAt = new Date();
+  link.auditHistory.push({ action, performedBy: userId, timestamp: new Date(), notes: reason });
+  await link.save();
+
+  // Only clear references that still point to each other, never a newer link
+  await Voucher.updateOne(
+    { _id: link.accountingVoucher, linkedInventoryVoucher: link.inventoryVoucher },
+    { linkingStatus: 'unlinked', linkedInventoryVoucher: null, linkType: 'NONE' }
+  );
+  await InventoryVoucher.updateOne(
+    { _id: link.inventoryVoucher, linkedAccountingVoucher: link.accountingVoucher },
+    { linkingStatus: 'unlinked', linkedAccountingVoucher: null, linkType: 'NONE' }
+  );
+}
+
+async function unlinkVouchersLocked(companyId, linkId, { reason = '' }, userId) {
   const compId = new mongoose.Types.ObjectId(companyId);
 
   const link = await VoucherLink.findOne({ _id: linkId, company: compId });
@@ -324,34 +411,18 @@ export async function unlinkVouchers(companyId, linkId, { reason = '' }, userId 
     throw err;
   }
 
-  if (link.status === 'unlinked') {
+  if (link.status === 'unlinked' || link.status === 'reversed') {
     const err = new Error('Vouchers are already unlinked.');
     err.statusCode = 400;
     throw err;
   }
 
-  link.status = 'unlinked';
-  link.unlinkReason = (reason || '').trim();
-  link.unlinkedBy = userId;
-  link.unlinkedAt = new Date();
-  link.auditHistory.push({
+  await closeLink(link, {
+    status: 'unlinked',
+    reason: (reason || '').trim() || 'Manual unlinking',
     action: 'VOUCHERS_UNLINKED',
-    performedBy: userId,
-    timestamp: new Date(),
-    notes: reason || 'Manual unlinking',
+    userId,
   });
-  await link.save();
-
-  // Reset references
-  await Voucher.updateOne(
-    { _id: link.accountingVoucher },
-    { linkingStatus: 'unlinked', linkedInventoryVoucher: null, linkType: 'NONE' }
-  );
-
-  await InventoryVoucher.updateOne(
-    { _id: link.inventoryVoucher },
-    { linkingStatus: 'unlinked', linkedAccountingVoucher: null, linkType: 'NONE' }
-  );
 
   return link;
 }

@@ -109,7 +109,7 @@ export default function TransporterFormModal({
     setLoadingMasters(true);
 
     Promise.all([
-      listLedgers(companyId, { limit: 500 }).catch(() => ({ data: [] })),
+      listLedgers(companyId, { limit: 500, isActive: true }).catch(() => ({ data: [] })),
       listBranches(companyId).catch(() => ({ data: [] })),
       costCentresApi.list(companyId, { limit: 200 }).catch(() => ({ data: [] })),
     ])
@@ -355,11 +355,14 @@ export default function TransporterFormModal({
 
   // Select Options
   const ledgerOptions = useMemo(() => {
-    return ledgers.map((l) => ({
+    const linked = [initialTransporter?.freightExpenseLedgerId, initialTransporter?.freightPayableLedgerId].filter(
+      (l, i, all) => l?._id && !ledgers.some((x) => x._id === l._id) && all.findIndex((x) => x?._id === l._id) === i
+    );
+    return [...ledgers, ...linked].map((l) => ({
       value: l._id,
       label: `${l.name} (${l.code || 'Ledger'}) - ${l.group?.name || l.accountType || ''}`,
     }));
-  }, [ledgers]);
+  }, [ledgers, initialTransporter]);
 
   const branchOptions = useMemo(() => {
     return branches.map((b) => ({

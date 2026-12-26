@@ -8,7 +8,22 @@ import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import Branch from '../models/Branch.js';
 import Company from '../models/Company.js';
+import InventoryVoucher from '../models/InventoryVoucher.js';
+import Voucher from '../models/Voucher.js';
+import BreederShedFeedDetail from '../models/BreederShedFeedDetail.js';
+import BreederVaccinationLog from '../models/BreederVaccinationLog.js';
+import BreederUnitConfig from '../models/BreederUnitConfig.js';
+import HatcheryConfig from '../models/HatcheryConfig.js';
+import OperationalBatch from '../models/OperationalBatch.js';
+import { escapeRegex } from '../utils/regex.js';
 import { seedCompanyGstLedgers } from './ledgerService.js';
+import {
+  applyStockMovements,
+  assertStockMasters,
+  assertStockSufficient,
+  removeStockMovements,
+  requireQuantity,
+} from './stockBalanceService.js';
 import {
   MASTER_CODE_CONFIG,
   previewNextCode,
@@ -691,49 +706,88 @@ export async function generateAccountingEntriesFromInventory({
 }
 
 /**
- * Validate stock availability for outward transactions (Sales, Debit Notes)
+ * Purchase -> in, Sales -> out, Credit Note (Sales Return) -> in, Debit Note (Purchase Return) -> out.
+ * Other categories like Payment, Receipt, Contra do not alter stock.
  */
-export async function validateStockAvailability({ companyId, inventoryItems = [], voucherCategory }) {
+function getMovementType(voucherCategory) {
   const cat = (voucherCategory || '').toLowerCase();
-  const isOutward = cat === 'sales' || cat === 'debit note';
+  if (cat === 'purchase' || cat === 'credit note') return 'in';
+  if (cat === 'sales' || cat === 'debit note') return 'out';
+  return null;
+}
 
-  if (!isOutward || !inventoryItems || inventoryItems.length === 0) {
+/**
+ * Checks the stock rows of an accounting voucher before it is posted: items and warehouses
+ * belong to the company, quantities are valid, and no warehouse is left with negative stock.
+ *
+ * `excludeVoucherId` leaves out the stock already moved by the voucher being replaced.
+ * `voucherTotal` (optional) refuses items worth more than the voucher itself.
+ */
+export async function validateStockAvailability({
+  companyId,
+  inventoryItems = [],
+  voucherCategory,
+  excludeVoucherId = null,
+  voucherTotal = null,
+}) {
+  const movementType = getMovementType(voucherCategory);
+  const rows = movementType ? inventoryItems || [] : [];
+  if (rows.length === 0 && !excludeVoucherId) {
     return { isValid: true };
   }
 
-  for (const row of inventoryItems) {
-    const stockItemId = row.stockItem?._id || row.stockItem;
-    if (!stockItemId) continue;
+  const quantities = rows.map((row, i) => requireQuantity(row.quantity, `Item row #${i + 1}: Quantity`));
+  if (rows.length > 0) {
+    const isRepost = excludeVoucherId
+      ? Boolean(await StockMovement.exists({ company: companyId, voucher: excludeVoucherId }))
+      : false;
+    await assertStockMasters(
+      companyId,
+      { itemIds: rows.map((r) => r.stockItem), warehouseIds: rows.map((r) => r.warehouse) },
+      { requireActive: !isRepost }
+    );
+  }
 
-    const item = await StockItem.findOne({ _id: stockItemId, company: companyId }).lean();
-    if (!item) {
-      const err = new Error(`Stock item not found: ${row.itemName || stockItemId}`);
-      err.statusCode = 404;
-      throw err;
-    }
-
-    const requestedQty = Number(row.quantity || 0);
-    const availableQty = Number(item.currentStock || 0);
-
-    if (requestedQty > availableQty) {
+  if (voucherTotal !== null) {
+    const itemsTotal = rows.reduce((sum, r) => sum + (Number(r.totalAmount) || 0), 0);
+    // Up to one rupee may be a round-off entry
+    if (itemsTotal > Number(voucherTotal) + 1) {
       const err = new Error(
-        `Insufficient stock for item "${item.name}" (SKU: ${item.code}). Requested: ${requestedQty}, Available Stock: ${availableQty}. Please adjust quantity or restock.`
+        `Stock items total ₹${itemsTotal.toFixed(2)} but the voucher total is ₹${Number(voucherTotal).toFixed(2)}. Please correct the items or the entries.`
       );
       err.statusCode = 400;
-      err.code = 'INSUFFICIENT_STOCK';
-      err.details = { item: item.name, code: item.code, requested: requestedQty, available: availableQty };
+      err.code = 'ITEMS_TOTAL_MISMATCH';
       throw err;
     }
   }
 
+  await assertStockSufficient(
+    companyId,
+    rows.map((row, i) => ({
+      stockItem: row.stockItem,
+      warehouse: row.warehouse,
+      quantity: movementType === 'in' ? quantities[i] : -quantities[i],
+    })),
+    { excludeMovements: excludeVoucherId ? { voucher: excludeVoucherId } : {} }
+  );
+
   return { isValid: true };
+}
+
+/**
+ * Refuses to cancel or delete a voucher when goods it brought in were already used.
+ */
+export async function assertInventoryReversible(companyId, voucherId) {
+  await assertStockSufficient(companyId, [], {
+    excludeMovements: { voucher: voucherId },
+    action: 'This voucher cannot be cancelled or deleted.',
+  });
 }
 
 /**
  * Post inventory movements atomically when a voucher is posted
  */
 export async function postInventoryMovements({ companyId, branchId, voucher, voucherCategory }) {
-  const cat = (voucherCategory || '').toLowerCase();
   const compId = new mongoose.Types.ObjectId(companyId);
 
   // If draft or no inventory items, do not update actual stock movements
@@ -741,16 +795,7 @@ export async function postInventoryMovements({ companyId, branchId, voucher, vou
     return [];
   }
 
-  // Determine movement direction:
-  // Purchase -> in, Sales -> out, Credit Note (Sales Return) -> in, Debit Note (Purchase Return) -> out
-  let movementType = null;
-  if (cat === 'purchase' || cat === 'credit note') {
-    movementType = 'in';
-  } else if (cat === 'sales' || cat === 'debit note') {
-    movementType = 'out';
-  }
-
-  // Non-inventory categories like Payment, Receipt, Contra do not alter stock
+  const movementType = getMovementType(voucherCategory);
   if (!movementType) {
     return [];
   }
@@ -758,42 +803,29 @@ export async function postInventoryMovements({ companyId, branchId, voucher, vou
   // First purge any existing stock movements for this voucher (if re-posting/updating)
   await revertInventoryMovements(voucher._id);
 
-  const movements = [];
-  for (const item of voucher.inventoryItems) {
-    const stockItemId = item.stockItem?._id || item.stockItem;
-    const warehouseId = item.warehouse?._id || item.warehouse;
+  const movements = voucher.inventoryItems.map((item) => {
     const qty = Number(item.quantity || 0);
     const rate = Number(item.rate || 0);
-    const amount = Number(item.taxableAmount || (qty * rate));
-
-    const mov = await StockMovement.create({
+    return {
       company: compId,
       branch: branchId || voucher.branch || null,
       voucher: voucher._id,
-      voucherType: voucher.voucherType,
+      voucherType: voucher.voucherType?._id || voucher.voucherType,
       voucherNumber: voucher.voucherNumber,
       date: voucher.date,
-      stockItem: stockItemId,
-      warehouse: warehouseId,
+      stockItem: item.stockItem?._id || item.stockItem,
+      warehouse: item.warehouse?._id || item.warehouse,
       movementType,
       quantity: qty,
       rate,
-      amount,
+      amount: Number(item.taxableAmount || qty * rate),
       status: 'posted',
-      narration: item.narration || `${cat.toUpperCase()} #${voucher.voucherNumber}`,
-      createdBy: voucher.createdBy,
-    });
-    movements.push(mov);
+      narration: item.narration || `${voucherCategory.toUpperCase()} #${voucher.voucherNumber}`,
+      createdBy: voucher.createdBy?._id || voucher.createdBy,
+    };
+  });
 
-    // Atomically adjust StockItem.currentStock
-    const stockDelta = movementType === 'in' ? qty : -qty;
-    await StockItem.updateOne(
-      { _id: stockItemId, company: compId },
-      { $inc: { currentStock: stockDelta } }
-    );
-  }
-
-  return movements;
+  return applyStockMovements(compId, movements);
 }
 
 /**
@@ -804,27 +836,48 @@ export async function revertInventoryMovements(voucherId) {
     return;
   }
 
-  const existingMovements = await StockMovement.find({
-    voucher: voucherId,
-    status: 'posted',
-  });
-
-  for (const mov of existingMovements) {
-    // Reverse stock balance on StockItem
-    const reversalDelta = mov.movementType === 'in' ? -mov.quantity : mov.quantity;
-    await StockItem.updateOne(
-      { _id: mov.stockItem, company: mov.company },
-      { $inc: { currentStock: reversalDelta } }
-    );
-  }
-
-  // Delete or mark movements as cancelled
-  await StockMovement.deleteMany({ voucher: voucherId });
+  await removeStockMovements({ voucher: voucherId });
 }
 
 // =========================================================================
 // INVENTORY MASTER CRUD WITH CENTRALIZED AUTO-CODE GENERATION
 // =========================================================================
+
+async function assertUniqueMasterName(Model, companyId, name, label, excludeId = null) {
+  const duplicate = await Model.exists({
+    company: companyId,
+    name: new RegExp(`^${escapeRegex(name, 200)}$`, 'i'),
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  });
+  if (duplicate) {
+    const err = new Error(`${label} "${name}" already exists in this company.`);
+    err.statusCode = 409;
+    err.code = 'DUPLICATE_NAME';
+    throw err;
+  }
+}
+
+function requireMasterNumber(value, label) {
+  const num = value === undefined || value === null || value === '' ? 0 : Number(value);
+  if (!Number.isFinite(num) || num < 0) {
+    const err = new Error(`${label} must be a number and cannot be negative.`);
+    err.statusCode = 400;
+    err.code = 'VALIDATION_ERROR';
+    throw err;
+  }
+  return num;
+}
+
+async function assertMasterUnused(label, checks) {
+  for (const [Model, filter, usedIn] of checks) {
+    if (await Model.exists(filter)) {
+      const err = new Error(`${label} is used in ${usedIn} and cannot be deleted. Mark it inactive instead.`);
+      err.statusCode = 409;
+      err.code = 'MASTER_IN_USE';
+      throw err;
+    }
+  }
+}
 
 // --- 1. WAREHOUSE / GODOWN (Unit-Wise: {UNITPREFIX}-WH-001 or WH-001) ---
 export async function getNextWarehouseCode(companyId, branchId = null) {
@@ -845,6 +898,8 @@ export async function createWarehouse(companyId, data, userId = null) {
     err.code = 'VALIDATION_ERROR';
     throw err;
   }
+
+  await assertUniqueMasterName(Warehouse, companyId, name, 'Warehouse');
 
   const branchId = data.branch || data.branchId || null;
   const saved = await saveWithCodeRetry(
@@ -893,6 +948,7 @@ export async function updateWarehouse(companyId, warehouseId, data, userId = nul
       err.code = 'VALIDATION_ERROR';
       throw err;
     }
+    if (nm !== existing.name) await assertUniqueMasterName(Warehouse, companyId, nm, 'Warehouse', existing._id);
     existing.name = nm;
   }
   if (data.branch !== undefined || data.branchId !== undefined) {
@@ -915,6 +971,37 @@ export async function deleteWarehouse(companyId, warehouseId) {
     err.code = 'NOT_FOUND';
     throw err;
   }
+  const id = existing._id;
+  await assertMasterUnused(`Warehouse "${existing.name}"`, [
+    [StockMovement, { warehouse: id }, 'stock movements'],
+    [
+      InventoryVoucher,
+      {
+        $or: [
+          { 'items.warehouse': id },
+          { 'items.sourceWarehouse': id },
+          { 'items.destinationWarehouse': id },
+          { sourceWarehouse: id },
+          { destinationWarehouse: id },
+        ],
+      },
+      'inventory vouchers',
+    ],
+    [Voucher, { 'inventoryItems.warehouse': id }, 'accounting vouchers'],
+    [StockItem, { defaultWarehouse: id }, 'stock items as their default warehouse'],
+    [BreederShedFeedDetail, { godown: id }, 'breeder feed entries'],
+    [
+      BreederUnitConfig,
+      { $or: ['rawMaterial', 'finishedFeed', 'medicalStore', 'eggStorage'].map((f) => ({ [`warehouses.${f}`]: id })) },
+      'the breeder unit settings',
+    ],
+    [
+      HatcheryConfig,
+      { $or: ['eggColdRoom', 'vaccineStore', 'packingStore', 'docHoldingRoom'].map((f) => ({ [`warehouses.${f}`]: id })) },
+      'the hatchery settings',
+    ],
+    [OperationalBatch, { warehouse: id }, 'operational batches'],
+  ]);
   await Warehouse.deleteOne({ _id: warehouseId, company: companyId });
   return { deleted: true, warehouseId, message: `Warehouse "${existing.name}" (${existing.code}) deleted.` };
 }
@@ -938,6 +1025,8 @@ export async function createStockItem(companyId, data, userId = null) {
     err.code = 'VALIDATION_ERROR';
     throw err;
   }
+  await assertUniqueMasterName(StockItem, companyId, name, 'Stock item');
+  const openingStock = requireMasterNumber(data.openingStock, 'Opening stock');
 
   const saved = await saveWithCodeRetry(
     async (assignedCode) => {
@@ -948,20 +1037,20 @@ export async function createStockItem(companyId, data, userId = null) {
         category: data.category && mongoose.Types.ObjectId.isValid(data.category) ? data.category : null,
         uom: data.uom && mongoose.Types.ObjectId.isValid(data.uom) ? data.uom : null,
         hsnCode: (data.hsnCode || '').trim(),
-        gstRate: Math.max(0, Number(data.gstRate ?? 18)),
+        gstRate: requireMasterNumber(data.gstRate ?? 18, 'GST rate'),
         defaultWarehouse:
           data.defaultWarehouse && mongoose.Types.ObjectId.isValid(data.defaultWarehouse) ? data.defaultWarehouse : null,
         purchaseAccount:
           data.purchaseAccount && mongoose.Types.ObjectId.isValid(data.purchaseAccount) ? data.purchaseAccount : null,
         salesAccount: data.salesAccount && mongoose.Types.ObjectId.isValid(data.salesAccount) ? data.salesAccount : null,
-        standardPurchaseRate: Math.max(0, Number(data.standardPurchaseRate || 0)),
-        standardSellingRate: Math.max(0, Number(data.standardSellingRate || 0)),
+        standardPurchaseRate: requireMasterNumber(data.standardPurchaseRate, 'Purchase rate'),
+        standardSellingRate: requireMasterNumber(data.standardSellingRate, 'Selling rate'),
         costingMethod: ['FIFO', 'Weighted Average', 'Standard Cost'].includes(data.costingMethod)
           ? data.costingMethod
           : 'FIFO',
-        openingStock: Math.max(0, Number(data.openingStock || 0)),
-        openingRate: Math.max(0, Number(data.openingRate || 0)),
-        currentStock: Math.max(0, Number(data.openingStock || 0)),
+        openingStock,
+        openingRate: requireMasterNumber(data.openingRate, 'Opening rate'),
+        currentStock: openingStock,
         status: data.status === 'inactive' ? 'inactive' : 'active',
         createdBy: userId,
         updatedBy: userId,
@@ -1003,6 +1092,7 @@ export async function updateStockItem(companyId, itemId, data, userId = null) {
       err.code = 'VALIDATION_ERROR';
       throw err;
     }
+    if (nm !== existing.name) await assertUniqueMasterName(StockItem, companyId, nm, 'Stock item', existing._id);
     existing.name = nm;
   }
   if (data.category !== undefined) {
@@ -1012,16 +1102,16 @@ export async function updateStockItem(companyId, itemId, data, userId = null) {
     existing.uom = data.uom && mongoose.Types.ObjectId.isValid(data.uom) ? data.uom : null;
   }
   if (data.hsnCode !== undefined) existing.hsnCode = (data.hsnCode || '').trim();
-  if (data.gstRate !== undefined) existing.gstRate = Math.max(0, Number(data.gstRate) || 0);
+  if (data.gstRate !== undefined) existing.gstRate = requireMasterNumber(data.gstRate, 'GST rate');
   if (data.defaultWarehouse !== undefined) {
     existing.defaultWarehouse =
       data.defaultWarehouse && mongoose.Types.ObjectId.isValid(data.defaultWarehouse) ? data.defaultWarehouse : null;
   }
   if (data.standardPurchaseRate !== undefined) {
-    existing.standardPurchaseRate = Math.max(0, Number(data.standardPurchaseRate) || 0);
+    existing.standardPurchaseRate = requireMasterNumber(data.standardPurchaseRate, 'Purchase rate');
   }
   if (data.standardSellingRate !== undefined) {
-    existing.standardSellingRate = Math.max(0, Number(data.standardSellingRate) || 0);
+    existing.standardSellingRate = requireMasterNumber(data.standardSellingRate, 'Selling rate');
   }
   if (data.status && ['active', 'inactive'].includes(data.status)) existing.status = data.status;
   existing.updatedBy = userId;
@@ -1042,6 +1132,22 @@ export async function deleteStockItem(companyId, itemId) {
     err.code = 'NOT_FOUND';
     throw err;
   }
+  const id = existing._id;
+  if (existing.currentStock !== 0) {
+    const err = new Error(
+      `Stock item "${existing.name}" still has ${existing.currentStock} in stock and cannot be deleted. Mark it inactive instead.`
+    );
+    err.statusCode = 409;
+    err.code = 'MASTER_IN_USE';
+    throw err;
+  }
+  await assertMasterUnused(`Stock item "${existing.name}"`, [
+    [StockMovement, { stockItem: id }, 'stock movements'],
+    [InventoryVoucher, { 'items.stockItem': id }, 'inventory vouchers'],
+    [Voucher, { 'inventoryItems.stockItem': id }, 'accounting vouchers'],
+    [BreederShedFeedDetail, { feedItem: id }, 'breeder feed entries'],
+    [BreederVaccinationLog, { medicineItem: id }, 'breeder vaccination entries'],
+  ]);
   await StockItem.deleteOne({ _id: itemId, company: companyId });
   return { deleted: true, itemId, message: `Stock item "${existing.name}" (${existing.code}) deleted.` };
 }
@@ -1123,6 +1229,7 @@ export async function deleteUom(companyId, uomId) {
     err.code = 'NOT_FOUND';
     throw err;
   }
+  await assertMasterUnused(`Unit "${existing.name}"`, [[StockItem, { uom: existing._id }, 'stock items']]);
   await UnitOfMeasurement.deleteOne({ _id: uomId, company: companyId });
   return { deleted: true, uomId, message: `UOM "${existing.name}" (${existing.code || existing.symbol}) deleted.` };
 }
@@ -1200,6 +1307,10 @@ export async function deleteItemCategory(companyId, catId) {
     err.code = 'NOT_FOUND';
     throw err;
   }
+  await assertMasterUnused(`Item category "${existing.name}"`, [
+    [StockItem, { category: existing._id }, 'stock items'],
+    [ItemCategory, { parent: existing._id }, 'other categories as their parent'],
+  ]);
   await ItemCategory.deleteOne({ _id: catId, company: companyId });
   return { deleted: true, catId, message: `Item category "${existing.name}" (${existing.code}) deleted.` };
 }

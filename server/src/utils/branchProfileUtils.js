@@ -70,11 +70,43 @@ export function resolveFpoCode(company) {
 }
 
 /**
- * Builds the read-only FPO profile snapshot derived from a Company (FPO Master) document.
+ * Builds the read-only FPO profile shown on a branch from an FPO Master record.
+ * Fields that are empty in the FPO Master stay empty.
+ */
+export function extractFpoMasterSnapshot(fpo) {
+  if (!fpo) return null;
+  const gstin = (fpo.gstin || '').trim().toUpperCase();
+  return {
+    fpoSource: 'fpo_master',
+    fpoStatus: fpo.status || 'active',
+    fpoId: fpo._id,
+    fpoCode: (fpo.fpoCode || '').trim().toUpperCase(),
+    fpoName: (fpo.fpoName || '').trim(),
+    registeredUnder: (fpo.registeredUnder || '').trim(),
+    dateOfIncorporation: fpo.dateOfIncorporation || null,
+    cinNumber: (fpo.cinOrRegNo || '').trim().toUpperCase(),
+    pan: (fpo.pan || '').trim().toUpperCase(),
+    tanNumber: (fpo.tan || '').trim().toUpperCase(),
+    gstRegistrationType: gstin ? 'Regular' : 'Unregistered',
+    gstin,
+    pfRegistrationCode: (fpo.pfRegistrationCode || '').trim(),
+    esicRegistrationCode: (fpo.esicRegistrationCode || '').trim(),
+    // FPO Master keeps one Professional Tax No. (the organization's); it has no employer number.
+    ptOrganizationNo: (fpo.professionalTaxNo || '').trim(),
+    ptEmployerNo: '',
+    registeredAddress: (fpo.registeredAddress || '').trim(),
+    fpoLogo: (fpo.logo?.url || '').trim(),
+  };
+}
+
+/**
+ * Builds the same profile from a Company document, for branches saved before the FPO Master link.
  */
 export function extractFpoProfileSnapshot(company) {
   if (!company) return null;
   return {
+    fpoSource: 'company',
+    fpoStatus: 'active',
     fpoId: company._id,
     fpoCode: resolveFpoCode(company),
     fpoName: (company.name || '').trim(),
@@ -95,20 +127,22 @@ export function extractFpoProfileSnapshot(company) {
 }
 
 /**
- * Decorates a serialized Branch object with resolved FPO fields and effective inherited/overridden logo.
+ * Decorates a serialized Branch object with its linked FPO profile and effective inherited/overridden logo.
  */
-export function enrichBranchResponse(branchObj, fpoDoc = null) {
+export function enrichBranchResponse(branchObj, fpo = null) {
   if (!branchObj) return branchObj;
-  const fpo = fpoDoc || (branchObj.fpoId && typeof branchObj.fpoId === 'object' ? branchObj.fpoId : null);
-  const fpoLogo = (fpo?.logo || branchObj.fpoLogo || '').trim();
+  const fpoLogo = fpo?.fpoLogo || '';
   const useFpoLogo = branchObj.useFpoLogo !== false && !branchObj.logo;
   const effectiveLogo = useFpoLogo ? fpoLogo : (branchObj.logo || fpoLogo || '');
 
   return {
     ...branchObj,
-    fpoId: fpo?._id || branchObj.fpoId || branchObj.company,
-    fpoCode: branchObj.fpoCode || resolveFpoCode(fpo || { _id: branchObj.fpoId || branchObj.company }),
-    fpoName: branchObj.fpoName || fpo?.name || '',
+    fpoId: fpo?.fpoId || branchObj.fpoId || branchObj.company,
+    fpoSource: fpo?.fpoSource || '',
+    fpoStatus: fpo?.fpoStatus || '',
+    fpoGstin: fpo?.gstin || '',
+    fpoCode: branchObj.fpoCode || fpo?.fpoCode || '',
+    fpoName: branchObj.fpoName || fpo?.fpoName || '',
     registeredUnder: branchObj.registeredUnder || fpo?.registeredUnder || '',
     dateOfIncorporation: branchObj.dateOfIncorporation || fpo?.dateOfIncorporation || null,
     cinNumber: branchObj.cinNumber || fpo?.cinNumber || '',
@@ -118,7 +152,7 @@ export function enrichBranchResponse(branchObj, fpoDoc = null) {
     esicRegistrationCode: branchObj.esicRegistrationCode || fpo?.esicRegistrationCode || '',
     ptOrganizationNo: branchObj.ptOrganizationNo || fpo?.ptOrganizationNo || '',
     ptEmployerNo: branchObj.ptEmployerNo || fpo?.ptEmployerNo || '',
-    registeredAddress: branchObj.registeredAddress || fpo?.address || '',
+    registeredAddress: branchObj.registeredAddress || fpo?.registeredAddress || '',
     officeAddress: branchObj.officeAddress || branchObj.address || '',
     address: branchObj.address || branchObj.officeAddress || '',
     district: branchObj.district || branchObj.city || '',

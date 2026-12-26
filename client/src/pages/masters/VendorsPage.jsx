@@ -206,7 +206,7 @@ export default function VendorsPage() {
       <VendorFormModal isOpen={formOpen} onClose={() => setFormOpen(false)} companyId={companyId} initialVendor={editTarget} onSuccess={() => { notify.success(editTarget ? 'Supplier Profile updated.' : 'Supplier Profile created.'); fetchSuppliers(); }} />
       <VendorDisplayModal isOpen={Boolean(viewTarget)} onClose={() => setViewTarget(null)} vendor={viewTarget} />
       <Modal isOpen={Boolean(deleteTarget)} onClose={() => !deleting && setDeleteTarget(null)} title="Delete Supplier Profile" maxWidth="440px">
-        <div style={{ padding: '1.2rem 1.5rem', fontSize: '0.9rem' }}>Are you sure you want to delete <strong>{deleteTarget?.vendorName}</strong> ({deleteTarget?.accountingCode || deleteTarget?.vendorCode})?</div>
+        <div style={{ padding: '1.2rem 1.5rem', fontSize: '0.9rem' }}>Are you sure you want to delete <strong>{deleteTarget?.vendorName}</strong> ({deleteTarget?.accountingCode || deleteTarget?.vendorCode})? Its ledger stays in the Chart of Accounts as inactive.</div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.55rem', padding: '0.8rem 1.5rem', borderTop: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
           <button type="button" className="btn btn-secondary" disabled={deleting} onClick={() => setDeleteTarget(null)}>Cancel</button>
           <button type="button" className="btn btn-primary" disabled={deleting} style={{ backgroundColor: '#dc2626', borderColor: '#dc2626' }} onClick={handleConfirmDelete}>{deleting ? 'Deleting...' : 'Delete'}</button>

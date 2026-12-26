@@ -432,7 +432,6 @@ export const ERP_MODULES = [
     name: 'Village Mapping',
     description: 'Manage FPO Village Master, geographical hierarchy, FPO/Branch mapping history, and migration readiness',
     category: 'FPO Management',
-    superAdminOnly: true,
     actions: [
       { key: 'read', actionType: 'view', name: 'View Villages', description: 'View Village Master records and mapping history' },
       { key: 'create', actionType: 'create', name: 'Create Villages', description: 'Create new Village Master entries and import from Excel/CSV' },
@@ -699,7 +698,7 @@ export function expandEffectivePermissions(permissions = [], { legacyAliasExpand
  * Sensitive administrative modules excluded from custom role permission selection.
  * These modules cannot be granted via custom roles to prevent unauthorized administrative escalation.
  */
-export const CUSTOM_ROLE_EXCLUDED_MODULES = ['system_settings', 'groups', 'crm', 'village'];
+export const CUSTOM_ROLE_EXCLUDED_MODULES = ['system_settings', 'groups', 'crm'];
 
 export const PLANNED_MODULE_IDS = [
   'inventory_management',
@@ -712,7 +711,7 @@ export const PLANNED_MODULE_IDS = [
   'crm',
 ];
 
-export const SUPER_ADMIN_ONLY_MODULES = ['system_settings', 'groups', 'crm', 'village'];
+export const SUPER_ADMIN_ONLY_MODULES = ['system_settings', 'groups', 'crm'];
 
 export const SUPER_ADMIN_ONLY_PERMISSIONS = [
   'companies.create',
@@ -779,9 +778,10 @@ export const HATCHERY_ALL_PERMISSIONS = Array.from(
 );
 
 /**
- * Explicit platform, Breeder, and Hatchery permissions assigned to the fixed Super Admin role.
- * Strictly excludes financial accounting, branch, voucher, ledger, report, inventory,
- * purchasing, sales, production, and HR access.
+ * The complete permission set of the fixed Super Admin role: companies, groups, users, roles
+ * and system settings. Operational modules (accounting, Breeder, Hatchery, CRM, FPO, villages,
+ * inventory, HR and so on) are deliberately absent; the API gate in middleware/auth.js enforces
+ * the same boundary.
  */
 export const SUPER_ADMIN_PLATFORM_PERMISSIONS = [
   'companies.read',
@@ -800,38 +800,9 @@ export const SUPER_ADMIN_PLATFORM_PERMISSIONS = [
   'roles.create',
   'roles.update',
   'roles.delete',
-  'crm.read',
-  'crm.create',
-  'crm.update',
-  'crm.delete',
-  'crm.export',
-  'crm.import',
-  'crm.manage',
   'system_settings.read',
   'system_settings.update',
   'system_settings.manage',
-  'fpo.read',
-  'fpo.create',
-  'fpo.update',
-  'fpo.disable',
-  'fpo.manage',
-  'fpo_branch_mapping.read',
-  'fpo_branch_mapping.create',
-  'fpo_branch_mapping.update',
-  'fpo_branch_mapping.disable',
-  'fpo_branch_mapping.manage',
-  'village.read',
-  'village.create',
-  'village.update',
-  'village.disable',
-  'village.manage',
-  'village_master.read',
-  'village_master.create',
-  'village_master.update',
-  'village_master.disable',
-  'village_master.manage',
-  ...BREEDER_ALL_PERMISSIONS,
-  ...HATCHERY_ALL_PERMISSIONS,
 ];
 
 export const FINANCIAL_ACCOUNTING_MODULE_IDS = [
@@ -2241,16 +2212,15 @@ export const ERP_MODULE_TREE = [
       {
         id: 'village_mapping',
         name: 'Village Mapping',
-        superAdminOnly: true,
         features: [
           {
             id: 'village_master_feature',
             name: 'Village Master, Mapping History & Excel Migration',
             operations: [
-              op('view', 'village.read', 'View Villages & Mapping History (Super Admin)'),
-              op('create', 'village.create', 'Create & Import Villages (Super Admin)'),
-              op('edit', 'village.update', 'Edit & Reassign Villages (Super Admin)'),
-              op('delete', 'village.disable', 'Activate / Deactivate Villages (Super Admin)'),
+              op('view', 'village.read', 'View Villages & Mapping History'),
+              op('create', 'village.create', 'Create & Import Villages'),
+              op('edit', 'village.update', 'Edit & Reassign Villages'),
+              op('delete', 'village.disable', 'Activate / Deactivate Villages'),
             ],
           },
         ],

@@ -30,6 +30,7 @@ import {
   ChevronRight,
   ChevronDown,
 } from 'lucide-react';
+import { todayInput } from '../../utils/localDate.js';
 
 function formatCurrency(val, symbol = '₹') {
   const num = Number(val || 0);
@@ -69,7 +70,7 @@ export default function CashFlowPage() {
 
   const [toDate, setToDate] = useState(() => {
     if (searchParams.get('toDate')) return searchParams.get('toDate');
-    return new Date().toISOString().split('T')[0];
+    return todayInput();
   });
 
   const [preset, setPreset] = useState('current_fy');

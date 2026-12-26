@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import Branch from '../models/Branch.js';
+import Voucher from '../models/Voucher.js';
 import AuditLog from '../models/AuditLog.js';
 import { getClientIp } from '../utils/tenantScope.js';
 import {
@@ -18,6 +19,8 @@ import {
   getNextLedgerCode,
   allocateNextLedgerCode,
   resolveLedgerPrefix,
+  inferPartyAccountType,
+  withLedgerMasterLock,
 } from '../services/ledgerService.js';
 import {
   syncSequenceFloor,
@@ -28,7 +31,67 @@ import {
   syncLedgerToPartyMaster,
   unlinkPartyFromDeletedLedger,
 } from '../services/partySyncService.js';
+import { hasEffectivePermission, resolveAuthorizedBranchReadFilter } from '../utils/branchAccess.js';
+import { requireMoney } from '../utils/money.js';
+import { cleanName, nameKey, nameMatcher, withTextFields } from '../utils/textInput.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+
+const ACCOUNT_TYPES = ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'];
+const LEDGER_TEXT_FIELDS = ['alias', 'code', 'description', 'paymentTerms', 'hsnSacCode'];
+const MAILING_TEXT_FIELDS = [
+  'name', 'contactPerson', 'address', 'addressLine2', 'country', 'state', 'city', 'pincode',
+  'phone', 'mobile', 'alternateNumber', 'email', 'website',
+];
+const BANKING_TEXT_FIELDS = [
+  'accountHolderName', 'accountNumber', 'ifscCode', 'bankName', 'branchName', 'bsrCode',
+  'bankAccountType', 'chequeBookName', 'chequeFrom', 'chequeTo',
+];
+const TAX_TEXT_FIELDS = ['legalName', 'tradeName', 'panNumber', 'gstin', 'tdsSection', 'taxSubtype'];
+
+function readLedgerBody(rawBody) {
+  const body = withTextFields(rawBody || {}, LEDGER_TEXT_FIELDS);
+  body.mailingDetails = withTextFields(body.mailingDetails, MAILING_TEXT_FIELDS);
+  body.bankingDetails = withTextFields(body.bankingDetails, BANKING_TEXT_FIELDS);
+  body.taxDetails = withTextFields(body.taxDetails, TAX_TEXT_FIELDS);
+  return body;
+}
+
+function badRequest(message, code) {
+  const err = new Error(message);
+  err.code = code;
+  err.statusCode = 400;
+  return err;
+}
+
+function readCreditLimitAction(value) {
+  if (!['none', 'warning', 'block'].includes(value)) {
+    throw badRequest('Credit limit action must be none, warning or block.', 'INVALID_CREDIT_LIMIT_ACTION');
+  }
+  return value;
+}
+
+const BALANCE_FIELDS = [
+  'openingBalance', 'openingBalanceType', 'openingInScope', 'totalDebit', 'totalCredit',
+  'closingBalance', 'closingBalanceType', 'closingSignedBalance', 'creditLimit',
+];
+
+/** Users who may only pick ledgers (no "View Ledgers" right) get the names without the amounts. */
+function hideBalancesUnlessAllowed(req, ledger) {
+  if (req.isSuperAdmin || hasEffectivePermission(req, 'ledgers.read')) return ledger;
+  const visible = { ...ledger };
+  BALANCE_FIELDS.forEach((field) => delete visible[field]);
+  return visible;
+}
+
+/** Branches whose vouchers count in the balances shown to this user (same rule as the reports). */
+async function getBalanceScope(req, companyId) {
+  try {
+    return await resolveAuthorizedBranchReadFilter(req, companyId, req.headers['x-branch-id'] || '');
+  } catch {
+    // A stale branch selection must not break ledger pickers; use everything the user may see.
+    return resolveAuthorizedBranchReadFilter(req, companyId, '');
+  }
+}
 
 async function validateCompanyBranchRef(companyId, branchId) {
   if (!branchId) return null;
@@ -90,7 +153,7 @@ export async function listLedgers(req, res, next) {
   try {
     const { companyId } = req.params;
     const {
-      search = '',
+      search: rawSearch = '',
       groupId = '',
       nature = '',
       accountType = '',
@@ -103,6 +166,9 @@ export async function listLedgers(req, res, next) {
       fromDate,
       toDate,
     } = req.query;
+
+    const search = typeof rawSearch === 'string' ? rawSearch : '';
+    const balanceScope = await getBalanceScope(req, companyId);
 
     // Ensure predefined ledgers (Cash, P&L) and standard GST ledgers exist for this company
     const count = await Ledger.countDocuments({ company: companyId });
@@ -177,14 +243,9 @@ export async function listLedgers(req, res, next) {
       const groupIds = groupsWithNature.map((g) => g._id);
 
       if (filter.group) {
-        // If both groupId and nature are provided, check intersection
-        if (!groupIds.some((id) => id.toString() === filter.group.toString())) {
-          return successResponse(res, {
-            ledgers: [],
-            total: 0,
-            stats: await calculateLedgerStats(companyId),
-          });
-        }
+        // Both a group and a nature were given: keep only groups that satisfy both
+        const wanted = new Set((filter.group.$in || [filter.group]).map(String));
+        filter.group = { $in: groupIds.filter((id) => wanted.has(String(id))) };
       } else {
         filter.group = { $in: groupIds };
       }
@@ -211,16 +272,20 @@ export async function listLedgers(req, res, next) {
 
     let ledgers;
     if (page && limit) {
-      const p = Math.max(1, parseInt(page, 10));
-      const l = Math.max(1, Math.min(1000, parseInt(limit, 10)));
+      const p = Math.max(1, parseInt(page, 10) || 1);
+      const l = Math.max(1, Math.min(1000, parseInt(limit, 10) || 50));
       ledgers = await query.skip((p - 1) * l).limit(l);
     } else {
       ledgers = await query;
     }
 
-    const movements = await getLedgerVoucherMovements(companyId, { fromDate, toDate });
-    const enrichedLedgers = ledgers.map((l) => enrichLedgerWithBalances(l, movements));
-    const stats = await calculateLedgerStats(companyId, movements);
+    const movements = await getLedgerVoucherMovements(companyId, { fromDate, toDate, branchFilter: balanceScope });
+    const enrichedLedgers = ledgers.map((l) =>
+      hideBalancesUnlessAllowed(req, enrichLedgerWithBalances(l, movements, balanceScope))
+    );
+    const stats = hasEffectivePermission(req, 'ledgers.read')
+      ? await calculateLedgerStats(companyId, movements, balanceScope)
+      : null;
 
     return successResponse(res, {
       ledgers: enrichedLedgers,
@@ -262,10 +327,11 @@ export async function getLedger(req, res, next) {
       return errorResponse(res, 'Ledger not found.', 'NOT_FOUND', 404);
     }
 
-    const movements = await getLedgerVoucherMovements(companyId, { ledgerIds: [id] });
-    const enriched = enrichLedgerWithBalances(ledger, movements);
+    const balanceScope = await getBalanceScope(req, companyId);
+    const movements = await getLedgerVoucherMovements(companyId, { ledgerIds: [id], branchFilter: balanceScope });
+    const enriched = enrichLedgerWithBalances(ledger, movements, balanceScope);
 
-    return successResponse(res, { ledger: enriched });
+    return successResponse(res, { ledger: hideBalancesUnlessAllowed(req, enriched) });
   } catch (error) {
     next(error);
   }
@@ -275,10 +341,15 @@ export async function getLedger(req, res, next) {
  * Create a new ledger
  */
 export async function createLedger(req, res, next) {
+  return withLedgerMasterLock(req.params.companyId, () => createLedgerLocked(req, res, next));
+}
+
+async function createLedgerLocked(req, res, next) {
   try {
     const { companyId } = req.params;
+    const body = readLedgerBody(req.body);
     const {
-      name,
+      name: rawName,
       alias,
       code,
       accountType = 'General Ledger',
@@ -296,9 +367,10 @@ export async function createLedger(req, res, next) {
       defaultCreditPeriod,
       costCentresApplicable,
       isActive = true,
-    } = req.body;
+    } = body;
 
-    if (!name || !name.trim()) {
+    const name = cleanName(rawName, 'Ledger name');
+    if (!name) {
       return errorResponse(res, 'Ledger name is required.', 'NAME_REQUIRED', 400);
     }
 
@@ -315,7 +387,7 @@ export async function createLedger(req, res, next) {
     // Duplicate name check within company (case-insensitive)
     const existing = await Ledger.findOne({
       company: companyId,
-      name: { $regex: new RegExp(`^${name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      name: { $regex: nameMatcher(name) },
     });
     if (existing) {
       return errorResponse(
@@ -329,18 +401,17 @@ export async function createLedger(req, res, next) {
     // Validate that group belongs to the company
     const groupDoc = await validateLedgerGroup(companyId, groupId);
 
-    const numBalance = Number(openingBalance) || 0;
-    if (numBalance < 0) {
-      return errorResponse(res, 'Opening balance amount must be zero or positive.', 'INVALID_OPENING_BALANCE', 400);
-    }
+    const numBalance = requireMoney(openingBalance, 'Opening balance');
+    const creditLimit = requireMoney(body.creditLimit, 'Credit limit');
 
     if (!['Dr', 'Cr'].includes(openingBalanceType)) {
       return errorResponse(res, 'Opening balance type must be either "Dr" or "Cr".', 'INVALID_BALANCE_TYPE', 400);
     }
 
-    const normalizedAccountType = ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(accountType)
-      ? accountType
-      : 'General Ledger';
+    let normalizedAccountType = ACCOUNT_TYPES.includes(accountType) ? accountType : 'General Ledger';
+    if (normalizedAccountType === 'General Ledger') {
+      normalizedAccountType = (await inferPartyAccountType(companyId, groupDoc)) || normalizedAccountType;
+    }
 
     let finalCode = (code || '').trim().toUpperCase();
     const shouldAutoGenerate = Boolean(req.body.autoGenerateCode) || !finalCode;
@@ -381,9 +452,7 @@ export async function createLedger(req, res, next) {
       name: name.trim(),
       alias: (alias || '').trim(),
       code: finalCode,
-      accountType: ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(accountType)
-        ? accountType
-        : 'General Ledger',
+      accountType: normalizedAccountType,
       branch: validatedBranchId,
       paymentTerms: (paymentTerms || '').trim(),
       groupMapping: validatedGroupMapping,
@@ -435,9 +504,11 @@ export async function createLedger(req, res, next) {
       },
       maintainBalancesBillByBill: Boolean(maintainBalancesBillByBill),
       defaultCreditPeriod: Math.max(0, parseInt(defaultCreditPeriod, 10) || 0),
-      creditLimit: Math.max(0, Number(req.body.creditLimit) || 0),
+      creditLimit,
+      ...(body.creditLimitAction ? { creditLimitAction: readCreditLimitAction(body.creditLimitAction) } : {}),
+      ...(typeof body.allowCreditOverride === 'boolean' ? { allowCreditOverride: body.allowCreditOverride } : {}),
       costCentresApplicable: Boolean(costCentresApplicable),
-      hsnSacCode: (req.body.hsnSacCode || '').trim(),
+      hsnSacCode: (body.hsnSacCode || '').trim(),
       isSystem: false,
       isActive: Boolean(isActive),
     });
@@ -489,6 +560,10 @@ export async function createLedger(req, res, next) {
  * Bulk create multiple ledgers
  */
 export async function createMultipleLedgers(req, res, next) {
+  return withLedgerMasterLock(req.params.companyId, () => createMultipleLedgersLocked(req, res, next));
+}
+
+async function createMultipleLedgersLocked(req, res, next) {
   try {
     const { companyId } = req.params;
     const { ledgers } = req.body;
@@ -504,7 +579,7 @@ export async function createMultipleLedgers(req, res, next) {
     // Check for in-payload duplicate names
     const seenNames = new Set();
     for (const item of ledgers) {
-      const trimmed = (item.name || '').trim().toLowerCase();
+      const trimmed = nameKey(cleanName(item?.name, 'Ledger name'));
       if (!trimmed) {
         return errorResponse(res, 'All ledgers in the batch must have a valid name.', 'NAME_REQUIRED', 400);
       }
@@ -519,46 +594,82 @@ export async function createMultipleLedgers(req, res, next) {
       seenNames.add(trimmed);
     }
 
-    // Validate and prepare records
-    const createdDocs = [];
-    for (const item of ledgers) {
+    // Check every row before anything is saved, so a bad row never leaves half a batch behind
+    const prepared = [];
+    const seenCodes = new Set();
+    for (const rawItem of ledgers) {
+      const item = withTextFields(rawItem, ['alias', 'code']);
+      const name = cleanName(item.name);
       if (!item.group) {
-        return errorResponse(res, `Ledger "${item.name}" is missing an Accounting Group.`, 'GROUP_REQUIRED', 400);
+        return errorResponse(res, `Ledger "${name}" is missing an Accounting Group.`, 'GROUP_REQUIRED', 400);
+      }
+      const groupDoc = await validateLedgerGroup(companyId, item.group);
+
+      if (await Ledger.exists({ company: companyId, name: { $regex: nameMatcher(name) } })) {
+        return errorResponse(
+          res,
+          `A ledger named "${name}" already exists in this company. No ledgers were created.`,
+          'DUPLICATE_LEDGER_NAME',
+          400
+        );
       }
 
-      await validateLedgerGroup(companyId, item.group);
+      if (item.openingBalanceType && !['Dr', 'Cr'].includes(item.openingBalanceType)) {
+        return errorResponse(res, `"${name}": opening balance type must be Dr or Cr.`, 'INVALID_BALANCE_TYPE', 400);
+      }
 
-      const bal = Number(item.openingBalance) || 0;
-      const balType = ['Dr', 'Cr'].includes(item.openingBalanceType) ? item.openingBalanceType : 'Dr';
+      let accountType = ACCOUNT_TYPES.includes(item.accountType) ? item.accountType : 'General Ledger';
+      if (accountType === 'General Ledger') {
+        accountType = (await inferPartyAccountType(companyId, groupDoc)) || accountType;
+      }
 
-      const itemCode = (item.code || '').trim().toUpperCase();
-      const resolvedItemType = ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(item.accountType)
-        ? item.accountType
-        : 'General Ledger';
-      const finalItemCode = (item.autoGenerateCode || !itemCode)
-        ? await allocateNextLedgerCode(companyId, resolvedItemType)
-        : itemCode;
+      const code = item.autoGenerateCode ? '' : (item.code || '').trim().toUpperCase();
+      if (code) {
+        const codeTaken = seenCodes.has(code) || (await Ledger.findOne({ company: companyId, code })
+          .collation({ locale: 'en', strength: 2 })
+          .select('_id')
+          .lean());
+        if (codeTaken) {
+          return errorResponse(res, `Account code "${code}" is already in use. No ledgers were created.`, 'DUPLICATE_LEDGER_CODE', 400);
+        }
+        seenCodes.add(code);
+      }
 
-      const created = await Ledger.create({
+      prepared.push({
         company: companyId,
-        name: item.name.trim(),
+        name,
         alias: (item.alias || '').trim(),
-        code: finalItemCode,
-        accountType: resolvedItemType,
-        group: item.group,
-        openingBalance: Math.max(0, bal),
-        openingBalanceType: balType,
+        code,
+        accountType,
+        group: groupDoc._id,
+        openingBalance: requireMoney(item.openingBalance, `"${name}": opening balance`),
+        openingBalanceType: item.openingBalanceType || 'Dr',
         isSystem: false,
         maintainBalancesBillByBill: Boolean(item.maintainBalancesBillByBill),
         defaultCreditPeriod: Math.max(0, parseInt(item.defaultCreditPeriod, 10) || 0),
         costCentresApplicable: Boolean(item.costCentresApplicable),
       });
+    }
 
-      if (['Customer', 'Vendor'].includes(created.accountType)) {
-        await syncLedgerToPartyMaster(created, { userId: req.user?._id || null });
+    const createdDocs = [];
+    try {
+      for (const data of prepared) {
+        const created = await Ledger.create({
+          ...data,
+          code: data.code || (await allocateNextLedgerCode(companyId, data.accountType)),
+        });
+        createdDocs.push(created);
+        if (['Customer', 'Vendor'].includes(created.accountType)) {
+          await syncLedgerToPartyMaster(created, { userId: req.user?._id || null });
+        }
       }
-
-      createdDocs.push(created);
+    } catch (createError) {
+      // Undo only the ledgers this request has just added
+      for (const doc of createdDocs) {
+        await Ledger.deleteOne({ _id: doc._id, company: companyId });
+        await unlinkPartyFromDeletedLedger(companyId, doc._id, req.user?._id || null);
+      }
+      throw createError;
     }
 
     return successResponse(
@@ -583,10 +694,15 @@ export async function createMultipleLedgers(req, res, next) {
  * Update (Alter) an existing ledger
  */
 export async function updateLedger(req, res, next) {
+  return withLedgerMasterLock(req.params.companyId, () => updateLedgerLocked(req, res, next));
+}
+
+async function updateLedgerLocked(req, res, next) {
   try {
     const { companyId, id } = req.params;
+    const body = readLedgerBody(req.body);
     const {
-      name,
+      name: rawName,
       alias,
       code,
       accountType,
@@ -604,7 +720,13 @@ export async function updateLedger(req, res, next) {
       defaultCreditPeriod,
       costCentresApplicable,
       isActive,
-    } = req.body;
+    } = body;
+    const name = cleanName(rawName, 'Ledger name');
+    const warnings = [];
+
+    if (rawName !== undefined && !name) {
+      return errorResponse(res, 'Ledger name is required.', 'NAME_REQUIRED', 400);
+    }
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return errorResponse(res, 'Invalid ledger ID format.', 'INVALID_LEDGER_ID', 400);
@@ -618,7 +740,7 @@ export async function updateLedger(req, res, next) {
     const previousAccountType = ledger.accountType;
 
     // Critical default account protection: preserve core name, accounting group, and active availability
-    if (ledger.isSystem && name && name.trim().toLowerCase() !== ledger.name.toLowerCase()) {
+    if (ledger.isSystem && name && nameKey(name) !== nameKey(ledger.name)) {
       return errorResponse(
         res,
         `Cannot rename default account "${ledger.name}". Core default accounts are required for statutory accounting integrity.`,
@@ -636,6 +758,15 @@ export async function updateLedger(req, res, next) {
       );
     }
 
+    if (ledger.isSystem && accountType && accountType !== ledger.accountType) {
+      return errorResponse(
+        res,
+        `Cannot change the account type of default account "${ledger.name}".`,
+        'CANNOT_CHANGE_DEFAULT_ACCOUNT_TYPE',
+        403
+      );
+    }
+
     if (ledger.isSystem && typeof isActive !== 'undefined' && !Boolean(isActive)) {
       return errorResponse(
         res,
@@ -645,13 +776,13 @@ export async function updateLedger(req, res, next) {
       );
     }
 
-    if (name && name.trim()) {
-      const trimmedName = name.trim();
-      if (trimmedName.toLowerCase() !== ledger.name.toLowerCase()) {
+    if (name) {
+      const trimmedName = name;
+      if (nameKey(trimmedName) !== nameKey(ledger.name)) {
         const dup = await Ledger.findOne({
           company: companyId,
           _id: { $ne: ledger._id },
-          name: { $regex: new RegExp(`^${trimmedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+          name: { $regex: nameMatcher(trimmedName) },
         });
         if (dup) {
           return errorResponse(
@@ -693,7 +824,7 @@ export async function updateLedger(req, res, next) {
     if (typeof description !== 'undefined') ledger.description = description.trim();
     if (typeof paymentTerms !== 'undefined') ledger.paymentTerms = paymentTerms.trim();
 
-    if (accountType && ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'].includes(accountType)) {
+    if (accountType && ACCOUNT_TYPES.includes(accountType)) {
       ledger.accountType = accountType;
     }
 
@@ -708,19 +839,34 @@ export async function updateLedger(req, res, next) {
     // Group alteration
     if (groupId && groupId.toString() !== ledger.group.toString()) {
       const groupDoc = await validateLedgerGroup(companyId, groupId);
+      const previousGroup = await AccountingGroup.findOne({ _id: ledger.group, company: companyId })
+        .select('name nature')
+        .lean();
+      if (previousGroup && previousGroup.nature !== groupDoc.nature) {
+        const used = await Voucher.findOne({ company: companyId, status: 'posted', 'entries.ledger': ledger._id })
+          .select('_id')
+          .lean();
+        if (used) {
+          warnings.push(
+            `"${ledger.name}" moved from ${previousGroup.nature} to ${groupDoc.nature}. Its earlier vouchers will now appear under ${groupDoc.nature} in every report, including past periods.`
+          );
+        }
+      }
       ledger.group = groupDoc._id;
+      if (ledger.accountType === 'General Ledger') {
+        ledger.accountType = (await inferPartyAccountType(companyId, groupDoc)) || ledger.accountType;
+      }
     }
 
     // Opening balance updates
     if (typeof openingBalance !== 'undefined') {
-      const numBal = Number(openingBalance) || 0;
-      if (numBal < 0) {
-        return errorResponse(res, 'Opening balance amount must be zero or positive.', 'INVALID_OPENING_BALANCE', 400);
-      }
-      ledger.openingBalance = numBal;
+      ledger.openingBalance = requireMoney(openingBalance, 'Opening balance');
     }
 
-    if (openingBalanceType && ['Dr', 'Cr'].includes(openingBalanceType)) {
+    if (openingBalanceType) {
+      if (!['Dr', 'Cr'].includes(openingBalanceType)) {
+        return errorResponse(res, 'Opening balance type must be either "Dr" or "Cr".', 'INVALID_BALANCE_TYPE', 400);
+      }
       ledger.openingBalanceType = openingBalanceType;
     }
 
@@ -786,16 +932,24 @@ export async function updateLedger(req, res, next) {
       ledger.defaultCreditPeriod = Math.max(0, parseInt(defaultCreditPeriod, 10) || 0);
     }
 
-    if (typeof req.body.creditLimit !== 'undefined') {
-      ledger.creditLimit = Math.max(0, Number(req.body.creditLimit) || 0);
+    if (typeof body.creditLimit !== 'undefined') {
+      ledger.creditLimit = requireMoney(body.creditLimit, 'Credit limit');
+    }
+
+    if (body.creditLimitAction) {
+      ledger.creditLimitAction = readCreditLimitAction(body.creditLimitAction);
+    }
+
+    if (typeof body.allowCreditOverride === 'boolean') {
+      ledger.allowCreditOverride = body.allowCreditOverride;
     }
 
     if (typeof costCentresApplicable !== 'undefined') {
       ledger.costCentresApplicable = Boolean(costCentresApplicable);
     }
 
-    if (typeof req.body.hsnSacCode !== 'undefined') {
-      ledger.hsnSacCode = req.body.hsnSacCode.trim();
+    if (typeof body.hsnSacCode !== 'undefined') {
+      ledger.hsnSacCode = body.hsnSacCode.trim();
     }
 
     if (typeof isActive !== 'undefined') {
@@ -826,7 +980,7 @@ export async function updateLedger(req, res, next) {
       .populate('groupMapping.consolidationDebitGroup', 'name code')
       .populate('groupMapping.consolidationCreditGroup', 'name code');
 
-    return successResponse(res, { ledger: updated, syncedParty: syncResult });
+    return successResponse(res, { ledger: updated, syncedParty: syncResult, warnings });
   } catch (error) {
     if (error.code === 11000) {
       if (error.keyPattern?.code || String(error.message || '').includes('code_1')) {
@@ -906,7 +1060,8 @@ export async function deleteLedger(req, res, next) {
 export async function getLedgerStats(req, res, next) {
   try {
     const { companyId } = req.params;
-    const stats = await calculateLedgerStats(companyId);
+    const balanceScope = await getBalanceScope(req, companyId);
+    const stats = await calculateLedgerStats(companyId, null, balanceScope);
     return successResponse(res, { stats });
   } catch (error) {
     next(error);
@@ -919,7 +1074,7 @@ export async function getLedgerStats(req, res, next) {
 export async function getChartOfAccounts(req, res, next) {
   try {
     const { companyId } = req.params;
-    const hierarchy = await buildChartOfAccountsHierarchy(companyId);
+    const hierarchy = await buildChartOfAccountsHierarchy(companyId, await getBalanceScope(req, companyId));
     return successResponse(res, hierarchy);
   } catch (error) {
     next(error);
@@ -957,7 +1112,9 @@ export async function executeImport(req, res, next) {
       return errorResponse(res, 'Valid preview result with rows is required for import.', 'INVALID_PAYLOAD', 400);
     }
 
-    const result = await executeImportLedgers(companyId, previewResult, options);
+    const result = await withLedgerMasterLock(companyId, () =>
+      executeImportLedgers(companyId, previewResult, { ...(options || {}), userId: req.user?._id || null })
+    );
     return successResponse(res, result);
   } catch (error) {
     next(error);

@@ -1,18 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import AmountInput from '../../components/common/AmountInput.jsx';
 import { createMultipleLedgers } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { partyAccountType } from '../../utils/partyLedger.js';
+import { INVALID_AMOUNT_MESSAGE, hasInvalidAmount } from '../../utils/voucherEntry.js';
 import { Plus, Trash2, AlertCircle, Layers } from 'lucide-react';
+
+const blankRows = () =>
+  Array.from({ length: 3 }, () => ({
+    name: '', group: '', openingBalance: '0', openingBalanceType: 'Dr', maintainBalancesBillByBill: false,
+  }));
 
 export default function MultipleLedgerModal({ isOpen, onClose, companyId, onCreated }) {
   const [commonGroupId, setCommonGroupId] = useState('');
   const [groups, setGroups] = useState([]);
-  const [rows, setRows] = useState([
-    { name: '', group: '', openingBalance: '0', openingBalanceType: 'Dr', maintainBalancesBillByBill: false },
-    { name: '', group: '', openingBalance: '0', openingBalanceType: 'Dr', maintainBalancesBillByBill: false },
-    { name: '', group: '', openingBalance: '0', openingBalanceType: 'Dr', maintainBalancesBillByBill: false },
-  ]);
+  const [rows, setRows] = useState(blankRows);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -38,15 +42,14 @@ export default function MultipleLedgerModal({ isOpen, onClose, companyId, onCrea
     if (selected) {
       const gDoc = groups.find((g) => g._id === selected);
       const defaultType = gDoc && (gDoc.nature === 'Liabilities' || gDoc.nature === 'Income') ? 'Cr' : 'Dr';
-      const defaultBillByBill = gDoc && (gDoc.name === 'Sundry Debtors' || gDoc.name === 'Sundry Creditors');
+      const defaultBillByBill = Boolean(partyAccountType(groups, selected));
 
       setRows((prev) =>
-        prev.map((r) => ({
-          ...r,
-          group: r.group || selected,
-          openingBalanceType: r.openingBalanceType || defaultType,
-          maintainBalancesBillByBill: r.maintainBalancesBillByBill || defaultBillByBill,
-        }))
+        prev.map((r) =>
+          r.group
+            ? r
+            : { ...r, group: selected, openingBalanceType: defaultType, maintainBalancesBillByBill: defaultBillByBill }
+        )
       );
     }
   };
@@ -61,9 +64,7 @@ export default function MultipleLedgerModal({ isOpen, onClose, companyId, onCrea
         const gDoc = groups.find((g) => g._id === value);
         if (gDoc) {
           copy[index].openingBalanceType = (gDoc.nature === 'Liabilities' || gDoc.nature === 'Income') ? 'Cr' : 'Dr';
-          if (gDoc.name === 'Sundry Debtors' || gDoc.name === 'Sundry Creditors') {
-            copy[index].maintainBalancesBillByBill = true;
-          }
+          copy[index].maintainBalancesBillByBill = Boolean(partyAccountType(groups, value));
         }
       }
 
@@ -74,7 +75,7 @@ export default function MultipleLedgerModal({ isOpen, onClose, companyId, onCrea
   const addRow = () => {
     const gDoc = groups.find((g) => g._id === commonGroupId);
     const defaultType = gDoc && (gDoc.nature === 'Liabilities' || gDoc.nature === 'Income') ? 'Cr' : 'Dr';
-    const defaultBillByBill = gDoc && (gDoc.name === 'Sundry Debtors' || gDoc.name === 'Sundry Creditors');
+    const defaultBillByBill = Boolean(partyAccountType(groups, commonGroupId));
 
     setRows((prev) => [
       ...prev,
@@ -83,7 +84,7 @@ export default function MultipleLedgerModal({ isOpen, onClose, companyId, onCrea
         group: commonGroupId || '',
         openingBalance: '0',
         openingBalanceType: defaultType,
-        maintainBalancesBillByBill: Boolean(defaultBillByBill),
+        maintainBalancesBillByBill: defaultBillByBill,
       },
     ]);
   };
@@ -110,11 +111,16 @@ export default function MultipleLedgerModal({ isOpen, onClose, companyId, onCrea
       }
     }
 
+    if (hasInvalidAmount()) {
+      setError(INVALID_AMOUNT_MESSAGE);
+      return;
+    }
+
     const payload = {
       ledgers: validRows.map((r) => ({
         name: r.name.trim(),
         group: r.group,
-        openingBalance: Math.max(0, parseFloat(r.openingBalance) || 0),
+        openingBalance: parseFloat(r.openingBalance) || 0,
         openingBalanceType: r.openingBalanceType || 'Dr',
         maintainBalancesBillByBill: Boolean(r.maintainBalancesBillByBill),
       })),
@@ -124,6 +130,8 @@ export default function MultipleLedgerModal({ isOpen, onClose, companyId, onCrea
     try {
       const res = await createMultipleLedgers(companyId, payload);
       if (onCreated) onCreated(res.data?.ledgers || res.ledgers);
+      setRows(blankRows());
+      setCommonGroupId('');
       onClose();
     } catch (err) {
       setError(err.response?.data?.error?.message || err.message || 'Bulk creation failed');
@@ -232,14 +240,11 @@ export default function MultipleLedgerModal({ isOpen, onClose, companyId, onCrea
                       </select>
                     </td>
                     <td>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
+                      <AmountInput
                         className="form-control"
                         placeholder="0.00"
                         value={row.openingBalance}
-                        onChange={(e) => handleRowChange(idx, 'openingBalance', e.target.value)}
+                        onChange={(value) => handleRowChange(idx, 'openingBalance', value)}
                         style={{ padding: '0.35rem 0.6rem', fontSize: '0.825rem' }}
                       />
                     </td>

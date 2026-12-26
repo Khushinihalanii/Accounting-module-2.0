@@ -14,12 +14,11 @@ const router = Router({ mergeParams: true });
 const branchScope = requireBranchAccess({
   required: false,
   allowConsolidated: true,
-  allowSuperAdmin: true,
 });
 
 router.use(authenticate);
 router.use(requireBreederAccess);
-router.use(requireCompanyAccess('companyId', { allowSuperAdmin: true }));
+router.use(requireCompanyAccess('companyId'));
 router.use(requireModuleAccess('breeder'));
 
 // Breeder Home Dashboard (aggregated KPIs & trends)

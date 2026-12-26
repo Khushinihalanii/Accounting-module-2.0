@@ -102,7 +102,8 @@ export default function LedgerReportPage() {
   // Permissions
   const canCreateVoucher = isSuperAdmin || hasPermission('vouchers.create');
   const canUpdateVoucher = isSuperAdmin || hasPermission('vouchers.update');
-  const canCancelVoucher = isSuperAdmin || hasPermission('vouchers.delete');
+  const canCancelVoucher = isSuperAdmin || hasPermission('vouchers.cancel');
+  const canPostVoucher = isSuperAdmin || hasPermission('vouchers.post');
 
   // 1. Fetch available ledgers and groups for company
   useEffect(() => {
@@ -912,7 +913,7 @@ export default function LedgerReportPage() {
           voucher={selectedVoucher}
           companyId={selectedCompany._id}
           selectedCompany={selectedCompany}
-          canPost={canCreateVoucher}
+          canPost={canPostVoucher}
           canCancel={canCancelVoucher}
           canUpdate={canUpdateVoucher}
           onStatusChanged={() => {

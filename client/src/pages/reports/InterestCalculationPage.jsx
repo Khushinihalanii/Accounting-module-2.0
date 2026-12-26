@@ -7,6 +7,8 @@ import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
+import UnauthorizedPage from '../UnauthorizedPage.jsx';
+import { todayInput } from '../../utils/localDate.js';
 import {
   Percent,
   Calendar,
@@ -99,7 +101,7 @@ export default function InterestCalculationPage() {
   const [viewMode, setViewMode] = useState('detailed');
 
   // Filters
-  const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [asOfDate, setAsOfDate] = useState(() => todayInput());
   const [selectedFY, setSelectedFY] = useState(() => currentFYInfo.code);
   const [interestType, setInterestType] = useState('all');
   const [partyLedgerId, setPartyLedgerId] = useState('all');
@@ -129,7 +131,7 @@ export default function InterestCalculationPage() {
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
   const [postingSubmitting, setPostingSubmitting] = useState(false);
   const [postError, setPostError] = useState(null);
-  const [postVoucherDate, setPostVoucherDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [postVoucherDate, setPostVoucherDate] = useState(() => todayInput());
   const [postNarration, setPostNarration] = useState('');
 
   // History states
@@ -141,7 +143,7 @@ export default function InterestCalculationPage() {
 
   // Permissions
   const canPostVoucher =
-    isSuperAdmin || hasPermission('interest_calculation.post_voucher') || hasPermission('vouchers.create');
+    isSuperAdmin || hasPermission('interest_calculation.post');
 
   // Synchronize selectedFY when company changes
   useEffect(() => {
@@ -281,29 +283,22 @@ export default function InterestCalculationPage() {
 
       const itemsPayload = selectedItems.map((item) => ({
         partyId: item.party?._id,
+        voucherId: item.voucherId,
         billReference: item.billReference,
-        billDate: item.billDate,
-        dueDate: item.dueDate,
-        outstandingPrincipal: item.outstandingPrincipal,
-        interestRate: item.rate,
-        ratePeriod: item.ratePeriod,
-        overdueDays: item.effectiveOverdueDays,
         interestAmount: item.interestAmount,
         interestType: item.interestType,
-        ruleId: item.rule?._id,
-        fromDate: item.dueDate,
-        toDate: asOfDate,
       }));
 
       const res = await interestApi.postInterestVoucher(selectedCompany._id, {
         items: itemsPayload,
+        asOfDate,
         voucherDate: postVoucherDate,
         narration: postNarration || `Interest charged for overdue bills up to ${asOfDate}`,
       });
 
       const data = res.data || res;
       setSuccessMessage(
-        `Successfully posted ${data.count || 1} interest voucher(s) for ₹${formatCurrency(selectedTotalInterest)}!`
+        `Successfully posted ${data.vouchers?.length || 1} interest voucher(s) for ₹${formatCurrency(selectedTotalInterest)}!`
       );
       setIsPostModalOpen(false);
       setSelectedItemIds(new Set());
@@ -381,6 +376,16 @@ export default function InterestCalculationPage() {
   const handlePrint = () => {
     window.print();
   };
+
+  const viewPermissions = ['interest_calculation.read', 'interest_calculation.calculate', 'reports.read'];
+  if (!viewPermissions.some((permission) => hasPermission(permission))) {
+    return (
+      <UnauthorizedPage
+        reason="You do not have permission to see the interest calculation."
+        requiredPermission={viewPermissions.join(' or ')}
+      />
+    );
+  }
 
   return (
     <div className="report-page-container">

@@ -1,4 +1,6 @@
 import * as locationService from '../services/locationService.js';
+import { previewNextCode } from '../services/codeGeneratorService.js';
+import Location from '../models/Location.js';
 
 export async function listLocations(req, res) {
   try {
@@ -23,7 +25,15 @@ export async function getLocationById(req, res) {
 export async function getNextLocationCode(req, res) {
   try {
     const companyId = req.companyId || req.params.companyId;
-    const code = await locationService.allocateNextLocationCode(companyId);
+    const { code } = await previewNextCode({
+      companyId,
+      entityType: 'Location',
+      entityPrefix: 'LOC',
+      padLength: 4,
+      model: Location,
+      companyField: 'companyId',
+      codeField: 'locationCode',
+    });
     res.json({ success: true, data: { nextCode: code } });
   } catch (err) {
     res.status(400).json({ success: false, error: { message: err.message } });

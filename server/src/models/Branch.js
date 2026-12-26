@@ -85,10 +85,12 @@ const branchSchema = new mongoose.Schema(
       lowercase: true,
       default: '',
     },
-    // Parent FPO Master reference & read-only auto-filled profile snapshot
+    // FPO Master reference & read-only auto-filled profile snapshot.
+    // Branches saved before the FPO Master link hold their company's id here, so read it
+    // through branchFpoService instead of populate().
     fpoId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'Company',
+      ref: 'Fpo',
       default: null,
     },
     fpoCode: {

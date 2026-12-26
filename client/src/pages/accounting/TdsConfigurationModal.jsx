@@ -16,6 +16,7 @@ import tdsConfigurationsApi from '../../api/tdsConfigurations.js';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { listLedgers } from '../../api/ledgers.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { todayInput } from '../../utils/localDate.js';
 
 export const TDS_NATURE_OPTIONS = [
   // Income-tax Act, 2025 (Effective 01-Apr-2026)
@@ -38,9 +39,12 @@ export const TDS_NATURE_OPTIONS = [
   { value: 'Other', label: 'Other TDS Section', defaultRate: 1.0, defaultSingleThreshold: 0, defaultThreshold: 0, type: 'Other', actFramework: 'BOTH' },
 ];
 
-export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule = null, onSuccess }) {
-  if (!isOpen) return null;
+// Mounted only while open, so every opening starts with a clean form
+export default function TdsConfigurationModal(props) {
+  return props.isOpen ? <TdsConfigurationForm {...props} /> : null;
+}
 
+function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSuccess }) {
   const isEditing = Boolean(rule?._id);
   const [activeTab, setActiveTab] = useState('general'); // general | threshold | gst | rules | mapping | grid | calculator
 
@@ -50,7 +54,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
 
   // Form Fields - Section A: General Information
   const [documentNumber, setDocumentNumber] = useState('');
-  const [documentDate, setDocumentDate] = useState(new Date().toISOString().split('T')[0]);
+  const [documentDate, setDocumentDate] = useState(todayInput());
   const [ruleName, setRuleName] = useState('');
   const [tdsAccount, setTdsAccount] = useState('');
   const [tdsNature, setTdsNature] = useState('194Q');
@@ -58,7 +62,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
   const [transactionType, setTransactionType] = useState('Purchase');
   const [applicableTo, setApplicableTo] = useState('Vendor');
   const [tdsPercentage, setTdsPercentage] = useState('0.1');
-  const [effectiveFrom, setEffectiveFrom] = useState(new Date().toISOString().split('T')[0]);
+  const [effectiveFrom, setEffectiveFrom] = useState(todayInput());
   const [effectiveTo, setEffectiveTo] = useState('');
   const [status, setStatus] = useState('active');
   const [description, setDescription] = useState('');
@@ -209,7 +213,7 @@ export default function TdsConfigurationModal({ isOpen, onClose, companyId, rule
       setTransactionType('Purchase');
       setApplicableTo('Vendor');
       setTdsPercentage('0.1');
-      setEffectiveFrom(new Date().toISOString().split('T')[0]);
+      setEffectiveFrom(todayInput());
       setEffectiveTo('');
       setStatus('active');
       setDescription('0.1% TDS on cumulative purchases exceeding ₹50,00,000 in a Financial Year considering GST.');

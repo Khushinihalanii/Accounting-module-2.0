@@ -113,7 +113,9 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   ].some((p) => location.pathname.startsWith(p));
 
   const isFpoMasterActive = location.pathname.startsWith('/fpo-management/fpo-master');
-  const isVillageMasterActive = location.pathname.startsWith('/master-records/villages');
+  const isVillageMasterActive = ['/master-records/villages', '/fpo-management/villages'].some((p) =>
+    location.pathname.startsWith(p)
+  );
 
   const isMasterRecordsActive =
     location.pathname.startsWith('/master-management') ||
@@ -240,6 +242,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   const fpoMastersNavItems = [
     { label: 'FPO Master', path: '/fpo-management/fpo-master', icon: Building2, permission: 'fpo.read' },
     { label: 'Village Master', path: '/master-records/villages', icon: MapPin, permission: 'village_master.read' },
+    { label: 'Village Mapping', path: '/fpo-management/villages', icon: MapPin, permission: 'village.read' },
     { label: 'Service Provider Profile', path: '/master-management/service-providers', icon: UserCheck, permission: 'service_providers.read' },
     { label: 'Sundry Debtors Profile', path: '/master-management/sundry-debtors', icon: Users, permission: 'sundry_debtors.read' },
     { label: 'Sundry Creditor Profile', path: '/master-management/sundry-creditors', icon: Building2, permission: 'sundry_creditors.read' },
@@ -266,19 +269,19 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       label: 'Cash Receipt',
       path: '/transaction/accounts-receivable/cash-receipt',
       icon: Receipt,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Bank Receipt',
       path: '/transaction/accounts-receivable/bank-receipt',
       icon: Landmark,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Credit Note',
       path: '/transaction/accounts-receivable/credit-note',
       icon: FileMinus2,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Manual Bill Allocation',
@@ -299,19 +302,19 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       label: 'Cash Payment',
       path: '/transaction/accounts-payable/cash-payment',
       icon: Wallet,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Bank Payment',
       path: '/transaction/accounts-payable/bank-payment',
       icon: Landmark,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Debit Note',
       path: '/transaction/accounts-payable/debit-note',
       icon: FileMinus2,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Service Orders (SOR)',
@@ -334,7 +337,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       label: 'Banking & Reconciliation',
       path: '/accounting/banking',
       icon: Landmark,
-      permission: ['banking.read', 'ledgers.read', 'vouchers.read', 'reports.read'],
+      permission: ['banking.read', 'reports.read'],
     },
     {
       label: 'Credit Limits & Outstanding',
@@ -352,7 +355,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       label: 'Interest Calculation',
       path: '/accounting/interest-parameters',
       icon: Percent,
-      permission: ['interest_calculation.read', 'reports.read', 'ledgers.read'],
+      permission: ['interest_calculation.read', 'ledgers.read'],
     },
     {
       label: 'Budget Management',

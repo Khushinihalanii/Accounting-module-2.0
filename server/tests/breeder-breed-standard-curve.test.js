@@ -199,7 +199,7 @@ describe('MPWPCL Breeder-Breed Standard Curve Master – Schema, PK/FK, Validati
     const saRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/breed-standard-curves`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saRes.status, 200);
+    assert.equal(saRes.status, 403);
 
     const accRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/breed-standard-curves`)

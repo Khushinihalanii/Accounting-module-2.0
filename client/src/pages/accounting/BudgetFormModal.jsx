@@ -357,7 +357,6 @@ export default function BudgetFormModal({
         allocationType: row.allocationType,
         amount: numAmount,
         notes: row.notes || '',
-        periodBreakdown: row.periodBreakdown || [],
       };
 
       if (row.allocationType === 'group') allocPayload.group = row.targetId;

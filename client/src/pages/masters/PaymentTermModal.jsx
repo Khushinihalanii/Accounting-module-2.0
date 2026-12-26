@@ -31,6 +31,7 @@ export default function PaymentTermModal({
     description: '',
   });
 
+  const [suggestedCode, setSuggestedCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -58,8 +59,9 @@ export default function PaymentTermModal({
     } else if (isOpen && companyId) {
       paymentTermsApi.getNextCode(companyId)
         .then((res) => {
-          if (res?.success && res.data?.nextCode) {
-            setFormData((prev) => ({ ...prev, termCode: res.data.nextCode }));
+          if (res?.nextCode) {
+            setSuggestedCode(res.nextCode);
+            setFormData((prev) => ({ ...prev, termCode: prev.termCode || res.nextCode }));
           }
         })
         .catch((err) => console.warn('Could not allocate next term code:', err));
@@ -87,6 +89,7 @@ export default function PaymentTermModal({
     try {
       const payload = {
         ...formData,
+        termCode: !isEditing && formData.termCode === suggestedCode ? '' : formData.termCode,
         creditPeriodDays: Number(formData.creditPeriodDays) || 0,
         paymentDueDays: Number(formData.paymentDueDays) || 0,
         cashDiscountPercentage: Number(formData.cashDiscountPercentage) || 0,
@@ -96,18 +99,10 @@ export default function PaymentTermModal({
         branchId: formData.branchId || null,
       };
 
-      let res;
-      if (isEditing) {
-        res = await paymentTermsApi.update(companyId, term._id, payload);
-      } else {
-        res = await paymentTermsApi.create(companyId, payload);
-      }
-
-      if (res?.success) {
-        onSuccess(res.data);
-      } else {
-        setError(res?.error?.message || 'Failed to save payment term.');
-      }
+      const saved = isEditing
+        ? await paymentTermsApi.update(companyId, term._id, payload)
+        : await paymentTermsApi.create(companyId, payload);
+      onSuccess(saved);
     } catch (err) {
       setError(err?.message || 'Network error saving payment term.');
     } finally {

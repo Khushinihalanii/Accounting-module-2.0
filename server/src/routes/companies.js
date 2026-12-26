@@ -1,17 +1,17 @@
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
 import {
   listCompanies,
+  listOwnCompanies,
   listCompanyCurrencies,
   checkCompanyDuplicates,
-  sendEmailOtp,
-  verifyEmailOtp,
   createCompany,
   getCompany,
   updateCompany,
   updateCompanyStatus,
   getLastEntryDate,
   provisionCompanyAdmin,
+  getCompanyDeletionCheck,
+  deleteCompany,
 } from '../controllers/companyController.js';
 import {
   getNextBranchCode,
@@ -24,57 +24,38 @@ import {
   createBranchGroup,
 } from '../controllers/branchGroupController.js';
 import { authenticate, requirePermission, requireSuperAdmin, requireOperationalUser, requireCompanyAccess, requireBranchAccess } from '../middleware/auth.js';
-import { env } from '../config/env.js';
 import { BREEDER_MODULE_IDS, HATCHERY_READ_PERMISSIONS } from '../config/modulesRegistry.js';
 import { successResponse } from '../utils/response.js';
 
 const BREEDER_READ_PERMISSIONS = BREEDER_MODULE_IDS.map((m) => `${m}.read`);
 
+const hasAnyPermission = (req, permissions) => {
+  const granted = Array.isArray(req.userPermissions) ? req.userPermissions : [];
+  const revoked = req.revokedPermissions instanceof Set ? req.revokedPermissions : new Set();
+  const holds = (permission) => granted.includes(permission) && !revoked.has(permission);
+  return permissions.some((p) => !revoked.has(p) && (holds(p) || holds(`${p.split('.')[0]}.manage`)));
+};
+
 const router = Router();
-
-const otpSendLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: env.nodeEnv === 'test' ? 50 : 15,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    error: {
-      code: 'OTP_RATE_LIMIT_EXCEEDED',
-      message: 'Too many OTP requests. Please try again after 15 minutes.',
-    },
-  },
-});
-
-const otpVerifyLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: env.nodeEnv === 'test' ? 60 : 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    error: {
-      code: 'OTP_RATE_LIMIT_EXCEEDED',
-      message: 'Too many OTP verification attempts. Please try again after 15 minutes.',
-    },
-  },
-});
 
 router.use(authenticate);
 
 // Company routes (static endpoints mounted before /:id)
 router.get('/currencies', listCompanyCurrencies);
 router.post('/check-duplicates', requirePermission('companies.create', 'companies.update'), checkCompanyDuplicates);
-router.post('/email-otp/send', requirePermission('companies.create'), otpSendLimiter, sendEmailOtp);
-router.post('/email-otp/verify', requirePermission('companies.create'), otpVerifyLimiter, verifyEmailOtp);
 
-router.get('/', requirePermission('companies.read', 'companies.create', 'branches.manage', ...BREEDER_READ_PERMISSIONS, ...HATCHERY_READ_PERMISSIONS), listCompanies);
+const COMPANY_LIST_PERMISSIONS = ['companies.read', 'companies.create', 'branches.manage', ...BREEDER_READ_PERMISSIONS, ...HATCHERY_READ_PERMISSIONS];
+router.get('/', (req, res, next) =>
+  hasAnyPermission(req, COMPANY_LIST_PERMISSIONS) ? listCompanies(req, res, next) : listOwnCompanies(req, res, next)
+);
 router.post('/', requirePermission('companies.create'), createCompany);
 router.get('/:id', requirePermission('companies.read', 'branches.manage'), getCompany);
 router.patch('/:id', requireSuperAdmin, updateCompany);
 router.put('/:id', requireSuperAdmin, updateCompany);
 router.patch('/:id/status', requireSuperAdmin, updateCompanyStatus);
 router.post('/:id/provision-admin', requireSuperAdmin, provisionCompanyAdmin);
+router.get('/:id/deletion-check', requireSuperAdmin, requirePermission('companies.archive'), getCompanyDeletionCheck);
+router.delete('/:id', requireSuperAdmin, requirePermission('companies.archive'), deleteCompany);
 router.get('/:id/last-entry', requireOperationalUser, requirePermission('companies.read', 'vouchers.read', 'reports.read'), getLastEntryDate);
 
 // Sub-resource: Branches under a company (operational company administration only)
@@ -112,7 +93,7 @@ router.post('/:companyId/branch-groups', requireOperationalUser, requireCompanyA
 // Branch access verification endpoints:
 router.get(
   '/:companyId/branches/validate-access',
-  requireCompanyAccess('companyId', { allowSuperAdmin: true }),
+  requireCompanyAccess('companyId'),
   requireBranchAccess({ required: false }),
   (req, res) => {
     return successResponse(res, {
@@ -126,7 +107,7 @@ router.get(
 
 router.get(
   '/:companyId/branches/:branchId/validate-access',
-  requireCompanyAccess('companyId', { allowSuperAdmin: true }),
+  requireCompanyAccess('companyId'),
   requireBranchAccess({ required: false }),
   (req, res) => {
     return successResponse(res, {

@@ -28,6 +28,7 @@ export default function DepartmentModal({
   });
 
   const [costCentres, setCostCentres] = useState([]);
+  const [suggestedCode, setSuggestedCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -38,8 +39,7 @@ export default function DepartmentModal({
     if (!companyId) return;
     costCentresApi.list(companyId)
       .then((res) => {
-        const list = res?.data || res || [];
-        setCostCentres(Array.isArray(list) ? list : []);
+        setCostCentres(res?.centres || []);
       })
       .catch((err) => console.warn('Could not load cost centres:', err));
   }, [companyId]);
@@ -59,8 +59,9 @@ export default function DepartmentModal({
     } else if (isOpen && companyId) {
       departmentsApi.getNextCode(companyId)
         .then((res) => {
-          if (res?.success && res.data?.nextCode) {
-            setFormData((prev) => ({ ...prev, departmentCode: res.data.nextCode }));
+          if (res?.nextCode) {
+            setSuggestedCode(res.nextCode);
+            setFormData((prev) => ({ ...prev, departmentCode: prev.departmentCode || res.nextCode }));
           }
         })
         .catch((err) => console.warn('Could not allocate next department code:', err));
@@ -85,23 +86,16 @@ export default function DepartmentModal({
     try {
       const payload = {
         ...formData,
+        departmentCode: !isEditing && formData.departmentCode === suggestedCode ? '' : formData.departmentCode,
         parentDepartmentId: formData.parentDepartmentId || null,
         costCentreId: formData.costCentreId || null,
         branchId: formData.branchId || null,
       };
 
-      let res;
-      if (isEditing) {
-        res = await departmentsApi.update(companyId, department._id, payload);
-      } else {
-        res = await departmentsApi.create(companyId, payload);
-      }
-
-      if (res?.success) {
-        onSuccess(res.data);
-      } else {
-        setError(res?.error?.message || 'Failed to save department.');
-      }
+      const saved = isEditing
+        ? await departmentsApi.update(companyId, department._id, payload)
+        : await departmentsApi.create(companyId, payload);
+      onSuccess(saved);
     } catch (err) {
       setError(err?.message || 'Network error saving department.');
     } finally {

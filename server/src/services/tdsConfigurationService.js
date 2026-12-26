@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
+import { escapeRegex } from '../utils/regex.js';
 import {
   previewNextCode,
   allocateNextCode,
@@ -24,6 +25,53 @@ export const STANDARD_TDS_SECTIONS = [
   { nature: '194A', name: 'TDS on Interest other than Securities (Sec 194A)', rate: 10.0, singleThreshold: 0, threshold: 40000, type: 'Interest', actFramework: 'IT_ACT_1961' },
   { nature: '192', name: 'TDS on Salary (Sec 192)', rate: 10.0, singleThreshold: 0, threshold: 250000, type: 'Service', actFramework: 'IT_ACT_1961' },
 ];
+
+function ruleError(message, code) {
+  const err = new Error(message);
+  err.code = code;
+  err.statusCode = 400;
+  return err;
+}
+
+/**
+ * Every ledger named on a rule must belong to the company, and the two TDS ledgers must be
+ * able to hold a tax liability: not a party, bank, cash, income or expense ledger.
+ */
+export async function assertRuleLedgers(companyId, { taxLedgers = {}, otherLedgers = {} }) {
+  // Loaded on demand because the voucher and outstanding services depend on the TDS services.
+  const { getCompanyGroupMap, getGroupAncestors, isCashOrBankLedger } = await import('./voucherService.js');
+  const { getTradePartyNature } = await import('./outstandingService.js');
+  const groupMap = await getCompanyGroupMap(companyId);
+
+  const load = async (label, value) => {
+    const id = value?._id || value;
+    const ledger = mongoose.Types.ObjectId.isValid(id)
+      ? await Ledger.findOne({ _id: id, company: companyId }).lean()
+      : null;
+    if (!ledger) throw ruleError(`${label} was not found in this company.`, 'LEDGER_NOT_FOUND');
+    return ledger;
+  };
+
+  for (const [label, value] of Object.entries(otherLedgers)) {
+    if (value) await load(label, value);
+  }
+  for (const [label, value] of Object.entries(taxLedgers)) {
+    if (!value) continue;
+    const ledger = await load(label, value);
+    const natures = getGroupAncestors(ledger.group, groupMap).map((group) => group.nature);
+    if (
+      isCashOrBankLedger(ledger, groupMap) ||
+      (await getTradePartyNature(ledger, groupMap)) ||
+      natures.includes('Income') ||
+      natures.includes('Expenses')
+    ) {
+      throw ruleError(
+        `"${ledger.name}" cannot be used as ${label}. Choose a tax ledger under Duties & Taxes.`,
+        'INVALID_TDS_LEDGER'
+      );
+    }
+  }
+}
 
 /**
  * Preview the next sequential document number for TDS configuration within a company.
@@ -302,12 +350,12 @@ export async function listTdsConfigurations(companyId, {
     const targetDate = new Date(effectiveDate);
     if (!isNaN(targetDate.getTime())) {
       filter.effectiveFrom = { $lte: targetDate };
-      filter.$or = [{ effectiveTo: null }, { effectiveTo: { $gte: targetDate } }];
+      filter.$and = [{ $or: [{ effectiveTo: null }, { effectiveTo: { $gte: targetDate } }] }];
     }
   }
 
-  if (search && search.trim()) {
-    const s = search.trim();
+  const s = escapeRegex(search);
+  if (s) {
     filter.$or = [
       { documentNumber: { $regex: s, $options: 'i' } },
       { ruleName: { $regex: s, $options: 'i' } },

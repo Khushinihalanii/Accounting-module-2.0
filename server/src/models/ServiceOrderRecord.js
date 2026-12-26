@@ -181,7 +181,22 @@ const serviceOrderRecordSchema = new mongoose.Schema(
     },
     tdsSection: {
       type: String,
-      enum: ['None', '194C', '194J', '194I', '194H', '194Q', '195', 'Other'],
+      enum: [
+        'None',
+        '194C',
+        '194C_INDIVIDUAL',
+        '194C_OTHER',
+        '194J',
+        '194J_TECH',
+        '194J_PROF',
+        '194I',
+        '194I_PLANT',
+        '194I_LAND',
+        '194H',
+        '194Q',
+        '195',
+        'Other',
+      ],
       default: 'None',
     },
     tdsRate: {

@@ -15,11 +15,17 @@ import {
   resolveAuthorizedWritableBranch,
   validateAndAuthorizeBranch,
   assertDocumentBranchAccess,
+  hasEffectivePermission,
 } from '../utils/branchAccess.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 function resolveCompanyId(req) {
   return req.params.companyId || req.headers['x-company-id'] || req.body?.companyId || req.query?.companyId;
+}
+
+/** The override right comes from the signed-in user's role, never from the request body. */
+function withCreditOverrideRight(req, payload) {
+  return { ...payload, canOverrideCreditLimit: Boolean(hasEffectivePermission(req, 'credit_limits.override')) };
 }
 
 export async function getNextNumber(req, res, next) {
@@ -84,7 +90,7 @@ export async function create(req, res, next) {
       ...(req.body || {}),
       branch: verifiedBranch ? verifiedBranch._id.toString() : req.body?.branch || null,
     };
-    const invoice = await createReceivableInvoice(companyId, payload, req.user?._id || null);
+    const invoice = await createReceivableInvoice(companyId, withCreditOverrideRight(req, payload), req.user?._id || null);
     const statusCode = invoice.status === 'posted' ? 201 : 201;
     return successResponse(
       res,
@@ -109,7 +115,12 @@ export async function update(req, res, next) {
         actionLabel: 'assign invoices to',
       });
     }
-    const invoice = await updateReceivableInvoice(companyId, req.params.id, req.body, req.user?._id || null);
+    const invoice = await updateReceivableInvoice(
+      companyId,
+      req.params.id,
+      withCreditOverrideRight(req, req.body),
+      req.user?._id || null
+    );
     return successResponse(res, { invoice }, 'Receivable invoice updated successfully');
   } catch (err) {
     next(err);
@@ -122,7 +133,12 @@ export async function postInvoice(req, res, next) {
     if (!companyId) return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     const existing = await getReceivableInvoiceById(companyId, req.params.id);
     assertDocumentBranchAccess(req, existing, 'post invoices for');
-    const invoice = await postReceivableInvoice(companyId, req.params.id, req.user?._id || null, req.body || {});
+    const invoice = await postReceivableInvoice(
+      companyId,
+      req.params.id,
+      req.user?._id || null,
+      withCreditOverrideRight(req, req.body)
+    );
     return successResponse(res, { invoice }, 'Receivable invoice posted successfully');
   } catch (err) {
     next(err);

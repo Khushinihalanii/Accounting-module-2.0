@@ -26,6 +26,7 @@ import {
   TrendingUp,
   BadgePercent,
 } from 'lucide-react';
+import { todayInput } from '../../utils/localDate.js';
 
 function formatCurrency(val, symbol = '₹') {
   const num = Number(val || 0);
@@ -64,7 +65,7 @@ export default function GstReportsPage() {
     return `${y}-04-01`;
   });
 
-  const [toDate, setToDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [toDate, setToDate] = useState(() => todayInput());
   const [preset, setPreset] = useState('current_fy');
   const [selectedFY, setSelectedFY] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -150,8 +151,11 @@ export default function GstReportsPage() {
         ['Company', data.company.name],
         ['Period', `${data.period.fromDate} to ${data.period.toDate}`],
         ['Total Output GST', data.taxLiabilitySummary?.totalOutputTax],
+        ['Of which Reverse Charge', data.taxLiabilitySummary?.reverseChargeTax],
         ['Total Input Tax Credit (ITC)', data.taxLiabilitySummary?.totalInputTaxCredit],
         ['Net GST Payable', data.taxLiabilitySummary?.netPayable],
+        ['GST Paid / Set Off', data.taxLiabilitySummary?.paidOrSetOff],
+        ['Balance After Payments', data.taxLiabilitySummary?.balanceAfterPayments],
       ];
     }
 
@@ -323,13 +327,16 @@ export default function GstReportsPage() {
               <div className="report-summary-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
                 <div className="card report-summary-card" style={{ padding: '1rem 1.25rem', borderLeft: '4px solid #ef4444' }}>
                   <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>
-                    Total Output GST (Sales)
+                    Total Output GST
                   </div>
                   <div style={{ fontSize: '1.35rem', fontWeight: 700, color: '#b91c1c', margin: '0.25rem 0' }}>
                     {formatCurrency(data.taxLiabilitySummary?.totalOutputTax, currencySymbol)}
                   </div>
                   <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                     CGST: {formatCurrency(data.gstr1?.summary?.cgst, currencySymbol)} | SGST: {formatCurrency(data.gstr1?.summary?.sgst, currencySymbol)} | IGST: {formatCurrency(data.gstr1?.summary?.igst, currencySymbol)}
+                    {Boolean(data.taxLiabilitySummary?.reverseChargeTax) && (
+                      <> | Reverse charge on purchases: {formatCurrency(data.taxLiabilitySummary.reverseChargeTax, currencySymbol)}</>
+                    )}
                   </div>
                 </div>
 
@@ -354,6 +361,12 @@ export default function GstReportsPage() {
                   </div>
                   <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                     {data.taxLiabilitySummary?.status}
+                    {Boolean(data.taxLiabilitySummary?.paidOrSetOff) && (
+                      <>
+                        <br />
+                        Paid / set off: {formatCurrency(data.taxLiabilitySummary.paidOrSetOff, currencySymbol)} | Balance: {formatCurrency(data.taxLiabilitySummary.balanceAfterPayments, currencySymbol)}
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -453,6 +466,7 @@ export default function GstReportsPage() {
                       <th style={{ textAlign: 'left', padding: '0.5rem 0.75rem' }}>Voucher No</th>
                       <th style={{ textAlign: 'left', padding: '0.5rem 0.75rem' }}>Supplier Name</th>
                       <th style={{ textAlign: 'left', padding: '0.5rem 0.75rem' }}>Supplier GSTIN</th>
+                      <th style={{ textAlign: 'left', padding: '0.5rem 0.75rem' }}>Type</th>
                       <th style={{ textAlign: 'right', padding: '0.5rem 0.75rem' }}>Taxable Val</th>
                       <th style={{ textAlign: 'right', padding: '0.5rem 0.75rem' }}>Input CGST</th>
                       <th style={{ textAlign: 'right', padding: '0.5rem 0.75rem' }}>Input SGST</th>
@@ -464,7 +478,7 @@ export default function GstReportsPage() {
                   <tbody>
                     {(data.gstr2?.vouchers || []).length === 0 ? (
                       <tr>
-                        <td colSpan={10} style={{ textAlign: 'center', padding: '1.5rem', color: '#94a3b8' }}>
+                        <td colSpan={11} style={{ textAlign: 'center', padding: '1.5rem', color: '#94a3b8' }}>
                           No purchase or expense vouchers with GST in this period.
                         </td>
                       </tr>
@@ -475,6 +489,7 @@ export default function GstReportsPage() {
                           <td style={{ padding: '0.5rem 0.75rem', fontWeight: 600, color: '#2563eb' }}>{v.voucherNumber}</td>
                           <td style={{ padding: '0.5rem 0.75rem', fontWeight: 500 }}>{v.partyName}</td>
                           <td style={{ padding: '0.5rem 0.75rem', color: '#64748b' }}>{v.gstin}</td>
+                          <td style={{ padding: '0.5rem 0.75rem', color: '#64748b' }}>{v.supplyType || 'Regular'}</td>
                           <td style={{ textAlign: 'right', padding: '0.5rem 0.75rem', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(v.taxableAmount, currencySymbol)}</td>
                           <td style={{ textAlign: 'right', padding: '0.5rem 0.75rem', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(v.cgst, currencySymbol)}</td>
                           <td style={{ textAlign: 'right', padding: '0.5rem 0.75rem', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(v.sgst, currencySymbol)}</td>

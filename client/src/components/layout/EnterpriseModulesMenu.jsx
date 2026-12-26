@@ -91,22 +91,12 @@ export default function EnterpriseModulesMenu({ accordion = null }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeComingSoonModule]);
 
-  if (settings?.modules?.showComingSoonModules === false && !isSuperAdmin) {
+  if (isSuperAdmin || settings?.modules?.showComingSoonModules === false) {
     return null;
   }
 
   const canShowModule = (mod) => {
-    if (!isSuperAdmin && settings?.modules?.showComingSoonModules === false) {
-      return false;
-    }
-    const visibleByPolicy = isModuleVisible(mod.id);
-    if (!visibleByPolicy) return false;
-    if (mod.id === 'crm') {
-      return isSuperAdmin && hasPermission('crm.read');
-    }
-    if (isSuperAdmin) {
-      return false;
-    }
+    if (!isModuleVisible(mod.id)) return false;
     return (
       hasPermission(`${mod.id}.read`) ||
       hasPermission(`${mod.id}.manage`)

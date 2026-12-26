@@ -10,7 +10,6 @@ import {
   correctPostedVoucher,
   cancelVoucher,
   deleteDraftVoucher,
-  listVouchers,
   getVoucher,
 } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
@@ -55,43 +54,19 @@ import {
   calculateVoucherTotals,
   parseAmount,
 } from '../../utils/voucherBalancing.js';
-
-// Common Indian number-to-words helper for official receipt printing
-function numberToWords(amount) {
-  if (amount === 0 || !amount) return 'Zero Rupees Only';
-  const a = [
-    '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
-    'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'
-  ];
-  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-
-  const num = Math.floor(Math.abs(amount));
-  const paise = Math.round((Math.abs(amount) - num) * 100);
-
-  function convertLessThanOneThousand(n) {
-    if (n === 0) return '';
-    if (n < 20) return a[n] + ' ';
-    if (n < 100) return b[Math.floor(n / 10)] + ' ' + (n % 10 !== 0 ? a[n % 10] + ' ' : '');
-    return a[Math.floor(n / 100)] + ' Hundred ' + (n % 100 !== 0 ? convertLessThanOneThousand(n % 100) : '');
-  }
-
-  let words = '';
-  let crore = Math.floor(num / 10000000);
-  let lakh = Math.floor((num % 10000000) / 100000);
-  let thousand = Math.floor((num % 100000) / 1000);
-  let remainder = num % 1000;
-
-  if (crore > 0) words += convertLessThanOneThousand(crore) + 'Crore ';
-  if (lakh > 0) words += convertLessThanOneThousand(lakh) + 'Lakh ';
-  if (thousand > 0) words += convertLessThanOneThousand(thousand) + 'Thousand ';
-  if (remainder > 0) words += convertLessThanOneThousand(remainder);
-
-  words = words.trim() + ' Rupees';
-  if (paise > 0) {
-    words += ' and ' + convertLessThanOneThousand(paise).trim() + ' Paise';
-  }
-  return words + ' Only';
-}
+import { numberToWords } from '../../utils/numberToWords.js';
+import { todayInput } from '../../utils/localDate.js';
+import {
+  askCancelReason,
+  describeVoucher,
+  listPageVouchers,
+  matchesVoucherSearch,
+  saveBlockReason,
+  saveWarnings,
+  voucherPartyName,
+} from '../../utils/voucherEntry.js';
+import { useVoucherSaveGuard } from '../../hooks/useVoucherSaveGuard.js';
+import AmountInput from '../../components/common/AmountInput.jsx';
 
 const REFERENCE_PURPOSES = [
   'Direct Cash Receipt',
@@ -103,10 +78,15 @@ const REFERENCE_PURPOSES = [
   'Other Receipt',
 ];
 
+const pickDefaultType = (types) =>
+  types.find((vt) => vt.name?.toLowerCase().includes('cash receipt')) ||
+  types.find((vt) => vt.category === 'Receipt') ||
+  types[0];
+
 export default function CashReceiptPage() {
   const navigate = useNavigate();
   const { selectedCompany } = useCompany();
-  const { selectedBranch, authorizedBranches = [] } = useBranch() || {};
+  const { selectedBranch, authorizedBranches = [], hasBranchesInCompany } = useBranch() || {};
   const { hasPermission, isSuperAdmin, user } = useAuth();
 
   // Reference metadata
@@ -115,7 +95,6 @@ export default function CashReceiptPage() {
   const [loadingInit, setLoadingInit] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const submitLockRef = useRef(false);
-  const handleSaveRef = useRef(null);
   const [message, setMessage] = useState(null); // { type: 'success' | 'error', text: '' }
 
   // Sync toast notifications with inline status banner
@@ -132,7 +111,7 @@ export default function CashReceiptPage() {
   const [voucherTypeId, setVoucherTypeId] = useState('');
   const [voucherNumber, setVoucherNumber] = useState('');
   const [isManualNumberOverride, setIsManualNumberOverride] = useState(false);
-  const [voucherDate, setVoucherDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [voucherDate, setVoucherDate] = useState(todayInput);
   const [refNo, setRefNo] = useState('');
   const [refDate, setRefDate] = useState('');
   const [reference, setReference] = useState('Direct Cash Receipt');
@@ -147,10 +126,11 @@ export default function CashReceiptPage() {
   const [loadedVoucherMeta, setLoadedVoucherMeta] = useState(null);
   const [correctionReason, setCorrectionReason] = useState('');
   const [billAllocationData, setBillAllocationData] = useState(null);
+  const [formKey, setFormKey] = useState(0);
 
   const canUpdate = isSuperAdmin || hasPermission('vouchers.update');
   const canCreate = isSuperAdmin || hasPermission('vouchers.create');
-  const canPost = isSuperAdmin || hasPermission('vouchers.post') || canCreate;
+  const canPost = isSuperAdmin || hasPermission('vouchers.post');
   const canCancel = isSuperAdmin || hasPermission('vouchers.cancel');
   const canReverse = isSuperAdmin || hasPermission('vouchers.reverse');
   const canDelete = isSuperAdmin || hasPermission('vouchers.delete');
@@ -239,6 +219,7 @@ export default function CashReceiptPage() {
     if (authorizedBranches.length === 1) return authorizedBranches[0]._id;
     return null;
   }, [branchId, selectedBranch, authorizedBranches]);
+  const needsBranch = !effectiveBranchId && Boolean(hasBranchesInCompany);
 
   // Financial Year string
   const fyString = useMemo(() => {
@@ -262,10 +243,7 @@ export default function CashReceiptPage() {
       setVoucherTypes(vTypes);
 
       // Prefer Receipt voucher type, or fallback to first
-      const defaultVt =
-        vTypes.find((vt) => vt.name?.toLowerCase().includes('cash receipt')) ||
-        vTypes.find((vt) => vt.category === 'Receipt') ||
-        vTypes[0];
+      const defaultVt = pickDefaultType(vTypes);
 
       if (defaultVt) {
         setVoucherTypeId((prev) => prev || defaultVt._id);
@@ -330,15 +308,6 @@ export default function CashReceiptPage() {
   useEffect(() => {
     fetchNextNumber();
   }, [fetchNextNumber]);
-
-  // Safely parse monetary strings/numbers removing commas/spaces
-  const parseAmount = (val) => {
-    if (typeof val === 'number') return isNaN(val) ? 0 : val;
-    if (!val) return 0;
-    const cleaned = String(val).replace(/,/g, '').trim();
-    const parsed = parseFloat(cleaned);
-    return isNaN(parsed) ? 0 : parsed;
-  };
 
   // Totals calculations
   const { totalDebit, totalCredit, difference, isBalanced } = useMemo(
@@ -446,6 +415,13 @@ export default function CashReceiptPage() {
 
   // Clear entire form
   const handleResetForm = ({ preserveMessage = false } = {}) => {
+    if (loadedVoucherId) {
+      setVoucherTypeId(pickDefaultType(voucherTypes)?._id || '');
+      setVoucherDate(todayInput());
+      setBranchId('');
+    }
+    setFormKey((key) => key + 1);
+    renewIdempotencyKey();
     setLoadedVoucherId(null);
     setLoadedVoucherStatus(null);
     setLoadedMode('create');
@@ -531,6 +507,21 @@ export default function CashReceiptPage() {
       }
     }
 
+    const blocked = saveBlockReason({
+      rights: {
+        canDraft: isEditingExisting ? canUpdate : canCreate,
+        canPost,
+        lockReason: 'You do not have permission to save this voucher.',
+      },
+      post: status === 'posted',
+      needsBranch,
+      rows,
+    });
+    if (blocked) {
+      setMessage({ type: 'error', text: blocked });
+      return;
+    }
+
     // Validations
     if (!voucherTypeId) {
       setMessage({ type: 'error', text: 'Please select a Voucher Type.' });
@@ -614,11 +605,12 @@ export default function CashReceiptPage() {
           narration: payload.narration,
           entries: payload.entries,
           correctionReason: correctionReason.trim(),
+          idempotencyKey: idempotencyKeyRef.current,
         });
       } else if (isUpdatingDraft) {
         apiRes = await updateVoucher(selectedCompany._id, loadedVoucherId, payload);
       } else {
-        apiRes = await createVoucher(selectedCompany._id, payload);
+        apiRes = await createVoucher(selectedCompany._id, { ...payload, idempotencyKey: idempotencyKeyRef.current });
       }
 
       if (apiRes?.success === false) {
@@ -641,16 +633,21 @@ export default function CashReceiptPage() {
             : 'Cash Receipt created and posted successfully.';
 
       notify.success(successText, { duration: 4000 });
+      const warnings = saveWarnings(apiRes);
+      if (warnings) notify.warning(warnings, { duration: 12000 });
       setMessage({
         type: 'success',
         text: successText,
       });
 
       if (isCorrectingPosted) {
+        renewIdempotencyKey();
         setLoadedVoucherId(resultVoucher._id);
         setLoadedVoucherStatus(resultVoucher.status || 'posted');
         setLoadedMode('view');
         setLoadedVoucherMeta({
+          label: describeVoucher(resultVoucher),
+          allocationMethod: resultVoucher.allocationMethod,
           voucherType: resultVoucher.voucherType || loadedVoucherMeta?.voucherType,
           branch: resultVoucher.branch || loadedVoucherMeta?.branch,
           billAllocations: resultVoucher.billAllocations || [],
@@ -680,47 +677,32 @@ export default function CashReceiptPage() {
     }
   };
 
-  useEffect(() => {
-    handleSaveRef.current = handleSave;
+  // F6 = Save & Post, Esc = close the open window
+  const { idempotencyKeyRef, renewIdempotencyKey } = useVoucherSaveGuard({
+    onSave: () => handleSave('posted'),
+    onEscape: () => {
+      if (viewModalOpen) setViewModalOpen(false);
+      if (printModalOpen) setPrintModalOpen(false);
+      if (ledgerModalRowIndex !== null) setLedgerModalRowIndex(null);
+    },
+    modalOpen: viewModalOpen || printModalOpen || ledgerModalRowIndex !== null,
   });
 
-  // Keyboard shortcut listener (F6 = Save & Post, Esc = Close open modal)
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'F6') {
-        e.preventDefault();
-        handleSaveRef.current?.('posted');
-      }
-      if (e.key === 'Escape') {
-        if (viewModalOpen) setViewModalOpen(false);
-        if (printModalOpen) setPrintModalOpen(false);
-        if (ledgerModalRowIndex !== null) setLedgerModalRowIndex(null);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [viewModalOpen, printModalOpen, ledgerModalRowIndex]);
-
   // Open View Existing Vouchers Modal
-  const handleOpenViewModal = async () => {
+  const handleOpenViewModal = () => {
+    setViewSearchQuery('');
+    setViewModalOpen(true);
+    loadPageVouchers();
+  };
+
+  const loadPageVouchers = async (search) => {
     if (!selectedCompany?._id) return;
     try {
       setViewModalError(null);
-      setViewModalOpen(true);
       setLoadingExisting(true);
-      const res = await listVouchers(selectedCompany._id, {
-        limit: 50,
-        branchId: effectiveBranchId || undefined,
-      });
-      const raw = res?.data !== undefined ? res.data : res;
-      const vList = Array.isArray(raw) ? raw : raw?.vouchers || [];
-      // Filter vouchers matching Receipt types
-      const filtered = vList.filter((v) => {
-        const vtName = v.voucherType?.name?.toLowerCase() || '';
-        const vtCat = v.voucherType?.category?.toLowerCase() || '';
-        return vtName.includes('receipt') || vtCat === 'receipt';
-      });
-      setExistingVouchers(filtered.length > 0 ? filtered : vList);
+      setExistingVouchers(
+        await listPageVouchers(selectedCompany._id, voucherTypes, { category: 'Receipt', account: 'cash', search })
+      );
     } catch (err) {
       console.error('Error loading existing vouchers:', err);
       const errMsg = 'Could not load existing vouchers: ' + (err?.message || 'Unknown error');
@@ -743,12 +725,15 @@ export default function CashReceiptPage() {
       setLoadedVoucherStatus(normalizedStatus);
       setLoadedMode(mode);
       setLoadedVoucherMeta({
+        label: describeVoucher(data),
+        allocationMethod: data.allocationMethod,
         voucherType: data.voucherType || fallbackSummary?.voucherType || null,
         branch: data.branch || fallbackSummary?.branch || null,
         billAllocations: Array.isArray(data.billAllocations) ? data.billAllocations : [],
         advanceAdjustments: Array.isArray(data.advanceAdjustments) ? data.advanceAdjustments : [],
       });
       setCorrectionReason('');
+      setFormKey((key) => key + 1);
 
       const vtId =
         typeof data.voucherType === 'object' ? data.voucherType?._id : data.voucherType;
@@ -883,11 +868,15 @@ export default function CashReceiptPage() {
   // Delete / Cancel loaded voucher
   const handleDeleteLoadedVoucher = async () => {
     if (!loadedVoucherId || submitLockRef.current || submitting) return;
-    const confirmMsg =
-      loadedVoucherStatus === 'draft'
-        ? `Delete draft voucher #${voucherNumber} permanently?`
-        : `Cancel posted voucher #${voucherNumber} and reverse all ledger entries?`;
-    if (!window.confirm(confirmMsg)) return;
+    const label = loadedVoucherMeta?.label || `voucher #${voucherNumber}`;
+    const isDraft = loadedVoucherStatus === 'draft';
+    let reason = null;
+    if (isDraft) {
+      if (!window.confirm(`Delete the draft ${label}?`)) return;
+    } else {
+      reason = askCancelReason(label);
+      if (!reason) return;
+    }
 
     try {
       submitLockRef.current = true;
@@ -895,11 +884,9 @@ export default function CashReceiptPage() {
       if (loadedVoucherStatus === 'draft') {
         await deleteDraftVoucher(selectedCompany._id, loadedVoucherId);
       } else {
-        const reason = window.prompt('Please enter cancellation reason:', 'User requested cancellation in Cash Receipt');
-        if (!reason) return;
         await cancelVoucher(selectedCompany._id, loadedVoucherId, reason);
       }
-      const deletedMsg = `Voucher #${voucherNumber} successfully ${loadedVoucherStatus === 'draft' ? 'deleted' : 'cancelled'}.`;
+      const deletedMsg = `${label} ${isDraft ? 'deleted' : 'cancelled'}.`;
       notify.success(deletedMsg, { duration: 4000 });
       setMessage({ type: 'success', text: deletedMsg });
       handleResetForm({ preserveMessage: true });
@@ -1349,7 +1336,7 @@ export default function CashReceiptPage() {
                     backgroundColor: loadedVoucherId ? '#f8fafc' : '#ffffff',
                   }}
                 >
-                  <option value="">Default Branch ({selectedBranch?.name || 'Primary'})</option>
+                  <option value="">{selectedBranch?.name || 'Select a branch'}</option>
                   {authorizedBranches.map((b) => (
                     <option key={b._id} value={b._id}>
                       {b.name} ({b.code})
@@ -1431,14 +1418,11 @@ export default function CashReceiptPage() {
               <label className="form-label" style={{ fontSize: '0.78rem', fontWeight: 600, color: '#475569' }}>
                 Doc. Value (₹)
               </label>
-              <input
-                type="number"
-                step="any"
-                min="0"
+              <AmountInput
                 className="form-input"
                 placeholder="0.00"
                 value={docValue}
-                onChange={(e) => setDocValue(e.target.value)}
+                onChange={setDocValue}
                 disabled={isFormReadOnly}
                 style={{ height: '34px', fontSize: '0.83rem', width: '100%', fontWeight: 600 }}
               />
@@ -1487,7 +1471,7 @@ export default function CashReceiptPage() {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
               <thead>
                 <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                  <th style={{ width: '90px', padding: '0.65rem 0.75rem', fontWeight: 700, color: '#475569' }}>Type</th>
+                  <th style={{ width: '105px', padding: '0.65rem 0.75rem', fontWeight: 700, color: '#475569' }}>Type</th>
                   <th style={{ width: '150px', padding: '0.65rem 0.75rem', fontWeight: 700, color: '#475569' }}>Account Code</th>
                   <th style={{ padding: '0.65rem 0.75rem', fontWeight: 700, color: '#475569' }}>Account Head (Searchable Ledger)</th>
                   <th style={{ width: '150px', padding: '0.65rem 0.75rem', textAlign: 'right', fontWeight: 700, color: '#475569' }}>Debit (₹)</th>
@@ -1495,7 +1479,7 @@ export default function CashReceiptPage() {
                   <th style={{ width: '50px', padding: '0.65rem', textAlign: 'center', color: '#94a3b8' }}></th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody key={formKey}>
                 {rows.map((row, idx) => (
                   <tr
                     key={row.id}
@@ -1573,14 +1557,11 @@ export default function CashReceiptPage() {
                     {/* Debit Input */}
                     <td style={{ padding: '0.5rem 0.75rem' }}>
                       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
+                        <AmountInput
                           placeholder="0.00"
                           disabled={isFormReadOnly || row.type !== 'Dr'}
                           value={row.debit}
-                          onChange={(e) => handleAmountChange(idx, 'debit', e.target.value)}
+                          onChange={(amount) => handleAmountChange(idx, 'debit', amount)}
                           style={{
                             height: '32px',
                             fontSize: '0.85rem',
@@ -1617,14 +1598,11 @@ export default function CashReceiptPage() {
                     {/* Credit Input */}
                     <td style={{ padding: '0.5rem 0.75rem' }}>
                       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
+                        <AmountInput
                           placeholder="0.00"
                           disabled={isFormReadOnly || row.type !== 'Cr'}
                           value={row.credit}
-                          onChange={(e) => handleAmountChange(idx, 'credit', e.target.value)}
+                          onChange={(amount) => handleAmountChange(idx, 'credit', amount)}
                           style={{
                             height: '32px',
                             fontSize: '0.85rem',
@@ -1752,14 +1730,14 @@ export default function CashReceiptPage() {
         {/* Bill Allocation & Advance Settlement Section */}
         <div style={{ padding: '0 1.25rem 1.25rem', backgroundColor: '#ffffff' }}>
           <BillAllocationSection
-            key={`${loadedVoucherId || 'new'}-${loadedMode}`}
+            key={`${formKey}-${loadedMode}`}
             party={selectedParty}
             onPartySelect={handlePartySelectFromAllocation}
             ledgers={ledgers}
             partyType="Customer"
             voucherAmount={partyAllocationAmount}
             voucherDate={voucherDate}
-            initialData={billAllocationData}
+            initialData={loadedVoucherMeta}
             onChange={setBillAllocationData}
             readOnly={Boolean(isFormReadOnly || (loadedVoucherId && loadedVoucherStatus === 'posted'))}
           />
@@ -1905,7 +1883,7 @@ export default function CashReceiptPage() {
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => handleSave('draft')}
-                disabled={submitting || totalDebit <= 0}
+                disabled={submitting || totalDebit <= 0 || !(isEditingExisting ? canUpdate : canCreate)}
                 style={{
                   fontSize: '0.85rem',
                   padding: '0.55rem 0.95rem',
@@ -1921,7 +1899,8 @@ export default function CashReceiptPage() {
                 type="button"
                 className="btn btn-primary"
                 onClick={() => handleSave('posted')}
-                disabled={submitting || !isBalanced}
+                disabled={submitting || !isBalanced || !canPost}
+                title={canPost ? 'Post the voucher (F6)' : 'You do not have permission to post this voucher'}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -1929,8 +1908,8 @@ export default function CashReceiptPage() {
                   fontSize: '0.85rem',
                   padding: '0.55rem 1.25rem',
                   fontWeight: 600,
-                  backgroundColor: isBalanced ? '#059669' : '#94a3b8',
-                  cursor: isBalanced ? 'pointer' : 'not-allowed',
+                  backgroundColor: isBalanced && canPost ? '#059669' : '#94a3b8',
+                  cursor: isBalanced && canPost ? 'pointer' : 'not-allowed',
                 }}
               >
                 <Save size={15} />
@@ -2158,6 +2137,7 @@ export default function CashReceiptPage() {
                   placeholder="Filter by voucher #, reference, party..."
                   value={viewSearchQuery}
                   onChange={(e) => setViewSearchQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && loadPageVouchers(viewSearchQuery)}
                   style={{ paddingLeft: '2.25rem', height: '36px', fontSize: '0.85rem', width: '100%' }}
                 />
               </div>
@@ -2218,16 +2198,7 @@ export default function CashReceiptPage() {
                   </thead>
                   <tbody>
                     {existingVouchers
-                      .filter((v) => {
-                        if (!viewSearchQuery.trim()) return true;
-                        const q = viewSearchQuery.toLowerCase();
-                        return (
-                          v.voucherNumber?.toLowerCase().includes(q) ||
-                          v.referenceNumber?.toLowerCase().includes(q) ||
-                          v.party?.name?.toLowerCase().includes(q) ||
-                          v.narration?.toLowerCase().includes(q)
-                        );
-                      })
+                      .filter((v) => matchesVoucherSearch(v, viewSearchQuery))
                       .map((v) => (
                         <tr key={v._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                           <td style={{ padding: '0.65rem 0.85rem', fontWeight: 600, color: '#0f172a' }}>
@@ -2240,7 +2211,7 @@ export default function CashReceiptPage() {
                             {v.voucherType?.name || 'Receipt'}
                           </td>
                           <td style={{ padding: '0.65rem 0.85rem', color: '#0f172a' }}>
-                            {v.party?.name || v.entries?.[1]?.ledger?.name || 'Cash Receipt'}
+                            {voucherPartyName(v) || '-'}
                           </td>
                           <td style={{ padding: '0.65rem 0.85rem', textAlign: 'right', fontWeight: 600, color: '#059669' }}>
                             ₹{(v.totalDebit || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}

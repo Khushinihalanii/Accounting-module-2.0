@@ -1,4 +1,5 @@
 import { successResponse, errorResponse } from '../utils/response.js';
+import { hasEffectivePermission } from '../utils/branchAccess.js';
 import {
   createCustomer as serviceCreateCustomer,
   listCustomers as serviceListCustomers,
@@ -58,7 +59,9 @@ export async function createCustomer(req, res, next) {
     if (!companyId) {
       return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     }
-    const customer = await serviceCreateCustomer(companyId, req.body, req.user?._id);
+    const customer = await serviceCreateCustomer(companyId, req.body, req.user?._id, {
+      canEditOpeningBalance: hasEffectivePermission(req, 'ledgers.update'),
+    });
     return successResponse(res, customer, 'Customer created successfully.', 201);
   } catch (error) {
     next(error);
@@ -108,7 +111,9 @@ export async function updateCustomer(req, res, next) {
     if (!companyId) {
       return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     }
-    const customer = await serviceUpdateCustomer(companyId, id, req.body, req.user?._id);
+    const customer = await serviceUpdateCustomer(companyId, id, req.body, req.user?._id, {
+      canEditOpeningBalance: hasEffectivePermission(req, 'ledgers.update'),
+    });
     return successResponse(res, customer, 'Customer updated successfully.');
   } catch (error) {
     next(error);

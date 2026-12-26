@@ -2,8 +2,39 @@ import mongoose from 'mongoose';
 import Ledger from '../models/Ledger.js';
 import Voucher from '../models/Voucher.js';
 import AccountingGroup from '../models/AccountingGroup.js';
+import Company from '../models/Company.js';
 import CreditLimitOverride from '../models/CreditLimitOverride.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
+import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
+import { escapeRegex } from '../utils/regex.js';
+
+const DEBTOR_GROUP_PATTERN = /debtor|customer|buyer|(trade|accounts?|bills?)\s+receivable/i;
+const CREDITOR_GROUP_PATTERN = /creditor|vendor|supplier|(trade|accounts?|bills?)\s+payable/i;
+
+/**
+ * Classify a ledger as a trade party: 'receivable' (customer), 'payable' (vendor) or null.
+ * Walks up the group tree so sub-groups of Sundry Debtors / Creditors are recognised.
+ * Pass `groupsById` (Map of lean groups keyed by id) when classifying many ledgers.
+ */
+export async function getTradePartyNature(ledgerDoc, groupsById = null) {
+  if (!ledgerDoc) return null;
+  const accountType = (ledgerDoc.accountType || '').toLowerCase();
+  if (accountType === 'customer') return 'receivable';
+  if (accountType === 'vendor') return 'payable';
+  if (accountType === 'bank' || accountType === 'cash') return null;
+
+  let groupId = ledgerDoc.group?._id || ledgerDoc.group;
+  for (let depth = 0; groupId && depth < 10; depth++) {
+    const group = groupsById
+      ? groupsById.get(String(groupId))
+      : await AccountingGroup.findById(groupId).select('name parent').lean();
+    if (!group) return null;
+    if (DEBTOR_GROUP_PATTERN.test(group.name || '')) return 'receivable';
+    if (CREDITOR_GROUP_PATTERN.test(group.name || '')) return 'payable';
+    groupId = group.parent;
+  }
+  return null;
+}
 
 /**
  * Determine if a ledger represents a Receivable (Customer/Debtor) or Payable (Vendor/Creditor)
@@ -11,11 +42,9 @@ import { resolveReportBranchFilter } from './branchFilterResolver.js';
 export async function determinePartyNature(companyId, ledgerDoc) {
   if (!ledgerDoc) return 'unknown';
 
-  const accountType = (ledgerDoc.accountType || '').toLowerCase();
-  if (accountType === 'customer') return 'receivable';
-  if (accountType === 'vendor') return 'payable';
+  const tradeNature = await getTradePartyNature(ledgerDoc);
+  if (tradeNature) return tradeNature;
 
-  // Check group name and ancestors
   const groupId = ledgerDoc.group?._id || ledgerDoc.group;
   if (!groupId) return 'unknown';
 
@@ -66,16 +95,26 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
   const invoiceEntryType = isReceivable ? 'Dr' : 'Cr';
   const paymentEntryType = isReceivable ? 'Cr' : 'Dr';
 
+  const branchFilter = branchQuery ? await resolveReportBranchFilter(companyId, branchQuery) : { isFiltered: false };
+
   // 1. Consider Opening Balance
   const openBills = [];
   const payments = [];
 
-  if (party.openingBalance > 0) {
+  const opening = getLedgerOpeningForScope(
+    party,
+    branchQuery?._includeUnassignedOpening && !party.branch ? null : branchFilter
+  );
+  if (opening.amount > 0) {
+    // The opening balance stands from the day the books begin, not from when the ledger was typed in.
+    const company = await Company.findById(compId).select('booksBeginningFrom financialYearFrom').lean();
+    const openingDate = new Date(
+      company?.booksBeginningFrom || company?.financialYearFrom || party.createdAt || compId.getTimestamp()
+    );
     if (party.openingBalanceType === invoiceEntryType) {
       // Opening invoice balance
       const creditDays = party.defaultCreditPeriod || 0;
-      const createdAtDate = party.createdAt ? new Date(party.createdAt) : new Date(compId.getTimestamp());
-      const dueDate = new Date(createdAtDate.getTime() + creditDays * 86400000);
+      const dueDate = new Date(openingDate.getTime() + creditDays * 86400000);
 
       openBills.push({
         id: `opening_${party._id}`,
@@ -83,20 +122,20 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
         voucherId: null,
         voucherNumber: 'Opening Balance',
         voucherType: 'Opening Balance',
-        billDate: createdAtDate,
+        billDate: openingDate,
         dueDate,
         creditPeriod: creditDays,
-        originalAmount: party.openingBalance,
+        originalAmount: opening.amount,
         settledAmount: 0,
-        remainingAmount: party.openingBalance,
+        remainingAmount: opening.amount,
         settlementRecords: [],
         isOpening: true,
       });
     } else {
       // Opening advance
       payments.push({
-        date: party.createdAt ? new Date(party.createdAt) : new Date(compId.getTimestamp()),
-        amount: party.openingBalance,
+        date: openingDate,
+        amount: opening.amount,
         reference: 'OPENING-ADV',
         voucherNumber: 'Opening Advance',
         isOpening: true,
@@ -105,7 +144,6 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
   }
 
   // 2. Fetch all posted vouchers for this party up to asOfDate (scoped to authorized branches when provided)
-  const branchFilter = branchQuery ? await resolveReportBranchFilter(companyId, branchQuery) : { isFiltered: false };
   const voucherQuery = {
     company: compId,
     status: 'posted',
@@ -389,9 +427,49 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
 }
 
 /**
+ * Signed balance of everything posted to a party so far, positive in the party's normal
+ * direction (customer Dr, vendor Cr). Not limited by date, so back-dating a document
+ * cannot hide what the party already owes.
+ */
+async function getPostedPartyBalance(companyId, party, nature, excludeVoucherId = null) {
+  const match = {
+    company: new mongoose.Types.ObjectId(companyId),
+    status: 'posted',
+    'entries.ledger': party._id,
+  };
+  if (excludeVoucherId) match._id = { $ne: new mongoose.Types.ObjectId(excludeVoucherId) };
+
+  const [totals] = await Voucher.aggregate([
+    { $match: match },
+    { $unwind: '$entries' },
+    { $match: { 'entries.ledger': party._id } },
+    {
+      $group: {
+        _id: null,
+        net: {
+          $sum: {
+            $cond: [{ $eq: ['$entries.type', 'Dr'] }, '$entries.amount', { $multiply: ['$entries.amount', -1] }],
+          },
+        },
+      },
+    },
+  ]);
+
+  const opening = Number(party.openingBalance) || 0;
+  const netDr = (party.openingBalanceType === 'Cr' ? -opening : opening) + (totals?.net || 0);
+  return Math.round((nature === 'payable' ? -netDr : netDr) * 100) / 100;
+}
+
+/**
  * Check if posting an entry of additionalAmount would breach a party's credit limit
  */
-export async function checkCreditLimit(companyId, ledgerId, additionalAmount = 0, asOfDate = new Date()) {
+export async function checkCreditLimit(
+  companyId,
+  ledgerId,
+  additionalAmount = 0,
+  asOfDate = new Date(),
+  { excludeVoucherId = null } = {}
+) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const pId = new mongoose.Types.ObjectId(ledgerId);
 
@@ -400,8 +478,11 @@ export async function checkCreditLimit(companyId, ledgerId, additionalAmount = 0
     return { allowed: true, requiresOverride: false, creditLimit: 0, currentOutstanding: 0, projectedOutstanding: 0 };
   }
 
+  const nature = await getTradePartyNature(party);
   const creditLimit = Number(party.creditLimit) || 0;
-  const action = party.creditLimitAction || 'warning';
+  // A vendor's limit is what the vendor allows us, so it only warns and never blocks.
+  const action =
+    nature === 'payable' && party.creditLimitAction === 'block' ? 'warning' : party.creditLimitAction || 'warning';
 
   // If no credit limit configured or action is 'none', allow unconditionally
   if (creditLimit <= 0 || action === 'none') {
@@ -418,7 +499,8 @@ export async function checkCreditLimit(companyId, ledgerId, additionalAmount = 0
   }
 
   // If effective date set and check is before that date, skip
-  if (party.creditLimitEffectiveDate && new Date(asOfDate) < new Date(party.creditLimitEffectiveDate)) {
+  const checkDate = new Date(Math.max(Date.now(), new Date(asOfDate || Date.now()).getTime() || 0));
+  if (party.creditLimitEffectiveDate && checkDate < new Date(party.creditLimitEffectiveDate)) {
     return {
       allowed: true,
       requiresOverride: false,
@@ -429,10 +511,12 @@ export async function checkCreditLimit(companyId, ledgerId, additionalAmount = 0
     };
   }
 
-  // Compute current outstanding
-  const currentSummary = await getPartyOutstanding(companyId, ledgerId, asOfDate);
-  const currentOutstanding = currentSummary.netOutstanding;
-  const projectedOutstanding = Math.round((currentOutstanding + Number(additionalAmount)) * 100) / 100;
+  const currentBalance = await getPostedPartyBalance(companyId, party, nature, excludeVoucherId);
+  const currentOutstanding = Math.max(0, currentBalance);
+  const projectedOutstanding = Math.max(
+    0,
+    Math.round((currentBalance + (Number(additionalAmount) || 0)) * 100) / 100
+  );
 
   if (projectedOutstanding > creditLimit) {
     const exceededAmount = Math.round((projectedOutstanding - creditLimit) * 100) / 100;
@@ -496,8 +580,15 @@ export async function getOutstandingReport(companyId, query = {}) {
 
   const asOfDate = rawAsOfDate ? new Date(rawAsOfDate) : new Date();
 
-  // Find candidate party ledgers
-  const ledgerFilter = { company: compId, isActive: true };
+  if (isNaN(asOfDate.getTime())) {
+    const err = new Error('Invalid As On Date.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Inactive parties are included: a balance they still owe must not vanish from the report.
+  const ledgerFilter = { company: compId };
 
   if (partyLedgerId && partyLedgerId !== 'all') {
     ledgerFilter._id = new mongoose.Types.ObjectId(partyLedgerId);
@@ -506,29 +597,22 @@ export async function getOutstandingReport(companyId, query = {}) {
     if (type === 'receivable' || type === 'all') accountTypes.push('Customer');
     if (type === 'payable' || type === 'all') accountTypes.push('Vendor');
 
-    const groupPatterns = [];
-    if (type === 'receivable' || type === 'all') {
-      groupPatterns.push(/^sundry debtors/i, /^debtors/i, /^customers/i);
+    const groups = await AccountingGroup.find({ company: compId }).select('name parent').lean();
+    const groupsById = new Map(groups.map((g) => [String(g._id), g]));
+    const groupIds = [];
+    for (const group of groups) {
+      const nature = await getTradePartyNature({ group: group._id }, groupsById);
+      if (nature && (type === 'all' || nature === type)) groupIds.push(group._id);
     }
-    if (type === 'payable' || type === 'all') {
-      groupPatterns.push(/^sundry creditors/i, /^creditors/i, /^vendors/i);
-    }
-
-    const partyGroups = await AccountingGroup.find({
-      company: compId,
-      name: { $in: groupPatterns },
-    }).select('_id').lean();
-
-    const groupIds = partyGroups.map((g) => g._id);
 
     ledgerFilter.$or = [
       { accountType: { $in: accountTypes } },
-      { group: { $in: groupIds } },
+      { group: { $in: groupIds }, accountType: { $nin: ['Bank', 'Cash'] } },
     ];
   }
 
   if (search && search.trim()) {
-    const sRegex = new RegExp(search.trim(), 'i');
+    const sRegex = new RegExp(escapeRegex(search), 'i');
     ledgerFilter.$and = [{ $or: [{ name: sRegex }, { code: sRegex }] }];
   }
 
@@ -707,7 +791,7 @@ export async function getCreditLimitUtilizationReport(companyId, query = {}) {
   };
 
   if (search && search.trim()) {
-    const sRegex = new RegExp(search.trim(), 'i');
+    const sRegex = new RegExp(escapeRegex(search), 'i');
     ledgerFilter.$and = [{ $or: [{ name: sRegex }, { code: sRegex }] }];
   }
 
@@ -834,7 +918,7 @@ export async function getCreditLimitOverrides(companyId, query = {}) {
   }
 
   if (search && search.trim()) {
-    filter.overrideReason = new RegExp(search.trim(), 'i');
+    filter.overrideReason = new RegExp(escapeRegex(search), 'i');
   }
 
   const pageNum = Math.max(1, parseInt(page, 10) || 1);

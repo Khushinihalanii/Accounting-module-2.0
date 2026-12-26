@@ -120,7 +120,7 @@ export default function ContractorFormModal({
     if (!companyId || !isOpen) return;
 
     setLoadingLedgers(true);
-    listLedgers(companyId, { limit: 500 })
+    listLedgers(companyId, { limit: 500, isActive: true })
       .then((res) => {
         setLedgers(res.data?.ledgers || res.ledgers || []);
       })
@@ -470,11 +470,13 @@ export default function ContractorFormModal({
 
   // Ledger Select Options
   const ledgerOptions = useMemo(() => {
-    return ledgers.map((l) => ({
+    const linked = initialContractor?.linkedLedgerId;
+    const missing = linked?._id && !ledgers.some((l) => l._id === linked._id) ? [linked] : [];
+    return [...ledgers, ...missing].map((l) => ({
       value: l._id,
       label: `${l.name} (${l.code || 'No Code'}) - ${l.group?.name || l.accountType || 'Ledger'}`,
     }));
-  }, [ledgers]);
+  }, [ledgers, initialContractor]);
 
   return (
     <Modal

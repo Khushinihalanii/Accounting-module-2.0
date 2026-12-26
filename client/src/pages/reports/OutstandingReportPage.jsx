@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useLocation, useSearchParams, useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { outstandingApi } from '../../api/outstanding.js';
 import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import { listLedgers } from '../../api/ledgers.js';
+import { todayInput } from '../../utils/localDate.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
 import {
@@ -71,22 +72,32 @@ function getCompanyFinancialYearInfo(company) {
   };
 }
 
+const TAB_BY_PATH = {
+  '/reports/payables-outstanding': 'payables',
+  '/reports/outstanding-ageing': 'ageing',
+  '/reports/credit-limits': 'credit-limits',
+  '/accounting/credit-limits': 'credit-limits',
+};
+
 export default function OutstandingReportPage() {
   const { selectedCompany } = useCompany();
   const { hasPermission, isSuperAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const urlTab = searchParams.get('tab') || TAB_BY_PATH[pathname] || 'receivables';
 
   const currentFYInfo = useMemo(() => getCompanyFinancialYearInfo(selectedCompany), [selectedCompany]);
 
   // Active Tab: 'receivables' | 'payables' | 'ageing' | 'credit-limits' | 'overrides'
-  const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'receivables');
+  const [activeTab, setActiveTab] = useState(urlTab);
+  useEffect(() => setActiveTab(urlTab), [urlTab, pathname]);
 
   // Sub-view for receivables/payables: 'billwise' | 'partywise'
   const [subView, setSubView] = useState('billwise');
 
   // Filters
-  const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [asOfDate, setAsOfDate] = useState(todayInput);
   const [partyLedgerId, setPartyLedgerId] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');

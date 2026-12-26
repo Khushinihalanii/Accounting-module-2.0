@@ -8,6 +8,8 @@ import { getProfitLoss } from './profitLossService.js';
 import { calculateClosingBalance } from './ledgerService.js';
 import { getOutstandingReport } from './outstandingService.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
+import { parseDateBounds } from './dayBookService.js';
+import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
 
@@ -161,6 +163,7 @@ export async function getDashboardSummary(companyId, query = {}) {
 
   // 2. Resolve date boundaries and branch filter
   const { period = 'this_fy', fromDate: qFrom, toDate: qTo } = query;
+  if (period === 'custom') parseDateBounds(qFrom, qTo); // refuses invalid or reversed dates
   const dateConfig = resolvePeriodDates(company, period, qFrom, qTo);
   const branchFilter = await resolveReportBranchFilter(companyId, query);
   const sharedBranchFilterParams = {
@@ -260,7 +263,7 @@ export async function getDashboardSummary(companyId, query = {}) {
 
     const mov = movements[0] || { totalDr: 0, totalCr: 0 };
     const { closingBalance, closingBalanceType, closingSignedBalance } = calculateClosingBalance(
-      l.openingBalance,
+      getLedgerOpeningForScope(l, branchFilter).amount,
       l.openingBalanceType,
       mov.totalDr,
       mov.totalCr
@@ -461,6 +464,7 @@ export async function getDashboardSummary(companyId, query = {}) {
   const recentVouchersDocs = await Voucher.find({
     company: companyObjectId,
     status: 'posted',
+    ...(branchFilter.isFiltered ? { branch: { $in: branchFilter.branchIds } } : {}),
   })
     .sort({ date: -1, createdAt: -1 })
     .limit(5)

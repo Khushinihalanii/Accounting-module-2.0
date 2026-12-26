@@ -1,13 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { authApi } from '../api/auth.js';
 
-const AuthContext = createContext(null);
+export const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(() => localStorage.getItem('fids_token'));
   const [loading, setLoading] = useState(true);
-  const [setupRequired, setSetupRequired] = useState(false);
   const [pendingRoleSelection, setPendingRoleSelection] = useState(false);
   const [connectionError, setConnectionError] = useState(null);
 
@@ -27,15 +26,6 @@ export function AuthProvider({ children }) {
     try {
       setLoading(true);
       setConnectionError(null);
-      // Check setup status first
-      const setupData = await authApi.getSetupStatus();
-      if (!setupData.isSetupComplete) {
-        setSetupRequired(true);
-        setLoading(false);
-        return;
-      }
-
-      setSetupRequired(false);
       const storedToken = localStorage.getItem('fids_token');
       if (storedToken) {
         const meData = await authApi.getMe();
@@ -190,8 +180,6 @@ export function AuthProvider({ children }) {
         breederActiveRole: user?.breederActiveRole || null,
         accountingActiveRole: user?.accountingActiveRole || null,
         loading,
-        setupRequired,
-        setSetupRequired,
         connectionError,
         hasPermission,
         getActiveRoleLabel,

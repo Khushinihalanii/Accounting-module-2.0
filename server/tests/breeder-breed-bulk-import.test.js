@@ -128,7 +128,7 @@ describe('Breeder Breed Master – Bulk Excel/CSV Import Suite', () => {
     // Seed one existing breed (BRD-001) to verify DB duplicate detection and next sequence allocation
     const seedRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/breeds`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({
         breedName: 'Cobb 430Y Existing',
         speciesCategory: 'Parent Stock - Broiler',
@@ -294,14 +294,14 @@ describe('Breeder Breed Master – Bulk Excel/CSV Import Suite', () => {
 
     const overRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/breeds/bulk-import/preview`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({ rows: oversized });
     assert.equal(overRes.status, 400);
     assert.equal(overRes.body.error.code, 'IMPORT_LIMIT_EXCEEDED');
 
     const badOnlyRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/breeds/bulk-import`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({
         rows: [
           {
@@ -368,7 +368,7 @@ describe('Breeder Breed Master – Bulk Excel/CSV Import Suite', () => {
 
     const importRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/breeds/bulk-import`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({ rows, hasBreedCodeColumn: true });
 
     assert.equal(importRes.status, 201);
@@ -394,7 +394,7 @@ describe('Breeder Breed Master – Bulk Excel/CSV Import Suite', () => {
     // Existing single New Breed workflow generates BRD-004 cleanly
     const singleRes = await request(app)
       .post(`/api/companies/${companyAId}/breeder/breeds`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${companyAdminToken}`)
       .send({
         breedName: 'Lohmann LSL Lite',
         speciesCategory: 'Commercial Layer',

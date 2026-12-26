@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { Lock, Mail, ShieldAlert, ArrowRight, Bird, LayoutDashboard, LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useSystemSettings } from '../context/SystemSettingsContext.jsx';
@@ -12,7 +12,6 @@ export default function LoginPage() {
     login,
     switchRoleContext,
     logout,
-    setupRequired,
     connectionError,
   } = useAuth();
   const { settings } = useSystemSettings();
@@ -133,38 +132,6 @@ export default function LoginPage() {
             Sign in to access your enterprise accounts
           </p>
         </div>
-
-        {setupRequired && (
-          <div
-            style={{
-              padding: '0.85rem',
-              backgroundColor: '#fffbeb',
-              border: '1px solid #fde68a',
-              borderRadius: '8px',
-              marginBottom: '1.25rem',
-              fontSize: '0.85rem',
-              color: '#b45309',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.5rem',
-            }}
-          >
-            <span>Initial setup required: No Super Admin account detected.</span>
-            <Link
-              to="/setup"
-              style={{
-                color: '#2563eb',
-                fontWeight: 600,
-                textDecoration: 'underline',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.25rem',
-              }}
-            >
-              Initialize Super Admin <ArrowRight size={14} />
-            </Link>
-          </div>
-        )}
 
         {displayedError && (
           <div

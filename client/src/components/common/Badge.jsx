@@ -1,8 +1,10 @@
 import React from 'react';
 
-export default function Badge({ status, label }) {
+const VARIANT_TYPES = { success: 'active', danger: 'archived', warning: 'warning', secondary: 'neutral' };
+
+export default function Badge({ status, label, variant, children }) {
   const normalized = (status || '').toLowerCase();
-  let type = 'neutral';
+  let type = VARIANT_TYPES[variant] || 'neutral';
 
   if (['active', 'posted', 'connected', 'healthy'].includes(normalized)) {
     type = 'active';
@@ -12,5 +14,5 @@ export default function Badge({ status, label }) {
     type = 'warning';
   }
 
-  return <span className={`badge badge-${type}`}>{label || status}</span>;
+  return <span className={`badge badge-${type}`}>{children || label || status}</span>;
 }

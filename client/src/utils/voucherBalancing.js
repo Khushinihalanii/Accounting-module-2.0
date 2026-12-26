@@ -14,6 +14,29 @@ export function parseAmount(val) {
   return isNaN(parsed) ? 0 : parsed;
 }
 
+export const MAX_AMOUNT = 1e12;
+
+const stripAmount = (val) => String(val ?? '').replace(/[₹\s]/g, '');
+
+/**
+ * Why a typed amount cannot be used, or '' when it is blank or valid.
+ * Accepts Indian and western comma grouping ("1,25,000.50", "125,000.50").
+ */
+export function amountProblem(val) {
+  const text = stripAmount(val);
+  if (!text) return '';
+  if (/\.\d{3,}$/.test(text)) return 'Only two decimal places (paise) are allowed.';
+  if (!/^(\d+|\d{1,3}(,\d{2,3})*,\d{3})?(\.\d{0,2})?$/.test(text) || text === '.') {
+    return 'Enter a positive amount, for example 1,250.75.';
+  }
+  return Number(text.replace(/,/g, '')) > MAX_AMOUNT ? 'Amount cannot be more than ₹1,00,000 crore.' : '';
+}
+
+/** The typed amount as a plain number string, or '' when it cannot be used. */
+export function cleanAmount(val) {
+  return amountProblem(val) ? '' : stripAmount(val).replace(/,/g, '');
+}
+
 /**
  * Formats a number to 2 decimal places as a string without trailing unnecessary characters.
  */
@@ -113,7 +136,7 @@ export function getBalancingRowDefaults(rows = [], preferredType = null) {
  *   while preserving manually entered rows.
  */
 export function applySmartAutoBalance(rows, changedIndex, field, newAmountStr) {
-  const cleanStr = String(newAmountStr || '').replace(/[^0-9.]/g, '');
+  const cleanStr = cleanAmount(newAmountStr);
   const updated = rows.map((r) => ({ ...r }));
   const target = updated[changedIndex];
   if (!target) return rows;

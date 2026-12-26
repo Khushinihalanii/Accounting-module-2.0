@@ -15,6 +15,8 @@ import {
   Check,
   Edit3,
 } from 'lucide-react';
+import PartyLedgerField from './PartyLedgerField.jsx';
+import { formatLedger, getOwnPartyLedger } from '../../utils/partyLedger.js';
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const AADHAAR_REGEX = /^\d{12}$/;
@@ -146,12 +148,14 @@ export default function CustomerFormModal({
   const activeBuyer = initialCustomer || customer;
   const isEditing = Boolean(activeBuyer?._id);
   const effectiveCompanyId = companyId || selectedCompany?._id || '';
+  const ownLedger = getOwnPartyLedger(activeBuyer, 'Customer');
 
   const [step, setStep] = useState(1);
   const [form, setForm] = useState(EMPTY_FORM);
   const [options, setOptions] = useState({
     fpos: [],
     ledgers: [],
+    partyLedgers: [],
     stockCategories: [],
     stockItems: [],
     tdsSections: [],
@@ -181,6 +185,8 @@ export default function CustomerFormModal({
     return options.stockItems.filter((it) => it.category && allowed.has(String(it.category)));
   }, [options.stockItems, form.mappedStockCategoryIds]);
 
+  const linkedLedgerText = formatLedger(ownLedger || options.partyLedgers.find((l) => l._id === form.linkedLedgerId)) || 'Automatic';
+
   const loadMeta = useCallback(async () => {
     if (!effectiveCompanyId) return;
     setLoadingOptions(true);
@@ -194,6 +200,7 @@ export default function CustomerFormModal({
         setOptions({
           fpos: d.fpos || [],
           ledgers: d.ledgers || [],
+          partyLedgers: d.partyLedgers || [],
           stockCategories: d.stockCategories || [],
           stockItems: d.stockItems || [],
           tdsSections: d.tdsSections || [],
@@ -279,7 +286,7 @@ export default function CustomerFormModal({
         tcsApplicable: activeBuyer.tcsApplicable ? 'Yes' : 'No',
         tcsSection: activeBuyer.tcsSection || '',
         mappedLedgerIds: mergedLedgers,
-        linkedLedgerId: fallbackLedger || mergedLedgers[0] || '',
+        linkedLedgerId: '',
         mappedStockCategoryIds: toIdList(activeBuyer.mappedStockCategoryIds),
         mappedStockItemIds: toIdList(activeBuyer.mappedStockItemIds),
         billAllocationMethod: activeBuyer.billAllocationMethod || '',
@@ -335,9 +342,6 @@ export default function CustomerFormModal({
       const exists = prev[field].includes(id);
       const updated = exists ? prev[field].filter((x) => x !== id) : [...prev[field], id];
       const next = { ...prev, [field]: updated };
-      if (field === 'mappedLedgerIds') {
-        if (!updated.includes(prev.linkedLedgerId)) next.linkedLedgerId = updated[0] || '';
-      }
       if (field === 'mappedStockCategoryIds') {
         const allowedCats = new Set(updated);
         const validItemIds = new Set(
@@ -513,7 +517,7 @@ export default function CustomerFormModal({
         tdsSection: form.tdsApplicable === 'Yes' ? form.tdsSection : '',
         tcsApplicable: form.tcsApplicable === 'Yes',
         tcsSection: form.tcsApplicable === 'Yes' ? form.tcsSection : '',
-        linkedLedgerId: form.linkedLedgerId || form.mappedLedgerIds[0] || null,
+        linkedLedgerId: form.linkedLedgerId || null,
       };
       // Never submit approval status from form
       delete payload.creditLimitApprovalStatus;
@@ -952,6 +956,7 @@ export default function CustomerFormModal({
                     <ErrText msg={errors.tcsSection} />
                   </div>
                 )}
+                <PartyLedgerField ownLedger={ownLedger} ledgers={options.partyLedgers} groupName="Sundry Debtors" value={form.linkedLedgerId} onChange={(id) => setField('linkedLedgerId', id)} error={errors.linkedLedgerId} />
               </div>
 
               <h4 style={{ margin: '0.5rem 0 0', fontSize: '0.92rem', color: '#0f172a' }}>K. Profile Mapping</h4>
@@ -1012,7 +1017,7 @@ export default function CustomerFormModal({
                   { title: 'Address & Contact', target: 2, text: `${form.district || '—'}, ${form.state || '—'} (${form.pinCode || '—'}) · ${form.contactPerson || '—'} · ${form.mobile || '—'}` },
                   { title: 'Bank & Credit Limit', target: 3, text: `${form.ifscCode || '—'} (${form.bankBranch || 'Manual'}) · Credit: ${form.creditLimitProvided === 'Yes' ? `₹${form.creditLimit || 0}` : 'No'}` },
                   { title: 'Business, Agreement & Cheque', target: 4, text: `Agreement: ${form.agreementSigned} · Cheques: ${form.securityChequeCollected === 'Yes' ? form.securityCheques.length : 'No'}` },
-                  { title: 'TDS/TCS & Mapping', target: 5, text: `TDS: ${form.tdsApplicable} (${form.tdsSection || '—'}) · Ledgers: ${form.mappedLedgerIds.length} · Categories: ${form.mappedStockCategoryIds.length} · Items: ${form.mappedStockItemIds.length}` },
+                  { title: 'TDS/TCS & Mapping', target: 5, text: `TDS: ${form.tdsApplicable} (${form.tdsSection || '—'}) · Accounting Ledger: ${linkedLedgerText} · Ledgers: ${form.mappedLedgerIds.length} · Categories: ${form.mappedStockCategoryIds.length} · Items: ${form.mappedStockItemIds.length}` },
                 ].map((box) => (
                   <div key={box.title} style={{ padding: '0.75rem', borderRadius: 8, border: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>

@@ -57,7 +57,7 @@ describe('Budget vs Actual PeriodQuickFilter Wiring & Runtime Render', () => {
     });
 
     try {
-      const [{ AuthProvider }, { CompanyProvider }, { default: BudgetsPage }, { default: BudgetVsActualPage }, pqfMod] =
+      const [{ AuthContext }, { CompanyProvider }, { default: BudgetsPage }, { default: BudgetVsActualPage }, pqfMod] =
         await Promise.all([
           vite.ssrLoadModule('/src/context/AuthContext.jsx'),
           vite.ssrLoadModule('/src/context/CompanyContext.jsx'),
@@ -70,13 +70,20 @@ describe('Budget vs Actual PeriodQuickFilter Wiring & Runtime Render', () => {
       const fyRange = pqfMod.computePeriodDates('current_fy', { financialYearFrom: '2026-04-01' });
       assert.deepEqual(fyRange, { from: '2026-04-01', to: '2027-03-31' });
 
+      // The report is shown only to users who may read budgets or reports
+      const signedInUser = {
+        user: { permissions: ['budgets.read'] },
+        isAuthenticated: true,
+        loading: false,
+        hasPermission: (permission) => permission === 'budgets.read',
+      };
       const wrapTree = (initialEntry, element) =>
         React.createElement(
           MemoryRouter,
           { initialEntries: [initialEntry] },
           React.createElement(
-            AuthProvider,
-            null,
+            AuthContext.Provider,
+            { value: signedInUser },
             React.createElement(CompanyProvider, null, element)
           )
         );

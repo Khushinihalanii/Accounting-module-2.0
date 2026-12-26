@@ -12,7 +12,6 @@ const router = Router({ mergeParams: true });
 const branchScope = requireBranchAccess({
   required: false,
   allowConsolidated: true,
-  allowSuperAdmin: true,
 });
 
 // 1. Daily Shed Performance Entry

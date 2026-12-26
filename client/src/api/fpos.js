@@ -16,8 +16,23 @@ export function getFpos(params = {}) {
   if (params.status) qs.set('status', params.status);
   if (params.page) qs.set('page', String(params.page));
   if (params.limit) qs.set('limit', String(params.limit));
+  if (params.companyId) qs.set('companyId', params.companyId);
   const queryString = qs.toString();
   return apiRequest(`/fpos${queryString ? `?${queryString}` : ''}`);
+}
+
+/** All active FPOs a company can use for a branch (its own and central ones), across every page. */
+export async function getSelectableFpos(companyId) {
+  const fpos = [];
+  let page = 1;
+  let totalPages = 1;
+  do {
+    const data = await getFpos({ companyId, status: 'active', page, limit: 100 });
+    fpos.push(...(data?.fpos || []));
+    totalPages = data?.pagination?.totalPages || 1;
+    page += 1;
+  } while (page <= totalPages);
+  return fpos;
 }
 
 export function getFpoById(id) {

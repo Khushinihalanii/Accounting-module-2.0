@@ -144,7 +144,7 @@ export default function InventoryVouchersPage() {
         setStats(res.meta.stats);
       }
 
-      const branchList = branchRes?.data !== undefined ? branchRes.data : branchRes;
+      const branchList = branchRes?.branches || branchRes;
       if (Array.isArray(branchList)) {
         setBranches(branchList);
       }
