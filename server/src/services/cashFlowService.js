@@ -10,6 +10,7 @@ import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
 import { getYearStart } from './yearCarryForward.js';
 import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
+import { hasCompanyBankNumber } from '../utils/bankLedger.js';
 
 const toDay = (date) => date.toISOString().split('T')[0];
 
@@ -26,7 +27,7 @@ function getYearDays(date, financialYearFrom) {
 function isBankLedger(ledgerDoc) {
   if (!ledgerDoc) return false;
   if (ledgerDoc.accountType === 'Bank') return true;
-  if (ledgerDoc.bankingDetails?.accountNumber && ledgerDoc.bankingDetails.accountNumber.trim().length > 0) return true;
+  if (hasCompanyBankNumber(ledgerDoc, [ledgerDoc.group?.name, ledgerDoc.group?.parent?.name])) return true;
 
   const gName = (ledgerDoc.group?.name || '').toLowerCase();
   const gNature = ledgerDoc.group?.nature || '';

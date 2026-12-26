@@ -15,9 +15,9 @@ import { withCompanyBooksLock } from '../utils/keyedLock.js';
 import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
 import { MAX_MONEY, parseMoney, requireMoney, roundMoney } from '../utils/money.js';
 import { withTextFields } from '../utils/textInput.js';
+import { PARTY_ACCOUNT_TYPES, hasCompanyBankNumber } from '../utils/bankLedger.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const PARTY_ACCOUNT_TYPES = ['Customer', 'Vendor', 'Employee'];
 const BANK_TEXT_FIELDS = [
   'name',
   'code',
@@ -107,12 +107,10 @@ export async function isBankLedger(companyId, ledgerDoc) {
   if (ledgerDoc.accountType === 'Bank') return true;
   // A party's own bank details do not make its ledger one of the company's bank accounts
   if (PARTY_ACCOUNT_TYPES.includes(ledgerDoc.accountType)) return false;
-  if (ledgerDoc.bankingDetails?.accountNumber && ledgerDoc.bankingDetails.accountNumber.trim().length > 0) return true;
 
   const groupId = ledgerDoc.group?._id || ledgerDoc.group;
-  if (!groupId) return false;
-
-  const group = await AccountingGroup.findById(groupId).lean();
+  const group = groupId ? await AccountingGroup.findById(groupId).lean() : null;
+  if (hasCompanyBankNumber(ledgerDoc, [group?.name])) return true;
   if (!group) return false;
 
   const gName = (group.name || '').toLowerCase();

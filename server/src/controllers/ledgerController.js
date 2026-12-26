@@ -20,6 +20,7 @@ import {
   allocateNextLedgerCode,
   resolveLedgerPrefix,
   inferPartyAccountType,
+  withLedgerMasterLock,
 } from '../services/ledgerService.js';
 import {
   syncSequenceFloor,
@@ -31,7 +32,6 @@ import {
   unlinkPartyFromDeletedLedger,
 } from '../services/partySyncService.js';
 import { hasEffectivePermission, resolveAuthorizedBranchReadFilter } from '../utils/branchAccess.js';
-import { withKeyedLock } from '../utils/keyedLock.js';
 import { requireMoney } from '../utils/money.js';
 import { cleanName, nameKey, nameMatcher, withTextFields } from '../utils/textInput.js';
 import { successResponse, errorResponse } from '../utils/response.js';
@@ -68,11 +68,6 @@ function readCreditLimitAction(value) {
     throw badRequest('Credit limit action must be none, warning or block.', 'INVALID_CREDIT_LIMIT_ACTION');
   }
   return value;
-}
-
-/** Names and codes are checked and saved one request at a time per company. */
-function withLedgerMasterLock(companyId, work) {
-  return withKeyedLock(`ledger-master:${companyId}`, work);
 }
 
 const BALANCE_FIELDS = [

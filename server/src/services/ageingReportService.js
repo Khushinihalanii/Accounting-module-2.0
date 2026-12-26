@@ -717,7 +717,7 @@ export async function getAgeingReport(companyId, query = {}) {
 
   // 6b. Enrich Receivable Parties with Buyer Hierarchy & Consolidation
   if (isReceivable) {
-    const customers = await Customer.find({ company: compId })
+    const customers = await Customer.find({ companyId: compId })
       .select('customerCode customerName linkedLedgerId isMainBuyer mainBuyerId subBuyerType territory')
       .populate('mainBuyerId', 'customerCode customerName linkedLedgerId')
       .lean();

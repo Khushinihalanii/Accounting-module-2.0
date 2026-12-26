@@ -57,7 +57,9 @@ export async function createVendor(req, res, next) {
     if (!companyId) {
       return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     }
-    const vendor = await serviceCreateVendor(companyId, req.body, req.user?._id);
+    const vendor = await serviceCreateVendor(companyId, req.body, req.user?._id, {
+      canEditOpeningBalance: hasEffectivePermission(req, 'ledgers.update'),
+    });
     return successResponse(res, vendor, 'Vendor created successfully.', 201);
   } catch (error) {
     next(error);

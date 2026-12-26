@@ -213,7 +213,9 @@ export default function AdvanceTdsCalculatorModal({
       const aType = (l.accountType || '').toLowerCase();
       const gName = (l.group?.name || l.groupName || '').toLowerCase();
       const name = (l.name || '').toLowerCase();
-      const isBank = aType === 'bank' || gName.includes('bank') || Boolean(l.bankingDetails?.accountNumber);
+      // The bank details of a supplier, buyer or employee are not one of the company's accounts
+      const isParty = ['vendor', 'customer', 'employee'].includes(aType) || /sundry (creditors|debtors)/.test(gName);
+      const isBank = aType === 'bank' || gName.includes('bank') || (!isParty && Boolean(l.bankingDetails?.accountNumber));
       const isCash = aType === 'cash' || gName.includes('cash') || name === 'cash';
       if (paymentMode === 'Bank') return isBank;
       if (paymentMode === 'Cash') return isCash;

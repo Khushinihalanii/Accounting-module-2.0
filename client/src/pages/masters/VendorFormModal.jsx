@@ -10,6 +10,8 @@ import {
   validateBankName,
 } from '../../utils/bankValidation.js';
 import { AlertCircle, Check, Eye, EyeOff, Lock, Search } from 'lucide-react';
+import PartyLedgerField from './PartyLedgerField.jsx';
+import { getOwnPartyLedger } from '../../utils/partyLedger.js';
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const AADHAAR_REGEX = /^\d{12}$/;
@@ -103,11 +105,13 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
   const activeSupplier = initialVendor || vendor;
   const isEditing = Boolean(activeSupplier?._id);
   const effectiveCompanyId = companyId || selectedCompany?._id || '';
+  const ownLedger = getOwnPartyLedger(activeSupplier, 'Vendor');
 
   const [step, setStep] = useState(1);
   const [form, setForm] = useState(EMPTY_FORM);
   const [options, setOptions] = useState({
     ledgers: [],
+    partyLedgers: [],
     stockCategories: [],
     stockItems: [],
     tdsSections: [],
@@ -144,6 +148,7 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
       const d = optRes.value?.data || optRes.value || {};
       setOptions((prev) => ({
         ledgers: d.ledgers || [],
+        partyLedgers: d.partyLedgers || [],
         stockCategories: d.stockCategories || [],
         stockItems: d.stockItems || [],
         tdsSections: d.tdsSections || [],
@@ -201,7 +206,7 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
         tdsApplicable: activeSupplier.tdsApplicable ? 'Yes' : 'No',
         tdsSection: activeSupplier.tdsSection || '',
         mappedLedgerIds: merged,
-        linkedLedgerId: primary || merged[0] || '',
+        linkedLedgerId: '',
         mappedStockCategoryIds: toIds(activeSupplier.mappedStockCategoryIds),
         mappedStockItemIds: toIds(activeSupplier.mappedStockItemIds),
         billAllocationMethod: activeSupplier.billAllocationMethod || '',
@@ -258,7 +263,6 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
     setForm((prev) => {
       const updated = prev[field].includes(id) ? prev[field].filter((x) => x !== id) : [...prev[field], id];
       const next = { ...prev, [field]: updated };
-      if (field === 'mappedLedgerIds' && !updated.includes(prev.linkedLedgerId)) next.linkedLedgerId = updated[0] || '';
       if (field === 'mappedStockCategoryIds') {
         const allowed = new Set(updated);
         const validIds = new Set(options.stockItems.filter((it) => it.category && allowed.has(String(it.category))).map((it) => String(it._id)));
@@ -365,7 +369,7 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
         msmeUdyamNumber: form.msmeRegistered === 'Yes' ? form.msmeUdyamNumber.trim().toUpperCase() : '',
         tdsApplicable: form.tdsApplicable === 'Yes',
         tdsSection: form.tdsApplicable === 'Yes' ? form.tdsSection : '',
-        linkedLedgerId: form.linkedLedgerId || form.mappedLedgerIds[0] || null,
+        linkedLedgerId: form.linkedLedgerId || null,
       };
       const res = isEditing
         ? await vendorsApi.updateSupplierProfile(effectiveCompanyId, activeSupplier._id, payload)
@@ -547,6 +551,7 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
                   </select>
                   <Err msg={errors.billAllocationMethod} />
                 </div>
+                <PartyLedgerField ownLedger={ownLedger} ledgers={options.partyLedgers} groupName="Sundry Creditors" value={form.linkedLedgerId} onChange={(id) => setField('linkedLedgerId', id)} error={errors.linkedLedgerId} />
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '0.85rem' }}>

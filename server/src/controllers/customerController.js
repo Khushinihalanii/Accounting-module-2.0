@@ -59,7 +59,9 @@ export async function createCustomer(req, res, next) {
     if (!companyId) {
       return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     }
-    const customer = await serviceCreateCustomer(companyId, req.body, req.user?._id);
+    const customer = await serviceCreateCustomer(companyId, req.body, req.user?._id, {
+      canEditOpeningBalance: hasEffectivePermission(req, 'ledgers.update'),
+    });
     return successResponse(res, customer, 'Customer created successfully.', 201);
   } catch (error) {
     next(error);

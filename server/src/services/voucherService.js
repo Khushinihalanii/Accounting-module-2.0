@@ -33,6 +33,7 @@ import { releaseVoucherLinks } from './voucherLinkService.js';
 import { withCompanyBooksLock } from '../utils/keyedLock.js';
 import { requireMoney } from '../utils/money.js';
 import { withTextFields } from '../utils/textInput.js';
+import { hasCompanyBankNumber } from '../utils/bankLedger.js';
 
 function voucherError(message, code = 'VALIDATION_ERROR', statusCode = 400) {
   const err = new Error(message);
@@ -492,14 +493,13 @@ export function isCashOrBankLedger(ledgerDoc, groupMap = null) {
     return true;
   }
 
-  // 2. Banking Details check (account number specified)
-  if (ledgerDoc.bankingDetails?.accountNumber && ledgerDoc.bankingDetails.accountNumber.trim().length > 0) {
-    return true;
-  }
-
-  // 3. Accounting Group ancestry check via groupMap
   const groupId = ledgerDoc.group?._id ? ledgerDoc.group._id.toString() : (ledgerDoc.group ? ledgerDoc.group.toString() : null);
 
+  // 2. Banking Details check (account number specified)
+  const groupNames = [ledgerDoc.group, ledgerDoc.group?.parent, ...getGroupAncestors(groupId, groupMap)].map((g) => g?.name);
+  if (hasCompanyBankNumber(ledgerDoc, groupNames)) return true;
+
+  // 3. Accounting Group ancestry check via groupMap
   if (groupId && groupMap && groupMap.size > 0) {
     const chain = getGroupAncestors(groupId, groupMap);
     const matchesCashOrBank = chain.some((g) => {

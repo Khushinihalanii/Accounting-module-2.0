@@ -5,6 +5,7 @@ import {
   Search,
   Eye,
   Edit3,
+  Power,
   Trash2,
   CheckCircle2,
   XCircle,
@@ -116,6 +117,16 @@ export default function CustomersPage() {
     }
   };
 
+  const handleToggleStatus = async (row) => {
+    try {
+      await customersApi.toggleStatus(companyId, row._id);
+      notify.success(`Buyer "${row.customerName}" status updated.`);
+      await fetchBuyers();
+    } catch (err) {
+      notify.error(err?.message || 'Failed to update buyer status.');
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
@@ -223,6 +234,7 @@ export default function CustomersPage() {
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>PAN (Masked)</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right' }}>Credit Limit</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>Approval Status</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>Status</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right' }}>Actions</th>
                   </tr>
                 </thead>
@@ -241,6 +253,9 @@ export default function CustomersPage() {
                           {b.creditLimitApprovalStatus || 'Not Required'}
                         </Badge>
                       </td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>
+                        <Badge variant={b.status === 'Active' ? 'success' : 'secondary'}>{b.status}</Badge>
+                      </td>
                       <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'inline-flex', gap: '0.3rem' }}>
                           <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.45rem' }} title="View Buyer Profile" onClick={() => handleOpenView(b)}>
@@ -249,6 +264,11 @@ export default function CustomersPage() {
                           {canEdit && (
                             <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.45rem' }} title="Edit Buyer Profile" onClick={() => handleOpenEdit(b)}>
                               <Edit3 size={14} />
+                            </button>
+                          )}
+                          {canEdit && (
+                            <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.45rem', color: b.status === 'Active' ? '#d97706' : '#16a34a' }} title={b.status === 'Active' ? 'Deactivate' : 'Activate'} onClick={() => handleToggleStatus(b)}>
+                              <Power size={14} />
                             </button>
                           )}
                           {canApproveCredit && b.creditLimitProvided && b.creditLimitApprovalStatus === 'Pending' && (
@@ -306,7 +326,7 @@ export default function CustomersPage() {
 
       <Modal isOpen={Boolean(deleteTarget)} onClose={() => !deleting && setDeleteTarget(null)} title="Delete Buyer Profile" maxWidth="440px">
         <div style={{ padding: '1.2rem 1.5rem', fontSize: '0.9rem', color: '#334155' }}>
-          Are you sure you want to delete <strong>{deleteTarget?.customerName}</strong> ({deleteTarget?.accountingCode || deleteTarget?.customerCode})? This action cannot be undone.
+          Are you sure you want to delete <strong>{deleteTarget?.customerName}</strong> ({deleteTarget?.accountingCode || deleteTarget?.customerCode})? This action cannot be undone. Its ledger stays in the Chart of Accounts as inactive.
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.55rem', padding: '0.8rem 1.5rem', borderTop: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
           <button type="button" className="btn btn-secondary" disabled={deleting} onClick={() => setDeleteTarget(null)}>Cancel</button>

@@ -16,6 +16,12 @@ import { parseDateBounds } from './dayBookService.js';
 import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
 import { MAX_MONEY, parseMoney, roundMoney } from '../utils/money.js';
 import { cleanName, nameKey } from '../utils/textInput.js';
+import { withKeyedLock } from '../utils/keyedLock.js';
+
+/** Ledger names, codes and party links are checked and saved one request at a time per company. */
+export function withLedgerMasterLock(companyId, work) {
+  return withKeyedLock(`ledger-master:${companyId}`, work);
+}
 
 /**
  * Ledgers under Sundry Debtors are customers and ledgers under Sundry Creditors are vendors,
@@ -33,6 +39,17 @@ export async function inferPartyAccountType(companyId, group) {
       .lean();
   }
   return null;
+}
+
+/** True when a ledger is a customer (or vendor) account: by its account type, or by its group. */
+export async function isLedgerOfPartyType(companyId, ledger, partyType) {
+  if (!ledger || ledger.isSystem) return false;
+  if (ledger.accountType === partyType) return true;
+  if (ledger.accountType && ledger.accountType !== 'General Ledger') return false;
+  const group = await AccountingGroup.findOne({ _id: ledger.group?._id || ledger.group, company: companyId })
+    .select('name parent')
+    .lean();
+  return (await inferPartyAccountType(companyId, group)) === partyType;
 }
 
 /**

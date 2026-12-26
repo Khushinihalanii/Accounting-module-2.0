@@ -9,8 +9,14 @@ import {
   allocateNextCode,
   assertCodeImmutable,
 } from './codeGeneratorService.js';
-import { syncPartyToLinkedLedger, resolveOpeningChange } from './partySyncService.js';
-import { assertPartyNotInBooks } from './ledgerService.js';
+import { resolveOpeningChange } from './partySyncService.js';
+import { withLedgerMasterLock } from './ledgerService.js';
+import {
+  assertMayEnterOpening,
+  deletePartyKeepLedger,
+  readRequestedLedgerId,
+  savePartyWithLedger,
+} from './partyLedgerService.js';
 import { escapeRegex } from '../utils/regex.js';
 import { pickAllowedFields, sanitizeScalarFilter, safeSortField } from '../utils/dto.js';
 
@@ -296,10 +302,16 @@ export async function validateVendorData(companyId, data, currentVendorId = null
 }
 
 /**
- * Create a new Vendor with concurrency-safe code generation.
+ * Create a new Vendor with concurrency-safe code generation, together with its ledger
+ * under Sundry Creditors.
  */
-export async function createVendor(companyId, data, userId = null) {
+export async function createVendor(companyId, data, userId = null, options = {}) {
+  return withLedgerMasterLock(companyId, () => createVendorLocked(companyId, data, userId, options));
+}
+
+async function createVendorLocked(companyId, data, userId, { canEditOpeningBalance = true } = {}) {
   await validateVendorData(companyId, data);
+  assertMayEnterOpening(data, canEditOpeningBalance);
 
   const branchId = data.branchId || data.branch || null;
   const partyRole = ['Supplier', 'Customer', 'Both'].includes(data.partyRole) ? data.partyRole : 'Supplier';
@@ -312,6 +324,7 @@ export async function createVendor(companyId, data, userId = null) {
   const payload = {
     ...safeInput,
     companyId,
+    linkedLedgerId: null, // set together with the ledger when the record is saved
     branchId: branchId || null,
     partyRole,
     vendorCode: assignedCode, // Strictly enforce auto-assigned sequence code
@@ -331,8 +344,14 @@ export async function createVendor(companyId, data, userId = null) {
   while (attempts < maxAttempts) {
     attempts++;
     try {
-      const vendor = new Vendor(payload);
-      const saved = await vendor.save();
+      const { saved } = await savePartyWithLedger(companyId, 'Vendor', {
+        party: new Vendor(payload).toObject(),
+        requestedLedgerId: readRequestedLedgerId(data.linkedLedgerId),
+        syncOpening: Number(data.openingBalance) > 0,
+        isNew: true,
+        userId,
+        save: ({ session, link }) => new Vendor({ ...payload, ...link }).save(session ? { session } : undefined),
+      });
       return await getVendorById(companyId, saved._id);
     } catch (saveErr) {
       // Handle MongoDB E11000 duplicate key race on vendorCode
@@ -472,10 +491,27 @@ export async function getVendorById(companyId, vendorId) {
   return vendor;
 }
 
+/** Stores the changed fields and brings the vendor's ledger in line in the same transaction. */
+function saveVendorChanges(companyId, vendor, updateFields, options = {}) {
+  return savePartyWithLedger(companyId, 'Vendor', {
+    ...options,
+    party: { ...vendor, ...updateFields },
+    save: async ({ session, link }) => {
+      const filter = { _id: vendor._id, companyId };
+      await Vendor.updateOne(filter, { $set: { ...updateFields, ...link } }, { runValidators: true, ...(session ? { session } : {}) });
+      return Vendor.findOne(filter, null, session ? { session } : undefined).lean();
+    },
+  });
+}
+
 /**
  * Update an existing vendor record.
  */
-export async function updateVendor(companyId, vendorId, data, userId = null, { canEditOpeningBalance = true } = {}) {
+export async function updateVendor(companyId, vendorId, data, userId = null, options = {}) {
+  return withLedgerMasterLock(companyId, () => updateVendorLocked(companyId, vendorId, data, userId, options));
+}
+
+async function updateVendorLocked(companyId, vendorId, data, userId, { canEditOpeningBalance = true } = {}) {
   const existingVendor = await getVendorById(companyId, vendorId);
 
   // Strict immutability protection: reject any attempt to modify vendorCode
@@ -506,6 +542,7 @@ export async function updateVendor(companyId, vendorId, data, userId = null, { c
     ...safeUpdate,
     updatedBy: userId,
   };
+  delete updateFields.linkedLedgerId;
 
   if (updateFields.vendorName) {
     updateFields.vendorName = updateFields.vendorName.trim();
@@ -517,10 +554,11 @@ export async function updateVendor(companyId, vendorId, data, userId = null, { c
     updateFields.pan = updateFields.pan ? updateFields.pan.trim().toUpperCase() : '';
   }
 
-  await Vendor.updateOne({ _id: vendorId, companyId }, { $set: updateFields }, { runValidators: true });
-
-  const updatedVendor = await getVendorById(companyId, vendorId);
-  await syncPartyToLinkedLedger(companyId, updatedVendor, 'Vendor', { syncOpening });
+  await saveVendorChanges(companyId, existingVendor, updateFields, {
+    requestedLedgerId: readRequestedLedgerId(data.linkedLedgerId),
+    syncOpening,
+    userId,
+  });
   return await getVendorById(companyId, vendorId);
 }
 
@@ -528,17 +566,12 @@ export async function updateVendor(companyId, vendorId, data, userId = null, { c
  * Toggle vendor status between Active and Inactive.
  */
 export async function toggleVendorStatus(companyId, vendorId, userId = null) {
-  const vendor = await getVendorById(companyId, vendorId);
-  const newStatus = vendor.status === 'Active' ? 'Inactive' : 'Active';
-
-  await Vendor.updateOne(
-    { _id: vendorId, companyId },
-    { $set: { status: newStatus, updatedBy: userId } }
-  );
-
-  const updatedVendor = await getVendorById(companyId, vendorId);
-  await syncPartyToLinkedLedger(companyId, updatedVendor, 'Vendor');
-  return updatedVendor;
+  return withLedgerMasterLock(companyId, async () => {
+    const vendor = await getVendorById(companyId, vendorId);
+    const newStatus = vendor.status === 'Active' ? 'Inactive' : 'Active';
+    await saveVendorChanges(companyId, vendor, { status: newStatus, updatedBy: userId }, { userId });
+    return getVendorById(companyId, vendorId);
+  });
 }
 
 /**
@@ -547,14 +580,11 @@ export async function toggleVendorStatus(companyId, vendorId, userId = null) {
 export async function deleteVendor(companyId, vendorId, userId = null) {
   const vendor = await getVendorById(companyId, vendorId);
 
-  await assertPartyNotInBooks(companyId, vendor.linkedLedgerId, `vendor "${vendor.vendorName}"`);
-
-  // Perform deletion
-  await Vendor.deleteOne({ _id: vendorId, companyId });
+  const ledgerNote = await deletePartyKeepLedger(companyId, 'Vendor', vendor, `vendor "${vendor.vendorName}"`);
 
   return {
     deleted: true,
-    message: `Vendor "${vendor.vendorName}" (${vendor.vendorCode}) has been successfully deleted.`,
+    message: `Vendor "${vendor.vendorName}" (${vendor.vendorCode}) has been successfully deleted.${ledgerNote}`,
     vendorId,
   };
 }

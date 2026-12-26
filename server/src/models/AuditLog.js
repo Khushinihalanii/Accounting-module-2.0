@@ -77,6 +77,8 @@ const auditLogSchema = new mongoose.Schema(
         'VILLAGE_DEACTIVATED',
         'VILLAGE_BULK_IMPORTED',
         'LEDGER_DELETED',
+        'PARTY_LEDGER_CREATED',
+        'PARTY_LEDGER_LINKED',
         'ACCOUNTING_GROUP_DELETED',
         'VOUCHER_TYPE_DELETED',
         'RECEIVABLE_INVOICE_DELETED',

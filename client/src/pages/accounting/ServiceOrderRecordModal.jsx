@@ -132,11 +132,14 @@ export default function ServiceOrderRecordModal({
         }
 
         const lList = ledgersRes?.ledgers || ledgersRes?.data || [];
+        // Inactive suppliers cannot be picked; the one already on this order stays visible
+        const currentVendorId = String(editingSor?.vendor?._id || editingSor?.vendor || '');
         const vendorList = lList.filter(
           (l) =>
-            l.group?.code === 'SUNDRY_CREDITORS' ||
-            l.group?.name?.toLowerCase().includes('creditor') ||
-            l.accountType === 'Vendor'
+            (l.isActive !== false || String(l._id) === currentVendorId) &&
+            (l.group?.code === 'SUNDRY_CREDITORS' ||
+              l.group?.name?.toLowerCase().includes('creditor') ||
+              l.accountType === 'Vendor')
         );
         const expList = lList.filter(
           (l) =>

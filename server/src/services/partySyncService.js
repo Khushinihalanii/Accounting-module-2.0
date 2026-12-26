@@ -4,7 +4,12 @@ import Vendor from '../models/Vendor.js';
 import Ledger from '../models/Ledger.js';
 import MasterSequence from '../models/MasterSequence.js';
 import { MASTER_CODE_CONFIG, allocateNextCode } from './codeGeneratorService.js';
+import { isLedgerOfPartyType } from './ledgerService.js';
 import { normalizeIndianState } from '../utils/gstUtils.js';
+import { cleanName, nameKey } from '../utils/textInput.js';
+
+const LEDGER_NAME_MAX = 120;
+const LEDGER_GST_TYPES = ['Regular', 'Composition', 'Consumer', 'Unregistered', 'Unknown'];
 
 const CUSTOMER_GST_REG_TYPES = new Set([
   'Unregistered',
@@ -49,6 +54,52 @@ function getPartyModelConfig(accountType) {
       label: 'vendor',
       defaultBalanceType: 'Cr',
     };
+  }
+  return null;
+}
+
+/** Name of a party's ledger. With a code: the form used when the plain name is already taken. */
+export function partyLedgerName(partyName, partyCode = '') {
+  const suffix = partyCode ? ` (${partyCode})` : '';
+  return `${cleanName(partyName).slice(0, LEDGER_NAME_MAX - suffix.length).trim()}${suffix}`;
+}
+
+/** True when PAN or GSTIN is known on both sides and shows two different businesses. */
+export function isDifferentBusiness(a, b) {
+  const differ = (x, y) => Boolean(x && y && String(x).trim().toUpperCase() !== String(y).trim().toUpperCase());
+  return differ(a.pan, b.pan) || differ(a.gstin, b.gstin);
+}
+
+function toLedgerGstType(partyGstType) {
+  if (partyGstType === 'SEZ' || partyGstType === 'Other') return 'Regular';
+  return LEDGER_GST_TYPES.includes(partyGstType) ? partyGstType : 'Unregistered';
+}
+
+/** A buyer's requested credit limit counts in the books only after it is approved. */
+function isCreditLimitAwaitingApproval(party) {
+  return ['Pending', 'Rejected'].includes(party.creditLimitApprovalStatus);
+}
+
+/** The party's own ledger, or null when the link is missing, broken or points to another kind of ledger. */
+async function getOwnLedger(companyId, party, partyType) {
+  if (!party?.linkedLedgerId) return null;
+  const ledger = await Ledger.findOne({ _id: party.linkedLedgerId, company: companyId }).lean();
+  return (await isLedgerOfPartyType(companyId, ledger, partyType)) ? ledger : null;
+}
+
+/** Party with the same GSTIN or name that has no customer/vendor ledger of its own yet. */
+async function findPartyWithoutLedger(companyId, targetType, mapped) {
+  const { Model, nameField } = getPartyModelConfig(targetType);
+  const matches = [];
+  if (mapped.gstin) matches.push({ gstin: mapped.gstin });
+  if (mapped[nameField]) {
+    matches.push({ [nameField]: { $regex: new RegExp(`^${escapeRegex(mapped[nameField])}$`, 'i') } });
+  }
+  for (const match of matches) {
+    for (const party of await Model.find({ companyId, ...match }).lean()) {
+      if (isDifferentBusiness(party, mapped)) continue;
+      if (!(await getOwnLedger(companyId, party, targetType))) return party;
+    }
   }
   return null;
 }
@@ -232,8 +283,7 @@ export async function validatePartyLedgerConflicts(companyId, { accountType, gst
   if (!existing) return;
 
   if (existing.linkedLedgerId && (!excludeLedgerId || String(existing.linkedLedgerId) !== String(excludeLedgerId))) {
-    const otherLedger = await Ledger.findOne({ _id: existing.linkedLedgerId, company: companyId }).select('_id').lean();
-    if (otherLedger) {
+    if (await getOwnLedger(companyId, existing, accountType)) {
       const err = new Error(
         `GSTIN "${cleanGstin}" is already linked to another ${label} "${existing[nameField]}" (${existing[codeField]}).`
       );
@@ -258,12 +308,30 @@ async function allocateCodeForParty(companyId, branchId, targetType) {
 }
 
 /**
+ * Details a ledger cannot hold exactly as the party does: a long or shared name (the ledger then
+ * carries a shortened name or the party code), SEZ registration, a credit limit awaiting approval.
+ */
+function keepPartyOnlyDetails(existing, mapped) {
+  const kept = {};
+  const nameField = mapped.vendorName !== undefined ? 'vendorName' : 'customerName';
+  const code = existing.vendorCode || existing.customerCode;
+  const ledgerForms = [partyLedgerName(existing[nameField]), partyLedgerName(existing[nameField], code)].map(nameKey);
+  const ledgerName = nameKey(mapped[nameField]);
+  if (ledgerName !== nameKey(existing[nameField]) && ledgerForms.includes(ledgerName)) kept[nameField] = existing[nameField];
+  if (existing.gstRegistrationType && toLedgerGstType(existing.gstRegistrationType) === mapped.gstRegistrationType) {
+    kept.gstRegistrationType = existing.gstRegistrationType;
+  }
+  if (isCreditLimitAwaitingApproval(existing)) kept.creditLimit = existing.creditLimit;
+  return kept;
+}
+
+/**
  * Merge mapped ledger fields onto an existing unlinked party without blindly
  * erasing pre-existing party-specific contact/tax details when ledger values are empty.
  */
 function buildUpdatePayloadForExistingParty(existing, mapped, { wasUnlinked }) {
   if (!wasUnlinked) {
-    return mapped;
+    return { ...mapped, ...keepPartyOnlyDetails(existing, mapped) };
   }
 
   const preserveIfBlankKeys = [
@@ -289,7 +357,7 @@ function buildUpdatePayloadForExistingParty(existing, mapped, { wasUnlinked }) {
     'bankBranch',
   ];
 
-  const merged = { ...mapped };
+  const merged = { ...mapped, ...keepPartyOnlyDetails(existing, mapped) };
   if (!merged.branchId && existing.branchId) {
     merged.branchId = existing.branchId;
   }
@@ -320,7 +388,7 @@ async function syncSinglePartyTarget(ledger, targetType, { userId = null } = {})
   const config = getPartyModelConfig(targetType);
   if (!config) return null;
 
-  const { Model, nameField, codeField, label } = config;
+  const { Model, codeField, label } = config;
   const companyId = ledger.company;
   const mapped = buildPartyFieldsFromLedger(ledger, targetType);
 
@@ -334,30 +402,10 @@ async function syncSinglePartyTarget(ledger, targetType, { userId = null } = {})
   let existing = await Model.findOne({ companyId, linkedLedgerId: ledger._id }).lean();
   let wasUnlinked = false;
 
-  // 2. Fallback match to an unlinked existing party record by GSTIN or exact case-insensitive name
+  // 2. Fallback match to a party without its own ledger by GSTIN or exact case-insensitive name
   if (!existing) {
-    const unlinkedFilter = {
-      companyId,
-      $or: [{ linkedLedgerId: null }, { linkedLedgerId: { $exists: false } }],
-    };
-
-    if (mapped.gstin) {
-      existing = await Model.findOne({
-        ...unlinkedFilter,
-        gstin: mapped.gstin,
-      }).lean();
-    }
-
-    if (!existing && mapped[nameField]) {
-      existing = await Model.findOne({
-        ...unlinkedFilter,
-        [nameField]: { $regex: new RegExp(`^${escapeRegex(mapped[nameField])}$`, 'i') },
-      }).lean();
-    }
-
-    if (existing) {
-      wasUnlinked = true;
-    }
+    existing = await findPartyWithoutLedger(companyId, targetType, mapped);
+    wasUnlinked = Boolean(existing);
   }
 
   if (existing) {
@@ -502,35 +550,90 @@ export function resolveOpeningChange(existing, data, canEditOpeningBalance) {
   return changed;
 }
 
+/** Ledger fields that come from the party master (everything except name, code, group, opening and status). */
+export function buildLedgerFieldsFromParty(party, partyType) {
+  const text = (value) => String(value ?? '').trim();
+  const branchId = party.branchId?._id || party.branchId;
+  return {
+    branch: branchId && mongoose.Types.ObjectId.isValid(branchId) ? branchId : null,
+    ...(isCreditLimitAwaitingApproval(party) ? {} : { creditLimit: Math.max(0, Number(party.creditLimit) || 0) }),
+    defaultCreditPeriod: Math.max(0, parseInt(party.creditPeriod, 10) || 0),
+    paymentTerms: text(party.paymentTerms),
+    mailingDetails: {
+      name: cleanName(partyType === 'Customer' ? party.customerName : party.vendorName),
+      contactPerson: text(party.contactPerson),
+      mobile: text(party.mobile),
+      phone: text(party.mobile),
+      alternateNumber: text(party.alternateMobile),
+      email: text(party.email).toLowerCase(),
+      website: text(party.website),
+      address: text(party.address),
+      addressLine2: text(party.addressLine2),
+      country: text(party.country) || 'India',
+      state: text(party.state),
+      city: text(party.city),
+      pincode: text(party.pinCode),
+    },
+    taxDetails: {
+      legalName: text(party.legalName),
+      panNumber: text(party.pan).toUpperCase(),
+      gstin: text(party.gstin).toUpperCase(),
+      gstRegistrationType: toLedgerGstType(party.gstRegistrationType),
+      ...(partyType === 'Vendor'
+        ? { isTdsApplicable: Boolean(party.tdsApplicable), tdsSection: text(party.tdsSection) }
+        : {}),
+    },
+    bankingDetails: {
+      bankName: text(party.bankName),
+      accountHolderName: text(party.accountHolderName),
+      accountNumber: text(party.accountNumber),
+      ifscCode: text(party.ifscCode).toUpperCase(),
+      branchName: text(party.bankBranch),
+    },
+  };
+}
+
 /**
  * Reverse-sync updates made from Customer Master or Vendor Master back to its linked Ledger
- * without triggering a sync loop.
+ * without triggering a sync loop. A link to a ledger that is not a customer/vendor account
+ * (for example Purchase A/c) is left alone, so a party can never rename or close it.
  */
-export async function syncPartyToLinkedLedger(companyId, party, partyType, { syncOpening = false } = {}) {
+export async function syncPartyToLinkedLedger(
+  companyId,
+  party,
+  partyType,
+  { syncOpening = false, session = null } = {}
+) {
   if (!companyId || !party?.linkedLedgerId) return null;
 
   const ledgerId = typeof party.linkedLedgerId === 'object' ? party.linkedLedgerId._id : party.linkedLedgerId;
   if (!ledgerId || !mongoose.Types.ObjectId.isValid(ledgerId)) return null;
 
-  const ledger = await Ledger.findOne({ _id: ledgerId, company: companyId });
-  if (!ledger) return null;
+  const ledger = await Ledger.findOne({ _id: ledgerId, company: companyId }, null, session ? { session } : undefined);
+  if (!(await isLedgerOfPartyType(companyId, ledger, partyType))) return null;
 
-  const partyName = (partyType === 'Customer' ? party.customerName : party.vendorName || '').trim();
-  if (!ledger.isSystem && partyName && partyName.toLowerCase() !== ledger.name.toLowerCase()) {
-    const dup = await Ledger.findOne({
-      company: companyId,
-      _id: { $ne: ledger._id },
-      name: { $regex: new RegExp(`^${escapeRegex(partyName)}$`, 'i') },
-    }).select('_id').lean();
-    if (!dup) {
-      ledger.name = partyName;
+  const partyName = partyType === 'Customer' ? party.customerName : party.vendorName;
+  const partyCode = partyType === 'Customer' ? party.customerCode : party.vendorCode;
+  const names = [partyLedgerName(partyName), ...(partyCode ? [partyLedgerName(partyName, partyCode)] : [])];
+  if (cleanName(partyName) && !names.map(nameKey).includes(nameKey(ledger.name))) {
+    // A name already used by another account gets the party code added
+    for (const name of names) {
+      const taken = await Ledger.findOne({
+        company: companyId,
+        _id: { $ne: ledger._id },
+        name: { $regex: new RegExp(`^${escapeRegex(name)}$`, 'i') },
+      }).select('_id').lean();
+      if (!taken) {
+        ledger.name = name;
+        break;
+      }
     }
+  } else if (cleanName(partyName) && nameKey(ledger.name) === nameKey(names[0])) {
+    ledger.name = names[0]; // same name, only capital letters or spaces changed
   }
 
-  if (typeof party.branchId !== 'undefined') {
-    const rawBranchId = typeof party.branchId === 'object' ? party.branchId?._id : party.branchId;
-    ledger.branch = rawBranchId && mongoose.Types.ObjectId.isValid(rawBranchId) ? rawBranchId : null;
-  }
+  const fields = buildLedgerFieldsFromParty(party, partyType);
+  if (typeof party.branchId !== 'undefined') ledger.branch = fields.branch;
 
   // The ledger holds the opening balance of the books; other edits must not overwrite it
   if (syncOpening && typeof party.openingBalance !== 'undefined') {
@@ -539,69 +642,19 @@ export async function syncPartyToLinkedLedger(companyId, party, partyType, { syn
   if (syncOpening && ['Dr', 'Cr'].includes(party.openingBalanceType)) {
     ledger.openingBalanceType = party.openingBalanceType;
   }
-  if (typeof party.creditLimit !== 'undefined') {
-    ledger.creditLimit = Math.max(0, Number(party.creditLimit) || 0);
+  if (typeof party.creditLimit !== 'undefined' && fields.creditLimit !== undefined) {
+    ledger.creditLimit = fields.creditLimit;
   }
-  if (typeof party.creditPeriod !== 'undefined') {
-    ledger.defaultCreditPeriod = Math.max(0, parseInt(party.creditPeriod, 10) || 0);
-  }
-  if (typeof party.paymentTerms !== 'undefined') {
-    ledger.paymentTerms = (party.paymentTerms || '').trim();
-  }
+  if (typeof party.creditPeriod !== 'undefined') ledger.defaultCreditPeriod = fields.defaultCreditPeriod;
+  if (typeof party.paymentTerms !== 'undefined') ledger.paymentTerms = fields.paymentTerms;
 
-  ledger.mailingDetails = {
-    ...(ledger.mailingDetails?.toObject?.() || ledger.mailingDetails || {}),
-    name: partyName || ledger.mailingDetails?.name || ledger.name,
-    contactPerson: (party.contactPerson || '').trim(),
-    mobile: (party.mobile || '').trim(),
-    phone: (party.mobile || '').trim(),
-    alternateNumber: (party.alternateMobile || '').trim(),
-    email: (party.email || '').trim().toLowerCase(),
-    website: (party.website || '').trim(),
-    address: (party.address || '').trim(),
-    addressLine2: (party.addressLine2 || '').trim(),
-    country: (party.country || 'India').trim(),
-    state: (party.state || '').trim(),
-    city: (party.city || '').trim(),
-    pincode: (party.pinCode || '').trim(),
-  };
-
-  const existingTax = ledger.taxDetails?.toObject?.() || ledger.taxDetails || {};
-  const mappedGstType = party.gstRegistrationType === 'SEZ' || party.gstRegistrationType === 'Other'
-    ? 'Regular'
-    : (party.gstRegistrationType || existingTax.gstRegistrationType || 'Unregistered');
-
-  ledger.taxDetails = {
-    ...existingTax,
-    legalName: (party.legalName || '').trim(),
-    panNumber: (party.pan || '').trim().toUpperCase(),
-    gstin: (party.gstin || '').trim().toUpperCase(),
-    gstRegistrationType: ['Regular', 'Composition', 'Consumer', 'Unregistered', 'Unknown'].includes(mappedGstType)
-      ? mappedGstType
-      : 'Unregistered',
-    ...(partyType === 'Vendor'
-      ? {
-          isTdsApplicable: Boolean(party.tdsApplicable),
-          tdsSection: (party.tdsSection || '').trim(),
-        }
-      : {}),
-  };
-
-  const existingBanking = ledger.bankingDetails?.toObject?.() || ledger.bankingDetails || {};
-  ledger.bankingDetails = {
-    ...existingBanking,
-    bankName: (party.bankName || '').trim(),
-    accountHolderName: (party.accountHolderName || '').trim(),
-    accountNumber: (party.accountNumber || '').trim(),
-    ifscCode: (party.ifscCode || '').trim().toUpperCase(),
-    branchName: (party.bankBranch || '').trim(),
-  };
-
-  if (!ledger.isSystem && party.status) {
-    ledger.isActive = party.status !== 'Inactive';
+  for (const section of ['mailingDetails', 'taxDetails', 'bankingDetails']) {
+    ledger[section] = { ...(ledger[section]?.toObject?.() || ledger[section] || {}), ...fields[section] };
   }
 
-  await ledger.save();
+  if (party.status) ledger.isActive = party.status !== 'Inactive';
+
+  await ledger.save(session ? { session } : undefined);
   return ledger;
 }
 
@@ -615,6 +668,7 @@ export async function syncPartyToLinkedLedger(companyId, party, partyType, { syn
  *    establish linkedLedgerId and backfill missing details while preserving existing party data.
  * 3. Else if no duplicate/conflicting GSTIN link exists -> create the missing Customer/Vendor
  *    record linked to ledger._id with sequential party code allocation.
+ * An inactive ledger without a party is left alone: its party was deleted on purpose.
  */
 export async function reconcileExistingPartyAccounts(companyId = null, options = {}) {
   const { dryRun = false, userId = null } = options;
@@ -639,6 +693,7 @@ export async function reconcileExistingPartyAccounts(companyId = null, options =
     customersInspected: 0,
     vendorsInspected: 0,
     alreadyLinked: 0,
+    skippedInactive: 0,
     linkedExistingCustomers: 0,
     linkedExistingVendors: 0,
     createdCustomers: 0,
@@ -665,6 +720,10 @@ export async function reconcileExistingPartyAccounts(companyId = null, options =
         summary.alreadyLinked++;
         continue;
       }
+      if (ledger.isActive === false) {
+        summary.skippedInactive++;
+        continue;
+      }
 
       const mapped = buildPartyFieldsFromLedger(ledger, ledger.accountType);
 
@@ -687,20 +746,17 @@ export async function reconcileExistingPartyAccounts(companyId = null, options =
         }
       }
 
-      // 3. Look for unlinked matching party by GSTIN or case-insensitive exact name
-      const unlinkedFilter = {
-        companyId: cid,
-        $or: [{ linkedLedgerId: null }, { linkedLedgerId: { $exists: false } }],
-      };
-      let unlinkedMatch = null;
-      if (mapped.gstin) {
-        unlinkedMatch = await Model.findOne({ ...unlinkedFilter, gstin: mapped.gstin }).lean();
-      }
-      if (!unlinkedMatch && mapped[nameField]) {
-        unlinkedMatch = await Model.findOne({
-          ...unlinkedFilter,
-          [nameField]: { $regex: new RegExp(`^${escapeRegex(mapped[nameField])}$`, 'i') },
-        }).lean();
+      // 3. Look for a matching party without its own ledger, by GSTIN or case-insensitive exact name
+      const unlinkedMatch = await findPartyWithoutLedger(cid, ledger.accountType, mapped);
+      if (unlinkedMatch?.linkedLedgerId) {
+        // Moving an existing link is left to the party-ledger reconciliation, which reports first
+        summary.skippedConflicts.push({
+          ledgerId: String(ledger._id),
+          ledgerName: ledger.name,
+          accountType: ledger.accountType,
+          reason: `The ${label} "${unlinkedMatch[nameField]}" (${unlinkedMatch[codeField]}) is linked to a ledger that is not a ${label} account.`,
+        });
+        continue;
       }
 
       if (unlinkedMatch) {

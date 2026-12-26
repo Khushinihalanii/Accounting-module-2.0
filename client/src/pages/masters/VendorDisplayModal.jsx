@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import { formatLedger, getOwnPartyLedger } from '../../utils/partyLedger.js';
 import { Eye, EyeOff } from 'lucide-react';
 
 function maskTail(val, n = 4) {
@@ -96,6 +97,7 @@ export default function VendorDisplayModal({ isOpen, onClose, vendor }) {
 
         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
           <strong style={{ fontSize: '0.86rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.35rem' }}>Profile Mappings</strong>
+          <Row label="Linked Accounting Ledger" value={formatLedger(getOwnPartyLedger(vendor, 'Vendor')) || 'Not linked yet'} />
           <Row label="General Ledgers" value={ledgers.map((l) => (typeof l === 'object' ? l.name : l)).join(', ')} />
           <Row label="Stock Categories" value={cats.map((c) => (typeof c === 'object' ? c.name : c)).join(', ')} />
           <Row label="Stock Items" value={items.map((i) => (typeof i === 'object' ? i.name : i)).join(', ')} />
