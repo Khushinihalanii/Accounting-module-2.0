@@ -18,6 +18,7 @@ import {
   Info,
   ShieldCheck,
 } from 'lucide-react';
+import { todayInput } from '../../utils/localDate.js';
 
 export default function InterestRuleModal({
   isOpen,
@@ -40,7 +41,7 @@ export default function InterestRuleModal({
   const [gracePeriod, setGracePeriod] = useState('5');
   const [gracePeriodTreatment, setGracePeriodTreatment] = useState('deduct_grace_period');
   const [defaultCreditPeriod, setDefaultCreditPeriod] = useState('30');
-  const [effectiveFrom, setEffectiveFrom] = useState(() => new Date().toISOString().split('T')[0]);
+  const [effectiveFrom, setEffectiveFrom] = useState(() => todayInput());
   const [effectiveTo, setEffectiveTo] = useState('');
   const [interestLedgerId, setInterestLedgerId] = useState('');
   const [status, setStatus] = useState('active');
@@ -94,7 +95,7 @@ export default function InterestRuleModal({
       setGracePeriod(String(initialRule.gracePeriod !== undefined ? initialRule.gracePeriod : 5));
       setGracePeriodTreatment(initialRule.gracePeriodTreatment || 'deduct_grace_period');
       setDefaultCreditPeriod(String(initialRule.defaultCreditPeriod !== undefined ? initialRule.defaultCreditPeriod : 30));
-      setEffectiveFrom(initialRule.effectiveFrom ? initialRule.effectiveFrom.slice(0, 10) : new Date().toISOString().split('T')[0]);
+      setEffectiveFrom(initialRule.effectiveFrom ? initialRule.effectiveFrom.slice(0, 10) : todayInput());
       setEffectiveTo(initialRule.effectiveTo ? initialRule.effectiveTo.slice(0, 10) : '');
       setInterestLedgerId(initialRule.interestLedger?._id || initialRule.interestLedger || '');
       setStatus(initialRule.status || 'active');
@@ -112,7 +113,7 @@ export default function InterestRuleModal({
       setGracePeriod('5');
       setGracePeriodTreatment('deduct_grace_period');
       setDefaultCreditPeriod('30');
-      setEffectiveFrom(new Date().toISOString().split('T')[0]);
+      setEffectiveFrom(todayInput());
       setEffectiveTo('');
       setInterestLedgerId('');
       setStatus('active');
@@ -300,7 +301,7 @@ export default function InterestRuleModal({
       calculationMethod,
       gracePeriod: Math.max(0, parseInt(gracePeriod, 10) || 0),
       gracePeriodTreatment,
-      defaultCreditPeriod: Math.max(0, parseInt(defaultCreditPeriod, 10) || 30),
+      defaultCreditPeriod: defaultCreditPeriod === '' ? 30 : Number(defaultCreditPeriod),
       effectiveFrom,
       effectiveTo: effectiveTo || null,
       interestLedger: interestLedgerId || null,

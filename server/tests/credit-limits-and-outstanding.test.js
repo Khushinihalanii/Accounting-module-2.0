@@ -196,6 +196,7 @@ describe('TallyPrime Credit Limits & Outstanding Management Integration Tests', 
         referenceNumber: 'BILL-001',
         status: 'posted',
         overrideCreditLimit: true,
+        canOverrideCreditLimit: true, // set by the controller for users with credit_limits.override
         overrideReason: 'Approved by CFO for festive order',
         entries: [
           { ledger: customerLedgerA._id, type: 'Dr', amount: 150000 },

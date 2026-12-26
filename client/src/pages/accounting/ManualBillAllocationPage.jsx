@@ -33,6 +33,7 @@ import Modal from '../../components/common/Modal.jsx';
 import AdvanceTdsCalculatorModal from '../../components/accounting/AdvanceTdsCalculatorModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import { todayInput } from '../../utils/localDate.js';
 
 const HOLD_REASONS = [
   'Quality / Specification Dispute',
@@ -82,7 +83,7 @@ export default function ManualBillAllocationPage() {
   const [ledgers, setLedgers] = useState([]);
   const [loadingLedgers, setLoadingLedgers] = useState(false);
   const [docNumber, setDocNumber] = useState('AUTO');
-  const [documentDate, setDocumentDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [documentDate, setDocumentDate] = useState(() => todayInput());
   const [billType, setBillType] = useState('CREDIT'); // CREDIT | DEBIT
   const [partyTypeFilter, setPartyTypeFilter] = useState('all'); // all, customer, vendor
   const [selectedPartyId, setSelectedPartyId] = useState('');
@@ -952,7 +953,7 @@ export default function ManualBillAllocationPage() {
       await billAllocationsApi.allocate(companyId, {
         partyId: selectedPartyId,
         documentNumber: docNumber && docNumber !== 'AUTO' ? docNumber : '',
-        allocationDate: documentDate || new Date().toISOString().split('T')[0],
+        allocationDate: documentDate || todayInput(),
         billType,
         partyType: resolvedPartyTypeLabel,
         sourceBill: sourceBillPayload,

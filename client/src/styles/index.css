@@ -830,6 +830,12 @@ body {
   border: 1px solid var(--status-archived-border);
 }
 
+.badge-warning {
+  background-color: var(--status-warning-bg);
+  color: var(--status-warning-text);
+  border: 1px solid var(--status-warning-border);
+}
+
 .badge-neutral {
   background-color: var(--bg-subtle);
   color: var(--text-muted);
@@ -1671,7 +1677,7 @@ body.modal-open .content-scrollable {
 
 .vouchers-table {
   width: 100%;
-  min-width: 1140px;
+  min-width: 1040px;
   border-collapse: collapse;
   table-layout: fixed;
   text-align: left;

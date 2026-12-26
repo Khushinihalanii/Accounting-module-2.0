@@ -14,6 +14,7 @@ import {
   saveWithCodeRetry,
 } from './codeGeneratorService.js';
 import { allocateNextCustomerCode } from './partySyncService.js';
+import { assertPartyNotInBooks } from './ledgerService.js';
 import { lookupBankByIfsc } from './employeeService.js';
 import { BILL_ALLOCATION_METHODS } from '../config/erpDropdowns.js';
 import { escapeRegex } from '../utils/regex.js';
@@ -762,6 +763,8 @@ export async function deleteBuyerProfile(companyId, id) {
       409
     );
   }
+
+  await assertPartyNotInBooks(companyId, buyer.linkedLedgerId, `Buyer Profile "${buyer.customerName}"`);
 
   // Mapped FPOs, Ledgers, Stock Categories, and Stock Items are NEVER cascade-deleted
   await Customer.deleteOne({ _id: id, companyId: cId });

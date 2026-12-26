@@ -8,6 +8,7 @@ import {
   previewNextCode,
   allocateNextCode,
 } from './codeGeneratorService.js';
+import { billingError, resolveCounterLedger } from './invoiceBillingHelper.js';
 
 export const STANDARD_SERVICE_TYPES = [
   { code: 'MSC', name: 'Maintenance Services' },
@@ -216,6 +217,77 @@ const ALLOWED_SORT_FIELDS = new Set([
 
 function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function readPercent(value, label, blank, saved) {
+  if (value === undefined || value === null || value === '') return blank;
+  const rate = Number(value);
+  if (rate === saved) return rate;
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+    throw billingError(`${label} must be between 0 and 100.`, 'INVALID_FIELD');
+  }
+  return rate;
+}
+
+/**
+ * Check a service charge before it is saved and return its two rates.
+ * With `existing`, only the values that change are checked, so older masters stay editable.
+ */
+export async function validateServiceCharge(companyId, data, existing = null) {
+  const changed = (field) => {
+    const value = data[field]?._id || data[field];
+    return Boolean(value) && String(value) !== String(existing?.[field] || '');
+  };
+  const usesTds = data.tdsApplicable !== undefined ? Boolean(data.tdsApplicable) : existing?.tdsApplicable !== false;
+
+  if (changed('branch')) {
+    const branchId = data.branch?._id || data.branch;
+    const found = mongoose.Types.ObjectId.isValid(branchId) && (await Branch.exists({ _id: branchId, company: companyId }));
+    if (!found) throw billingError('Selected branch does not belong to this company.', 'INVALID_BRANCH_FOR_COMPANY');
+  }
+
+  const name = String(data.serviceName ?? existing?.serviceName ?? '').trim();
+  const branch = (data.branch !== undefined ? data.branch?._id || data.branch : existing?.branch) || null;
+  const nameChanged = name.toLowerCase() !== String(existing?.serviceName || '').toLowerCase();
+  if (nameChanged || String(branch || '') !== String(existing?.branch || '')) {
+    const duplicate = await ServiceChargeOther.findOne({
+      company: companyId,
+      branch,
+      serviceName: new RegExp(`^${escapeRegex(name)}$`, 'i'),
+      ...(existing ? { _id: { $ne: existing._id } } : {}),
+    })
+      .select('serviceCode')
+      .lean();
+    if (duplicate) {
+      throw billingError(
+        `Service "${name}" already exists (${duplicate.serviceCode}).`,
+        'DUPLICATE_SERVICE_NAME',
+        409
+      );
+    }
+  }
+
+  if (changed('expenseAccount')) {
+    await resolveCounterLedger(companyId, data.expenseAccount, 'Expense Account', { required: true });
+  }
+  if (changed('serviceProvider')) {
+    const providerId = data.serviceProvider?._id || data.serviceProvider;
+    const found = mongoose.Types.ObjectId.isValid(providerId) && (await Ledger.exists({ _id: providerId, company: companyId }));
+    if (!found) throw billingError('Selected Service Provider ledger not found in this company.', 'LEDGER_NOT_FOUND', 404);
+  }
+  if (usesTds && changed('tdsAccount')) {
+    await resolveCounterLedger(companyId, data.tdsAccount, 'TDS Account');
+  }
+  if (usesTds && changed('tdsConfiguration')) {
+    const ruleId = data.tdsConfiguration?._id || data.tdsConfiguration;
+    const found = mongoose.Types.ObjectId.isValid(ruleId) && (await TdsConfiguration.exists({ _id: ruleId, company: companyId }));
+    if (!found) throw billingError('Selected TDS rule not found in this company.', 'TDS_RULE_NOT_FOUND', 404);
+  }
+
+  return {
+    defaultTaxRate: readPercent(data.defaultTaxRate, 'GST rate', existing ? existing.defaultTaxRate : 18, existing?.defaultTaxRate),
+    tdsPercentage: usesTds ? readPercent(data.tdsPercentage, 'TDS percentage', existing ? existing.tdsPercentage : 0) : 0,
+  };
 }
 
 /**

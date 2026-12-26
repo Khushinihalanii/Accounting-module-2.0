@@ -7,6 +7,50 @@ import Voucher from '../models/Voucher.js';
 import VoucherType from '../models/VoucherType.js';
 import Company from '../models/Company.js';
 import * as voucherService from './voucherService.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
+import { escapeRegex } from '../utils/regex.js';
+
+function interestError(message, code = 'VALIDATION_ERROR', statusCode = 400) {
+  const err = new Error(message);
+  err.code = code;
+  err.statusCode = statusCode;
+  return err;
+}
+
+/** Whole number of days, 0 allowed; blank means `blank`. */
+function parseDays(value, label, blank = 0) {
+  if (value === undefined || value === null || value === '') return blank;
+  const days = Number(value);
+  if (!Number.isInteger(days) || days < 0 || days > 3650) {
+    throw interestError(`${label} must be a whole number of days between 0 and 3650.`);
+  }
+  return days;
+}
+
+/**
+ * Two active rules for the same party, group or company-wide default must not cover the
+ * same dates, otherwise the rate used would be arbitrary.
+ */
+async function assertNoConflictingRule(companyId, rule, excludeId = null) {
+  if (rule.status !== 'active') return;
+  const existing = await InterestRule.findOne({
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    company: companyId,
+    interestType: rule.interestType,
+    ledger: rule.ledger || null,
+    group: rule.group || null,
+    status: 'active',
+    ...(rule.effectiveTo ? { effectiveFrom: { $lte: rule.effectiveTo } } : {}),
+    $or: [{ effectiveTo: null }, { effectiveTo: { $gte: rule.effectiveFrom } }],
+  });
+  if (existing) {
+    const target = rule.ledger ? 'this party ledger' : rule.group ? 'this accounting group' : 'all parties of this type';
+    throw interestError(
+      `An active interest rule ("${existing.name}") already applies to ${target} in the same period. Please deactivate that rule or set an effective end date to prevent conflicting interest rates.`,
+      'DUPLICATE_TARGET_RULE'
+    );
+  }
+}
 
 /**
  * =========================================================================
@@ -107,21 +151,6 @@ export async function createInterestRule(companyId, data, userId = null) {
       err.statusCode = 404;
       throw err;
     }
-
-    if (status === 'active') {
-      const existingTargetRule = await InterestRule.findOne({
-        company: companyId,
-        interestType,
-        ledger,
-        status: 'active',
-      });
-      if (existingTargetRule) {
-        const err = new Error(`An active interest rule ("${existingTargetRule.name}") already applies to this party ledger. Please deactivate that rule or set an effective end date to prevent conflicting interest rates.`);
-        err.code = 'DUPLICATE_TARGET_RULE';
-        err.statusCode = 400;
-        throw err;
-      }
-    }
   }
 
   // Validate group if provided
@@ -132,21 +161,6 @@ export async function createInterestRule(companyId, data, userId = null) {
       err.code = 'GROUP_NOT_FOUND';
       err.statusCode = 404;
       throw err;
-    }
-
-    if (status === 'active') {
-      const existingTargetRule = await InterestRule.findOne({
-        company: companyId,
-        interestType,
-        group,
-        status: 'active',
-      });
-      if (existingTargetRule) {
-        const err = new Error(`An active interest rule ("${existingTargetRule.name}") already applies to this accounting group. Please deactivate that rule or set an effective end date.`);
-        err.code = 'DUPLICATE_TARGET_RULE';
-        err.statusCode = 400;
-        throw err;
-      }
     }
   }
 
@@ -192,10 +206,10 @@ export async function createInterestRule(companyId, data, userId = null) {
     rate: numRate,
     ratePeriod,
     calculationMethod,
-    gracePeriod: Math.max(0, parseInt(gracePeriod, 10) || 0),
+    gracePeriod: parseDays(gracePeriod, 'Grace period'),
     gracePeriodTreatment,
     calculateOn,
-    defaultCreditPeriod: Math.max(0, parseInt(defaultCreditPeriod, 10) || 30),
+    defaultCreditPeriod: parseDays(defaultCreditPeriod, 'Default credit period', 30),
     effectiveFrom: fromDate,
     effectiveTo: toDate,
     interestLedger: interestLedger || null,
@@ -205,6 +219,7 @@ export async function createInterestRule(companyId, data, userId = null) {
     updatedBy: userId,
   });
 
+  await assertNoConflictingRule(companyId, rule);
   await rule.save();
 
   return await InterestRule.findById(rule._id)
@@ -237,7 +252,7 @@ export async function getInterestRules(companyId, query = {}) {
   }
 
   if (search && search.trim()) {
-    const regex = new RegExp(search.trim(), 'i');
+    const regex = new RegExp(escapeRegex(search), 'i');
     filter.$or = [{ name: regex }, { description: regex }];
   }
 
@@ -459,14 +474,17 @@ export async function updateInterestRule(companyId, ruleId, data, userId = null)
 
   if (data.ratePeriod !== undefined) rule.ratePeriod = data.ratePeriod;
   if (data.calculationMethod !== undefined) rule.calculationMethod = data.calculationMethod;
-  if (data.gracePeriod !== undefined) rule.gracePeriod = Math.max(0, parseInt(data.gracePeriod, 10) || 0);
+  if (data.gracePeriod !== undefined) rule.gracePeriod = parseDays(data.gracePeriod, 'Grace period');
   if (data.gracePeriodTreatment !== undefined) rule.gracePeriodTreatment = data.gracePeriodTreatment;
   if (data.calculateOn !== undefined) rule.calculateOn = data.calculateOn;
-  if (data.defaultCreditPeriod !== undefined) rule.defaultCreditPeriod = Math.max(0, parseInt(data.defaultCreditPeriod, 10) || 30);
+  if (data.defaultCreditPeriod !== undefined) {
+    rule.defaultCreditPeriod = parseDays(data.defaultCreditPeriod, 'Default credit period', 30);
+  }
   if (data.status !== undefined) rule.status = data.status;
   if (data.description !== undefined) rule.description = (data.description || '').trim();
 
   rule.updatedBy = userId;
+  await assertNoConflictingRule(companyId, rule, rule._id);
   await rule.save();
 
   return await InterestRule.findById(rule._id)
@@ -545,7 +563,9 @@ export async function resolveApplicableRule(companyId, ledgerDoc, asOfDate = new
     status: 'active',
     effectiveFrom: { $lte: asOfDate },
     $or: [{ effectiveTo: null }, { effectiveTo: { $gte: asOfDate } }],
-  }).populate('interestLedger', 'name code');
+  })
+    .sort({ effectiveFrom: -1, createdAt: -1 })
+    .populate('interestLedger', 'name code');
 
   return rule;
 }
@@ -572,6 +592,12 @@ export function computeSimpleInterest(principal, rate, ratePeriod, overdueDays) 
   return Math.round(interest * 100) / 100;
 }
 
+function belongsToBranchScope(branchScope, branchId) {
+  if (!branchScope?.isFiltered) return true;
+  const wanted = (branchScope.branchIds || []).map((id) => (id ? String(id) : ''));
+  return wanted.includes(branchId ? String(branchId) : '');
+}
+
 /**
  * Main Interest Calculation Service
  */
@@ -585,10 +611,18 @@ export async function calculateInterest(companyId, options = {}) {
     partyLedgerId,
     financialYear,
     search,
+    _branchScope: branchScope,
   } = options;
 
   const asOfDate = rawAsOfDate ? new Date(rawAsOfDate) : (rawToDate ? new Date(rawToDate) : new Date());
   asOfDate.setHours(23, 59, 59, 999);
+  const billsFrom = rawFromDate ? new Date(rawFromDate) : null;
+  if (isNaN(asOfDate.getTime()) || (billsFrom && isNaN(billsFrom.getTime()))) {
+    throw interestError('Please enter valid calculation dates.');
+  }
+  if (partyLedgerId && partyLedgerId !== 'all' && !mongoose.Types.ObjectId.isValid(partyLedgerId)) {
+    throw interestError('Please select a valid party ledger.');
+  }
 
   // 1. Fetch Company details
   const company = await Company.findById(companyId).lean();
@@ -629,7 +663,7 @@ export async function calculateInterest(companyId, options = {}) {
   }
 
   if (search && search.trim()) {
-    const sRegex = new RegExp(search.trim(), 'i');
+    const sRegex = new RegExp(escapeRegex(search), 'i');
     ledgerFilter.$and = [{ $or: [{ name: sRegex }, { code: sRegex }] }];
   }
 
@@ -671,16 +705,20 @@ export async function calculateInterest(companyId, options = {}) {
       'entries.ledger': party._id,
     };
 
-    if (rawFromDate) {
-      voucherQuery.date.$gte = new Date(rawFromDate);
-    }
-
     const vouchers = await Voucher.find(voucherQuery)
       .populate('voucherType', 'name category')
       .sort({ date: 1, createdAt: 1 })
       .lean();
 
     if (vouchers.length === 0) continue;
+
+    // Retrieve any already-posted interest vouchers for this party to prevent duplicate calculation
+    const existingPostings = await InterestPosting.find({
+      company: compId,
+      partyLedger: party._id,
+      status: 'posted',
+    }).lean();
+    const interestVoucherIds = new Set(existingPostings.map((p) => p.voucher.toString()));
 
     // Collect Invoices and Payments
     const openBills = [];
@@ -709,6 +747,10 @@ export async function calculateInterest(companyId, options = {}) {
             voucherId: v._id,
             voucherNumber: v.voucherNumber,
             voucherType: v.voucherType?.name || 'Voucher',
+            branch: v.branch || null,
+            voucherDate: vDate,
+            // Simple interest: earlier interest charges take payments but earn no interest
+            isInterestCharge: interestVoucherIds.has(v._id.toString()),
             billDate: refDate,
             dueDate,
             originalAmount: amount,
@@ -763,22 +805,26 @@ export async function calculateInterest(companyId, options = {}) {
       }
     }
 
-    // Retrieve any already-posted interest vouchers for this party to prevent duplicate calculation
-    const existingPostings = await InterestPosting.find({
-      company: compId,
-      partyLedger: party._id,
-      status: 'posted',
-    }).lean();
+    // Different bills can share a reference, so match by bill voucher; the reference is
+    // used only for postings that did not record one
+    const postingsForBill = (bill) =>
+      existingPostings.filter((p) =>
+        p.sourceVoucher
+          ? p.sourceVoucher.toString() === bill.voucherId.toString()
+          : p.billReference.toLowerCase() === bill.billReference.toLowerCase()
+      );
 
-    const postedMap = new Map();
-    for (const post of existingPostings) {
-      const key = `${post.partyLedger.toString()}_${post.billReference.toLowerCase()}`;
-      if (!postedMap.has(key)) postedMap.set(key, []);
-      postedMap.get(key).push(post);
-    }
+    // Date and branch only select which bills are shown; payments were matched above
+    // against all bills so the balances stay right
+    const reportBills = openBills.filter(
+      (b) =>
+        !b.isInterestCharge &&
+        (!billsFrom || b.voucherDate >= billsFrom) &&
+        belongsToBranchScope(branchScope, b.branch)
+    );
 
     // Now compute interest for each bill
-    for (const bill of openBills) {
+    for (const bill of reportBills) {
       const principal = Math.round(bill.remainingPrincipal * 100) / 100;
       const dueDate = bill.dueDate;
 
@@ -804,8 +850,7 @@ export async function calculateInterest(companyId, options = {}) {
       }
 
       // Check if interest for this bill has already been posted
-      const postKey = `${party._id.toString()}_${bill.billReference.toLowerCase()}`;
-      const prevPosts = postedMap.get(postKey) || [];
+      const prevPosts = postingsForBill(bill);
 
       // Determine already posted cut-off date
       let maxPostedToDate = null;
@@ -866,6 +911,8 @@ export async function calculateInterest(companyId, options = {}) {
         voucherId: bill.voucherId,
         voucherNumber: bill.voucherNumber,
         voucherType: bill.voucherType,
+        branch: bill.branch,
+        chargedUpTo: maxPostedToDate,
         billDate: bill.billDate,
         dueDate: bill.dueDate,
         originalAmount: bill.originalAmount,
@@ -945,249 +992,237 @@ export async function calculateInterest(companyId, options = {}) {
  */
 
 /**
- * Generate accounting voucher (Debit Note / Credit Note / Journal) for reviewed interest items
+ * Finds the ledger interest is booked to when the rule names none, creating the standard
+ * one on first use. Only ledgers of the right nature qualify, so income can never land in
+ * "Interest Paid".
  */
-export async function postInterestVoucher(companyId, payload, userId = null) {
-  const compId = new mongoose.Types.ObjectId(companyId);
-  const {
-    items = [],
-    voucherTypeId,
-    interestLedgerId,
-    voucherDate = new Date(),
-    narration: userNarration = '',
-  } = payload;
+async function resolveDefaultInterestLedger(compId, isReceivable) {
+  const nature = isReceivable ? 'Income' : 'Expenses';
+  const preferred = isReceivable ? /interest (received|income)/i : /interest (paid|expense)/i;
+  const candidates = (
+    await Ledger.find({ company: compId, isActive: true, name: /interest/i }).populate('group', 'nature')
+  ).filter((l) => l.group?.nature === nature && !/tds|tax deducted/i.test(l.name));
+  const existing = candidates.find((l) => preferred.test(l.name)) || candidates[0];
+  if (existing) return existing;
 
-  if (!Array.isArray(items) || items.length === 0) {
-    const err = new Error('Please select at least one interest item to post.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
+  const group = await AccountingGroup.findOne({
+    company: compId,
+    name: { $in: isReceivable ? [/indirect incomes/i, /^income/i] : [/indirect expenses/i, /^expense/i] },
+  });
+  if (!group) {
+    throw interestError(
+      `No interest ${isReceivable ? 'income' : 'expense'} ledger found to book interest. Please create an "Interest Received" or "Interest Paid" ledger first.`,
+      'INTEREST_LEDGER_MISSING'
+    );
   }
+  return Ledger.create({
+    company: compId,
+    name: isReceivable ? 'Interest Received A/c' : 'Interest Paid A/c',
+    code: isReceivable ? 'INT-REC-01' : 'INT-PAID-01',
+    group: group._id,
+    accountType: 'General Ledger',
+  });
+}
 
-  // 1. Group selected items by party and interestType
-  const partyGroups = new Map();
+/**
+ * Recalculates the interest of the selected bills on the server. The amounts shown to the
+ * user are only compared with it, never booked.
+ */
+async function recalculateSelectedBills(companyId, items, asOfDate, branchScope) {
+  const calculated = new Map();
+  const selected = new Map();
 
   for (const item of items) {
-    const pId = item.partyId || item.party?._id;
-    if (!pId) continue;
-    const interestAmt = Number(item.interestAmount) || 0;
-    if (interestAmt <= 0) continue;
-
-    const groupKey = `${pId}_${item.interestType || 'receivable'}`;
-    if (!partyGroups.has(groupKey)) {
-      partyGroups.set(groupKey, {
-        partyId: pId,
-        interestType: item.interestType || 'receivable',
-        totalInterest: 0,
-        items: [],
-      });
+    const partyId = String(item.partyId || item.party?._id || '');
+    if (!mongoose.Types.ObjectId.isValid(partyId)) {
+      throw interestError('Every selected bill must have a valid party.');
     }
-    const group = partyGroups.get(groupKey);
-    group.totalInterest += interestAmt;
-    group.items.push(item);
+    if (!calculated.has(partyId)) {
+      const result = await calculateInterest(companyId, {
+        asOfDate,
+        partyLedgerId: partyId,
+        _branchScope: branchScope,
+      });
+      calculated.set(partyId, result.reportItems);
+    }
+
+    const matches = calculated.get(partyId).filter((bill) =>
+      item.voucherId
+        ? String(bill.voucherId) === String(item.voucherId)
+        : bill.billReference === item.billReference
+    );
+    const label = `Bill "${item.billReference || item.voucherId || ''}"`;
+    if (matches.length === 0) throw interestError(`${label} was not found for this party.`, 'BILL_NOT_FOUND', 404);
+    if (matches.length > 1) {
+      throw interestError(`${label} matches more than one bill. Please recalculate and select it again.`);
+    }
+
+    const bill = matches[0];
+    if (bill.interestAmount <= 0) {
+      throw interestError(
+        bill.status === 'Already Posted'
+          ? `Interest on ${label} is already posted up to this date.`
+          : `${label} has no interest to charge (${bill.status}).`,
+        'NO_INTEREST_DUE',
+        409
+      );
+    }
+    if (item.interestAmount !== undefined && Math.abs(Number(item.interestAmount) - bill.interestAmount) >= 0.01) {
+      throw interestError(
+        `Interest on ${label} is now ₹${bill.interestAmount.toFixed(2)}. Please recalculate and review it before posting.`,
+        'INTEREST_CHANGED',
+        409
+      );
+    }
+    selected.set(bill.id, bill);
   }
 
-  if (partyGroups.size === 0) {
-    const err = new Error('No items with a positive interest amount were selected for posting.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
+  return [...selected.values()];
+}
+
+/**
+ * Generate accounting voucher (Debit Note / Credit Note / Journal) for reviewed interest items
+ */
+export async function postInterestVoucher(companyId, payload, userId = null, branchScope = null) {
+  return withCompanyBooksLock(companyId, () => postInterestVoucherLocked(companyId, payload, userId, branchScope));
+}
+
+async function postInterestVoucherLocked(companyId, payload, userId, branchScope) {
+  const compId = new mongoose.Types.ObjectId(companyId);
+  const { items = [], voucherTypeId, interestLedgerId, narration: userNarration = '' } = payload;
+
+  if (!Array.isArray(items) || items.length === 0) {
+    throw interestError('Please select at least one interest item to post.');
   }
 
-  // 2. Resolve default interest income and expense ledgers if not supplied
-  let incomeLedger = null;
-  let expenseLedger = null;
+  const company = await Company.findById(companyId).lean();
+  const voucherDate = voucherService.resolveVoucherDate(company, payload.voucherDate);
+  const asOfDate = new Date(payload.asOfDate || items[0].toDate || items[0].asOfDate || voucherDate);
+  if (isNaN(asOfDate.getTime())) throw interestError('Please enter a valid calculation date.');
 
+  const bills = await recalculateSelectedBills(companyId, items, asOfDate, branchScope);
+
+  let customLedger = null;
   if (interestLedgerId) {
-    const customLedger = await Ledger.findOne({ _id: interestLedgerId, company: compId });
-    if (!customLedger) {
-      const err = new Error('Specified interest ledger not found.');
-      err.code = 'LEDGER_NOT_FOUND';
-      err.statusCode = 404;
-      throw err;
-    }
-    incomeLedger = customLedger;
-    expenseLedger = customLedger;
-  } else {
-    // Look up or auto-resolve standard "Interest Received" (Income) and "Interest Paid" (Expense)
-    incomeLedger = await Ledger.findOne({
-      company: compId,
-      name: { $in: [/interest received/i, /interest income/i, /interest/i] },
-    });
-    expenseLedger = await Ledger.findOne({
-      company: compId,
-      name: { $in: [/interest paid/i, /interest expense/i, /interest/i] },
-    });
+    customLedger = await Ledger.findOne({ _id: interestLedgerId, company: compId });
+    if (!customLedger) throw interestError('Specified interest ledger not found.', 'LEDGER_NOT_FOUND', 404);
+  }
 
-    if (!incomeLedger) {
-      // Find "Indirect Incomes" group
-      const incGroup = await AccountingGroup.findOne({
-        company: compId,
-        name: { $in: [/indirect incomes/i, /^income/i] },
-      });
-      if (incGroup) {
-        incomeLedger = await Ledger.create({
-          company: compId,
-          name: 'Interest Received A/c',
-          code: 'INT-REC-01',
-          group: incGroup._id,
-          accountType: 'General Ledger',
-        });
-      }
+  // One voucher per party, bill branch and booking ledger
+  const defaultLedgers = {};
+  const groups = new Map();
+  for (const bill of bills) {
+    let ledger = customLedger || bill.rule.interestLedger;
+    if (!ledger) {
+      defaultLedgers[bill.interestType] ||= await resolveDefaultInterestLedger(
+        compId,
+        bill.interestType === 'receivable'
+      );
+      ledger = defaultLedgers[bill.interestType];
     }
-
-    if (!expenseLedger) {
-      // Find "Indirect Expenses" group
-      const expGroup = await AccountingGroup.findOne({
-        company: compId,
-        name: { $in: [/indirect expenses/i, /^expense/i] },
-      });
-      if (expGroup) {
-        expenseLedger = await Ledger.create({
-          company: compId,
-          name: 'Interest Paid A/c',
-          code: 'INT-PAID-01',
-          group: expGroup._id,
-          accountType: 'General Ledger',
-        });
-      }
+    const key = [bill.party._id, bill.interestType, bill.branch || '', ledger._id].join('_');
+    if (!groups.has(key)) {
+      groups.set(key, { party: bill.party, interestType: bill.interestType, branch: bill.branch, ledger, bills: [] });
     }
+    groups.get(key).bills.push(bill);
   }
 
   const createdVouchers = [];
   const createdPostings = [];
 
-  // 3. Post a balanced voucher for each party group
-  for (const [, group] of partyGroups.entries()) {
-    const partyDoc = await Ledger.findOne({ _id: group.partyId, company: compId });
-    if (!partyDoc) continue;
+  try {
+    for (const group of groups.values()) {
+      const isReceivable = group.interestType === 'receivable';
 
-    const isReceivable = group.interestType === 'receivable';
-    const chosenInterestLedger = isReceivable ? incomeLedger : expenseLedger;
-
-    if (!chosenInterestLedger) {
-      const err = new Error(
-        `No interest ${isReceivable ? 'income' : 'expense'} ledger found to book interest. Please create an "Interest Received" or "Interest Paid" ledger first.`
-      );
-      err.code = 'INTEREST_LEDGER_MISSING';
-      err.statusCode = 400;
-      throw err;
-    }
-
-    // Resolve Voucher Type: Debit Note for Receivables, Credit Note for Payables, or Journal
-    let targetVoucherType = null;
-    if (voucherTypeId) {
-      targetVoucherType = await VoucherType.findOne({ _id: voucherTypeId, company: compId });
-    }
-
-    if (!targetVoucherType) {
-      const targetCategory = isReceivable ? 'Debit Note' : 'Credit Note';
-      targetVoucherType = await VoucherType.findOne({
-        company: compId,
-        category: targetCategory,
-      });
-
+      // Debit Note for Receivables, Credit Note for Payables, or Journal
+      const targetVoucherType =
+        (voucherTypeId && (await VoucherType.findOne({ _id: voucherTypeId, company: compId }))) ||
+        (await VoucherType.findOne({ company: compId, category: isReceivable ? 'Debit Note' : 'Credit Note' })) ||
+        (await VoucherType.findOne({ company: compId, category: 'Journal' }));
       if (!targetVoucherType) {
-        // Fallback to Journal
-        targetVoucherType = await VoucherType.findOne({
-          company: compId,
-          category: 'Journal',
-        });
+        throw interestError(
+          'No valid voucher type (Debit Note / Credit Note / Journal) found to post interest.',
+          'VOUCHER_TYPE_NOT_FOUND'
+        );
+      }
+
+      const total = Math.round(group.bills.reduce((sum, b) => sum + b.interestAmount, 0) * 100) / 100;
+      const allRefs = group.bills.map((b) => b.billReference).join(', ');
+      const billRefs = allRefs.length > 200 ? `${allRefs.slice(0, 200)}... (${group.bills.length} bills)` : allRefs;
+      const defaultNarration = isReceivable
+        ? `Interest charged on overdue bills (${billRefs}) for ${group.party.name}.`
+        : `Interest expense booked on overdue bills (${billRefs}) for ${group.party.name}.`;
+      const narration = userNarration
+        ? `${String(userNarration).trim().slice(0, 400)} [${defaultNarration}]`
+        : defaultNarration;
+
+      const partyRow = {
+        ledger: group.party._id,
+        type: isReceivable ? 'Dr' : 'Cr',
+        amount: total,
+        narration: `Interest ${isReceivable ? 'receivable' : 'payable'} on overdue bills: ${billRefs}`,
+      };
+      const interestRow = {
+        ledger: group.ledger._id,
+        type: isReceivable ? 'Cr' : 'Dr',
+        amount: total,
+        narration: isReceivable
+          ? `Interest income from ${group.party.name}`
+          : `Interest expense on overdue bills: ${billRefs}`,
+      };
+
+      const voucher = await voucherService.createVoucher(
+        companyId,
+        {
+          voucherTypeId: targetVoucherType._id,
+          branch: group.branch,
+          date: voucherDate,
+          referenceNumber: `INT-${Date.now().toString().slice(-6)}`,
+          referenceDate: voucherDate,
+          narration,
+          status: 'posted',
+          entries: isReceivable ? [partyRow, interestRow] : [interestRow, partyRow],
+        },
+        userId
+      );
+      createdVouchers.push(voucher);
+
+      // Record InterestPosting audit trails to maintain traceability and prevent duplicate postings
+      for (const bill of group.bills) {
+        createdPostings.push(
+          await InterestPosting.create({
+            company: compId,
+            partyLedger: group.party._id,
+            interestRule: bill.rule._id,
+            interestType: group.interestType,
+            billReference: bill.billReference,
+            billDate: bill.billDate,
+            dueDate: bill.dueDate,
+            sourceVoucher: bill.voucherId,
+            voucher: voucher._id,
+            interestLedger: group.ledger._id,
+            principalAmount: bill.outstandingPrincipal,
+            rate: bill.rate,
+            ratePeriod: bill.ratePeriod,
+            fromDate: bill.chargedUpTo || bill.dueDate,
+            toDate: asOfDate,
+            overdueDays: bill.effectiveOverdueDays,
+            interestAmount: bill.interestAmount,
+            status: 'posted',
+            postedAt: new Date(),
+            postedBy: userId,
+            narration,
+          })
+        );
       }
     }
-
-    if (!targetVoucherType) {
-      const err = new Error('No valid voucher type (Debit Note / Credit Note / Journal) found to post interest.');
-      err.code = 'VOUCHER_TYPE_NOT_FOUND';
-      err.statusCode = 400;
-      throw err;
+  } catch (err) {
+    // Nothing may stay half posted: take back what this request created
+    await InterestPosting.deleteMany({ _id: { $in: createdPostings.map((p) => p._id) } });
+    for (const voucher of createdVouchers) {
+      await voucherService.deleteVoucher(companyId, voucher._id, userId, true);
     }
-
-    const roundedTotal = Math.round(group.totalInterest * 100) / 100;
-    const billRefs = group.items.map((i) => i.billReference).filter(Boolean).join(', ');
-
-    const defaultNarration = isReceivable
-      ? `Interest charged on overdue bills (${billRefs}) for ${partyDoc.name}.`
-      : `Interest expense booked on overdue bills (${billRefs}) for ${partyDoc.name}.`;
-
-    const finalNarration = userNarration ? `${userNarration} [${defaultNarration}]` : defaultNarration;
-
-    // Double Entry Balancing:
-    // Receivable: Dr Customer, Cr Interest Income
-    // Payable: Dr Interest Expense, Cr Vendor
-    const entries = isReceivable
-      ? [
-          {
-            ledger: partyDoc._id,
-            type: 'Dr',
-            amount: roundedTotal,
-            narration: `Interest receivable on overdue bills: ${billRefs}`,
-          },
-          {
-            ledger: chosenInterestLedger._id,
-            type: 'Cr',
-            amount: roundedTotal,
-            narration: `Interest income from ${partyDoc.name}`,
-          },
-        ]
-      : [
-          {
-            ledger: chosenInterestLedger._id,
-            type: 'Dr',
-            amount: roundedTotal,
-            narration: `Interest expense on overdue bills: ${billRefs}`,
-          },
-          {
-            ledger: partyDoc._id,
-            type: 'Cr',
-            amount: roundedTotal,
-            narration: `Interest payable to ${partyDoc.name}`,
-          },
-        ];
-
-    // Create and post the voucher
-    const voucherData = {
-      voucherTypeId: targetVoucherType._id,
-      date: new Date(voucherDate),
-      referenceNumber: `INT-${Date.now().toString().slice(-6)}`,
-      referenceDate: new Date(voucherDate),
-      narration: finalNarration,
-      status: 'posted',
-      entries,
-    };
-
-    const createdVoucher = await voucherService.createVoucher(companyId, voucherData, userId);
-    createdVouchers.push(createdVoucher);
-
-    // Record InterestPosting audit trails to maintain traceability and prevent duplicate postings
-    for (const item of group.items) {
-      const posting = new InterestPosting({
-        company: compId,
-        partyLedger: partyDoc._id,
-        interestRule: item.rule?._id || null,
-        interestType: group.interestType,
-        billReference: item.billReference,
-        billDate: item.billDate ? new Date(item.billDate) : null,
-        dueDate: item.dueDate ? new Date(item.dueDate) : null,
-        sourceVoucher: item.voucherId || null,
-        voucher: createdVoucher._id,
-        interestLedger: chosenInterestLedger._id,
-        principalAmount: item.outstandingPrincipal,
-        rate: item.rate,
-        ratePeriod: item.ratePeriod || 'yearly',
-        fromDate: item.dueDate ? new Date(item.dueDate) : new Date(voucherDate),
-        toDate: new Date(voucherDate),
-        overdueDays: item.effectiveOverdueDays,
-        interestAmount: item.interestAmount,
-        status: 'posted',
-        postedAt: new Date(),
-        postedBy: userId,
-        narration: finalNarration,
-      });
-
-      await posting.save();
-      createdPostings.push(posting);
-    }
+    throw err;
   }
 
   return {
@@ -1196,6 +1231,18 @@ export async function postInterestVoucher(companyId, payload, userId = null) {
     vouchers: createdVouchers,
     postingsCount: createdPostings.length,
   };
+}
+
+/**
+ * Frees the bills charged by an interest voucher that was cancelled or deleted,
+ * so their interest can be calculated and posted again.
+ */
+export async function releaseInterestPostings(companyId, voucherId) {
+  const result = await InterestPosting.updateMany(
+    { company: companyId, voucher: voucherId, status: 'posted' },
+    { $set: { status: 'reversed' } }
+  );
+  return result.modifiedCount || 0;
 }
 
 /**
@@ -1212,7 +1259,18 @@ export async function getInterestPostingsHistory(companyId, query = {}) {
   }
 
   if (search && search.trim()) {
-    filter.billReference = new RegExp(search.trim(), 'i');
+    filter.billReference = new RegExp(escapeRegex(search), 'i');
+  }
+
+  if (query._branchScope?.isFiltered) {
+    const postedVoucherIds = await InterestPosting.distinct('voucher', filter);
+    filter.voucher = {
+      $in: await Voucher.find({
+        _id: { $in: postedVoucherIds },
+        company: compId,
+        branch: query._branchScope.mongoFilter,
+      }).distinct('_id'),
+    };
   }
 
   const pageNum = Math.max(1, parseInt(page, 10) || 1);

@@ -9,7 +9,8 @@ import {
   allocateNextCode,
   assertCodeImmutable,
 } from './codeGeneratorService.js';
-import { syncPartyToLinkedLedger } from './partySyncService.js';
+import { syncPartyToLinkedLedger, resolveOpeningChange } from './partySyncService.js';
+import { assertPartyNotInBooks } from './ledgerService.js';
 import { escapeRegex } from '../utils/regex.js';
 import { pickAllowedFields, sanitizeScalarFilter, safeSortField } from '../utils/dto.js';
 
@@ -474,7 +475,7 @@ export async function getVendorById(companyId, vendorId) {
 /**
  * Update an existing vendor record.
  */
-export async function updateVendor(companyId, vendorId, data, userId = null) {
+export async function updateVendor(companyId, vendorId, data, userId = null, { canEditOpeningBalance = true } = {}) {
   const existingVendor = await getVendorById(companyId, vendorId);
 
   // Strict immutability protection: reject any attempt to modify vendorCode
@@ -498,6 +499,7 @@ export async function updateVendor(companyId, vendorId, data, userId = null) {
     branchId: data.branchId !== undefined ? data.branchId : existingVendor.branchId?._id,
   };
   await validateVendorData(companyId, merged, vendorId);
+  const syncOpening = resolveOpeningChange(existingVendor, data, canEditOpeningBalance);
 
   const safeUpdate = pickAllowedFields(data, VENDOR_WRITABLE_FIELDS);
   const updateFields = {
@@ -518,7 +520,7 @@ export async function updateVendor(companyId, vendorId, data, userId = null) {
   await Vendor.updateOne({ _id: vendorId, companyId }, { $set: updateFields }, { runValidators: true });
 
   const updatedVendor = await getVendorById(companyId, vendorId);
-  await syncPartyToLinkedLedger(companyId, updatedVendor, 'Vendor');
+  await syncPartyToLinkedLedger(companyId, updatedVendor, 'Vendor', { syncOpening });
   return await getVendorById(companyId, vendorId);
 }
 
@@ -544,6 +546,8 @@ export async function toggleVendorStatus(companyId, vendorId, userId = null) {
  */
 export async function deleteVendor(companyId, vendorId, userId = null) {
   const vendor = await getVendorById(companyId, vendorId);
+
+  await assertPartyNotInBooks(companyId, vendor.linkedLedgerId, `vendor "${vendor.vendorName}"`);
 
   // Perform deletion
   await Vendor.deleteOne({ _id: vendorId, companyId });

@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
+import AmountInput from '../../components/common/AmountInput.jsx';
+import CreditLimitRules from '../../components/common/CreditLimitRules.jsx';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { createLedger, updateLedger, getNextLedgerCode } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
@@ -9,6 +11,9 @@ import { branchesApi } from '../../api/branches.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { INDIAN_STATES } from '../../data/indiaLocations.js';
 import { normalizeIndianState } from '../../utils/gstUtils.js';
+import { notify } from '../../utils/notificationStore.js';
+import { partyAccountType } from '../../utils/partyLedger.js';
+import { INVALID_AMOUNT_MESSAGE, hasInvalidAmount } from '../../utils/voucherEntry.js';
 import {
   FileText,
   FolderTree,
@@ -115,6 +120,8 @@ export default function AccountMasterModal({
   const [openingBalanceType, setOpeningBalanceType] = useState('Dr');
   const [maintainBalancesBillByBill, setMaintainBalancesBillByBill] = useState(false);
   const [creditLimit, setCreditLimit] = useState('0');
+  const [creditLimitAction, setCreditLimitAction] = useState('warning');
+  const [allowCreditOverride, setAllowCreditOverride] = useState(true);
   const [defaultCreditPeriod, setDefaultCreditPeriod] = useState('0');
   const [paymentTerms, setPaymentTerms] = useState('');
   const [costCentresApplicable, setCostCentresApplicable] = useState(false);
@@ -241,6 +248,8 @@ export default function AccountMasterModal({
       setOpeningBalanceType(account.openingBalanceType || 'Dr');
       setMaintainBalancesBillByBill(Boolean(account.maintainBalancesBillByBill));
       setCreditLimit(String(account.creditLimit ?? 0));
+      setCreditLimitAction(account.creditLimitAction || 'warning');
+      setAllowCreditOverride(account.allowCreditOverride !== false);
       setDefaultCreditPeriod(String(account.defaultCreditPeriod ?? 0));
       setPaymentTerms(account.paymentTerms || '');
       setCostCentresApplicable(Boolean(account.costCentresApplicable));
@@ -313,6 +322,8 @@ export default function AccountMasterModal({
       setOpeningBalanceType('Dr');
       setMaintainBalancesBillByBill(false);
       setCreditLimit('0');
+      setCreditLimitAction('warning');
+      setAllowCreditOverride(true);
       setDefaultCreditPeriod('0');
       setPaymentTerms('');
       setCostCentresApplicable(false);
@@ -389,6 +400,12 @@ export default function AccountMasterModal({
     if (newType === 'Customer' || newType === 'Vendor') {
       setMaintainBalancesBillByBill(true);
     }
+  };
+
+  const handleGroupChange = (newGroupId) => {
+    setGroup(newGroupId);
+    const partyType = partyAccountType(groups, newGroupId);
+    if (partyType && accountType === 'General Ledger') handleAccountTypeChange(partyType);
   };
 
   // Auto extract PAN and State from GSTIN if applicable
@@ -550,6 +567,15 @@ export default function AccountMasterModal({
       setError('Under Group is required. Please select an accounting group.');
       return false;
     }
+    if (hasInvalidAmount()) {
+      setError(INVALID_AMOUNT_MESSAGE);
+      return false;
+    }
+    if (creditLimit === '') {
+      setActiveTab(3);
+      setError('Enter a valid credit limit, or 0 for no limit.');
+      return false;
+    }
     const bal = parseFloat(openingBalance);
     if (isNaN(bal) || bal < 0) {
       setActiveTab(3);
@@ -590,6 +616,8 @@ export default function AccountMasterModal({
       openingBalanceType,
       maintainBalancesBillByBill: Boolean(maintainBalancesBillByBill),
       creditLimit: parseFloat(creditLimit) || 0,
+      creditLimitAction,
+      allowCreditOverride,
       defaultCreditPeriod: parseInt(defaultCreditPeriod, 10) || 0,
       paymentTerms: paymentTerms.trim(),
       costCentresApplicable: Boolean(costCentresApplicable),
@@ -646,7 +674,8 @@ export default function AccountMasterModal({
 
     try {
       if (isEditing) {
-        await updateLedger(companyId, account._id, payload);
+        const res = await updateLedger(companyId, account._id, payload);
+        if (res?.warnings?.length > 0) notify.warning(res.warnings.join(' '), { duration: 12000 });
       } else {
         await createLedger(companyId, payload);
       }
@@ -800,7 +829,7 @@ export default function AccountMasterModal({
                   <SearchableSelect
                     options={groupSelectOptions}
                     value={group}
-                    onChange={setGroup}
+                    onChange={handleGroupChange}
                     placeholder="Search Accounting Group..."
                   />
                 </div>
@@ -931,14 +960,11 @@ export default function AccountMasterModal({
               <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label">Opening Balance</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                  <AmountInput
                     className="form-input"
                     placeholder="0.00"
                     value={openingBalance}
-                    onChange={(e) => setOpeningBalance(e.target.value)}
+                    onChange={setOpeningBalance}
                   />
                 </div>
 
@@ -962,14 +988,11 @@ export default function AccountMasterModal({
                   <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1.5fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
                     <div className="form-group" style={{ marginBottom: 0 }}>
                       <label className="form-label">Credit Limit (₹)</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
+                      <AmountInput
                         className="form-input"
                         placeholder="e.g. 100000"
                         value={creditLimit}
-                        onChange={(e) => setCreditLimit(e.target.value)}
+                        onChange={setCreditLimit}
                       />
                     </div>
 
@@ -996,6 +1019,17 @@ export default function AccountMasterModal({
                       />
                     </div>
                   </div>
+
+                  {Number(creditLimit) > 0 && (
+                    <div style={{ marginBottom: '0.85rem' }}>
+                      <CreditLimitRules
+                        action={creditLimitAction}
+                        onActionChange={setCreditLimitAction}
+                        allowOverride={allowCreditOverride}
+                        onAllowOverrideChange={setAllowCreditOverride}
+                      />
+                    </div>
+                  )}
 
                   <div style={{ marginBottom: '0.85rem' }}>
                     <div style={{ padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>

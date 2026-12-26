@@ -9,7 +9,18 @@ import MasterSequence from '../models/MasterSequence.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers, seedCompanyGstLedgers } from './ledgerService.js';
 import { seedCompanyPredefinedVoucherTypes } from './voucherTypeService.js';
-import { getPartyOutstanding } from './outstandingService.js';
+import { getPartyOutstanding, getTradePartyNature } from './outstandingService.js';
+import { getCompanyGroupMap, isCashOrBankLedger } from './voucherService.js';
+import { MAX_MONEY, parseMoney, requireMoney } from '../utils/money.js';
+
+const MAX_ROUND_OFF = 10;
+
+export function billingError(message, code = 'VALIDATION_ERROR', statusCode = 400) {
+  const err = new Error(message);
+  err.code = code;
+  err.statusCode = statusCode;
+  return err;
+}
 
 export const GST_STATE_CODES = [
   { code: '01', name: 'Jammu and Kashmir', abbr: ['JK', 'J&K'] },
@@ -282,6 +293,121 @@ export async function resolveGstLedgers(companyId, direction = 'output', gstConf
 }
 
 /**
+ * Load the ledger a document is booked against (sales, purchase, other charges).
+ * Party, bank and cash ledgers are refused because the amount would never reach profit and loss.
+ */
+export async function resolveCounterLedger(companyId, ledgerId, label, { required = false, groupMap = null } = {}) {
+  const rawId = ledgerId?._id || ledgerId;
+  if (!rawId) {
+    if (!required) return null;
+    throw billingError(`Valid ${label} ledger selection is required.`);
+  }
+  if (!mongoose.Types.ObjectId.isValid(rawId)) {
+    throw billingError(`${label} ledger is not valid.`);
+  }
+  const ledger = await Ledger.findOne({ _id: rawId, company: companyId }).lean();
+  if (!ledger) {
+    throw billingError(`Selected ${label} ledger not found in this company.`, 'LEDGER_NOT_FOUND', 404);
+  }
+  const groups = groupMap || (await getCompanyGroupMap(companyId));
+  if (isCashOrBankLedger(ledger, groups) || (await getTradePartyNature(ledger, groups))) {
+    throw billingError(
+      `"${ledger.name}" is a party, bank or cash ledger and cannot be used as the ${label} ledger.`,
+      'INVALID_COUNTER_LEDGER'
+    );
+  }
+  return ledger;
+}
+
+/** Validate the ledgers chosen on individual line items. */
+export async function assertItemLedgers(companyId, items, field, label) {
+  const ids = new Set((items || []).map((row) => row?.[field]?._id || row?.[field]).filter(Boolean).map(String));
+  if (ids.size === 0) return;
+  const groupMap = await getCompanyGroupMap(companyId);
+  for (const id of ids) {
+    await resolveCounterLedger(companyId, id, label, { groupMap });
+  }
+}
+
+/** Taxable value, tax and HSN per counter ledger, so each voucher row carries only its own share. */
+export function groupItemsByLedger(processedItems, field, defaultLedgerId) {
+  const rows = new Map();
+  for (const item of processedItems) {
+    const ledgerId = String(item[field] || defaultLedgerId);
+    const row = rows.get(ledgerId) || {
+      ledgerId,
+      amount: 0,
+      taxAmount: 0,
+      hsnCode: item.hsnSacCode || '',
+      gstRate: item.gstRate || 0,
+    };
+    row.amount = round2(row.amount + item.taxableAmount);
+    row.taxAmount = round2(row.taxAmount + item.gstAmount);
+    rows.set(ledgerId, row);
+  }
+  return [...rows.values()].filter((row) => row.amount > 0);
+}
+
+/**
+ * Place of supply and supply type for an edited draft. The saved values only stay valid
+ * while the party and branch are the same; otherwise they are worked out again.
+ */
+export function inheritDraftSupply(existing, data, partyOrBranchChanged) {
+  const newPlace = Boolean(data.placeOfSupplyState) && data.placeOfSupplyState !== existing.placeOfSupplyState;
+  return {
+    placeOfSupplyState: data.placeOfSupplyState || (partyOrBranchChanged ? '' : existing.placeOfSupplyState) || '',
+    supplyType: data.supplyType || (partyOrBranchChanged || newPlace ? '' : existing.supplyType),
+  };
+}
+
+export function resolveDueDate(value, documentDate, creditDays, documentLabel) {
+  let dueDate;
+  if (value) {
+    dueDate = new Date(value);
+  } else {
+    dueDate = new Date(documentDate.getTime());
+    dueDate.setDate(dueDate.getDate() + Math.max(0, Math.floor(Number(creditDays) || 0)));
+  }
+  if (isNaN(dueDate.getTime())) throw billingError('Invalid due date provided.');
+  if (dueDate < documentDate) {
+    throw billingError(`Due date cannot be earlier than the ${documentLabel} date.`);
+  }
+  return dueDate;
+}
+
+export async function assertVoucherNumberFree(companyId, branchId, voucherType, voucherNumber) {
+  const taken = await Voucher.findOne({
+    company: companyId,
+    branch: branchId || null,
+    voucherType: voucherType._id,
+    voucherNumber,
+    status: { $ne: 'cancelled' },
+  })
+    .collation({ locale: 'en', strength: 2 })
+    .select('_id')
+    .lean();
+  if (taken) {
+    throw billingError(
+      `Voucher number "${voucherNumber}" already exists for ${voucherType.category} vouchers.`,
+      'DUPLICATE_VOUCHER_NUMBER',
+      409
+    );
+  }
+}
+
+export function trailingNumber(documentNumber) {
+  const match = String(documentNumber || '').match(/(\d+)$/);
+  return match ? parseInt(match[1], 10) : 0;
+}
+
+function requireItemNumber(value, label, blank = NaN) {
+  const number = parseMoney(value, { blank });
+  if (Number.isNaN(number)) throw billingError(`${label} must be a valid number.`);
+  if (Math.abs(number) > MAX_MONEY) throw billingError(`${label} is too large.`);
+  return number;
+}
+
+/**
  * Compute normalized line items & tax totals driven by company GstConfiguration rules.
  * Does not hardcode statutory tax rates — derives from the GstConfiguration master or explicit 0%/exempt.
  */
@@ -293,6 +419,7 @@ export async function computeLineItemsAndTaxes({
   supplyType = 'Intrastate',
   otherCharges = 0,
   roundOff = 0,
+  savedGstConfigIds = [],
 }) {
   if (!Array.isArray(items) || items.length === 0) {
     const err = new Error('At least one line item is required.');
@@ -303,13 +430,13 @@ export async function computeLineItemsAndTaxes({
 
   // Load any referenced GstConfigurations from DB
   const configIds = new Set();
-  if (headerGstConfigId && mongoose.Types.ObjectId.isValid(headerGstConfigId)) {
-    configIds.add(headerGstConfigId.toString());
-  }
-  for (const itm of items) {
-    if (itm.gstConfiguration && mongoose.Types.ObjectId.isValid(itm.gstConfiguration)) {
-      configIds.add(itm.gstConfiguration.toString());
+  for (const configRef of [headerGstConfigId, ...items.map((itm) => itm?.gstConfiguration)]) {
+    if (!configRef) continue;
+    const configId = String(configRef._id || configRef);
+    if (!mongoose.Types.ObjectId.isValid(configId)) {
+      throw billingError('Selected GST configuration is not valid.', 'INVALID_GST_CONFIGURATION');
     }
+    configIds.add(configId);
   }
 
   const gstConfigMap = new Map();
@@ -317,12 +444,30 @@ export async function computeLineItemsAndTaxes({
     const configs = await GstConfiguration.find({
       _id: { $in: Array.from(configIds) },
       companyId,
-      status: 'Active',
     }).lean();
     configs.forEach((c) => gstConfigMap.set(c._id.toString(), c));
+
+    if (!isGstExempt) {
+      // A rate that was switched off later still applies to drafts that already use it
+      const alreadyUsed = new Set(savedGstConfigIds.filter(Boolean).map(String));
+      for (const configId of configIds) {
+        const config = gstConfigMap.get(configId);
+        if (!config) {
+          throw billingError('Selected GST configuration was not found in this company.', 'GST_CONFIGURATION_NOT_FOUND');
+        }
+        if (config.status !== 'Active' && !alreadyUsed.has(configId)) {
+          throw billingError(
+            `GST configuration "${config.taxName || config.taxCode}" is inactive. Select an active one.`,
+            'GST_CONFIGURATION_INACTIVE'
+          );
+        }
+      }
+    }
   }
 
-  const headerGstConfig = headerGstConfigId ? gstConfigMap.get(headerGstConfigId.toString()) || null : null;
+  const headerGstConfig = headerGstConfigId
+    ? gstConfigMap.get(String(headerGstConfigId._id || headerGstConfigId)) || null
+    : null;
 
   const processedItems = [];
   let subtotal = 0;
@@ -333,7 +478,7 @@ export async function computeLineItemsAndTaxes({
   let igstTotal = 0;
 
   for (let i = 0; i < items.length; i++) {
-    const row = items[i];
+    const row = items[i] || {};
     const rowNum = i + 1;
     const itemName = String(row.itemName || '').trim();
     const rawDesc = String(row.description || '').trim();
@@ -345,15 +490,16 @@ export async function computeLineItemsAndTaxes({
       throw err;
     }
 
-    const qty = Number(row.quantity);
-    const rate = Number(row.rate);
-    if (isNaN(qty) || qty <= 0) {
+    const qty = requireItemNumber(row.quantity, `Line #${rowNum}: Quantity`);
+    // Kept to 4 decimals and used as stored, so posting a saved draft gives the same total
+    const rate = Math.round(requireItemNumber(row.rate, `Line #${rowNum}: Rate`) * 10000) / 10000;
+    if (qty <= 0) {
       const err = new Error(`Line #${rowNum}: Quantity must be greater than zero.`);
       err.code = 'VALIDATION_ERROR';
       err.statusCode = 400;
       throw err;
     }
-    if (isNaN(rate) || rate < 0) {
+    if (rate < 0) {
       const err = new Error(`Line #${rowNum}: Rate cannot be negative.`);
       err.code = 'VALIDATION_ERROR';
       err.statusCode = 400;
@@ -361,16 +507,20 @@ export async function computeLineItemsAndTaxes({
     }
 
     const grossLine = round2(qty * rate);
-    const discPct = Math.max(0, Math.min(100, Number(row.discountPercent) || 0));
-    const discAmt =
-      row.discountAmount !== undefined && row.discountAmount !== '' && Number(row.discountAmount) > 0 && discPct === 0
-        ? Math.min(grossLine, round2(Number(row.discountAmount)))
-        : round2((grossLine * discPct) / 100);
+    const discPct = requireItemNumber(row.discountPercent, `Line #${rowNum}: Discount %`, 0);
+    if (discPct < 0 || discPct > 100) {
+      throw billingError(`Line #${rowNum}: Discount % must be between 0 and 100.`);
+    }
+    const flatDiscount = discPct === 0 ? requireMoney(row.discountAmount, `Line #${rowNum}: Discount`) : 0;
+    if (flatDiscount > grossLine) {
+      throw billingError(`Line #${rowNum}: Discount cannot be more than the line amount.`);
+    }
+    const discAmt = discPct > 0 ? round2((grossLine * discPct) / 100) : flatDiscount;
 
     const lineTaxable = Math.max(0, round2(grossLine - discAmt));
 
     const itemConfig = row.gstConfiguration
-      ? gstConfigMap.get(row.gstConfiguration.toString()) || headerGstConfig
+      ? gstConfigMap.get(String(row.gstConfiguration._id || row.gstConfiguration)) || headerGstConfig
       : headerGstConfig;
 
     let effectiveGstRate = 0;
@@ -387,8 +537,11 @@ export async function computeLineItemsAndTaxes({
         } else {
           igstRate = itemConfig.igstRate > 0 ? Number(itemConfig.igstRate) : effectiveGstRate;
         }
-      } else if (row.gstRate !== undefined && row.gstRate !== null && Number(row.gstRate) > 0) {
-        effectiveGstRate = Math.max(0, Math.min(100, Number(row.gstRate)));
+      } else {
+        effectiveGstRate = requireItemNumber(row.gstRate, `Line #${rowNum}: GST rate`, 0);
+        if (effectiveGstRate < 0 || effectiveGstRate > 100) {
+          throw billingError(`Line #${rowNum}: GST rate must be between 0 and 100.`);
+        }
         if (supplyType === 'Intrastate') {
           cgstRate = effectiveGstRate / 2;
           sgstRate = effectiveGstRate / 2;
@@ -417,7 +570,7 @@ export async function computeLineItemsAndTaxes({
       hsnSacCode: String(row.hsnSacCode || itemConfig?.hsnSacCode || '').trim(),
       quantity: qty,
       unit: String(row.unit || 'NOS').trim() || 'NOS',
-      rate: round2(rate),
+      rate,
       discountPercent: discPct,
       discountAmount: discAmt,
       taxableAmount: lineTaxable,
@@ -437,9 +590,17 @@ export async function computeLineItemsAndTaxes({
   }
 
   const gstTotal = round2(cgstTotal + sgstTotal + igstTotal);
-  const cleanOtherCharges = Math.max(0, round2(otherCharges));
-  const cleanRoundOff = round2(roundOff);
-  const totalAmount = Math.max(0, round2(taxableTotal + gstTotal + cleanOtherCharges + cleanRoundOff));
+  const cleanOtherCharges = requireMoney(otherCharges, 'Other charges');
+  const cleanRoundOff = requireMoney(roundOff, 'Round-off', { allowNegative: true });
+  if (Math.abs(cleanRoundOff) > MAX_ROUND_OFF) {
+    throw billingError(
+      `Round-off cannot be more than ₹${MAX_ROUND_OFF}. Use a discount or other charges for larger adjustments.`,
+      'INVALID_ROUND_OFF'
+    );
+  }
+  const totalAmount = round2(taxableTotal + gstTotal + cleanOtherCharges + cleanRoundOff);
+  if (totalAmount < 0) throw billingError('Document total cannot be negative.');
+  if (totalAmount > MAX_MONEY) throw billingError('Document total is too large.');
 
   return {
     processedItems,
@@ -619,6 +780,16 @@ export async function enrichDocumentsWithSettlementStatus(companyId, docs = [], 
   const now = new Date();
   now.setHours(0, 0, 0, 0);
 
+  const voucherIdOf = (d) => (d.voucher ? String(d.voucher._id || d.voucher) : '');
+  const postedVouchers = await Voucher.find({
+    _id: { $in: docs.filter((d) => d.status === 'posted').map(voucherIdOf).filter(Boolean) },
+    company: companyId,
+    status: 'posted',
+  })
+    .select('_id')
+    .lean();
+  const liveVoucherIds = new Set(postedVouchers.map((v) => String(v._id)));
+
   return docs.map((doc) => {
     const totalVal = round2(doc[totalField] || 0);
     if (doc.status === 'draft') {
@@ -631,7 +802,8 @@ export async function enrichDocumentsWithSettlementStatus(companyId, docs = [], 
         settlementRecords: [],
       };
     }
-    if (doc.status === 'cancelled') {
+    // A posted document whose voucher was cancelled separately is no longer in the books
+    if (doc.status === 'cancelled' || !liveVoucherIds.has(voucherIdOf(doc))) {
       return {
         ...doc,
         settledAmount: 0,

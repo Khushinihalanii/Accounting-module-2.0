@@ -9,12 +9,12 @@ import {
   updateVoucher,
   cancelVoucher,
   deleteDraftVoucher,
-  listVouchers,
 } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 import {
   FileText,
   Receipt,
@@ -54,6 +54,20 @@ import {
   parseAmount,
 } from '../../utils/voucherBalancing.js';
 import { numberToWords } from '../../utils/numberToWords.js';
+import { todayInput } from '../../utils/localDate.js';
+import {
+  askCancelReason,
+  describeVoucher,
+  listPageVouchers,
+  matchesVoucherSearch,
+  saveBlockReason,
+  saveWarnings,
+  voucherPartyName,
+  voucherRights,
+} from '../../utils/voucherEntry.js';
+import { useVoucherSaveGuard } from '../../hooks/useVoucherSaveGuard.js';
+import AmountInput from '../../components/common/AmountInput.jsx';
+import LockedVoucherNotice from '../../components/common/LockedVoucherNotice.jsx';
 
 const CREDIT_NOTE_REFERENCES = [
   'CREDITORS CREDIT NOTE',
@@ -71,7 +85,7 @@ const GST_RATES = [0, 5, 12, 18, 28];
 export default function CreditNotePage() {
   const navigate = useNavigate();
   const { selectedCompany } = useCompany();
-  const { selectedBranch, authorizedBranches = [] } = useBranch() || {};
+  const { selectedBranch, authorizedBranches = [], hasBranchesInCompany } = useBranch() || {};
   const { hasPermission, isSuperAdmin, user } = useAuth();
 
   // Reference metadata
@@ -87,7 +101,7 @@ export default function CreditNotePage() {
   const [voucherNumber, setVoucherNumber] = useState('');
   const [isManualNumberOverride, setIsManualNumberOverride] = useState(false);
   const [creditNoteRef, setCreditNoteRef] = useState('');
-  const [voucherDate, setVoucherDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [voucherDate, setVoucherDate] = useState(todayInput);
   const [refDate, setRefDate] = useState('');
   const [reference, setReference] = useState('CREDITORS CREDIT NOTE');
   const [docValue, setDocValue] = useState('');
@@ -97,6 +111,9 @@ export default function CreditNotePage() {
   // Loaded existing voucher state (when viewing/editing)
   const [loadedVoucherId, setLoadedVoucherId] = useState(null);
   const [loadedVoucherStatus, setLoadedVoucherStatus] = useState(null);
+  const [loadedVoucherLabel, setLoadedVoucherLabel] = useState('');
+  const [formKey, setFormKey] = useState(0);
+  const rights = voucherRights(hasPermission, { voucherId: loadedVoucherId, status: loadedVoucherStatus });
 
   // Accounting Rows: Array of { id, type: 'Dr'|'Cr', ledgerId, accountCode, accountHead, hsnCode, debit, credit, gstRate, taxAmount, isRcm, rcmAmount }
   const [rows, setRows] = useState([
@@ -157,6 +174,7 @@ export default function CreditNotePage() {
     if (authorizedBranches.length === 1) return authorizedBranches[0]._id;
     return null;
   }, [branchId, selectedBranch, authorizedBranches]);
+  const needsBranch = !effectiveBranchId && Boolean(hasBranchesInCompany);
 
   // Financial Year string
   const fyString = useMemo(() => {
@@ -405,50 +423,67 @@ export default function CreditNotePage() {
     }
   };
 
-  // Full Clear / Form Reset
+  const blankRows = () => [
+    { id: 1, type: 'Dr', ledgerId: '', accountCode: '', accountHead: '', hsnCode: '', debit: '', credit: '', gstRate: 0, taxAmount: 0, isRcm: false, rcmAmount: 0 },
+    { id: 2, type: 'Cr', ledgerId: '', accountCode: '', accountHead: '', hsnCode: '', debit: '', credit: '', gstRate: 0, taxAmount: 0, isRcm: false, rcmAmount: 0 },
+  ];
+
+  const resetForm = () => {
+    if (loadedVoucherId) {
+      setVoucherTypeId('');
+      setVoucherDate(todayInput());
+    }
+    setLoadedVoucherId(null);
+    setLoadedVoucherStatus(null);
+    setLoadedVoucherLabel('');
+    setIsManualNumberOverride(false);
+    setBranchId('');
+    setCreditNoteRef('');
+    setRefDate('');
+    setDocValue('');
+    setNarration('');
+    setRows(blankRows());
+    setFormKey((key) => key + 1);
+    renewIdempotencyKey();
+    fetchNextNumber();
+  };
+
   const handleFullClear = () => {
     if (window.confirm('Reset Credit Note form? Any unsaved edits will be discarded.')) {
-      setLoadedVoucherId(null);
-      setLoadedVoucherStatus(null);
-      setCreditNoteRef('');
-      setRefDate('');
-      setDocValue('');
-      setNarration('');
-      fetchNextNumber();
-      setRows([
-        { id: 1, type: 'Dr', ledgerId: '', accountCode: '', accountHead: '', hsnCode: '', debit: '', credit: '', gstRate: 0, taxAmount: 0, isRcm: false, rcmAmount: 0 },
-        { id: 2, type: 'Cr', ledgerId: '', accountCode: '', accountHead: '', hsnCode: '', debit: '', credit: '', gstRate: 0, taxAmount: 0, isRcm: false, rcmAmount: 0 },
-      ]);
+      resetForm();
       setMessage(null);
     }
   };
 
   // Load Existing Saved Credit Notes
-  const handleOpenViewModal = async () => {
+  const loadPageVouchers = async (search) => {
     if (!selectedCompany?._id) return;
     try {
-      setViewModalOpen(true);
       setLoadingExisting(true);
-      const res = await listVouchers(selectedCompany._id, {
-        limit: 50,
-        sortBy: 'date',
-        sortOrder: 'desc',
-        search: viewSearchQuery || undefined,
-      });
-      const data = res?.data !== undefined ? res.data : res;
-      const vList = Array.isArray(data) ? data : data?.vouchers || [];
-      setExistingVouchers(vList);
+      setExistingVouchers(
+        await listPageVouchers(selectedCompany._id, voucherTypes, { category: 'Credit Note', search })
+      );
     } catch (err) {
-      console.error('Error fetching existing vouchers:', err);
+      setExistingVouchers([]);
+      setMessage({ type: 'error', text: err.message || 'Could not load the saved vouchers.' });
     } finally {
       setLoadingExisting(false);
     }
+  };
+
+  const handleOpenViewModal = () => {
+    setViewSearchQuery('');
+    setViewModalOpen(true);
+    loadPageVouchers();
   };
 
   const handleSelectExistingVoucher = (v) => {
     if (!v) return;
     setLoadedVoucherId(v._id);
     setLoadedVoucherStatus(v.status);
+    setLoadedVoucherLabel(describeVoucher(v));
+    setIsManualNumberOverride(false);
+    setFormKey((key) => key + 1);
     setVoucherTypeId(v.voucherType?._id || v.voucherType || voucherTypeId);
     setVoucherNumber(v.voucherNumber || '');
     setCreditNoteRef(v.creditNoteNumber || v.referenceNumber || '');
@@ -483,29 +518,42 @@ export default function CreditNotePage() {
   };
 
   // Delete / Cancel Loaded Voucher
-  const handleDeleteLoadedVoucher = async () => {
-    if (!loadedVoucherId) return;
-    if (!window.confirm(`Are you sure you want to delete/cancel Credit Note ${voucherNumber}?`)) return;
-    try {
-      setSubmitting(true);
-      if (loadedVoucherStatus === 'draft') {
-        await deleteDraftVoucher(selectedCompany._id, loadedVoucherId);
+  const handleDeleteLoadedVoucher = () =>
+    runLocked(async () => {
+      if (!rights.canRemove) return;
+      const isDraft = loadedVoucherStatus === 'draft';
+      let reason = null;
+      if (isDraft) {
+        if (!window.confirm(`Delete the draft ${loadedVoucherLabel}?`)) return;
       } else {
-        await cancelVoucher(selectedCompany._id, loadedVoucherId, 'Cancelled from Credit Note entry');
+        reason = askCancelReason(loadedVoucherLabel);
+        if (!reason) return;
       }
-      alert('Credit Note deleted / cancelled successfully.');
-      handleFullClear();
-    } catch (err) {
-      alert(err.message || 'Error deleting voucher');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+      try {
+        setSubmitting(true);
+        if (isDraft) {
+          await deleteDraftVoucher(selectedCompany._id, loadedVoucherId);
+        } else {
+          await cancelVoucher(selectedCompany._id, loadedVoucherId, reason);
+        }
+        resetForm();
+        setMessage({ type: 'success', text: `${loadedVoucherLabel} ${isDraft ? 'deleted' : 'cancelled'}.` });
+      } catch (err) {
+        setMessage({ type: 'error', text: err.message || 'The voucher could not be removed.' });
+      } finally {
+        setSubmitting(false);
+      }
+    });
 
   // Save / Post Credit Note
-  const handleSave = async (isDraft = false) => {
+  const handleSave = (isDraft = false) => runLocked(async () => {
     if (!selectedCompany?._id) {
       alert('Please select an active company.');
+      return;
+    }
+    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows });
+    if (blocked) {
+      alert(blocked);
       return;
     }
     if (!voucherNumber.trim()) {
@@ -574,10 +622,12 @@ export default function CreditNotePage() {
       if (loadedVoucherId) {
         result = await updateVoucher(selectedCompany._id, loadedVoucherId, payload);
       } else {
-        result = await createVoucher(selectedCompany._id, payload);
+        result = await createVoucher(selectedCompany._id, { ...payload, idempotencyKey: idempotencyKeyRef.current });
       }
 
       const savedVoucher = result?.voucher || result?.data?.voucher || result?.data || result;
+      const warnings = saveWarnings(result);
+      if (warnings) notify.warning(warnings, { duration: 12000 });
       setMessage({
         type: 'success',
         text: `Credit Note voucher ${savedVoucher.voucherNumber || voucherNumber} ${isDraft ? 'saved as DRAFT' : 'POSTED'} successfully!`,
@@ -588,38 +638,27 @@ export default function CreditNotePage() {
         setPrintModalOpen(true);
       }
 
-      setLoadedVoucherId(null);
-      setLoadedVoucherStatus(null);
-      setCreditNoteRef('');
-      setRefDate('');
-      setDocValue('');
-      setNarration('');
-      fetchNextNumber();
+      resetForm();
     } catch (err) {
       console.error('Error saving Credit Note:', err);
       setMessage({ type: 'error', text: err.message || 'Failed to save Credit Note voucher' });
     } finally {
       setSubmitting(false);
     }
-  };
+  });
 
-  // Keyboard shortcut listener (F6 = Save & Post, Esc = Exit/Close)
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'F6') {
-        e.preventDefault();
-        handleSave(false);
-      }
-      if (e.key === 'Escape') {
-        if (viewModalOpen) setViewModalOpen(false);
-        if (printModalOpen) setPrintModalOpen(false);
-        if (taxModalRowIndex !== null) setTaxModalRowIndex(null);
-        if (ledgerModalRowIndex !== null) setLedgerModalRowIndex(null);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [viewModalOpen, printModalOpen, taxModalRowIndex, ledgerModalRowIndex, totalDebit, totalCredit, isBalanced, rows]);
+  // F6 = Save & Post, Esc = close the open window
+  const { runLocked, idempotencyKeyRef, renewIdempotencyKey } = useVoucherSaveGuard({
+    onSave: () => handleSave(false),
+    onEscape: () => {
+      if (viewModalOpen) setViewModalOpen(false);
+      if (printModalOpen) setPrintModalOpen(false);
+      if (taxModalRowIndex !== null) setTaxModalRowIndex(null);
+      if (ledgerModalRowIndex !== null) setLedgerModalRowIndex(null);
+    },
+    modalOpen: viewModalOpen || printModalOpen || ledgerModalRowIndex !== null || taxModalRowIndex !== null,
+  });
+  const canPostNow = isBalanced && rights.canPost;
 
   return (
     <div style={{ padding: '1rem 1.4rem', display: 'flex', flexDirection: 'column', gap: '0.9rem', maxWidth: '1440px', margin: '0 auto' }}>
@@ -724,6 +763,14 @@ export default function CreditNotePage() {
         </div>
       )}
 
+      <LockedVoucherNotice
+        status={loadedVoucherId ? loadedVoucherStatus : null}
+        voucherId={loadedVoucherId}
+        label={loadedVoucherLabel}
+        canCorrect={rights.canCorrect}
+      />
+
+      <fieldset disabled={rights.locked} style={{ display: 'contents' }}>
       {/* 2. Section A: General Info */}
       <div
         style={{
@@ -741,7 +788,7 @@ export default function CreditNotePage() {
           </div>
           {loadedVoucherId && (
             <span style={{ fontSize: '0.73rem', background: '#fef3c7', color: '#92400e', padding: '0.2rem 0.5rem', borderRadius: '4px', fontWeight: 600 }}>
-              Editing: {voucherNumber} ({loadedVoucherStatus?.toUpperCase()})
+              {rights.locked ? 'Viewing' : 'Editing'}: {voucherNumber} ({loadedVoucherStatus?.toUpperCase()})
             </span>
           )}
         </div>
@@ -946,12 +993,9 @@ export default function CreditNotePage() {
             </label>
             <div style={{ position: 'relative' }}>
               <span style={{ position: 'absolute', left: '0.6rem', top: '0.45rem', fontSize: '0.85rem', color: '#64748b' }}>₹</span>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
+              <AmountInput
                 value={docValue}
-                onChange={(e) => handleDocValueChange(e.target.value)}
+                onChange={handleDocValueChange}
                 placeholder="0.00"
                 className="form-control"
                 style={{
@@ -1023,7 +1067,7 @@ export default function CreditNotePage() {
             <thead>
               <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontWeight: 600 }}>
                 <th style={{ padding: '0.55rem 0.65rem', width: '45px', textAlign: 'center' }}>#</th>
-                <th style={{ padding: '0.55rem 0.65rem', width: '90px' }}>Type</th>
+                <th style={{ padding: '0.55rem 0.65rem', width: '105px' }}>Type</th>
                 <th style={{ padding: '0.55rem 0.65rem', width: '130px' }}>Account Code</th>
                 <th style={{ padding: '0.55rem 0.65rem' }}>Account Head (Searchable Ledger)</th>
                 <th style={{ padding: '0.55rem 0.65rem', width: '110px' }}>HSN/SAC</th>
@@ -1033,7 +1077,7 @@ export default function CreditNotePage() {
                 <th style={{ padding: '0.55rem 0.65rem', width: '55px', textAlign: 'center' }}>Action</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody key={formKey}>
               {rows.map((row, idx) => (
                 <tr key={row.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                   {/* # */}
@@ -1086,6 +1130,7 @@ export default function CreditNotePage() {
                   <td style={{ padding: '0.45rem 0.65rem' }}>
                     <div
                       onClick={() => {
+                        if (rights.locked) return;
                         setLedgerModalRowIndex(idx);
                         setLedgerSearchTerm('');
                       }}
@@ -1132,13 +1177,10 @@ export default function CreditNotePage() {
                   {/* Debit */}
                   <td style={{ padding: '0.45rem 0.65rem', textAlign: 'right' }}>
                     <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
+                      <AmountInput
                         disabled={row.type !== 'Dr'}
                         value={row.debit}
-                        onChange={(e) => handleRowAmountChange(idx, 'debit', e.target.value)}
+                        onChange={(amount) => handleRowAmountChange(idx, 'debit', amount)}
                         placeholder="0.00"
                         className="form-control"
                         style={{
@@ -1159,13 +1201,10 @@ export default function CreditNotePage() {
                   {/* Credit */}
                   <td style={{ padding: '0.45rem 0.65rem', textAlign: 'right' }}>
                     <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
+                      <AmountInput
                         disabled={row.type !== 'Cr'}
                         value={row.credit}
-                        onChange={(e) => handleRowAmountChange(idx, 'credit', e.target.value)}
+                        onChange={(amount) => handleRowAmountChange(idx, 'credit', amount)}
                         placeholder="0.00"
                         className="form-control"
                         style={{
@@ -1309,7 +1348,7 @@ export default function CreditNotePage() {
           ) : (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: '#b91c1c', fontSize: '0.78rem', background: '#fee2e2', padding: '0.2rem 0.55rem', borderRadius: '4px', fontWeight: 600 }}>
               <AlertCircle size={13} />
-              <span>Unbalanced by ₹{difference.toFixed(2)}</span>
+              <span>{difference > 0 ? `Unbalanced by ₹${difference.toFixed(2)}` : 'Enter amounts'}</span>
             </span>
           )}
         </div>
@@ -1338,6 +1377,8 @@ export default function CreditNotePage() {
         />
       </div>
 
+      </fieldset>
+
       {/* 6. Section 7: Action Buttons (Save, Delete, Clear, Print, Exit) */}
       <div
         style={{
@@ -1361,7 +1402,7 @@ export default function CreditNotePage() {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
           {/* Delete Button (when loaded existing voucher) */}
-          {loadedVoucherId && (
+          {rights.canRemove && (
             <button
               type="button"
               className="btn btn-danger"
@@ -1382,7 +1423,7 @@ export default function CreditNotePage() {
               title="Delete or cancel loaded credit note"
             >
               <Trash2 size={14} />
-              <span>Delete</span>
+              <span>{loadedVoucherStatus === 'draft' ? 'Delete Draft' : 'Cancel Voucher'}</span>
             </button>
           )}
 
@@ -1437,7 +1478,8 @@ export default function CreditNotePage() {
             type="button"
             className="btn btn-secondary"
             onClick={() => handleSave(true)}
-            disabled={submitting}
+            disabled={submitting || !rights.canDraft}
+            title={rights.canDraft ? 'Save without posting' : rights.lockReason}
             style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.45rem 0.85rem', fontSize: '0.82rem' }}
           >
             <Clock size={14} />
@@ -1449,7 +1491,7 @@ export default function CreditNotePage() {
             type="button"
             className="btn btn-primary"
             onClick={() => handleSave(false)}
-            disabled={submitting || !isBalanced}
+            disabled={submitting || !canPostNow}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -1457,13 +1499,13 @@ export default function CreditNotePage() {
               padding: '0.45rem 1.15rem',
               fontSize: '0.82rem',
               fontWeight: 600,
-              background: isBalanced ? '#7c3aed' : '#94a3b8',
-              borderColor: isBalanced ? '#7c3aed' : '#94a3b8',
-              cursor: isBalanced ? 'pointer' : 'not-allowed',
+              background: canPostNow ? '#7c3aed' : '#94a3b8',
+              borderColor: canPostNow ? '#7c3aed' : '#94a3b8',
+              cursor: canPostNow ? 'pointer' : 'not-allowed',
               color: '#fff',
               borderRadius: '6px',
             }}
-            title={isBalanced ? 'Post Credit Note voucher (F6)' : 'Debit and Credit must be balanced before posting'}
+            title={!rights.canPost ? 'You do not have permission to post this voucher' : isBalanced ? 'Post Credit Note voucher (F6)' : 'Debit and Credit must be balanced before posting'}
           >
             <Save size={14} />
             <span>{submitting ? 'Saving...' : 'Save & Post (F6)'}</span>
@@ -1676,9 +1718,10 @@ export default function CreditNotePage() {
                 <Search size={15} style={{ position: 'absolute', left: '0.75rem', top: '0.65rem', color: '#94a3b8' }} />
                 <input
                   type="text"
-                  placeholder="Search by voucher #, credit note #, reference, party..."
+                  placeholder="Search by voucher #, credit note #, reference, party (Enter searches all vouchers)"
                   value={viewSearchQuery}
                   onChange={(e) => setViewSearchQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && loadPageVouchers(viewSearchQuery)}
                   className="form-control"
                   style={{ width: '100%', padding: '0.45rem 0.65rem 0.45rem 2.2rem', fontSize: '0.85rem', borderRadius: '6px', border: '1px solid #cbd5e1' }}
                 />
@@ -1700,7 +1743,7 @@ export default function CreditNotePage() {
                     <tr style={{ borderBottom: '1px solid #e2e8f0', color: '#475569', textAlign: 'left' }}>
                       <th style={{ padding: '0.5rem' }}>Voucher #</th>
                       <th style={{ padding: '0.5rem' }}>Date</th>
-                      <th style={{ padding: '0.5rem' }}>CreditNote Ref / Type</th>
+                      <th style={{ padding: '0.5rem' }}>Type / Party</th>
                       <th style={{ padding: '0.5rem' }}>Status</th>
                       <th style={{ padding: '0.5rem', textAlign: 'right' }}>Amount (₹)</th>
                       <th style={{ padding: '0.5rem', textAlign: 'center' }}>Action</th>
@@ -1708,26 +1751,20 @@ export default function CreditNotePage() {
                   </thead>
                   <tbody>
                     {existingVouchers
-                      .filter((v) => {
-                        if (!viewSearchQuery) return true;
-                        const q = viewSearchQuery.toLowerCase();
-                        return (
-                          (v.voucherNumber || '').toLowerCase().includes(q) ||
-                          (v.creditNoteNumber || v.referenceNumber || '').toLowerCase().includes(q) ||
-                          (v.referenceType || '').toLowerCase().includes(q) ||
-                          (v.narration || '').toLowerCase().includes(q)
-                        );
-                      })
+                      .filter((v) => matchesVoucherSearch(v, viewSearchQuery))
                       .map((v) => (
                         <tr key={v._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                           <td style={{ padding: '0.55rem 0.5rem', fontWeight: 600, color: '#7c3aed' }}>
                             {v.voucherNumber}
                           </td>
                           <td style={{ padding: '0.55rem 0.5rem', color: '#64748b' }}>
-                            {v.date ? new Date(v.date).toLocaleDateString() : '-'}
+                            {v.date ? new Date(v.date).toLocaleDateString('en-IN') : '-'}
                           </td>
                           <td style={{ padding: '0.55rem 0.5rem', color: '#334155' }}>
-                            <div>{v.creditNoteNumber || v.referenceType || 'CREDIT NOTE'}</div>
+                            <div>{voucherPartyName(v) || '-'}</div>
+                            <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                              {[v.voucherType?.name, v.creditNoteNumber || v.referenceType].filter(Boolean).join(' · ')}
+                            </div>
                           </td>
                           <td style={{ padding: '0.55rem 0.5rem' }}>
                             <span

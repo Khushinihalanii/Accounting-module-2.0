@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 import GstConfiguration from '../models/GstConfiguration.js';
 import MasterSequence from '../models/MasterSequence.js';
+import { billingError, resolveCounterLedger } from './invoiceBillingHelper.js';
+import { escapeRegex } from '../utils/regex.js';
 
 const GST_LEDGER_FIELDS = [
   'outputCgstLedgerId',
@@ -10,6 +12,44 @@ const GST_LEDGER_FIELDS = [
   'inputSgstLedgerId',
   'inputIgstLedgerId',
 ];
+
+const RATE_FIELDS = ['gstRate', 'cgstRate', 'sgstRate', 'igstRate'];
+const ROUNDING_GAP = 0.011;
+
+function readRate(value, label, blank) {
+  if (value === undefined || value === null || value === '') return blank;
+  const rate = Number(value);
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+    throw billingError(`${label} rate must be between 0 and 100.`);
+  }
+  return rate;
+}
+
+/** CGST + SGST and IGST must each equal the GST rate; the side that does not apply may be left at 0. */
+function assertRatesConsistent({ taxType, gstRate, cgstRate, sgstRate, igstRate, applicableFor }) {
+  if (taxType !== 'GST') return;
+  const differs = (a, b) => Math.abs(a - b) > ROUNDING_GAP;
+  const localUnused = applicableFor === 'Interstate' && cgstRate === 0 && sgstRate === 0;
+  if (!localUnused && (differs(cgstRate, sgstRate) || differs(cgstRate + sgstRate, gstRate))) {
+    throw billingError(
+      `CGST ${cgstRate}% and SGST ${sgstRate}% must be equal and add up to the GST rate of ${gstRate}%.`,
+      'INCONSISTENT_GST_RATES'
+    );
+  }
+  const integratedUnused = applicableFor === 'Intrastate' && igstRate === 0;
+  if (!integratedUnused && differs(igstRate, gstRate)) {
+    throw billingError(`IGST ${igstRate}% must equal the GST rate of ${gstRate}%.`, 'INCONSISTENT_GST_RATES');
+  }
+}
+
+async function assertGstLedgers(companyId, data, saved = null) {
+  for (const field of GST_LEDGER_FIELDS) {
+    const ledgerId = data[field]?._id || data[field];
+    if (!ledgerId || String(ledgerId) === String(saved?.[field] || '')) continue;
+    const [, side, tax] = field.match(/^(output|input)(Cgst|Sgst|Igst)/);
+    await resolveCounterLedger(companyId, ledgerId, `${side === 'output' ? 'Output' : 'Input'} ${tax.toUpperCase()}`);
+  }
+}
 
 function applyGstLedgerPopulate(query) {
   let q = query;
@@ -90,7 +130,7 @@ export async function listGstConfigurations(companyId, query = {}) {
 
   if (query.search && query.search.trim()) {
     const term = query.search.trim();
-    const regex = new RegExp(term, 'i');
+    const regex = new RegExp(escapeRegex(term), 'i');
     filter.$or = [
       { taxName: regex },
       { taxCode: regex },
@@ -160,12 +200,25 @@ export async function createGstConfiguration(companyId, data, userId = null) {
     throw new Error('Valid GST rate percentage is required.');
   }
 
-  const rate = Number(data.gstRate);
+  const rate = readRate(data.gstRate, 'GST', 0);
+  const cgst = readRate(data.cgstRate, 'CGST', rate / 2);
+  const sgst = readRate(data.sgstRate, 'SGST', rate / 2);
+  const igst = readRate(data.igstRate, 'IGST', rate);
+  const cess = readRate(data.cessRate, 'Cess', 0);
+  assertRatesConsistent({
+    taxType: data.taxType || 'GST',
+    gstRate: rate,
+    cgstRate: cgst,
+    sgstRate: sgst,
+    igstRate: igst,
+    applicableFor: data.applicableFor || 'Both',
+  });
+  await assertGstLedgers(cId, data);
 
   // Duplicate name check
   const duplicate = await GstConfiguration.findOne({
     companyId: cId,
-    taxName: new RegExp(`^${data.taxName.trim()}$`, 'i'),
+    taxName: new RegExp(`^${escapeRegex(data.taxName.trim())}$`, 'i'),
   });
   if (duplicate) {
     throw new Error(`A tax configuration with the name "${data.taxName.trim()}" already exists.`);
@@ -181,11 +234,6 @@ export async function createGstConfiguration(companyId, data, userId = null) {
       throw new Error(`Tax configuration code "${code}" already exists.`);
     }
   }
-
-  const cgst = data.cgstRate !== undefined && data.cgstRate !== '' ? Number(data.cgstRate) : rate / 2;
-  const sgst = data.sgstRate !== undefined && data.sgstRate !== '' ? Number(data.sgstRate) : rate / 2;
-  const igst = data.igstRate !== undefined && data.igstRate !== '' ? Number(data.igstRate) : rate;
-  const cess = Number(data.cessRate) || 0;
 
   const newConfig = new GstConfiguration({
     companyId: cId,
@@ -224,12 +272,13 @@ export async function updateGstConfiguration(companyId, id, updateData, userId =
   const cId = new mongoose.Types.ObjectId(companyId);
   const config = await GstConfiguration.findOne({ _id: id, companyId: cId });
   if (!config) throw new Error('GST configuration not found.');
+  await assertGstLedgers(cId, updateData, config);
 
   if (updateData.taxName && updateData.taxName.trim()) {
     const duplicate = await GstConfiguration.findOne({
       companyId: cId,
       _id: { $ne: id },
-      taxName: new RegExp(`^${updateData.taxName.trim()}$`, 'i'),
+      taxName: new RegExp(`^${escapeRegex(updateData.taxName.trim())}$`, 'i'),
     });
     if (duplicate) {
       throw new Error(`A tax configuration with the name "${updateData.taxName.trim()}" already exists.`);
@@ -238,19 +287,22 @@ export async function updateGstConfiguration(companyId, id, updateData, userId =
   }
 
   if (updateData.gstRate !== undefined) {
-    const rate = Number(updateData.gstRate);
+    const rate = readRate(updateData.gstRate, 'GST', config.gstRate);
     config.gstRate = rate;
     if (updateData.cgstRate === undefined) config.cgstRate = rate / 2;
     if (updateData.sgstRate === undefined) config.sgstRate = rate / 2;
     if (updateData.igstRate === undefined) config.igstRate = rate;
   }
 
-  if (updateData.cgstRate !== undefined) config.cgstRate = Number(updateData.cgstRate) || 0;
-  if (updateData.sgstRate !== undefined) config.sgstRate = Number(updateData.sgstRate) || 0;
-  if (updateData.igstRate !== undefined) config.igstRate = Number(updateData.igstRate) || 0;
-  if (updateData.cessRate !== undefined) config.cessRate = Number(updateData.cessRate) || 0;
+  if (updateData.cgstRate !== undefined) config.cgstRate = readRate(updateData.cgstRate, 'CGST', 0);
+  if (updateData.sgstRate !== undefined) config.sgstRate = readRate(updateData.sgstRate, 'SGST', 0);
+  if (updateData.igstRate !== undefined) config.igstRate = readRate(updateData.igstRate, 'IGST', 0);
+  if (updateData.cessRate !== undefined) config.cessRate = readRate(updateData.cessRate, 'Cess', 0);
   if (updateData.taxType) config.taxType = updateData.taxType;
   if (updateData.applicableFor) config.applicableFor = updateData.applicableFor;
+  if ([...RATE_FIELDS, 'applicableFor', 'taxType'].some((field) => config.isModified(field))) {
+    assertRatesConsistent(config);
+  }
   if (updateData.hsnSacCode !== undefined) config.hsnSacCode = updateData.hsnSacCode?.trim() || '';
   if (updateData.isRcmApplicable !== undefined) config.isRcmApplicable = Boolean(updateData.isRcmApplicable);
   if (updateData.outputCgstLedgerId !== undefined) config.outputCgstLedgerId = updateData.outputCgstLedgerId || null;

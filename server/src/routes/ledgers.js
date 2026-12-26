@@ -46,7 +46,7 @@ router.get(
 
 router.get(
   '/stats',
-  requirePermission('ledgers.read', 'companies.read'),
+  requirePermission('ledgers.read'),
   getLedgerStats
 );
 

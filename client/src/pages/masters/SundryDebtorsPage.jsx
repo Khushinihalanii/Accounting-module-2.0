@@ -7,9 +7,9 @@ import SundryDebtorFormModal from './SundryDebtorFormModal.jsx';
 import SundryDebtorDisplayModal from './SundryDebtorDisplayModal.jsx';
 
 export default function SundryDebtorsPage() {
-  const { activeCompany } = useCompany();
+  const { selectedCompany } = useCompany();
   const { hasPermission } = useAuth();
-  const companyId = activeCompany?._id;
+  const companyId = selectedCompany?._id;
 
   const canCreate = hasPermission('sundry_debtors.create');
   const canUpdate = hasPermission('sundry_debtors.update');
@@ -38,7 +38,7 @@ export default function SundryDebtorsPage() {
         search: search.trim() || undefined,
         status: statusFilter || undefined,
       });
-      const payload = res?.data?.data || res?.data || {};
+      const payload = res?.data || res || {};
       setItems(Array.isArray(payload.items) ? payload.items : []);
       setStats(payload.stats || { total: 0, active: 0, inactive: 0 });
       setPagination(payload.pagination || { page: 1, limit: 20, total: 0, pages: 1 });

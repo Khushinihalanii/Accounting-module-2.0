@@ -1,4 +1,6 @@
 import * as departmentService from '../services/departmentService.js';
+import { previewNextCode } from '../services/codeGeneratorService.js';
+import Department from '../models/Department.js';
 
 export async function listDepartments(req, res) {
   try {
@@ -23,7 +25,15 @@ export async function getDepartmentById(req, res) {
 export async function getNextDepartmentCode(req, res) {
   try {
     const companyId = req.companyId || req.params.companyId;
-    const code = await departmentService.allocateNextDepartmentCode(companyId);
+    const { code } = await previewNextCode({
+      companyId,
+      entityType: 'Department',
+      entityPrefix: 'DEPT',
+      padLength: 4,
+      model: Department,
+      companyField: 'companyId',
+      codeField: 'departmentCode',
+    });
     res.json({ success: true, data: { nextCode: code } });
   } catch (err) {
     res.status(400).json({ success: false, error: { message: err.message } });

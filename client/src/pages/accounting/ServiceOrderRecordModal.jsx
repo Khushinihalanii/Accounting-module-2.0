@@ -19,6 +19,8 @@ import { listLedgers } from '../../api/ledgers.js';
 import { costCentresApi } from '../../api/costCentres.js';
 import { costCategoriesApi } from '../../api/costCategories.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { normalizeIndianState } from '../../utils/gstUtils.js';
+import { todayInput } from '../../utils/localDate.js';
 
 export const SAC_PRESETS = [
   { code: '998311', label: 'Management consulting and management services' },
@@ -45,6 +47,15 @@ export const TDS_SECTION_OPTIONS = [
   { value: 'Other', label: 'Other Applicable Section', defaultRate: 0 },
 ];
 
+const readVendorDetails = (ledger) => {
+  const gstin = ledger.taxDetails?.gstin || '';
+  return {
+    name: ledger.name || '',
+    gstin,
+    stateCode: normalizeIndianState(ledger.mailingDetails?.state || '', gstin).code,
+  };
+};
+
 export default function ServiceOrderRecordModal({
   isOpen,
   onClose,
@@ -66,7 +77,8 @@ export default function ServiceOrderRecordModal({
   // Form State
   const [branch, setBranch] = useState(selectedBranchId || '');
   const [sorNumber, setSorNumber] = useState('');
-  const [orderDate, setOrderDate] = useState(new Date().toISOString().slice(0, 10));
+  const [suggestedNumber, setSuggestedNumber] = useState('');
+  const [orderDate, setOrderDate] = useState(todayInput());
   const [completionDate, setCompletionDate] = useState('');
   const [vendor, setVendor] = useState('');
   const [vendorDetails, setVendorDetails] = useState({ gstin: '', stateCode: '', name: '' });
@@ -124,8 +136,7 @@ export default function ServiceOrderRecordModal({
           (l) =>
             l.group?.code === 'SUNDRY_CREDITORS' ||
             l.group?.name?.toLowerCase().includes('creditor') ||
-            l.groupType === 'Sundry Creditor' ||
-            l.partyType === 'Vendor'
+            l.accountType === 'Vendor'
         );
         const expList = lList.filter(
           (l) =>
@@ -136,7 +147,7 @@ export default function ServiceOrderRecordModal({
             l.type === 'Expense'
         );
 
-        setVendors(vendorList.length > 0 ? vendorList : lList);
+        setVendors(vendorList);
         setExpenseLedgers(expList.length > 0 ? expList : lList);
 
         setCostCentres(ccRes?.centres || ccRes?.data || []);
@@ -159,14 +170,9 @@ export default function ServiceOrderRecordModal({
     const generateNextSor = async () => {
       try {
         const res = await serviceOrderRecordsApi.getNextNumber(companyId, branch);
-        const nextNum = res?.nextNumber || res?.data?.nextNumber;
-        if (nextNum) {
-          setSorNumber(nextNum);
-        } else {
-          setSorNumber(`SOR-${Date.now().toString().slice(-6)}`);
-        }
+        setSuggestedNumber(res?.nextNumber || '');
       } catch {
-        setSorNumber(`SOR-${Date.now().toString().slice(-6)}`);
+        setSuggestedNumber('');
       }
     };
 
@@ -182,7 +188,7 @@ export default function ServiceOrderRecordModal({
     setOrderDate(
       editingSor.orderDate
         ? new Date(editingSor.orderDate).toISOString().slice(0, 10)
-        : new Date().toISOString().slice(0, 10)
+        : todayInput()
     );
     setCompletionDate(
       editingSor.completionDate
@@ -204,7 +210,7 @@ export default function ServiceOrderRecordModal({
     setTaxableAmount(editingSor.taxableAmount || 0);
     setGstRate(editingSor.gstRate ?? 18);
     setIsGstExempt(Boolean(editingSor.isGstExempt));
-    setGstExemptionReason(editingSor.gstExemptionReason || '');
+    setGstExemptionReason(editingSor.exemptionReason || '');
     setIsRcm(Boolean(editingSor.isRcm));
     setTdsSection(editingSor.tdsSection || 'None');
     setTdsRate(editingSor.tdsRate || 0);
@@ -217,20 +223,21 @@ export default function ServiceOrderRecordModal({
     setVendor(vendorId);
     const found = vendors.find((v) => (v._id || v.id) === vendorId);
     if (found) {
-      const gstin = found.taxNumber || found.gstNumber || found.gstin || '';
-      const stateCode = gstin ? gstin.slice(0, 2) : found.stateCode || '';
-      setVendorDetails({
-        name: found.name || '',
-        gstin,
-        stateCode,
-      });
+      setVendorDetails(readVendorDetails(found));
 
-      if (found.tdsSection && found.tdsSection !== 'None') {
-        setTdsSection(found.tdsSection);
-        setTdsRate(found.tdsRate || 2);
+      const vendorSection = found.taxDetails?.isTdsApplicable ? found.taxDetails.tdsSection : '';
+      if (TDS_SECTION_OPTIONS.some((o) => o.value === vendorSection)) {
+        handleTdsSectionChange(vendorSection);
       }
     }
   };
+
+  // Older records were saved without the vendor's state
+  useEffect(() => {
+    if (!vendor || vendorDetails.stateCode) return;
+    const found = vendors.find((v) => (v._id || v.id) === vendor);
+    if (found) setVendorDetails(readVendorDetails(found));
+  }, [vendors, vendor]);
 
   // When quantity or rate changes, update taxableAmount
   useEffect(() => {
@@ -243,9 +250,10 @@ export default function ServiceOrderRecordModal({
   // Calculate taxes locally
   useEffect(() => {
     const selectedBranchDoc = branches.find((b) => (b._id || b.id) === branch);
-    const branchStateCode = selectedBranchDoc?.gstNumber
-      ? selectedBranchDoc.gstNumber.slice(0, 2)
-      : selectedBranchDoc?.stateCode || '';
+    const branchStateCode = normalizeIndianState(
+      selectedBranchDoc?.stateCode || selectedBranchDoc?.state || '',
+      selectedBranchDoc?.gstin || ''
+    ).code;
 
     const taxable = Math.max(0, parseFloat(taxableAmount) || 0);
     const rateVal = isGstExempt ? 0 : Math.max(0, parseFloat(gstRate) || 0);
@@ -342,10 +350,6 @@ export default function ServiceOrderRecordModal({
 
     if (!branch) {
       setError('Please select a Branch.');
-      return;
-    }
-    if (!sorNumber.trim()) {
-      setError('SOR Number is required.');
       return;
     }
     if (!vendor) {
@@ -522,15 +526,14 @@ export default function ServiceOrderRecordModal({
 
             <div>
               <label style={labelStyle}>
-                SOR Number <span style={{ color: '#ef4444' }}>*</span>
+                SOR Number
               </label>
               <input
                 type="text"
                 value={sorNumber}
                 onChange={(e) => setSorNumber(e.target.value)}
-                placeholder="SOR-2026-0001"
+                placeholder={suggestedNumber ? `Automatic (${suggestedNumber})` : 'Automatic'}
                 style={{ ...inputStyle, fontFamily: 'monospace', fontWeight: 600 }}
-                required
               />
             </div>
 

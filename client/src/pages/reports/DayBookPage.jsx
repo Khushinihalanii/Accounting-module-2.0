@@ -128,7 +128,8 @@ export default function DayBookPage() {
   // Permissions
   const canCreateVoucher = isSuperAdmin || hasPermission('vouchers.create');
   const canUpdateVoucher = isSuperAdmin || hasPermission('vouchers.update');
-  const canCancelVoucher = isSuperAdmin || hasPermission('vouchers.delete');
+  const canCancelVoucher = isSuperAdmin || hasPermission('vouchers.cancel');
+  const canPostVoucher = isSuperAdmin || hasPermission('vouchers.post');
 
   // Fetch Voucher Types, Branches, and Branch Groups for dropdowns
   useEffect(() => {
@@ -1225,7 +1226,7 @@ export default function DayBookPage() {
           voucher={selectedVoucher}
           companyId={selectedCompany._id}
           selectedCompany={selectedCompany}
-          canPost={canCreateVoucher}
+          canPost={canPostVoucher}
           canCancel={canCancelVoucher}
           canUpdate={canUpdateVoucher}
           onEdit={(v) => {

@@ -30,6 +30,7 @@ import {
   ShieldAlert,
   Building2,
 } from 'lucide-react';
+import { todayInput } from '../../utils/localDate.js';
 
 const STEPS = [
   { id: 1, label: 'Vendor & Header', icon: Users, subtitle: 'Supplier, Bill # & Dates' },
@@ -84,7 +85,7 @@ export default function VendorBillModal({
   const [billNumber, setBillNumber] = useState('');
   const [isManualNumber, setIsManualNumber] = useState(false);
   const [vendorInvoiceNumber, setVendorInvoiceNumber] = useState('');
-  const [billDate, setBillDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [billDate, setBillDate] = useState(() => todayInput());
   const [dueDate, setDueDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 30);
@@ -214,6 +215,17 @@ export default function VendorBillModal({
   const selectedTdsRule = useMemo(() => {
     return tdsRules.find((r) => r._id === tdsConfiguration) || null;
   }, [tdsRules, tdsConfiguration]);
+
+  const validTdsRules = useMemo(
+    () =>
+      tdsRules.filter(
+        (r) =>
+          (!r.effectiveFrom || String(r.effectiveFrom).slice(0, 10) <= billDate) &&
+          (!r.effectiveTo || String(r.effectiveTo).slice(0, 10) >= billDate)
+      ),
+    [tdsRules, billDate]
+  );
+  const isSelectedTdsRuleInvalid = Boolean(selectedTdsRule) && !validTdsRules.includes(selectedTdsRule);
 
   // Live Line Item + GST Totals
   const totals = useMemo(() => {
@@ -372,8 +384,8 @@ export default function VendorBillModal({
           setBranch(editingBill.branch?._id || editingBill.branch || '');
           setBillNumber(editingBill.billNumber || '');
           setVendorInvoiceNumber(editingBill.vendorInvoiceNumber || '');
-          setBillDate(editingBill.billDate ? new Date(editingBill.billDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
-          setDueDate(editingBill.dueDate ? new Date(editingBill.dueDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
+          setBillDate(editingBill.billDate ? new Date(editingBill.billDate).toISOString().slice(0, 10) : todayInput());
+          setDueDate(editingBill.dueDate ? new Date(editingBill.dueDate).toISOString().slice(0, 10) : todayInput());
           setBillingType(editingBill.billingType || 'Bill-to-Bill');
           setVendorLedger(editingBill.vendorLedger?._id || editingBill.vendorLedger || '');
           setPurchaseLedger(editingBill.purchaseLedger?._id || editingBill.purchaseLedger || defaultPurchase?._id || '');
@@ -383,6 +395,7 @@ export default function VendorBillModal({
           setIsRcm(Boolean(editingBill.isRcm));
           setTdsApplicable(Boolean(editingBill.tdsApplicable));
           setTdsConfiguration(editingBill.tdsConfiguration?._id || editingBill.tdsConfiguration || '');
+          setTdsAmountOverride(editingBill.tdsAmountOverride ?? '');
           setOtherCharges(editingBill.otherCharges || 0);
           setOtherChargesLedger(editingBill.otherChargesLedger?._id || editingBill.otherChargesLedger || '');
           setOtherChargesDescription(editingBill.otherChargesDescription || '');
@@ -414,8 +427,8 @@ export default function VendorBillModal({
                 if (parsed && (parsed.vendorLedger || parsed.items?.some((i) => i.description || Number(i.rate) > 0))) {
                   setBranch(parsed.branch ?? (selectedBranchId || ''));
                   setVendorInvoiceNumber(parsed.vendorInvoiceNumber || '');
-                  setBillDate(parsed.billDate || new Date().toISOString().slice(0, 10));
-                  setDueDate(parsed.dueDate || new Date().toISOString().slice(0, 10));
+                  setBillDate(parsed.billDate || todayInput());
+                  setDueDate(parsed.dueDate || todayInput());
                   setBillingType(parsed.billingType || 'Bill-to-Bill');
                   setVendorLedger(parsed.vendorLedger || '');
                   setPurchaseLedger(parsed.purchaseLedger || defaultPurchase?._id || '');
@@ -568,6 +581,7 @@ export default function VendorBillModal({
 
   const handleVendorChange = (val) => {
     setVendorLedger(val);
+    setSupplyTypeOverride('');
     if (!isEditing) {
       const opt = vendorLedgerOptions.find((o) => o.value === val);
       const creditDays = opt?.master?.creditPeriod ?? opt?.ledger?.defaultCreditPeriod ?? 30;
@@ -580,11 +594,11 @@ export default function VendorBillModal({
       // Auto-select TDS rule if vendor master or ledger has TDS configured
       const hasTds = opt?.master?.tdsApplicable || opt?.ledger?.taxDetails?.isTdsApplicable;
       const sec = opt?.master?.tdsSection || opt?.ledger?.taxDetails?.tdsSection || '';
-      if (hasTds && tdsRules.length > 0) {
+      if (hasTds && validTdsRules.length > 0) {
         setTdsApplicable(true);
         const matchingRule =
-          (sec && tdsRules.find((r) => (r.tdsNature || '').toLowerCase() === sec.toLowerCase())) ||
-          tdsRules[0];
+          (sec && validTdsRules.find((r) => (r.tdsNature || '').toLowerCase() === sec.toLowerCase())) ||
+          validTdsRules[0];
         if (matchingRule) setTdsConfiguration(matchingRule._id);
       }
     }
@@ -700,7 +714,7 @@ export default function VendorBillModal({
       isRcm,
       tdsApplicable,
       tdsConfiguration: tdsApplicable ? tdsConfiguration : null,
-      tdsAmountOverride: tdsApplicable && tdsAmountOverride !== '' ? Number(tdsAmountOverride) : undefined,
+      tdsAmountOverride: tdsApplicable && tdsAmountOverride !== '' ? Number(tdsAmountOverride) : null,
       items: items.map((r) => ({
         description: r.description.trim(),
         hsnSacCode: String(r.hsnSacCode || '').trim(),
@@ -904,7 +918,7 @@ export default function VendorBillModal({
                   </div>
                   <div>
                     <label style={labelStyle}>Branch</label>
-                    <select value={branch} onChange={(e) => setBranch(e.target.value)} style={inputStyle}>
+                    <select value={branch} onChange={(e) => { setBranch(e.target.value); setSupplyTypeOverride(''); }} style={inputStyle}>
                       <option value="">Head Office / Consolidated</option>
                       {branches.map((b) => (
                         <option key={b._id} value={b._id}>
@@ -1298,8 +1312,8 @@ export default function VendorBillModal({
                         checked={tdsApplicable}
                         onChange={(e) => {
                           setTdsApplicable(e.target.checked);
-                          if (e.target.checked && !tdsConfiguration && tdsRules.length > 0) {
-                            setTdsConfiguration(tdsRules[0]._id);
+                          if (e.target.checked && !tdsConfiguration && validTdsRules.length > 0) {
+                            setTdsConfiguration(validTdsRules[0]._id);
                           }
                         }}
                       />
@@ -1321,7 +1335,12 @@ export default function VendorBillModal({
                             style={inputStyle}
                           >
                             <option value="">Select TDS Configuration Rule...</option>
-                            {tdsRules.map((r) => (
+                            {isSelectedTdsRuleInvalid && (
+                              <option value={selectedTdsRule._id}>
+                                {selectedTdsRule.ruleName} (not valid on the bill date)
+                              </option>
+                            )}
+                            {validTdsRules.map((r) => (
                               <option key={r._id} value={r._id}>
                                 {r.ruleName} (Sec {r.tdsNature} @ {r.tdsPercentage}% — Threshold {formatINR(r.thresholdAmount, 0)})
                               </option>
@@ -1367,6 +1386,16 @@ export default function VendorBillModal({
                             <span style={{ color: '#64748b' }}>Net Payable to Vendor:</span><br />
                             <strong style={{ color: '#dc2626', fontSize: '0.9rem' }}>{formatINR(totals.netPayableAmount)}</strong>
                           </div>
+                          {tdsPreview.details?.earlierBillsIncluded > 0 && (
+                            <div style={{ gridColumn: '1 / -1' }}>
+                              Includes earlier bills of this year with no TDS deducted, base amount: <strong>{formatINR(tdsPreview.details.earlierBillsIncluded)}</strong>
+                            </div>
+                          )}
+                          {tdsPreview.tdsAdvanceCredit > 0 && (
+                            <div style={{ gridColumn: '1 / -1' }}>
+                              TDS due <strong>{formatINR(tdsPreview.tdsGrossAmount)}</strong>, less already deducted on advances <strong>{formatINR(tdsPreview.tdsAdvanceCredit)}</strong> ({(tdsPreview.tdsAdvanceCredits || []).map((c) => c.voucherNumber).join(', ')})
+                            </div>
+                          )}
                         </div>
                       ) : null}
                     </div>

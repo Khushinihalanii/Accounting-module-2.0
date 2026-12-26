@@ -486,10 +486,27 @@ export async function unlinkPartyFromDeletedLedger(companyId, ledgerId, userId =
 }
 
 /**
+ * True when an edit of a party changes the opening balance that its linked ledger carries in the
+ * books. Only users who may edit ledgers can do that.
+ */
+export function resolveOpeningChange(existing, data, canEditOpeningBalance) {
+  const changed =
+    (data.openingBalance !== undefined && Number(data.openingBalance || 0) !== Number(existing.openingBalance || 0)) ||
+    (data.openingBalanceType !== undefined && data.openingBalanceType !== existing.openingBalanceType);
+  if (changed && !canEditOpeningBalance && (existing.linkedLedgerId || data.linkedLedgerId)) {
+    const err = new Error('You need permission to edit ledgers to change the opening balance.');
+    err.code = 'FORBIDDEN';
+    err.statusCode = 403;
+    throw err;
+  }
+  return changed;
+}
+
+/**
  * Reverse-sync updates made from Customer Master or Vendor Master back to its linked Ledger
  * without triggering a sync loop.
  */
-export async function syncPartyToLinkedLedger(companyId, party, partyType) {
+export async function syncPartyToLinkedLedger(companyId, party, partyType, { syncOpening = false } = {}) {
   if (!companyId || !party?.linkedLedgerId) return null;
 
   const ledgerId = typeof party.linkedLedgerId === 'object' ? party.linkedLedgerId._id : party.linkedLedgerId;
@@ -515,10 +532,11 @@ export async function syncPartyToLinkedLedger(companyId, party, partyType) {
     ledger.branch = rawBranchId && mongoose.Types.ObjectId.isValid(rawBranchId) ? rawBranchId : null;
   }
 
-  if (typeof party.openingBalance !== 'undefined') {
+  // The ledger holds the opening balance of the books; other edits must not overwrite it
+  if (syncOpening && typeof party.openingBalance !== 'undefined') {
     ledger.openingBalance = Math.max(0, Number(party.openingBalance) || 0);
   }
-  if (party.openingBalanceType && ['Dr', 'Cr'].includes(party.openingBalanceType)) {
+  if (syncOpening && ['Dr', 'Cr'].includes(party.openingBalanceType)) {
     ledger.openingBalanceType = party.openingBalanceType;
   }
   if (typeof party.creditLimit !== 'undefined') {

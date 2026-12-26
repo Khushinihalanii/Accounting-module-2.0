@@ -68,7 +68,7 @@ export default function PaymentTermsPage() {
     if (!companyId) return;
     listBranches(companyId)
       .then((res) => {
-        if (res?.success) setBranches(res.data || []);
+        setBranches(res?.branches || []);
       })
       .catch((err) => console.warn('Could not load branches:', err));
   }, [companyId]);
@@ -87,12 +87,8 @@ export default function PaymentTermsPage() {
       params.limit = 100;
 
       const res = await paymentTermsApi.list(companyId, params);
-      if (res?.success) {
-        setPaymentTerms(res.data || []);
-        if (res.stats) setStats(res.stats);
-      } else {
-        setError(res?.error?.message || 'Failed to load payment terms.');
-      }
+      setPaymentTerms(res?.data || []);
+      if (res?.stats) setStats(res.stats);
     } catch (err) {
       setError(err?.message || 'Network error fetching payment terms.');
     } finally {
@@ -108,13 +104,9 @@ export default function PaymentTermsPage() {
     if (!canUpdate) return;
     const newStatus = term.status === 'Active' ? 'Inactive' : 'Active';
     try {
-      const res = await paymentTermsApi.toggleStatus(companyId, term._id, newStatus);
-      if (res?.success) {
-        setSuccessToast(`Term "${term.termName}" updated to ${newStatus}.`);
-        fetchTerms();
-      } else {
-        alert(res?.error?.message || 'Failed to update status.');
-      }
+      await paymentTermsApi.toggleStatus(companyId, term._id, newStatus);
+      setSuccessToast(`Term "${term.termName}" updated to ${newStatus}.`);
+      fetchTerms();
     } catch (err) {
       alert(err?.message || 'Network error updating status.');
     }
@@ -124,14 +116,10 @@ export default function PaymentTermsPage() {
     if (!termToDelete || !canDelete) return;
     setDeleting(true);
     try {
-      const res = await paymentTermsApi.delete(companyId, termToDelete._id);
-      if (res?.success) {
-        setSuccessToast(`Payment term "${termToDelete.termName}" was deleted.`);
-        setTermToDelete(null);
-        fetchTerms();
-      } else {
-        alert(res?.error?.message || 'Failed to delete payment term.');
-      }
+      await paymentTermsApi.delete(companyId, termToDelete._id);
+      setSuccessToast(`Payment term "${termToDelete.termName}" was deleted.`);
+      setTermToDelete(null);
+      fetchTerms();
     } catch (err) {
       alert(err?.message || 'Network error deleting payment term.');
     } finally {

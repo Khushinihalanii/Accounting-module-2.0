@@ -4,6 +4,9 @@ import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { bankingApi } from '../../api/banking.js';
 import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
+import { todayInput } from '../../utils/localDate.js';
+import { detectStatementColumns } from '../../utils/bankStatementColumns.js';
+import UnauthorizedPage from '../UnauthorizedPage.jsx';
 import { LoadingState, ErrorBanner, EmptyState } from '../../components/common/Feedback.jsx';
 import {
   Landmark,
@@ -65,6 +68,10 @@ function formatDate(dateStr) {
   }
 }
 
+const VIEW_PERMISSIONS = ['banking.read', 'vouchers.read', 'reports.read'];
+
+const isOpenTransaction = (tx) => tx.status !== 'reconciled' && !tx.clearedOn;
+
 function getCompanyFinancialYearInfo(company) {
   if (!company?.financialYearFrom) {
     const now = new Date();
@@ -108,11 +115,8 @@ export default function BankingPage() {
   const [selectedBankLedgerId, setSelectedBankLedgerId] = useState('');
 
   // Reconciliation Filters
-  const [fromDate, setFromDate] = useState(() => {
-    const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().split('T')[0];
-  });
-  const [toDate, setToDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [fromDate, setFromDate] = useState(() => `${todayInput().slice(0, 8)}01`);
+  const [toDate, setToDate] = useState(() => todayInput());
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'unreconciled' | 'reconciled'
   const [search, setSearch] = useState('');
 
@@ -148,7 +152,7 @@ export default function BankingPage() {
   const [editingBankDates, setEditingBankDates] = useState({});
   const [editingRemarks, setEditingRemarks] = useState({});
   const [selectedTxKeys, setSelectedTxKeys] = useState(new Set());
-  const [bulkBankDate, setBulkBankDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [bulkBankDate, setBulkBankDate] = useState(() => todayInput());
 
   // Modals
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
@@ -300,11 +304,12 @@ export default function BankingPage() {
       // Pre-fill inline bank dates with existing or default
       const dateMap = {};
       const remarksMap = {};
+      const defaultBankDate = toDate > todayInput() ? todayInput() : toDate;
       (data.transactions || []).forEach((t) => {
         if (t.bankDate) {
           dateMap[t.key] = t.bankDate.slice(0, 10);
         } else {
-          dateMap[t.key] = toDate;
+          dateMap[t.key] = defaultBankDate;
         }
         remarksMap[t.key] = t.remarks || '';
       });
@@ -328,7 +333,7 @@ export default function BankingPage() {
         toDate,
         search: search.trim() || undefined,
       };
-      if (selectedBankLedgerId && selectedBankLedgerId !== 'all') {
+      if (bookType === 'bank' && selectedBankLedgerId && selectedBankLedgerId !== 'all') {
         params.ledgerId = selectedBankLedgerId;
       }
 
@@ -551,7 +556,8 @@ export default function BankingPage() {
         const data = res?.data || res || {};
         setValidationSummary(data);
       } catch (err) {
-        console.error('Validation failed:', err);
+        setValidationSummary(null);
+        setError(err.message || 'Failed to check the statement rows.');
       } finally {
         setIsValidating(false);
       }
@@ -575,32 +581,10 @@ export default function BankingPage() {
         const data = res?.data || res || {};
         setImportPreview(data);
 
-        // Parse all rows into memory
-        const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        const headers = data.headers || [];
-        const allRows = [];
-        for (let i = 1; i < lines.length; i++) {
-          const cols = lines[i].split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
-          const rowObj = {};
-          headers.forEach((h, idx) => {
-            rowObj[h] = cols[idx] !== undefined ? cols[idx] : '';
-          });
-          allRows.push(rowObj);
-        }
+        const allRows = data.rows || [];
         setParsedRawRows(allRows);
 
-        // Smart header matching
-        const findMatch = (candidates) =>
-          headers.find((h) => candidates.some((c) => h.toLowerCase().includes(c))) || '';
-
-        const detectedMapping = {
-          date: findMatch(['date', 'txn date', 'value date']) || headers[0] || 'Date',
-          narration: findMatch(['desc', 'narration', 'particular', 'remark']) || headers[1] || 'Description',
-          referenceNumber: findMatch(['ref', 'cheque', 'chq', 'utr', 'trans id']) || headers[2] || 'Reference',
-          withdrawal: findMatch(['debit', 'withdrawal', 'dr', 'out']) || 'Debit',
-          deposit: findMatch(['credit', 'deposit', 'cr', 'in']) || 'Credit',
-          balance: findMatch(['bal', 'running']) || 'Balance',
-        };
+        const detectedMapping = detectStatementColumns(data.headers || []);
         setColumnMapping(detectedMapping);
 
         // Run validation immediately
@@ -640,7 +624,8 @@ export default function BankingPage() {
 
       const data = res?.data || res || {};
       setSuccessMessage(
-        `Import successful! Imported ${data.importedCount} entries. Skipped ${data.skippedDuplicatesCount} duplicates.`
+        `Import successful! Imported ${data.importedCount} entries. Skipped ${data.skippedDuplicatesCount} duplicates.` +
+          (data.invalidCount > 0 ? ` ${data.invalidCount} row(s) could not be read and were left out.` : '')
       );
       setImportFile(null);
       setImportPreview(null);
@@ -674,13 +659,8 @@ export default function BankingPage() {
       const candidates = data.candidates || [];
       setCandidateVouchers(candidates);
 
-      // Auto-select candidate if exact amount match exists
-      const exactCandidate = candidates.find((c) => c.isExactAmount);
-      if (exactCandidate) {
-        setSelectedCandidate(exactCandidate);
-      } else if (candidates.length > 0) {
-        setSelectedCandidate(candidates[0]);
-      }
+      // Only a voucher of the same amount can be matched
+      setSelectedCandidate(candidates.find((c) => c.isExactAmount) || null);
     } catch (err) {
       setError(err.message || 'Failed to fetch candidate vouchers.');
     } finally {
@@ -874,13 +854,24 @@ export default function BankingPage() {
     });
   };
 
+  const openTransactions = (reconData.transactions || []).filter(isOpenTransaction);
+
   const toggleSelectAll = () => {
-    if (selectedTxKeys.size === (reconData.transactions || []).length) {
+    if (selectedTxKeys.size === openTransactions.length) {
       setSelectedTxKeys(new Set());
     } else {
-      setSelectedTxKeys(new Set((reconData.transactions || []).map((t) => t.key)));
+      setSelectedTxKeys(new Set(openTransactions.map((t) => t.key)));
     }
   };
+
+  if (!VIEW_PERMISSIONS.some((p) => hasPermission(p))) {
+    return (
+      <UnauthorizedPage
+        reason="You do not have permission to view Banking & Reconciliation."
+        requiredPermission={VIEW_PERMISSIONS}
+      />
+    );
+  }
 
   return (
     <div className="report-page-container" style={{ padding: '1.5rem', maxWidth: '1440px', margin: '0 auto' }}>
@@ -1510,7 +1501,7 @@ export default function BankingPage() {
                         <th style={{ padding: '0.65rem 0.75rem', width: 34, textAlign: 'center' }}>
                           <input
                             type="checkbox"
-                            checked={selectedTxKeys.size > 0 && selectedTxKeys.size === reconData.transactions.length}
+                            checked={selectedTxKeys.size > 0 && selectedTxKeys.size === openTransactions.length}
                             onChange={toggleSelectAll}
                           />
                         </th>
@@ -1530,6 +1521,7 @@ export default function BankingPage() {
                       {reconData.transactions.map((tx) => {
                         const isSelected = selectedTxKeys.has(tx.key);
                         const isReconciled = tx.status === 'reconciled';
+                        const isCleared = !isOpenTransaction(tx);
                         return (
                           <tr
                             key={tx.key}
@@ -1542,12 +1534,16 @@ export default function BankingPage() {
                               <input
                                 type="checkbox"
                                 checked={isSelected}
+                                disabled={isCleared}
                                 onChange={() => toggleSelectTx(tx.key)}
                               />
                             </td>
 
                             <td style={{ padding: '0.65rem 0.75rem', color: '#334155', fontWeight: 500 }}>
                               {formatDate(tx.voucherDate)}
+                              {tx.isBroughtForward && (
+                                <div style={{ fontSize: '0.7rem', color: '#b45309' }}>Earlier period</div>
+                              )}
                             </td>
 
                             <td style={{ padding: '0.65rem 0.75rem' }}>
@@ -1597,13 +1593,17 @@ export default function BankingPage() {
                             </td>
 
                             <td style={{ padding: '0.65rem 0.75rem' }}>
-                              {isReconciled ? (
+                              {isCleared ? (
                                 <div>
                                   <div style={{ fontWeight: 600, color: '#047857' }}>
-                                    {formatDate(tx.bankDate)}
+                                    {formatDate(tx.bankDate || tx.clearedOn)}
                                   </div>
                                   <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
-                                    {tx.matchType === 'statement_exact' ? 'Statement Match' : 'Manual'}
+                                    {!isReconciled
+                                      ? 'Cleared after this period'
+                                      : tx.matchType === 'statement_exact'
+                                        ? 'Statement Match'
+                                        : 'Manual'}
                                   </div>
                                 </div>
                               ) : (
@@ -1625,7 +1625,7 @@ export default function BankingPage() {
                             </td>
 
                             <td style={{ padding: '0.65rem 0.75rem' }}>
-                              {isReconciled ? (
+                              {isCleared ? (
                                 <span style={{ color: '#475569', fontSize: '0.75rem' }}>{tx.remarks || '-'}</span>
                               ) : (
                                 <input
@@ -1647,7 +1647,7 @@ export default function BankingPage() {
                             </td>
 
                             <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center' }}>
-                              {isReconciled ? (
+                              {isCleared ? (
                                 <button
                                   type="button"
                                   onClick={() => setUnmatchModal({ isOpen: true, item: tx, reason: '' })}
@@ -2527,6 +2527,7 @@ export default function BankingPage() {
                             onChange={(e) => handleColumnMappingChange({ ...columnMapping, narration: e.target.value })}
                             style={{ width: '100%', padding: '0.4rem', fontSize: '0.825rem', borderRadius: 4, border: '1px solid #cbd5e1' }}
                           >
+                            <option value="">Not in this file</option>
                             {importPreview.headers.map((h) => (
                               <option key={h} value={h}>
                                 {h}
@@ -2544,6 +2545,7 @@ export default function BankingPage() {
                             onChange={(e) => handleColumnMappingChange({ ...columnMapping, referenceNumber: e.target.value })}
                             style={{ width: '100%', padding: '0.4rem', fontSize: '0.825rem', borderRadius: 4, border: '1px solid #cbd5e1' }}
                           >
+                            <option value="">Not in this file</option>
                             {importPreview.headers.map((h) => (
                               <option key={h} value={h}>
                                 {h}
@@ -2561,6 +2563,9 @@ export default function BankingPage() {
                             onChange={(e) => handleColumnMappingChange({ ...columnMapping, withdrawal: e.target.value })}
                             style={{ width: '100%', padding: '0.4rem', fontSize: '0.825rem', borderRadius: 4, border: '1px solid #cbd5e1' }}
                           >
+                            <option value="">
+                              {columnMapping.amount ? `Taken from "${columnMapping.amount}"` : 'Not in this file'}
+                            </option>
                             {importPreview.headers.map((h) => (
                               <option key={h} value={h}>
                                 {h}
@@ -2578,6 +2583,9 @@ export default function BankingPage() {
                             onChange={(e) => handleColumnMappingChange({ ...columnMapping, deposit: e.target.value })}
                             style={{ width: '100%', padding: '0.4rem', fontSize: '0.825rem', borderRadius: 4, border: '1px solid #cbd5e1' }}
                           >
+                            <option value="">
+                              {columnMapping.amount ? `Taken from "${columnMapping.amount}"` : 'Not in this file'}
+                            </option>
                             {importPreview.headers.map((h) => (
                               <option key={h} value={h}>
                                 {h}
@@ -2595,6 +2603,7 @@ export default function BankingPage() {
                             onChange={(e) => handleColumnMappingChange({ ...columnMapping, balance: e.target.value })}
                             style={{ width: '100%', padding: '0.4rem', fontSize: '0.825rem', borderRadius: 4, border: '1px solid #cbd5e1' }}
                           >
+                            <option value="">Not in this file</option>
                             {importPreview.headers.map((h) => (
                               <option key={h} value={h}>
                                 {h}

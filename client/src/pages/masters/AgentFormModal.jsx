@@ -8,6 +8,7 @@ import { costCentresApi } from '../../api/costCentres.js';
 import { tdsConfigurationsApi } from '../../api/tdsConfigurations.js';
 import { GST_STATE_MAP, normalizeIndianState } from '../../utils/gstUtils.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { todayInput } from '../../utils/localDate.js';
 import {
   Contact,
   Building,
@@ -92,7 +93,7 @@ export default function AgentFormModal({
   const [tdsRate, setTdsRate] = useState('5');
   const [tdsThreshold, setTdsThreshold] = useState('15000');
   const [tdsConfigurationId, setTdsConfigurationId] = useState('');
-  const [effectiveFrom, setEffectiveFrom] = useState(new Date().toISOString().slice(0, 10));
+  const [effectiveFrom, setEffectiveFrom] = useState(todayInput);
   const [effectiveTo, setEffectiveTo] = useState('');
 
   // Step 4: Accounting Configuration
@@ -130,7 +131,7 @@ export default function AgentFormModal({
       .then(([ledgersRes, branchesRes, costCentresRes, tdsRes]) => {
         setLedgers(ledgersRes.data?.ledgers || ledgersRes.ledgers || ledgersRes.data || []);
         setBranches(branchesRes.data?.branches || branchesRes.branches || branchesRes.data || []);
-        setCostCentres(costCentresRes.data?.costCentres || costCentresRes.costCentres || costCentresRes.data || []);
+        setCostCentres(costCentresRes.centres || []);
         const rules = tdsRes.data?.rules || tdsRes.rules || tdsRes.data || [];
         setTdsRules(Array.isArray(rules) ? rules : []);
       })
@@ -226,7 +227,7 @@ export default function AgentFormModal({
       setTdsRate('5');
       setTdsThreshold('15000');
       setTdsConfigurationId('');
-      setEffectiveFrom(new Date().toISOString().slice(0, 10));
+      setEffectiveFrom(todayInput());
       setEffectiveTo('');
 
       setCommissionExpenseLedgerId('');

@@ -8,6 +8,8 @@ import { parseDateBounds } from './dayBookService.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
+import { getCarryForwardStart, getCarriedForwardResult, isProfitLossLedger } from './yearCarryForward.js';
+import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
 
 /**
  * Generate a complete, hierarchical Trial Balance report for a company.
@@ -20,6 +22,9 @@ import { resolveReportBranchFilter } from './branchFilterResolver.js';
  *      by accumulating posted vouchers strictly before `fromDate`.
  *    - Period movements are accumulated between `fromDate` and `toDate`.
  *    - Closing net balance is calculated as of `toDate`.
+ *    - Income and expense ledgers start each financial year from zero. When the period starts
+ *      in a later year than the books, the result of the earlier years is carried to
+ *      Profit & Loss A/c.
  * 4. A ledger's closing balance is placed in either the Debit column (if net Dr) or
  *    the Credit column (if net Cr). It never appears in both columns. Zero balance is 0.00.
  * 5. Group totals rollup from underlying descendant ledgers without double-counting.
@@ -175,18 +180,25 @@ export async function getTrialBalance(companyId, query = {}) {
   let grandTotalDebit = 0;
   let grandTotalCredit = 0;
 
+  const yearStart = getCarryForwardStart(company, from);
+  const carried =
+    yearStart && rawLedgers.some(isProfitLossLedger)
+      ? await getCarriedForwardResult(companyId, yearStart, branchFilter)
+      : null;
+
   for (const ledger of rawLedgers) {
     const ledgerIdStr = ledger._id.toString();
     const preMov = preMovementsMap.get(ledgerIdStr) || { totalDebit: 0, totalCredit: 0 };
     const curMov = periodMovementsMap.get(ledgerIdStr) || { totalDebit: 0, totalCredit: 0 };
 
     // Calculate opening balance as of period start
-    const periodOpening = calculateClosingBalance(
-      ledger.openingBalance || 0,
-      ledger.openingBalanceType || 'Dr',
-      preMov.totalDebit,
-      preMov.totalCredit
-    );
+    const masterOpening = getLedgerOpeningForScope(ledger, branchFilter);
+    let openingSigned = masterOpening.signed + preMov.totalDebit - preMov.totalCredit;
+    if (carried) {
+      if (isProfitLossLedger(ledger)) openingSigned += carried.total;
+      else openingSigned -= carried.byLedger.get(ledgerIdStr) || 0;
+    }
+    const periodOpening = calculateClosingBalance(0, masterOpening.type, Math.max(openingSigned, 0), Math.max(-openingSigned, 0));
 
     // Calculate closing balance as of period end
     const closing = calculateClosingBalance(

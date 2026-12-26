@@ -7,6 +7,7 @@
 export function calculateApplicableTds({
   rule,
   previousCumulativeAmount = 0,
+  previousUndeductedAmount = 0, // earlier amounts of the same year on which no TDS was deducted yet
   taxableAmount = 0,
   gstAmount = 0,
   isPanAvailable = true,
@@ -36,25 +37,28 @@ export function calculateApplicableTds({
   let amountSubjectToTds = 0;
   const deductionRule = rule?.deductionRule || 'Exceeding Threshold';
 
+  const isSingleOnly = rule?.thresholdType === 'Single Transaction';
+  const singleLimit =
+    Math.max(0, parseFloat(rule?.singleTransactionThreshold) || 0) || (isSingleOnly ? threshold : 0);
+  const singleCrossed = (singleLimit > 0 || isSingleOnly) && currentTransactionEligible > singleLimit;
+  const aggregateCrossed = !isSingleOnly && currentTransactionEligible > 0 && newCumulative > threshold;
+
   if (deductionRule === 'Exceeding Threshold') {
-    if (prevCumulative >= threshold) {
-      // Threshold was already crossed in earlier transactions
-      amountSubjectToTds = currentTransactionEligible;
-    } else if (newCumulative > threshold) {
-      // Threshold is breached in the current transaction
-      amountSubjectToTds = newCumulative - threshold;
-    } else {
-      // Threshold not yet reached
-      amountSubjectToTds = 0;
+    if (aggregateCrossed) {
+      amountSubjectToTds =
+        prevCumulative >= threshold ? currentTransactionEligible : newCumulative - threshold;
     }
-  } else {
-    // 'Full Amount Once Crossed'
-    if (newCumulative >= threshold) {
-      amountSubjectToTds = currentTransactionEligible;
-    } else {
-      amountSubjectToTds = 0;
+    if (singleCrossed) {
+      amountSubjectToTds = Math.max(amountSubjectToTds, currentTransactionEligible - singleLimit);
     }
+  } else if (aggregateCrossed) {
+    // 'Full Amount Once Crossed': crossing the yearly limit also brings in the earlier bills
+    amountSubjectToTds =
+      currentTransactionEligible + Math.max(0, parseFloat(previousUndeductedAmount) || 0);
+  } else if (singleCrossed) {
+    amountSubjectToTds = currentTransactionEligible;
   }
+  amountSubjectToTds = Math.round(amountSubjectToTds * 100) / 100;
 
   // Calculate TDS with 2 decimal precision
   const rawTds = amountSubjectToTds * (effectiveRate / 100);
@@ -101,7 +105,8 @@ export function calculateApplicableTds({
     gstAmount: gst,
     gstTreatmentApplied: gstTreatment,
     newCumulativeAmount: newCumulative,
-    thresholdExceeded: newCumulative > threshold,
+    thresholdExceeded: aggregateCrossed || singleCrossed,
+    singleTransactionThreshold: singleLimit,
     amountSubjectToTds,
     tdsAmount,
     netPayableToVendor,
@@ -144,7 +149,10 @@ export function calculateAdvanceTds({
     // Gross = Net / (1 - rate/100)
     const factor = 1 - rate / 100;
     if (factor <= 0) {
-      throw new Error('Invalid TDS Rate for Gross-Up calculation');
+      const err = new Error('TDS rate must be below 100% for a gross-up calculation.');
+      err.code = 'INVALID_TDS_RATE';
+      err.statusCode = 400;
+      throw err;
     }
     grossAmount = Math.round((baseAmt / factor) * 100) / 100;
     tdsAmount = Math.round((grossAmount - baseAmt) * 100) / 100;

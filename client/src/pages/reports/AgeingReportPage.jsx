@@ -44,6 +44,7 @@ import { accountBranchMappingsApi } from '../../api/accountBranchMappings.js';
 import { listLedgers } from '../../api/ledgers.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import VoucherFormModal from '../accounting/VoucherFormModal.jsx';
+import { todayInput } from '../../utils/localDate.js';
 
 // Formatting helpers
 function formatINR(val) {
@@ -76,6 +77,28 @@ const AGEING_PRESETS = {
   quarterly: [90, 180, 270, 365],
 };
 
+// Same rules as the report itself: an income or expense ledger such as "Staff Salary" is never a party
+function getPartyCategory(ledger) {
+  const accType = (ledger.accountType || '').toLowerCase();
+  if (['customer', 'vendor', 'employee'].includes(accType)) return accType;
+  if (accType === 'bank' || accType === 'cash') return 'other';
+
+  const ledgerName = (ledger.name || '').toLowerCase();
+  const groupName = (ledger.group?.name || '').toLowerCase();
+  const parentName = (ledger.group?.parent?.name || '').toLowerCase();
+  for (const name of [groupName, parentName]) {
+    if (/debtor|customer|buyer|(trade|accounts?|bills?)\s+receivable/.test(name)) return 'customer';
+    if (/creditor|vendor|supplier|(trade|accounts?|bills?)\s+payable/.test(name)) return 'vendor';
+  }
+  if (!['Assets', 'Liabilities'].includes(ledger.group?.nature)) return 'other';
+
+  if (/staff|employee|salary advance/.test(ledgerName)) return 'employee';
+  if (/member|shareholder|society/.test(ledgerName)) return 'member';
+  if (/staff|employee|salary|imprest/.test(groupName)) return 'employee';
+  if (/member|society|shareholder/.test(groupName)) return 'member';
+  return 'other';
+}
+
 export default function AgeingReportPage({ defaultType = null }) {
   const { selectedCompany } = useCompany();
   const { hasPermission, isSuperAdmin } = useAuth();
@@ -105,7 +128,7 @@ export default function AgeingReportPage({ defaultType = null }) {
   const [ageingBasis, setAgeingBasis] = useState('due_date'); // 'due_date' | 'min_date'
   const [billType, setBillType] = useState('all');            // 'all' | 'debit' | 'credit'
   const [ageingFilter, setAgeingFilter] = useState('all');    // 'all' | 'due_overdue' | 'overdue' | 'due' | 'undue'
-  const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [asOfDate, setAsOfDate] = useState(() => todayInput());
   const [selectedPartyId, setSelectedPartyId] = useState('all');
   const [groupBy, setGroupBy] = useState('party');            // 'party' | 'control_account' | 'branch' | 'sub_ledger' | 'all'
   const [consolidateMainBuyer, setConsolidateMainBuyer] = useState(false);
@@ -184,46 +207,9 @@ export default function AgeingReportPage({ defaultType = null }) {
 
   // Filtered party ledgers based on active ageingType and subLedgerScope
   const filteredParties = useMemo(() => {
-    const isRec = ageingType === 'receivable';
-    return ledgers.filter((l) => {
-      const accType = (l.accountType || '').toLowerCase();
-      const gName = (l.group?.name || l.groupName || '').toLowerCase();
-      const lName = (l.name || '').toLowerCase();
-
-      // Check subLedgerScope
-      if (subLedgerScope === 'customer') {
-        return accType === 'customer' || gName.includes('debtor') || gName.includes('customer');
-      }
-      if (subLedgerScope === 'vendor') {
-        return accType === 'vendor' || gName.includes('creditor') || gName.includes('vendor');
-      }
-      if (subLedgerScope === 'employee') {
-        return accType === 'employee' || lName.includes('staff') || lName.includes('salary') || gName.includes('staff');
-      }
-      if (subLedgerScope === 'member') {
-        return lName.includes('member') || gName.includes('member') || gName.includes('society');
-      }
-
-      if (isRec) {
-        return (
-          accType === 'customer' ||
-          accType === 'employee' ||
-          gName.includes('debtor') ||
-          gName.includes('customer') ||
-          gName.includes('receivable') ||
-          lName.includes('staff') ||
-          lName.includes('member')
-        );
-      } else {
-        return (
-          accType === 'vendor' ||
-          gName.includes('creditor') ||
-          gName.includes('vendor') ||
-          gName.includes('payable') ||
-          lName.includes('member')
-        );
-      }
-    });
+    const allScope = ageingType === 'receivable' ? 'customer' : 'vendor';
+    const wanted = subLedgerScope === 'all' ? allScope : subLedgerScope;
+    return ledgers.filter((l) => getPartyCategory(l) === wanted);
   }, [ledgers, ageingType, subLedgerScope]);
 
   // Execute Ageing Report Generation
@@ -499,7 +485,7 @@ export default function AgeingReportPage({ defaultType = null }) {
     setAgeingBasis('due_date');
     setBillType('all');
     setAgeingFilter('all');
-    setAsOfDate(new Date().toISOString().split('T')[0]);
+    setAsOfDate(todayInput());
     setSelectedPartyId('all');
     setGroupBy('party');
     setIntervals([7, 15, 30, 90, 180, 365, 700, 1095]);

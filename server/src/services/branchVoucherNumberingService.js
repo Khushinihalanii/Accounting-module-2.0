@@ -86,6 +86,18 @@ export async function getBranchNumberingList(companyId, branchId) {
   };
 }
 
+function requireWholeNumber(value, label, min, max) {
+  const text = String(value ?? '').trim();
+  const number = Number(text);
+  if (!/^\d+$/.test(text) || number < min || number > max) {
+    const err = new Error(`${label} must be a whole number from ${min} to ${max}.`);
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
+  }
+  return number;
+}
+
 /**
  * Configure or update branch voucher numbering series for a specific voucher type.
  */
@@ -126,12 +138,16 @@ export async function configureBranchNumbering(companyId, branchId, voucherTypeI
     updatedBy: userId,
   };
 
-  if (prefix !== undefined) updateFields.prefix = (prefix || '').trim();
-  if (suffix !== undefined) updateFields.suffix = (suffix || '').trim();
-  if (startingNumber !== undefined) updateFields.startingNumber = Math.max(1, parseInt(startingNumber, 10) || 1);
-  if (currentNextNumber !== undefined) updateFields.currentNextNumber = Math.max(1, parseInt(currentNextNumber, 10) || 1);
+  if (prefix !== undefined) updateFields.prefix = String(prefix ?? '').trim();
+  if (suffix !== undefined) updateFields.suffix = String(suffix ?? '').trim();
+  if (startingNumber !== undefined) {
+    updateFields.startingNumber = requireWholeNumber(startingNumber, 'Starting number', 1, 9999999999);
+  }
+  if (currentNextNumber !== undefined) {
+    updateFields.currentNextNumber = requireWholeNumber(currentNextNumber, 'Next number', 1, 9999999999);
+  }
   if (widthOfNumericalPart !== undefined) {
-    updateFields.widthOfNumericalPart = Math.min(10, Math.max(0, parseInt(widthOfNumericalPart, 10) || 0));
+    updateFields.widthOfNumericalPart = requireWholeNumber(widthOfNumericalPart, 'Number width', 0, 10);
   }
   if (prefillWithZero !== undefined) updateFields.prefillWithZero = !!prefillWithZero;
   if (restartPeriodicity !== undefined) updateFields.restartPeriodicity = restartPeriodicity;

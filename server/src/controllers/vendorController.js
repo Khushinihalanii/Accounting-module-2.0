@@ -1,4 +1,5 @@
 import { successResponse, errorResponse } from '../utils/response.js';
+import { hasEffectivePermission } from '../utils/branchAccess.js';
 import {
   createVendor as serviceCreateVendor,
   listVendors as serviceListVendors,
@@ -106,7 +107,9 @@ export async function updateVendor(req, res, next) {
     if (!companyId) {
       return errorResponse(res, 'Company ID is required.', 'VALIDATION_ERROR', 400);
     }
-    const vendor = await serviceUpdateVendor(companyId, id, req.body, req.user?._id);
+    const vendor = await serviceUpdateVendor(companyId, id, req.body, req.user?._id, {
+      canEditOpeningBalance: hasEffectivePermission(req, 'ledgers.update'),
+    });
     return successResponse(res, vendor, 'Vendor updated successfully.');
   } catch (error) {
     next(error);

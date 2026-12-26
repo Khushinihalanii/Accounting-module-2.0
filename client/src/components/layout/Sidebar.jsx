@@ -266,19 +266,19 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       label: 'Cash Receipt',
       path: '/transaction/accounts-receivable/cash-receipt',
       icon: Receipt,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Bank Receipt',
       path: '/transaction/accounts-receivable/bank-receipt',
       icon: Landmark,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Credit Note',
       path: '/transaction/accounts-receivable/credit-note',
       icon: FileMinus2,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Manual Bill Allocation',
@@ -299,19 +299,19 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       label: 'Cash Payment',
       path: '/transaction/accounts-payable/cash-payment',
       icon: Wallet,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Bank Payment',
       path: '/transaction/accounts-payable/bank-payment',
       icon: Landmark,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Debit Note',
       path: '/transaction/accounts-payable/debit-note',
       icon: FileMinus2,
-      permission: ['vouchers.create', 'vouchers.read', 'transactions.read', 'ledgers.read'],
+      permission: 'vouchers.create',
     },
     {
       label: 'Service Orders (SOR)',
@@ -334,7 +334,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       label: 'Banking & Reconciliation',
       path: '/accounting/banking',
       icon: Landmark,
-      permission: ['banking.read', 'ledgers.read', 'vouchers.read', 'reports.read'],
+      permission: ['banking.read', 'reports.read'],
     },
     {
       label: 'Credit Limits & Outstanding',
@@ -352,7 +352,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       label: 'Interest Calculation',
       path: '/accounting/interest-parameters',
       icon: Percent,
-      permission: ['interest_calculation.read', 'reports.read', 'ledgers.read'],
+      permission: ['interest_calculation.read', 'ledgers.read'],
     },
     {
       label: 'Budget Management',

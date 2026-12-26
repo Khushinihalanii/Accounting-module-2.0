@@ -1,18 +1,16 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
 import {
   listVouchers,
   getVoucher,
-  postVoucher,
-  cancelVoucher,
-  deleteDraftVoucher,
   deleteVoucher,
 } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { getVoucherDisplayLabel } from '../../utils/voucherUtils.js';
+import { describeVoucher, isProvisionalVoucherType, postDraftVoucher, saveWarnings } from '../../utils/voucherEntry.js';
 import VoucherFormModal from './VoucherFormModal.jsx';
 import VoucherDisplayModal from './VoucherDisplayModal.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
@@ -52,6 +50,8 @@ const CATEGORY_STYLES = {
   'Debit Note': { bg: '#fff1f2', text: '#e11d48', border: '#fecdd3' },
 };
 
+const PAGE_SIZE = 100;
+
 export default function VouchersPage() {
   const { selectedCompany } = useCompany();
   const { hasPermission, isSuperAdmin } = useAuth();
@@ -78,6 +78,16 @@ export default function VouchersPage() {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
 
+  // The page number belongs to one set of filters; changing a filter starts again at page 1
+  const filterKey = [selectedCompany?._id, selectedBranch?._id, searchTerm, selectedType, selectedStatus, selectedBranchFilter, fromDate, toDate].join('|');
+  const [pageState, setPageState] = useState({ filterKey: '', page: 1 });
+  const page = pageState.filterKey === filterKey ? pageState.page : 1;
+  const goToPage = (next) => setPageState({ filterKey, page: next });
+  const [total, setTotal] = useState(0);
+  const latestRequestRef = useRef(0);
+  const postLockRef = useRef(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+
   // Modals
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [displayModalOpen, setDisplayModalOpen] = useState(false);
@@ -88,13 +98,18 @@ export default function VouchersPage() {
   const canCreate = isSuperAdmin || hasPermission('vouchers.create');
   const canUpdate = isSuperAdmin || hasPermission('vouchers.update');
   const canDelete = isSuperAdmin || hasPermission('vouchers.delete');
+  const canPost = isSuperAdmin || hasPermission('vouchers.post');
+  const canCancel = isSuperAdmin || hasPermission('vouchers.cancel');
+  const canCorrect = canUpdate && canPost && (canCancel || hasPermission('vouchers.reverse'));
+  const canOverrideCredit = isSuperAdmin || hasPermission('credit_limits.override');
 
   const fetchVouchers = useCallback(async () => {
     if (!selectedCompany?._id) return;
+    const request = ++latestRequestRef.current;
     setLoading(true);
     setError(null);
     try {
-      const params = { limit: 100 };
+      const params = { limit: PAGE_SIZE, page };
       if (selectedType !== 'ALL') params.voucherType = selectedType;
       if (selectedStatus !== 'ALL') params.status = selectedStatus;
       if (fromDate) params.fromDate = fromDate;
@@ -107,18 +122,23 @@ export default function VouchersPage() {
         listVoucherTypes(selectedCompany._id, { limit: 100 }),
       ]);
 
+      if (request !== latestRequestRef.current) return;
       const vData = vRes.data || vRes;
       setVouchers(vData.vouchers || []);
+      setTotal(vData.pagination?.total ?? (vData.vouchers || []).length);
+      const lastPage = Math.max(1, vData.pagination?.totalPages || 1);
+      if (page > lastPage) goToPage(lastPage);
       if (vData.stats) setStats(vData.stats);
 
       const vtData = vtRes.data || vtRes;
       setVoucherTypes(vtData.voucherTypes || []);
     } catch (err) {
+      if (request !== latestRequestRef.current) return;
       setError(err.response?.data?.error?.message || err.message || 'Failed to load vouchers');
     } finally {
-      setLoading(false);
+      if (request === latestRequestRef.current) setLoading(false);
     }
-  }, [selectedCompany, selectedType, selectedStatus, selectedBranchFilter, selectedBranch, fromDate, toDate, searchTerm]);
+  }, [selectedCompany, selectedType, selectedStatus, selectedBranchFilter, selectedBranch, fromDate, toDate, searchTerm, page]);
 
   useEffect(() => {
     fetchVouchers();
@@ -149,6 +169,15 @@ export default function VouchersPage() {
     }
   };
 
+  // The entry pages send posted vouchers here to be corrected
+  const correctId = searchParams.get('correct');
+  useEffect(() => {
+    if (!correctId || !selectedCompany?._id) return;
+    setSearchParams({}, { replace: true });
+    if (canCorrect) handleOpenEdit({ _id: correctId });
+    else notify.error('You do not have permission to correct posted vouchers.');
+  }, [correctId, selectedCompany?._id]);
+
   const handleOpenDisplay = async (v) => {
     try {
       const res = await getVoucher(selectedCompany._id, v._id);
@@ -178,19 +207,30 @@ export default function VouchersPage() {
   };
 
   const handlePostDirect = async (v) => {
+    if (postLockRef.current) return;
+    postLockRef.current = true;
     try {
-      await postVoucher(selectedCompany._id, v._id);
-      notify.success(`Voucher "${v.voucherNumber}" posted successfully.`);
+      const result = await postDraftVoucher(selectedCompany._id, v._id, canOverrideCredit);
+      notify.success(`${describeVoucher(v)} posted.`);
+      const warnings = saveWarnings(result);
+      if (warnings) notify.warning(warnings, { duration: 12000 });
       fetchVouchers();
     } catch (err) {
-      notify.error(err.response?.data?.error?.message || err.message || 'Failed to post voucher');
+      notify.error(err.message || 'Failed to post voucher');
+    } finally {
+      postLockRef.current = false;
     }
   };
+
+  const hasFilters = Boolean(
+    searchTerm || selectedType !== 'ALL' || selectedStatus !== 'ALL' || selectedBranchFilter !== 'ALL' || fromDate || toDate
+  );
 
   const handleResetFilters = () => {
     setSearchTerm('');
     setSelectedType('ALL');
     setSelectedStatus('ALL');
+    setSelectedBranchFilter('ALL');
     setFromDate('');
     setToDate('');
   };
@@ -296,7 +336,7 @@ export default function VouchersPage() {
             />
             <input
               type="text"
-              placeholder="Search voucher no, ref, narration..."
+              placeholder="Search voucher no, party, ledger, ref, narration..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               style={{
@@ -402,7 +442,7 @@ export default function VouchersPage() {
           />
         </div>
 
-        {(searchTerm || selectedType !== 'ALL' || selectedStatus !== 'ALL' || selectedBranchFilter !== 'ALL' || fromDate || toDate) && (
+        {hasFilters && (
           <button
             type="button"
             className="btn btn-secondary"
@@ -485,12 +525,14 @@ export default function VouchersPage() {
             <FileText size={28} />
           </div>
           <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#1e293b' }}>
-            No vouchers recorded yet
+            {hasFilters ? 'No vouchers match these filters' : 'No vouchers recorded yet'}
           </div>
           <p style={{ fontSize: '0.85rem', color: '#64748b', maxWidth: '420px', margin: 0 }}>
-            Start recording business transactions with our double-entry voucher entry module.
+            {hasFilters
+              ? 'Change the search text or the filters above, or use Reset Filters to see every voucher.'
+              : 'Start recording business transactions with our double-entry voucher entry module.'}
           </p>
-          {canCreate && (
+          {canCreate && !hasFilters && (
             <button
               type="button"
               className="btn btn-primary"
@@ -508,12 +550,12 @@ export default function VouchersPage() {
             <table className="vouchers-table">
               <colgroup>
                 <col style={{ width: '106px' }} />
-                <col style={{ width: '120px' }} />
-                <col style={{ width: '176px' }} />
-                <col style={{ width: '140px' }} />
+                <col style={{ width: '112px' }} />
+                <col style={{ width: '156px' }} />
+                <col style={{ width: '116px' }} />
                 <col />
-                <col style={{ width: '172px' }} />
-                <col style={{ width: '96px' }} />
+                <col style={{ width: '150px' }} />
+                <col style={{ width: '122px' }} />
                 <col style={{ width: '122px' }} />
               </colgroup>
               <thead>
@@ -534,6 +576,7 @@ export default function VouchersPage() {
                   const catStyle = CATEGORY_STYLES[category] || { bg: '#f1f5f9', text: '#475569', border: '#cbd5e1' };
                   const isPosted = v.status === 'posted';
                   const isDraft = v.status === 'draft';
+                  const isProvisional = isDraft && isProvisionalVoucherType(v.voucherType);
                   const isCancelled = v.status === 'cancelled';
 
                   // Format particulars preview: e.g. "Rent Expenses A/c [Dr] / HDFC Bank [Cr]"
@@ -647,7 +690,7 @@ export default function VouchersPage() {
                             border: `1px solid ${isPosted ? '#a7f3d0' : isDraft ? '#fde68a' : '#fecaca'}`,
                           }}
                         >
-                          {v.status}
+                          {isProvisional ? 'provisional' : v.status}
                         </span>
                       </td>
 
@@ -672,7 +715,7 @@ export default function VouchersPage() {
                           </button>
 
                           {/* Edit Voucher (Draft or Posted correction via reversal/repost) */}
-                          {!isCancelled && canUpdate && (
+                          {(isDraft ? canUpdate : isPosted && canCorrect) && (
                             <button
                               type="button"
                               onClick={() => handleOpenEdit(v)}
@@ -684,15 +727,15 @@ export default function VouchersPage() {
                                 padding: '0.22rem',
                                 borderRadius: '4px',
                               }}
-                              title="Edit Voucher"
-                              aria-label="Edit Voucher"
+                              title={isPosted ? 'Correct Voucher (reverse and post again)' : 'Edit Voucher'}
+                              aria-label={isPosted ? 'Correct Voucher' : 'Edit Voucher'}
                             >
                               <Edit2 size={16} />
                             </button>
                           )}
 
                           {/* Post Draft Directly */}
-                          {isDraft && canCreate && (
+                          {isDraft && canPost && !isProvisional && (
                             <button
                               type="button"
                               onClick={() => handlePostDirect(v)}
@@ -736,6 +779,41 @@ export default function VouchersPage() {
               </tbody>
             </table>
           </div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.75rem',
+              padding: '0.75rem 1rem',
+              borderTop: '1px solid #e2e8f0',
+              fontSize: '0.82rem',
+              color: '#475569',
+            }}
+          >
+            <span>
+              Showing {(page - 1) * PAGE_SIZE + 1}–{(page - 1) * PAGE_SIZE + vouchers.length} of {total} vouchers
+            </span>
+            {total > PAGE_SIZE && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <button type="button" className="btn btn-secondary" disabled={page <= 1} onClick={() => goToPage(page - 1)}>
+                  Previous
+                </button>
+                <span>
+                  Page {page} of {Math.ceil(total / PAGE_SIZE)}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={page * PAGE_SIZE >= total}
+                  onClick={() => goToPage(page + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -750,14 +828,7 @@ export default function VouchersPage() {
           companyId={selectedCompany?._id}
           selectedCompany={selectedCompany}
           initialVoucher={editingVoucher}
-          onSuccess={(savedVoucher, warnings) => {
-            fetchVouchers();
-            if (warnings && warnings.length > 0) {
-              notify.warning(
-                `Voucher ${savedVoucher?.voucherNumber || ''} posted successfully. Notice: ${warnings.length} budget limit(s) were exceeded.`
-              );
-            }
-          }}
+          onSuccess={() => fetchVouchers()}
         />
       )}
 
@@ -772,9 +843,11 @@ export default function VouchersPage() {
           voucher={selectedVoucher}
           companyId={selectedCompany?._id}
           selectedCompany={selectedCompany}
-          canPost={isSuperAdmin || hasPermission('vouchers.post') || canCreate}
-          canCancel={isSuperAdmin || hasPermission('vouchers.cancel') || canDelete}
+          canPost={canPost}
+          canCancel={canCancel}
           canUpdate={canUpdate}
+          canCorrect={canCorrect}
+          canOverrideCredit={canOverrideCredit}
           onEdit={(v) => {
             setEditingVoucher(v);
             setFormModalOpen(true);

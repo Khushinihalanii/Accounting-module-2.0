@@ -7,11 +7,13 @@ import Voucher from '../models/Voucher.js';
 import Transaction from '../models/Transaction.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import AuditLog from '../models/AuditLog.js';
-import { processAndValidateEntries } from './voucherService.js';
-import { checkCreditLimit, recordCreditLimitOverride, getOutstandingReport } from './outstandingService.js';
+import { cancelVoucher, processAndValidateEntries, resolveRequestedStatus } from './voucherService.js';
+import { getOutstandingReport } from './outstandingService.js';
+import { enforceCreditLimits, recordCreditLimitOverride } from './creditLimitService.js';
 import { checkVoucherBudgetImpact } from './budgetService.js';
 import { validateNarration } from '../utils/narrationValidator.js';
 import { escapeRegex } from '../utils/regex.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
 import {
   round2,
   resolveSupplyType,
@@ -25,7 +27,57 @@ import {
   sanitizeAttachment,
   runAtomicTransaction,
   enrichDocumentsWithSettlementStatus,
+  resolveCounterLedger,
+  assertItemLedgers,
+  groupItemsByLedger,
+  inheritDraftSupply,
+  resolveDueDate,
+  assertVoucherNumberFree,
+  trailingNumber,
 } from './invoiceBillingHelper.js';
+
+const SOURCE_DOCUMENT = 'receivableInvoice';
+
+async function enforceInvoiceCreditLimit(companyId, { customerLedger, totalAmount, invoiceDate, data }) {
+  return enforceCreditLimits(
+    companyId,
+    [{ ledger: customerLedger._id, type: 'Dr', amount: totalAmount }],
+    {
+      voucherDate: invoiceDate,
+      override: {
+        requested: Boolean(data.overrideCreditLimit),
+        reason: data.overrideReason,
+        permitted: data.canOverrideCreditLimit === true,
+      },
+    }
+  );
+}
+
+async function recordInvoiceOverrides(companyId, { overrides, invoice, voucherTypeId, userId }) {
+  for (const { ledgerId, amount, check, reason } of overrides) {
+    try {
+      await recordCreditLimitOverride(
+        companyId,
+        {
+          ledgerId,
+          voucherId: invoice.voucher,
+          voucherNumber: invoice.invoiceNumber,
+          voucherTypeId,
+          voucherDate: invoice.invoiceDate,
+          voucherAmount: amount,
+          creditLimit: check.creditLimit,
+          currentOutstanding: check.currentOutstanding,
+          projectedOutstanding: check.projectedOutstanding,
+          exceededAmount: check.exceededAmount,
+          overrideReason: reason,
+        },
+        userId
+      );
+    } catch (e) {
+      console.warn('Credit limit override log warning:', e.message);
+    }
+  }
+}
 
 function formatPartyAddress(customerMaster, customerLedger) {
   if (customerMaster) {
@@ -129,24 +181,16 @@ async function buildInvoiceVoucherEntries({
   });
 
   // 2. Credit Sales / Income Ledger(s) grouped by row-level or header salesLedger
-  const salesByLedger = new Map();
-  for (const item of processedItems) {
-    const targetSalesId = (item.salesLedger || salesLedger._id).toString();
-    salesByLedger.set(targetSalesId, round2((salesByLedger.get(targetSalesId) || 0) + item.taxableAmount));
-  }
-
-  for (const [sLedgerId, amt] of salesByLedger.entries()) {
-    if (amt > 0) {
-      entries.push({
-        ledger: sLedgerId,
-        type: 'Cr',
-        amount: amt,
-        narration: `Sales / Income for Invoice #${invoiceNumber}`,
-        hsnCode: processedItems[0]?.hsnSacCode || '',
-        gstRate: processedItems[0]?.gstRate || 0,
-        taxAmount: round2(cgstTotal + sgstTotal + igstTotal),
-      });
-    }
+  for (const row of groupItemsByLedger(processedItems, 'salesLedger', salesLedger._id)) {
+    entries.push({
+      ledger: row.ledgerId,
+      type: 'Cr',
+      amount: row.amount,
+      narration: `Sales / Income for Invoice #${invoiceNumber}`,
+      hsnCode: row.hsnCode,
+      gstRate: row.gstRate,
+      taxAmount: row.taxAmount,
+    });
   }
 
   // 3. Other Charges (if > 0)
@@ -248,6 +292,10 @@ export async function getNextReceivableInvoiceNumber(companyId, branchId = null,
  * Create a new Receivable Invoice (Draft or Posted).
  */
 export async function createReceivableInvoice(companyId, data, userId = null) {
+  return withCompanyBooksLock(companyId, () => createReceivableInvoiceLocked(companyId, data, userId));
+}
+
+async function createReceivableInvoiceLocked(companyId, data, userId) {
   const idempotencyKey = String(data.idempotencyKey || '').trim();
   if (idempotencyKey) {
     const existing = await ReceivableInvoice.findOne({ company: companyId, idempotencyKey })
@@ -261,27 +309,13 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
     }
   }
 
-  const targetStatus = data.status === 'draft' ? 'draft' : 'posted';
+  const targetStatus = resolveRequestedStatus(data.status);
   const branchId = data.branch || null;
   const { company, branch, parsedDate: invoiceDate } = await validateCompanyBranchAndDate(
     companyId,
     branchId,
     data.invoiceDate
   );
-
-  const dueDate = data.dueDate ? new Date(data.dueDate) : new Date(invoiceDate.getTime());
-  if (isNaN(dueDate.getTime())) {
-    const err = new Error('Invalid due date provided.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
-  }
-  if (dueDate < invoiceDate) {
-    const err = new Error('Due date cannot be earlier than the invoice date.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
-  }
 
   const narrationCheck = validateNarration(data.narration || '');
   if (!narrationCheck.isValid) {
@@ -296,24 +330,10 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
     data.customerLedger
   );
 
-  if (!data.salesLedger || !mongoose.Types.ObjectId.isValid(data.salesLedger)) {
-    const err = new Error('Valid Sales / Income ledger selection is required.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
-  }
-  const salesLedger = await Ledger.findOne({ _id: data.salesLedger, company: companyId }).lean();
-  if (!salesLedger) {
-    const err = new Error('Selected Sales / Income ledger not found in this company.');
-    err.code = 'LEDGER_NOT_FOUND';
-    err.statusCode = 404;
-    throw err;
-  }
-
-  let otherChargesLedger = null;
-  if (data.otherChargesLedger && mongoose.Types.ObjectId.isValid(data.otherChargesLedger)) {
-    otherChargesLedger = await Ledger.findOne({ _id: data.otherChargesLedger, company: companyId }).lean();
-  }
+  const dueDate = resolveDueDate(data.dueDate, invoiceDate, customerLedger.defaultCreditPeriod, 'invoice');
+  const salesLedger = await resolveCounterLedger(companyId, data.salesLedger, 'Sales / Income', { required: true });
+  const otherChargesLedger = await resolveCounterLedger(companyId, data.otherChargesLedger, 'Other Charges');
+  await assertItemLedgers(companyId, data.items, 'salesLedger', 'Sales / Income');
 
   const partyGstin = customerMaster?.gstin || customerLedger.taxDetails?.gstin || '';
   const partyState = customerMaster?.state || customerLedger.mailingDetails?.state || '';
@@ -353,13 +373,11 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
   let numericalNumber = 0;
 
   if (!isAutoNumber) {
-    const match = invoiceNumber.match(/(\d+)$/);
-    numericalNumber = match ? parseInt(match[1], 10) : 0;
+    numericalNumber = trailingNumber(invoiceNumber);
 
     const dupInv = await ReceivableInvoice.findOne({
       company: companyId,
       invoiceNumber,
-      status: { $ne: 'cancelled' },
     })
       .collation({ locale: 'en', strength: 2 })
       .lean();
@@ -370,21 +388,7 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
       throw err;
     }
 
-    const dupVoucher = await Voucher.findOne({
-      company: companyId,
-      branch: branchId || null,
-      voucherType: salesVoucherType._id,
-      voucherNumber: invoiceNumber,
-      status: { $ne: 'cancelled' },
-    })
-      .collation({ locale: 'en', strength: 2 })
-      .lean();
-    if (dupVoucher) {
-      const err = new Error(`Voucher number "${invoiceNumber}" already exists for Sales vouchers.`);
-      err.code = 'DUPLICATE_VOUCHER_NUMBER';
-      err.statusCode = 409;
-      throw err;
-    }
+    await assertVoucherNumberFree(companyId, branchId, salesVoucherType, invoiceNumber);
   }
 
   const sanitizedAttachment = sanitizeAttachment(data.attachment);
@@ -396,25 +400,14 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
     data.shippingAddress !== undefined ? String(data.shippingAddress || '').trim() : resolvedBillingAddress;
 
   // Credit Limit enforcement when posting
-  let creditLimitWarnings = [];
-  let overrideCheck = null;
-  if (targetStatus === 'posted' && customerLedger.creditLimit > 0) {
-    const clCheck = await checkCreditLimit(companyId, customerLedger._id, calc.totalAmount, invoiceDate);
-    if (clCheck.requiresOverride) {
-      if (data.overrideCreditLimit && String(data.overrideReason || '').trim()) {
-        overrideCheck = { check: clCheck, reason: String(data.overrideReason).trim() };
-      } else {
-        const err = new Error(
-          `Credit limit exceeded for "${clCheck.ledgerName}". Limit: ₹${clCheck.creditLimit}, Current Outstanding: ₹${clCheck.currentOutstanding}, Projected: ₹${clCheck.projectedOutstanding}, Exceeded by: ₹${clCheck.exceededAmount}.`
-        );
-        err.code = 'CREDIT_LIMIT_EXCEEDED';
-        err.statusCode = 400;
-        err.creditLimitDetails = clCheck;
-        throw err;
-      }
-    } else if (clCheck.warning) {
-      creditLimitWarnings.push(clCheck);
-    }
+  let credit = { warnings: [], overrides: [] };
+  if (targetStatus === 'posted') {
+    credit = await enforceInvoiceCreditLimit(companyId, {
+      customerLedger,
+      totalAmount: calc.totalAmount,
+      invoiceDate,
+      data,
+    });
   }
 
   // Atomic save of Invoice + Sales Voucher + Transaction (retries auto-number on rare concurrent duplicate)
@@ -571,8 +564,8 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
           voucher: savedVoucherId,
           voucherNumber: savedVoucherNumber,
           idempotencyKey,
-          overrideCreditLimit: Boolean(overrideCheck),
-          overrideReason: overrideCheck?.reason || '',
+          overrideCreditLimit: credit.overrides.length > 0,
+          overrideReason: credit.overrides[0]?.reason || '',
           postedAt: targetStatus === 'posted' ? new Date() : null,
           postedBy: targetStatus === 'posted' ? userId : null,
           createdBy: userId,
@@ -592,29 +585,12 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
 
   const processedEntries = finalProcessedEntries;
 
-  if (targetStatus === 'posted' && overrideCheck) {
-    try {
-      await recordCreditLimitOverride(
-        companyId,
-        {
-          ledgerId: customerLedger._id,
-          voucherId: savedInvoice.voucher,
-          voucherNumber: savedInvoice.invoiceNumber,
-          voucherTypeId: salesVoucherType._id,
-          voucherDate: invoiceDate,
-          voucherAmount: calc.totalAmount,
-          creditLimit: overrideCheck.check.creditLimit,
-          currentOutstanding: overrideCheck.check.currentOutstanding,
-          projectedOutstanding: overrideCheck.check.projectedOutstanding,
-          exceededAmount: overrideCheck.check.exceededAmount,
-          overrideReason: overrideCheck.reason,
-        },
-        userId
-      );
-    } catch (e) {
-      console.warn('Credit limit override log warning:', e.message);
-    }
-  }
+  await recordInvoiceOverrides(companyId, {
+    overrides: credit.overrides,
+    invoice: savedInvoice,
+    voucherTypeId: salesVoucherType._id,
+    userId,
+  });
 
   let budgetWarnings = [];
   if (targetStatus === 'posted') {
@@ -630,7 +606,7 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
   }
 
   const result = await getReceivableInvoiceById(companyId, savedInvoice._id);
-  result.creditLimitWarnings = creditLimitWarnings;
+  result.creditLimitWarnings = credit.warnings;
   result.budgetWarnings = budgetWarnings;
   return result;
 }
@@ -639,6 +615,10 @@ export async function createReceivableInvoice(companyId, data, userId = null) {
  * Update a draft Receivable Invoice (and optionally post it).
  */
 export async function updateReceivableInvoice(companyId, invoiceId, data, userId = null) {
+  return withCompanyBooksLock(companyId, () => updateReceivableInvoiceLocked(companyId, invoiceId, data, userId));
+}
+
+async function updateReceivableInvoiceLocked(companyId, invoiceId, data, userId) {
   const existing = await ReceivableInvoice.findOne({ _id: invoiceId, company: companyId });
   if (!existing) {
     const err = new Error('Receivable invoice not found.');
@@ -656,7 +636,7 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
 
   // Delete draft safely and recreate/update cleanly or update in place:
   // Updating in place preserves _id while running full validation & posting if status === 'posted'
-  const targetStatus = data.status === 'posted' ? 'posted' : 'draft';
+  const targetStatus = data.status ? resolveRequestedStatus(data.status) : 'draft';
   const branchId = data.branch !== undefined ? (data.branch || null) : existing.branch;
   const { company, branch, parsedDate: invoiceDate } = await validateCompanyBranchAndDate(
     companyId,
@@ -685,31 +665,35 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
     data.customerLedger || existing.customerLedger
   );
 
-  const salesLedgerId = data.salesLedger || existing.salesLedger;
-  const salesLedger = await Ledger.findOne({ _id: salesLedgerId, company: companyId }).lean();
-  if (!salesLedger) {
-    const err = new Error('Selected Sales / Income ledger not found.');
-    err.code = 'LEDGER_NOT_FOUND';
-    err.statusCode = 404;
-    throw err;
-  }
-
-  let otherChargesLedger = null;
-  const ocLedgerId = data.otherChargesLedger !== undefined ? data.otherChargesLedger : existing.otherChargesLedger;
-  if (ocLedgerId && mongoose.Types.ObjectId.isValid(ocLedgerId)) {
-    otherChargesLedger = await Ledger.findOne({ _id: ocLedgerId, company: companyId }).lean();
-  }
+  const salesLedger = await resolveCounterLedger(
+    companyId,
+    data.salesLedger || existing.salesLedger,
+    'Sales / Income',
+    { required: true }
+  );
+  const otherChargesLedger = await resolveCounterLedger(
+    companyId,
+    data.otherChargesLedger !== undefined ? data.otherChargesLedger : existing.otherChargesLedger,
+    'Other Charges'
+  );
+  await assertItemLedgers(companyId, data.items || existing.items, 'salesLedger', 'Sales / Income');
 
   const partyGstin = customerMaster?.gstin || customerLedger.taxDetails?.gstin || '';
   const partyState = customerMaster?.state || customerLedger.mailingDetails?.state || '';
+  const draftSupply = inheritDraftSupply(
+    existing,
+    data,
+    String(customerLedger._id) !== String(existing.customerLedger) ||
+      String(branchId || '') !== String(existing.branch || '')
+  );
   const supplyMeta = resolveSupplyType({
     companyState: company.state,
     companyGstin: company.gstNumber || company.gstin,
     branchState: branch?.state,
     branchGstin: branch?.gstin,
-    partyState: data.placeOfSupplyState || partyState,
+    partyState: draftSupply.placeOfSupplyState || partyState,
     partyGstin,
-    explicitSupplyType: data.supplyType || existing.supplyType,
+    explicitSupplyType: draftSupply.supplyType,
   });
 
   const calc = await computeLineItemsAndTaxes({
@@ -720,6 +704,7 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
     supplyType: supplyMeta.supplyType,
     otherCharges: data.otherCharges !== undefined ? data.otherCharges : existing.otherCharges,
     roundOff: data.roundOff !== undefined ? data.roundOff : existing.roundOff,
+    savedGstConfigIds: [existing.gstConfiguration, ...existing.items.map((item) => item.gstConfiguration)],
   });
 
   if (targetStatus === 'posted' && calc.totalAmount <= 0) {
@@ -736,7 +721,6 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
     _id: { $ne: existing._id },
     company: companyId,
     invoiceNumber,
-    status: { $ne: 'cancelled' },
   })
     .collation({ locale: 'en', strength: 2 })
     .lean();
@@ -746,12 +730,22 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
     err.statusCode = 409;
     throw err;
   }
+  await assertVoucherNumberFree(companyId, branchId, salesVoucherType, invoiceNumber);
+  const numericalNumber =
+    invoiceNumber === existing.invoiceNumber ? existing.numericalNumber || 0 : trailingNumber(invoiceNumber);
 
   let processedEntries = [];
   let totalDebit = 0;
   let totalCredit = 0;
+  let credit = { warnings: [], overrides: [] };
 
   if (targetStatus === 'posted') {
+    credit = await enforceInvoiceCreditLimit(companyId, {
+      customerLedger,
+      totalAmount: calc.totalAmount,
+      invoiceDate,
+      data,
+    });
     const rawEntries = await buildInvoiceVoucherEntries({
       companyId,
       customerLedger,
@@ -788,7 +782,7 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
         branch: branchId || null,
         voucherType: salesVoucherType._id,
         voucherNumber: invoiceNumber,
-        numericalNumber: existing.numericalNumber || 0,
+        numericalNumber,
         date: invoiceDate,
         referenceNumber: refNum,
         referenceDate: invoiceDate,
@@ -814,6 +808,8 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
       existing.voucherNumber = savedVoucher.voucherNumber;
       existing.postedAt = new Date();
       existing.postedBy = userId;
+      existing.overrideCreditLimit = credit.overrides.length > 0;
+      existing.overrideReason = credit.overrides[0]?.reason || '';
 
       await Transaction.create(
         [
@@ -835,6 +831,7 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
 
     existing.branch = branchId || null;
     existing.invoiceNumber = invoiceNumber;
+    existing.numericalNumber = numericalNumber;
     existing.invoiceDate = invoiceDate;
     existing.financialYear = getFinancialYearLabel(invoiceDate, company.financialYearFrom);
     existing.dueDate = dueDate;
@@ -886,13 +883,26 @@ export async function updateReceivableInvoice(companyId, invoiceId, data, userId
     await existing.save(session ? { session } : {});
   });
 
-  return await getReceivableInvoiceById(companyId, existing._id);
+  await recordInvoiceOverrides(companyId, {
+    overrides: credit.overrides,
+    invoice: existing,
+    voucherTypeId: salesVoucherType._id,
+    userId,
+  });
+
+  const result = await getReceivableInvoiceById(companyId, existing._id);
+  result.creditLimitWarnings = credit.warnings;
+  return result;
 }
 
 /**
  * Post an existing Draft Receivable Invoice (idempotent & concurrency-safe if clicked repeatedly).
  */
 export async function postReceivableInvoice(companyId, invoiceId, userId = null, overrideData = {}) {
+  return withCompanyBooksLock(companyId, () => postReceivableInvoiceLocked(companyId, invoiceId, userId, overrideData));
+}
+
+async function postReceivableInvoiceLocked(companyId, invoiceId, userId, overrideData) {
   if (!mongoose.Types.ObjectId.isValid(invoiceId)) {
     const err = new Error('Invalid invoice ID.');
     err.code = 'INVALID_ID';
@@ -960,6 +970,7 @@ export async function postReceivableInvoice(companyId, invoiceId, userId = null,
         status: 'posted',
         overrideCreditLimit: overrideData.overrideCreditLimit,
         overrideReason: overrideData.overrideReason,
+        canOverrideCreditLimit: overrideData.canOverrideCreditLimit === true,
       },
       userId
     );
@@ -971,10 +982,23 @@ export async function postReceivableInvoice(companyId, invoiceId, userId = null,
   }
 }
 
+/** Cancels the invoice's voucher, which also frees receipts and advances settled against it. */
+async function takeInvoiceVoucherOutOfBooks(companyId, invoice, reason, userId) {
+  if (!invoice.voucher) return;
+  const active = await Voucher.exists({ _id: invoice.voucher, company: companyId, status: { $ne: 'cancelled' } });
+  if (active) {
+    await cancelVoucher(companyId, invoice.voucher, reason, userId, { sourceDocument: SOURCE_DOCUMENT });
+  }
+}
+
 /**
- * Cancel a Receivable Invoice and atomically cancel its linked Sales Voucher & Transaction.
+ * Cancel a Receivable Invoice together with its linked Sales Voucher & Transaction.
  */
 export async function cancelReceivableInvoice(companyId, invoiceId, reason, userId = null) {
+  return withCompanyBooksLock(companyId, () => cancelReceivableInvoiceLocked(companyId, invoiceId, reason, userId));
+}
+
+async function cancelReceivableInvoiceLocked(companyId, invoiceId, reason, userId) {
   if (!reason || !String(reason).trim()) {
     const err = new Error('Cancellation reason is required.');
     err.code = 'CANCELLATION_REASON_REQUIRED';
@@ -997,37 +1021,14 @@ export async function cancelReceivableInvoice(companyId, invoiceId, reason, user
     throw err;
   }
 
-  await runAtomicTransaction(async (session) => {
-    const now = new Date();
-    invoice.status = 'cancelled';
-    invoice.cancelledAt = now;
-    invoice.cancelledBy = userId;
-    invoice.cancellationReason = String(reason).trim();
-    invoice.updatedBy = userId;
-    await invoice.save(session ? { session } : {});
+  await takeInvoiceVoucherOutOfBooks(companyId, invoice, String(reason).trim(), userId);
 
-    if (invoice.voucher) {
-      await Voucher.updateOne(
-        { _id: invoice.voucher, company: companyId },
-        {
-          $set: {
-            status: 'cancelled',
-            cancelledAt: now,
-            cancelledBy: userId,
-            cancellationReason: String(reason).trim(),
-            updatedBy: userId,
-          },
-        },
-        session ? { session } : {}
-      );
-
-      await Transaction.updateMany(
-        { company: companyId, referenceNumber: invoice.invoiceNumber },
-        { $set: { status: 'cancelled' } },
-        session ? { session } : {}
-      );
-    }
-  });
+  invoice.status = 'cancelled';
+  invoice.cancelledAt = new Date();
+  invoice.cancelledBy = userId;
+  invoice.cancellationReason = String(reason).trim();
+  invoice.updatedBy = userId;
+  await invoice.save();
 
   return await getReceivableInvoiceById(companyId, invoice._id);
 }
@@ -1036,6 +1037,12 @@ export async function cancelReceivableInvoice(companyId, invoiceId, reason, user
  * Delete a Draft Receivable Invoice. Posted or cancelled invoices cannot be deleted by regular users.
  */
 export async function deleteReceivableInvoice(companyId, invoiceId, isSuperAdmin = false, userId = null) {
+  return withCompanyBooksLock(companyId, () =>
+    deleteReceivableInvoiceLocked(companyId, invoiceId, isSuperAdmin, userId)
+  );
+}
+
+async function deleteReceivableInvoiceLocked(companyId, invoiceId, isSuperAdmin, userId) {
   const invoice = await ReceivableInvoice.findOne({ _id: invoiceId, company: companyId });
   if (!invoice) {
     const err = new Error('Receivable invoice not found.');
@@ -1051,11 +1058,21 @@ export async function deleteReceivableInvoice(companyId, invoiceId, isSuperAdmin
     throw err;
   }
 
+  await takeInvoiceVoucherOutOfBooks(companyId, invoice, 'Invoice deleted', userId);
+  const voucher = invoice.voucher
+    ? await Voucher.findOne({ _id: invoice.voucher, company: companyId }).select('branch voucherType voucherNumber').lean()
+    : null;
+
   await runAtomicTransaction(async (session) => {
-    if (invoice.voucher) {
-      await Voucher.deleteOne({ _id: invoice.voucher, company: companyId }, session ? { session } : {});
+    if (voucher) {
+      await Voucher.deleteOne({ _id: voucher._id, company: companyId }, session ? { session } : {});
       await Transaction.deleteMany(
-        { company: companyId, referenceNumber: invoice.invoiceNumber },
+        {
+          company: companyId,
+          branch: voucher.branch || null,
+          voucherType: voucher.voucherType,
+          referenceNumber: voucher.voucherNumber,
+        },
         session ? { session } : {}
       );
     }
@@ -1206,12 +1223,12 @@ export async function listReceivableInvoices(companyId, query = {}, branchContex
   );
 
   const tabCounts = {
-    ALL: enriched.filter((d) => d.status !== 'cancelled').length,
+    ALL: enriched.filter((d) => d.paymentStatus !== 'Cancelled').length,
     PENDING: enriched.filter((d) => d.status === 'posted' && (d.paymentStatus === 'Pending' || d.paymentStatus === 'Partial')).length,
     OVERDUE: enriched.filter((d) => d.status === 'posted' && d.paymentStatus === 'Overdue').length,
     SETTLED: enriched.filter((d) => d.status === 'posted' && d.paymentStatus === 'Paid').length,
     DRAFT: enriched.filter((d) => d.status === 'draft').length,
-    CANCELLED: enriched.filter((d) => d.status === 'cancelled').length,
+    CANCELLED: enriched.filter((d) => d.paymentStatus === 'Cancelled').length,
   };
 
   // Apply tab & status filters
@@ -1228,7 +1245,7 @@ export async function listReceivableInvoices(companyId, query = {}, branchContex
   } else if (upperTab === 'DRAFT') {
     filtered = filtered.filter((d) => d.status === 'draft');
   } else if (upperTab === 'CANCELLED') {
-    filtered = filtered.filter((d) => d.status === 'cancelled');
+    filtered = filtered.filter((d) => d.paymentStatus === 'Cancelled');
   }
 
   if (upperStatus !== 'ALL') {
@@ -1243,7 +1260,7 @@ export async function listReceivableInvoices(companyId, query = {}, branchContex
     } else if (upperStatus === 'DRAFT') {
       filtered = filtered.filter((d) => d.status === 'draft');
     } else if (upperStatus === 'CANCELLED') {
-      filtered = filtered.filter((d) => d.status === 'cancelled');
+      filtered = filtered.filter((d) => d.paymentStatus === 'Cancelled');
     }
   }
 

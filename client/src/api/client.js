@@ -147,5 +147,6 @@ export async function apiRequest(endpoint, options = {}) {
     throw new ApiError(message, code, response.status, details);
   }
 
+  if (options.envelope) return data;
   return data && data.data !== undefined ? data.data : data;
 }

@@ -20,6 +20,7 @@ import {
   updateItemCategory as serviceUpdateItemCategory,
   deleteItemCategory as serviceDeleteItemCategory,
 } from '../services/inventoryService.js';
+import { getStockValues } from '../services/stockBalanceService.js';
 import StockItem from '../models/StockItem.js';
 import StockMovement from '../models/StockMovement.js';
 import Warehouse from '../models/Warehouse.js';
@@ -67,6 +68,7 @@ export async function getStockSummaryReport(req, res, next) {
       .sort({ name: 1 })
       .lean();
 
+    const stockValues = await getStockValues(companyId, items);
     const summary = items.map((item) => ({
       itemId: item._id,
       name: item.name,
@@ -79,7 +81,7 @@ export async function getStockSummaryReport(req, res, next) {
       standardSellingRate: item.standardSellingRate || 0,
       openingStock: item.openingStock || 0,
       currentStock: item.currentStock || 0,
-      stockValue: Math.round((item.currentStock * (item.standardPurchaseRate || item.openingRate || 0)) * 100) / 100,
+      stockValue: stockValues.get(String(item._id)) || 0,
     }));
 
     return successResponse(res, { items: summary });

@@ -9,7 +9,6 @@ import {
   updateVoucher,
   cancelVoucher,
   deleteDraftVoucher,
-  listVouchers,
   getVoucher,
 } from '../../api/vouchers.js';
 import { listVoucherTypes } from '../../api/voucherTypes.js';
@@ -19,6 +18,7 @@ import BillAllocationSection from '../../components/common/BillAllocationSection
 import AdvanceTdsCalculatorModal from '../../components/accounting/AdvanceTdsCalculatorModal.jsx';
 import { formatCurrency, formatINR, DEFAULT_CURRENCY_SYMBOL } from '../../utils/currency.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
 import {
   Landmark,
   CreditCard,
@@ -58,6 +58,20 @@ import {
   parseAmount,
 } from '../../utils/voucherBalancing.js';
 import { numberToWords } from '../../utils/numberToWords.js';
+import { todayInput } from '../../utils/localDate.js';
+import {
+  askCancelReason,
+  describeVoucher,
+  listPageVouchers,
+  matchesVoucherSearch,
+  saveBlockReason,
+  saveWarnings,
+  voucherPartyName,
+  voucherRights,
+} from '../../utils/voucherEntry.js';
+import { useVoucherSaveGuard } from '../../hooks/useVoucherSaveGuard.js';
+import AmountInput from '../../components/common/AmountInput.jsx';
+import LockedVoucherNotice from '../../components/common/LockedVoucherNotice.jsx';
 
 const BANK_PAYMENT_REFERENCES = [
   'DIRECT BANK PAYMENT',
@@ -75,7 +89,7 @@ const BANK_PAYMENT_REFERENCES = [
 export default function BankPaymentPage() {
   const navigate = useNavigate();
   const { selectedCompany } = useCompany();
-  const { selectedBranch, authorizedBranches = [] } = useBranch() || {};
+  const { selectedBranch, authorizedBranches = [], hasBranchesInCompany } = useBranch() || {};
   const { hasPermission, isSuperAdmin, user } = useAuth();
 
   // Reference metadata
@@ -93,8 +107,8 @@ export default function BankPaymentPage() {
   const [isManualNumberOverride, setIsManualNumberOverride] = useState(false);
   const [instrumentNo, setInstrumentNo] = useState('');
   const [payFavour, setPayFavour] = useState('');
-  const [voucherDate, setVoucherDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [refDate, setRefDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [voucherDate, setVoucherDate] = useState(todayInput);
+  const [refDate, setRefDate] = useState(todayInput);
   const [reference, setReference] = useState('DIRECT BANK PAYMENT');
   const [docValue, setDocValue] = useState('');
   const [narration, setNarration] = useState('');
@@ -103,6 +117,10 @@ export default function BankPaymentPage() {
   // Loaded existing voucher state (when viewing/editing)
   const [loadedVoucherId, setLoadedVoucherId] = useState(null);
   const [loadedVoucherStatus, setLoadedVoucherStatus] = useState(null);
+  const [loadedVoucherLabel, setLoadedVoucherLabel] = useState('');
+  const [loadedAllocation, setLoadedAllocation] = useState(null);
+  const [formKey, setFormKey] = useState(0);
+  const rights = voucherRights(hasPermission, { voucherId: loadedVoucherId, status: loadedVoucherStatus });
   const [billAllocationData, setBillAllocationData] = useState(null);
   const [isAdvanceTdsOpen, setIsAdvanceTdsOpen] = useState(false);
   const [advanceTdsMeta, setAdvanceTdsMeta] = useState(null);
@@ -173,6 +191,11 @@ export default function BankPaymentPage() {
     if (authorizedBranches.length === 1) return authorizedBranches[0]._id;
     return null;
   }, [branchId, selectedBranch, authorizedBranches]);
+  const needsBranch = !effectiveBranchId && Boolean(hasBranchesInCompany);
+  const branchName =
+    authorizedBranches.find((b) => b._id === effectiveBranchId)?.name ||
+    selectedBranch?.name ||
+    (needsBranch ? 'Select a branch' : 'Main Branch');
 
   // Financial Year string
   const fyString = useMemo(() => {
@@ -333,8 +356,7 @@ export default function BankPaymentPage() {
   }, [fetchVoucherNumber]);
 
   // Sync Doc Value with Row 1 Debit and Row 2 Credit if user types doc value first
-  const handleDocValueChange = (e) => {
-    const val = e.target.value;
+  const handleDocValueChange = (val) => {
     setDocValue(val);
     if (val && !isNaN(val) && parseFloat(val) > 0) {
       setRows((prev) => {
@@ -383,20 +405,23 @@ export default function BankPaymentPage() {
     setRows((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const blankRows = () => [
+    { id: 1, type: 'Dr', ledgerId: '', accountCode: '', accountHead: '', debit: '', credit: '' },
+    {
+      id: 2,
+      type: 'Cr',
+      ledgerId: currentBankLedger?._id || '',
+      accountCode: currentBankLedger?.code || '',
+      accountHead: currentBankLedger?.name || '',
+      debit: '',
+      credit: '',
+    },
+  ];
+
   const clearGrid = () => {
-    setRows([
-      { id: 1, type: 'Dr', ledgerId: '', accountCode: '', accountHead: '', debit: '', credit: '' },
-      {
-        id: 2,
-        type: 'Cr',
-        ledgerId: currentBankLedger?._id || '',
-        accountCode: currentBankLedger?.code || '',
-        accountHead: currentBankLedger?.name || '',
-        debit: '',
-        credit: '',
-      },
-    ]);
+    setRows(blankRows());
     setDocValue('');
+    setFormKey((key) => key + 1);
     setMessage(null);
   };
 
@@ -459,24 +484,25 @@ export default function BankPaymentPage() {
   const totals = useMemo(() => calculateVoucherTotals(rows), [rows]);
 
   // Load Existing Vouchers into View Modal
-  const handleOpenViewModal = async () => {
+  const loadPageVouchers = async (search) => {
     if (!selectedCompany?._id) return;
     try {
       setLoadingExisting(true);
-      setViewModalOpen(true);
-      const res = await listVouchers(selectedCompany._id, {
-        branchId: effectiveBranchId || undefined,
-        limit: 100,
-      });
-      const vList = res?.data?.vouchers || res?.vouchers || [];
-      // Filter for payment vouchers or general vouchers
-      setExistingVouchers(vList);
+      setExistingVouchers(
+        await listPageVouchers(selectedCompany._id, voucherTypes, { category: 'Payment', account: 'bank', search })
+      );
     } catch (err) {
-      console.error('Failed to retrieve existing vouchers:', err);
-      setMessage({ type: 'error', text: 'Failed to retrieve vouchers list.' });
+      setExistingVouchers([]);
+      setMessage({ type: 'error', text: err.message || 'Could not load the saved vouchers.' });
     } finally {
       setLoadingExisting(false);
     }
+  };
+
+  const handleOpenViewModal = () => {
+    setViewSearchQuery('');
+    setViewModalOpen(true);
+    loadPageVouchers();
   };
 
   // Load specific voucher into form
@@ -491,6 +517,10 @@ export default function BankPaymentPage() {
 
       setLoadedVoucherId(v._id);
       setLoadedVoucherStatus(v.status);
+      setLoadedVoucherLabel(describeVoucher(v));
+      setLoadedAllocation({ allocationMethod: v.allocationMethod, billAllocations: v.billAllocations || [] });
+      setIsManualNumberOverride(false);
+      setFormKey((key) => key + 1);
       setVoucherNumber(v.voucherNumber || '');
       setVoucherTypeId(v.voucherType?._id || v.voucherType || voucherTypeId);
       setVoucherDate(v.date ? new Date(v.date).toISOString().split('T')[0] : '');
@@ -533,27 +563,44 @@ export default function BankPaymentPage() {
   };
 
   // Reset form to blank / new voucher
-  const handleResetForm = () => {
+  const resetForm = () => {
+    if (loadedVoucherId) setVoucherTypeId('');
     setLoadedVoucherId(null);
     setLoadedVoucherStatus(null);
+    setLoadedVoucherLabel('');
+    setLoadedAllocation(null);
+    setBillAllocationData(null);
+    setIsManualNumberOverride(false);
+    setBranchId('');
     setAdvanceTdsMeta(null);
     setInstrumentNo('');
     setPayFavour('');
+    setReference('DIRECT BANK PAYMENT');
     setDocValue('');
     setNarration('');
-    setReference('DIRECT BANK PAYMENT');
-    setVoucherDate(new Date().toISOString().split('T')[0]);
-    setRefDate(new Date().toISOString().split('T')[0]);
-    setMessage(null);
-    clearGrid();
+    setVoucherDate(todayInput());
+    setRefDate(todayInput());
+    setRows(blankRows());
+    setFormKey((key) => key + 1);
+    renewIdempotencyKey();
     fetchVoucherNumber();
   };
 
+  const handleResetForm = () => {
+    resetForm();
+    setMessage(null);
+  };
+
   // Validate & Save Voucher (Draft or Posted)
-  const handleSave = async (isDraft = false) => {
+  const handleSave = (isDraft = false) => runLocked(async () => {
     const activeCompId = selectedCompany?._id || localStorage.getItem('fids_active_company_id');
     if (!activeCompId) {
       setMessage({ type: 'error', text: 'No active company selected. Please select a company.' });
+      return;
+    }
+    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows });
+    if (blocked) {
+      setMessage({ type: 'error', text: blocked });
       return;
     }
     if (!voucherTypeId) {
@@ -674,11 +721,13 @@ export default function BankPaymentPage() {
       if (isValidLoadedId) {
         result = await updateVoucher(activeCompId, loadedVoucherId, payload);
       } else {
-        result = await createVoucher(activeCompId, payload);
+        result = await createVoucher(activeCompId, { ...payload, idempotencyKey: idempotencyKeyRef.current });
       }
 
       const savedVoucher = result?.voucher || result?.data?.voucher || result?.data || result;
       const savedNum = savedVoucher?.voucherNumber || voucherNumber;
+      const warnings = saveWarnings(result);
+      if (warnings) notify.warning(warnings, { duration: 12000 });
 
       setMessage({
         type: 'success',
@@ -694,7 +743,7 @@ export default function BankPaymentPage() {
         totalCredit: totals.totalCredit,
         bankName: currentBankLedger?.name || 'Bank Account',
         companyName: selectedCompany.name,
-        branchName: authorizedBranches.find((b) => b._id === effectiveBranchId)?.name || 'Main Branch',
+        branchName,
         date: voucherDate,
         narration: narration.trim(),
         payFavour: payFavour.trim(),
@@ -708,44 +757,54 @@ export default function BankPaymentPage() {
         })),
       });
 
-      if (!loadedVoucherId) {
-        handleResetForm();
-      }
+      resetForm();
     } catch (err) {
       console.error('Failed to save Bank Payment voucher:', err);
       setMessage({ type: 'error', text: err.message || 'Failed to save voucher. Please check inputs and retry.' });
     } finally {
       setSubmitting(false);
     }
-  };
+  });
 
   // Delete / Cancel Voucher
-  const handleDeleteVoucher = async () => {
-    if (!loadedVoucherId) return;
-    const confirmMsg =
-      loadedVoucherStatus === 'draft'
-        ? `Are you sure you want to permanently delete draft voucher #${voucherNumber}?`
-        : `Are you sure you want to cancel posted voucher #${voucherNumber}? An audit cancellation entry will be recorded.`;
-
-    if (!window.confirm(confirmMsg)) return;
-
-    try {
-      setSubmitting(true);
-      if (loadedVoucherStatus === 'draft') {
-        await deleteDraftVoucher(selectedCompany._id, loadedVoucherId);
-        setMessage({ type: 'success', text: `Draft voucher #${voucherNumber} deleted permanently.` });
+  const handleDeleteVoucher = () =>
+    runLocked(async () => {
+      if (!rights.canRemove) return;
+      const isDraft = loadedVoucherStatus === 'draft';
+      let reason = null;
+      if (isDraft) {
+        if (!window.confirm(`Delete the draft ${loadedVoucherLabel}?`)) return;
       } else {
-        await cancelVoucher(selectedCompany._id, loadedVoucherId, 'Cancelled via Bank Payment screen by user');
-        setMessage({ type: 'success', text: `Voucher #${voucherNumber} cancelled successfully.` });
+        reason = askCancelReason(loadedVoucherLabel);
+        if (!reason) return;
       }
-      handleResetForm();
-    } catch (err) {
-      console.error('Failed to delete/cancel voucher:', err);
-      setMessage({ type: 'error', text: err.message || 'Failed to delete/cancel voucher.' });
-    } finally {
-      setSubmitting(false);
-    }
-  };
+      try {
+        setSubmitting(true);
+        if (isDraft) {
+          await deleteDraftVoucher(selectedCompany._id, loadedVoucherId);
+        } else {
+          await cancelVoucher(selectedCompany._id, loadedVoucherId, reason);
+        }
+        resetForm();
+        setMessage({ type: 'success', text: `${loadedVoucherLabel} ${isDraft ? 'deleted' : 'cancelled'}.` });
+      } catch (err) {
+        setMessage({ type: 'error', text: err.message || 'The voucher could not be removed.' });
+      } finally {
+        setSubmitting(false);
+      }
+    });
+
+  // F6 = Save & Post, Esc = close the open window
+  const { runLocked, idempotencyKeyRef, renewIdempotencyKey } = useVoucherSaveGuard({
+    onSave: () => handleSave(false),
+    onEscape: () => {
+      if (viewModalOpen) setViewModalOpen(false);
+      if (printModalOpen) setPrintModalOpen(false);
+      if (ledgerModalRowIndex !== null) setLedgerModalRowIndex(null);
+    },
+    modalOpen: viewModalOpen || printModalOpen || ledgerModalRowIndex !== null || isAdvanceTdsOpen,
+  });
+  const canPostNow = totals.isBalanced && rights.canPost;
 
   // Trigger Print preview
   const handleOpenPrintPreview = () => {
@@ -766,7 +825,7 @@ export default function BankPaymentPage() {
       totalCredit: totals.totalCredit,
       bankName: currentBankLedger?.name || 'Bank Account',
       companyName: selectedCompany?.name || 'Enterprise Company',
-      branchName: authorizedBranches.find((b) => b._id === effectiveBranchId)?.name || 'Head Office',
+      branchName,
       narration: narration || '',
       entries: rows.map((r) => ({
         type: r.type,
@@ -899,7 +958,7 @@ export default function BankPaymentPage() {
             }}
           >
             <GitBranch size={14} color="#0284c7" />
-            <span>{authorizedBranches.find((b) => b._id === effectiveBranchId)?.name || 'Main Branch'}</span>
+            <span>{branchName}</span>
           </div>
 
           <div
@@ -936,6 +995,16 @@ export default function BankPaymentPage() {
           >
             <Calculator size={14} />
             <span>TDS Advance Payment</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleOpenViewModal}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.35rem 0.75rem', fontSize: '0.8rem' }}
+          >
+            <Eye size={14} />
+            <span>View Vouchers</span>
           </button>
 
           <button
@@ -981,6 +1050,13 @@ export default function BankPaymentPage() {
         </div>
       )}
 
+      <LockedVoucherNotice
+        status={loadedVoucherId ? loadedVoucherStatus : null}
+        voucherId={loadedVoucherId}
+        label={loadedVoucherLabel}
+        canCorrect={rights.canCorrect}
+      />
+
       {/* Main Content Form Card */}
       <div
         style={{
@@ -992,6 +1068,7 @@ export default function BankPaymentPage() {
           marginBottom: '1.5rem',
         }}
       >
+        <fieldset disabled={rights.locked} style={{ display: 'contents' }}>
         {/* SECTION A: General Info */}
         <div style={{ padding: '1.25rem', borderBottom: '1px solid #f1f5f9' }}>
           <div
@@ -1227,10 +1304,7 @@ export default function BankPaymentPage() {
                 Doc. Value (₹)
               </label>
               <div style={{ position: 'relative' }}>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
+                <AmountInput
                   className="form-input"
                   style={{ fontSize: '0.83rem', paddingLeft: '2rem', fontWeight: 600 }}
                   value={docValue}
@@ -1335,7 +1409,7 @@ export default function BankPaymentPage() {
               <thead>
                 <tr style={{ backgroundColor: '#f8fafc', borderBottom: '2px solid #e2e8f0', color: '#475569' }}>
                   <th style={{ padding: '0.65rem 0.75rem', width: '80px', textAlign: 'center' }}>#</th>
-                  <th style={{ padding: '0.65rem 0.75rem', width: '100px' }}>Type</th>
+                  <th style={{ padding: '0.65rem 0.75rem', width: '115px' }}>Type</th>
                   <th style={{ padding: '0.65rem 0.75rem', width: '150px' }}>Account Code</th>
                   <th style={{ padding: '0.65rem 0.75rem', minWidth: '260px' }}>Account Head</th>
                   <th style={{ padding: '0.65rem 0.75rem', width: '160px', textAlign: 'right' }}>Debit (₹)</th>
@@ -1343,7 +1417,7 @@ export default function BankPaymentPage() {
                   <th style={{ padding: '0.65rem 0.75rem', width: '60px', textAlign: 'center' }}>Action</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody key={formKey}>
                 {rows.map((row, index) => {
                   const isCredit = row.type === 'Cr';
                   return (
@@ -1408,6 +1482,7 @@ export default function BankPaymentPage() {
                             value={row.accountHead}
                             readOnly
                             onClick={() => {
+                              if (rights.locked) return;
                               setLedgerModalRowIndex(index);
                               setLedgerSearchTerm('');
                             }}
@@ -1416,6 +1491,7 @@ export default function BankPaymentPage() {
                             type="button"
                             className="btn btn-secondary"
                             onClick={() => {
+                              if (rights.locked) return;
                               setLedgerModalRowIndex(index);
                               setLedgerSearchTerm('');
                             }}
@@ -1435,10 +1511,7 @@ export default function BankPaymentPage() {
                       {/* Debit Column */}
                       <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }}>
                         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
+                          <AmountInput
                             className="form-input"
                             style={{
                               padding: '0.35rem 0.5rem',
@@ -1451,7 +1524,7 @@ export default function BankPaymentPage() {
                             }}
                             disabled={row.type === 'Cr'}
                             value={row.debit}
-                            onChange={(e) => handleRowAmountChange(index, 'debit', e.target.value)}
+                            onChange={(amount) => handleRowAmountChange(index, 'debit', amount)}
                             placeholder="0.00"
                           />
                         </div>
@@ -1460,10 +1533,7 @@ export default function BankPaymentPage() {
                       {/* Credit Column */}
                       <td style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }}>
                         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
+                          <AmountInput
                             className="form-input"
                             style={{
                               padding: '0.35rem 0.5rem',
@@ -1476,7 +1546,7 @@ export default function BankPaymentPage() {
                             }}
                             disabled={row.type === 'Dr'}
                             value={row.credit}
-                            onChange={(e) => handleRowAmountChange(index, 'credit', e.target.value)}
+                            onChange={(amount) => handleRowAmountChange(index, 'credit', amount)}
                             placeholder="0.00"
                           />
                         </div>
@@ -1562,6 +1632,8 @@ export default function BankPaymentPage() {
         {/* Bill Allocation & Advance Settlement Section */}
         <div style={{ padding: '0 1.25rem 1.25rem', backgroundColor: '#ffffff' }}>
           <BillAllocationSection
+            key={formKey}
+            initialData={loadedAllocation}
             party={selectedParty}
             onPartySelect={handlePartySelectFromAllocation}
             ledgers={ledgers}
@@ -1569,7 +1641,7 @@ export default function BankPaymentPage() {
             voucherAmount={partyAllocationAmount}
             voucherDate={voucherDate}
             onChange={setBillAllocationData}
-            readOnly={Boolean(loadedVoucherId && loadedVoucherStatus === 'posted')}
+            readOnly={rights.locked}
           />
         </div>
 
@@ -1587,6 +1659,8 @@ export default function BankPaymentPage() {
             ]}
           />
         </div>
+
+        </fieldset>
 
         {/* SECTION D: Footer Action Bar */}
         <div
@@ -1621,7 +1695,7 @@ export default function BankPaymentPage() {
             </button>
 
             {/* Delete / Cancel Button (only active if an existing voucher is loaded) */}
-            {loadedVoucherId && (
+            {rights.canRemove && (
               <button
                 type="button"
                 className="btn btn-danger"
@@ -1668,7 +1742,8 @@ export default function BankPaymentPage() {
               type="button"
               className="btn btn-secondary"
               onClick={() => handleSave(true)}
-              disabled={submitting}
+              disabled={submitting || !rights.canDraft}
+              title={rights.canDraft ? 'Save without posting' : rights.lockReason}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1689,7 +1764,8 @@ export default function BankPaymentPage() {
               type="button"
               className="btn btn-primary"
               onClick={() => handleSave(false)}
-              disabled={submitting || !totals.isBalanced}
+              disabled={submitting || !canPostNow}
+              title={rights.canPost ? 'Post the voucher (F6)' : 'You do not have permission to post this voucher'}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1697,10 +1773,10 @@ export default function BankPaymentPage() {
                 fontSize: '0.83rem',
                 padding: '0.5rem 1.15rem',
                 fontWeight: 600,
-                backgroundColor: totals.isBalanced ? '#0284c7' : '#94a3b8',
-                borderColor: totals.isBalanced ? '#0284c7' : '#94a3b8',
-                cursor: totals.isBalanced ? 'pointer' : 'not-allowed',
-                boxShadow: totals.isBalanced ? '0 2px 4px rgba(2, 132, 199, 0.25)' : 'none',
+                backgroundColor: canPostNow ? '#0284c7' : '#94a3b8',
+                borderColor: canPostNow ? '#0284c7' : '#94a3b8',
+                cursor: canPostNow ? 'pointer' : 'not-allowed',
+                boxShadow: canPostNow ? '0 2px 4px rgba(2, 132, 199, 0.25)' : 'none',
               }}
             >
               <Save size={15} />
@@ -1780,9 +1856,10 @@ export default function BankPaymentPage() {
                   type="text"
                   className="form-input"
                   style={{ paddingLeft: '2.2rem', fontSize: '0.85rem' }}
-                  placeholder="Filter by voucher number, instrument no, narration, or payee..."
+                  placeholder="Voucher number, party, instrument no, narration or payee (Enter searches all vouchers)"
                   value={viewSearchQuery}
                   onChange={(e) => setViewSearchQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && loadPageVouchers(viewSearchQuery)}
                 />
                 <Search
                   size={15}
@@ -1810,7 +1887,7 @@ export default function BankPaymentPage() {
                     <tr style={{ backgroundColor: '#f1f5f9', borderBottom: '1px solid #cbd5e1', color: '#475569' }}>
                       <th style={{ padding: '0.5rem 0.75rem', textAlign: 'left' }}>Voucher No.</th>
                       <th style={{ padding: '0.5rem 0.75rem', textAlign: 'left' }}>Date</th>
-                      <th style={{ padding: '0.5rem 0.75rem', textAlign: 'left' }}>Instrument No.</th>
+                      <th style={{ padding: '0.5rem 0.75rem', textAlign: 'left' }}>Type / Party</th>
                       <th style={{ padding: '0.5rem 0.75rem', textAlign: 'left' }}>Narration</th>
                       <th style={{ padding: '0.5rem 0.75rem', textAlign: 'right' }}>Amount (₹)</th>
                       <th style={{ padding: '0.5rem 0.75rem', textAlign: 'center' }}>Status</th>
@@ -1819,16 +1896,7 @@ export default function BankPaymentPage() {
                   </thead>
                   <tbody>
                     {existingVouchers
-                      .filter((v) => {
-                        if (!viewSearchQuery.trim()) return true;
-                        const q = viewSearchQuery.toLowerCase();
-                        return (
-                          (v.voucherNumber || '').toLowerCase().includes(q) ||
-                          (v.instrumentNumber || '').toLowerCase().includes(q) ||
-                          (v.narration || '').toLowerCase().includes(q) ||
-                          (v.payFavour || '').toLowerCase().includes(q)
-                        );
-                      })
+                      .filter((v) => matchesVoucherSearch(v, viewSearchQuery))
                       .map((v) => (
                         <tr
                           key={v._id}
@@ -1845,7 +1913,10 @@ export default function BankPaymentPage() {
                             {v.date ? new Date(v.date).toLocaleDateString('en-IN') : '-'}
                           </td>
                           <td style={{ padding: '0.5rem 0.75rem' }}>
-                            {v.instrumentNumber || '-'}
+                            <div>{voucherPartyName(v) || '-'}</div>
+                            <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                              {[v.voucherType?.name, v.instrumentNumber && `Inst: ${v.instrumentNumber}`].filter(Boolean).join(' · ')}
+                            </div>
                           </td>
                           <td style={{ padding: '0.5rem 0.75rem', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {v.narration || '-'}
@@ -1861,8 +1932,8 @@ export default function BankPaymentPage() {
                                 padding: '0.15rem 0.45rem',
                                 borderRadius: '999px',
                                 textTransform: 'uppercase',
-                                backgroundColor: v.status === 'draft' ? '#fef3c7' : '#ecfdf5',
-                                color: v.status === 'draft' ? '#b45309' : '#047857',
+                                backgroundColor: v.status === 'draft' ? '#fef3c7' : v.status === 'cancelled' ? '#fef2f2' : '#ecfdf5',
+                                color: v.status === 'draft' ? '#b45309' : v.status === 'cancelled' ? '#b91c1c' : '#047857',
                               }}
                             >
                               {v.status}
@@ -2217,7 +2288,7 @@ export default function BankPaymentPage() {
         paymentMode="Bank"
         branchId={effectiveBranchId}
         onTransactionSuccess={() => {
-          fetchNextNumber?.();
+          fetchVoucherNumber();
         }}
         onApply={(applied) => {
           setReference('ADVANCE TO SUPPLIER');

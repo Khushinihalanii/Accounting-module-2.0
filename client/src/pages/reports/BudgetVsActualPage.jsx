@@ -7,6 +7,8 @@ import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
 import PeriodQuickFilter, { computePeriodDates, FINANCIAL_YEARS } from '../../components/common/PeriodQuickFilter.jsx';
 import ReportHeader from '../../components/common/ReportHeader.jsx';
+import UnauthorizedPage from '../UnauthorizedPage.jsx';
+import { todayInput } from '../../utils/localDate.js';
 import {
   TrendingUp,
   Calendar,
@@ -328,7 +330,7 @@ export default function BudgetVsActualPage({ embedded = false }) {
     ]);
 
     downloadCsvBlob(
-      `Budget_Vs_Actual_${selectedCompany?.name || 'Report'}_${new Date().toISOString().split('T')[0]}.csv`,
+      `Budget_Vs_Actual_${selectedCompany?.name || 'Report'}_${todayInput()}.csv`,
       buildCsvText(headers, rows)
     );
   };
@@ -438,6 +440,15 @@ export default function BudgetVsActualPage({ embedded = false }) {
       </div>
     );
   };
+
+  if (!hasPermission('budgets.read') && !hasPermission('reports.read')) {
+    return (
+      <UnauthorizedPage
+        reason="You do not have permission to see the Budget vs Actual report."
+        requiredPermission="budgets.read or reports.read"
+      />
+    );
+  }
 
   return (
     <div className="report-page-container" style={embedded ? { padding: 0 } : undefined}>

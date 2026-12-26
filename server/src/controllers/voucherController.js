@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import Voucher from '../models/Voucher.js';
+import Ledger from '../models/Ledger.js';
 import {
   getNextVoucherNumber as serviceGetNextNumber,
   createVoucher as serviceCreateVoucher,
@@ -11,6 +12,8 @@ import {
   deleteVoucher as serviceDeleteVoucher,
 } from '../services/voucherService.js';
 import { getPartyBillsAndAdvances } from '../services/billAllocationService.js';
+import { parseDateBounds } from '../services/dayBookService.js';
+import { getNegativeCashWarnings } from '../services/cashBalanceWarning.js';
 import { isUserDocCompanyAdmin } from '../utils/tenantScope.js';
 import {
   extractRawBranchParam,
@@ -20,8 +23,20 @@ import {
   resolveAuthorizedWritableBranch,
   validateAndAuthorizeBranch,
   assertDocumentBranchAccess,
+  hasEffectivePermission,
 } from '../utils/branchAccess.js';
+import { escapeRegex } from '../utils/textInput.js';
 import { successResponse, errorResponse } from '../utils/response.js';
+
+const SORT_FIELDS = new Set([
+  'date', 'voucherNumber', 'numericalNumber', 'totalDebit', 'totalCredit', 'status',
+  'createdAt', 'updatedAt', 'referenceNumber', '_id',
+]);
+
+/** The right to exceed a credit limit comes from the user's role, never from the request body. */
+function withCreditOverrideRight(req, payload) {
+  return { ...payload, canOverrideCreditLimit: hasEffectivePermission(req, 'credit_limits.override') };
+}
 
 export async function getNextVoucherNumber(req, res, next) {
   try {
@@ -122,6 +137,12 @@ export async function listVouchers(req, res, next) {
       filter.branch = branchScope.mongoFilter;
     }
 
+    for (const [label, value] of [['voucher type', voucherType], ['ledger', ledger]]) {
+      if (value && (typeof value !== 'string' || !mongoose.Types.ObjectId.isValid(value))) {
+        return errorResponse(res, `Invalid ${label} ID format.`, 'INVALID_ID', 400);
+      }
+    }
+
     if (voucherType) {
       filter.voucherType = voucherType;
     }
@@ -131,27 +152,33 @@ export async function listVouchers(req, res, next) {
     }
 
     if (fromDate || toDate) {
-      filter.date = {};
-      if (fromDate) {
-        const from = new Date(fromDate);
-        from.setHours(0, 0, 0, 0);
-        filter.date.$gte = from;
-      }
-      if (toDate) {
-        const to = new Date(toDate);
-        to.setHours(23, 59, 59, 999);
-        filter.date.$lte = to;
-      }
+      const { from, to } = parseDateBounds(fromDate, toDate);
+      if (from || to) filter.date = {};
+      if (from) filter.date.$gte = from;
+      if (to) filter.date.$lte = to;
     }
 
     if (ledger) {
       filter['entries.ledger'] = ledger;
     }
 
-    if (search && search.trim()) {
-      const term = search.trim();
-      const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (typeof search === 'string' && search.trim()) {
+      const escapedTerm = escapeRegex(search.trim());
+      const matchingLedgers = await Ledger.find({
+        company: companyId,
+        $or: [
+          { name: { $regex: escapedTerm, $options: 'i' } },
+          { alias: { $regex: escapedTerm, $options: 'i' } },
+        ],
+      })
+        .select('_id')
+        .limit(500)
+        .lean();
+      const ledgerIds = matchingLedgers.map((l) => l._id);
       filter.$or = [
+        ...(ledgerIds.length > 0
+          ? [{ party: { $in: ledgerIds } }, { 'entries.ledger': { $in: ledgerIds } }]
+          : []),
         { voucherNumber: { $regex: escapedTerm, $options: 'i' } },
         { referenceNumber: { $regex: escapedTerm, $options: 'i' } },
         { narration: { $regex: escapedTerm, $options: 'i' } },
@@ -163,8 +190,9 @@ export async function listVouchers(req, res, next) {
     const skip = (pageNum - 1) * limitNum;
 
     const sortObj = {};
-    sortObj[sortBy] = sortOrder === 'asc' ? 1 : -1;
-    if (sortBy !== '_id') {
+    const sortField = SORT_FIELDS.has(sortBy) ? sortBy : 'date';
+    sortObj[sortField] = sortOrder === 'asc' ? 1 : -1;
+    if (sortField !== '_id') {
       sortObj._id = -1;
     }
 
@@ -368,14 +396,10 @@ export async function createVoucher(req, res, next) {
       return errorResponse(res, `Invalid party ID format: "${sanitizedParty}".`, 'INVALID_ID', 400);
     }
 
-    if (effectiveBranchId && !mongoose.Types.ObjectId.isValid(effectiveBranchId.toString())) {
-      effectiveBranchId = null;
-    }
-
     // Sanitize and validate entries ledger IDs
     const rawEntries = Array.isArray(req.body?.entries) ? [...req.body.entries] : [];
     for (let i = 0; i < rawEntries.length; i++) {
-      const ent = rawEntries[i];
+      const ent = rawEntries[i] || {};
       let ledId = ent.ledger && typeof ent.ledger === 'object' ? ent.ledger._id : ent.ledger;
       if (!ledId || !mongoose.Types.ObjectId.isValid(ledId.toString())) {
         return errorResponse(res, `Row #${i + 1}: Selected ledger is invalid or missing.`, 'VALIDATION_ERROR', 400);
@@ -393,10 +417,11 @@ export async function createVoucher(req, res, next) {
       entries: rawEntries,
     };
 
-    const voucher = await serviceCreateVoucher(companyId, payload, req.user._id);
+    const voucher = await serviceCreateVoucher(companyId, withCreditOverrideRight(req, payload), req.user._id);
     const budgetWarnings = voucher.budgetWarnings || [];
     const creditLimitWarnings = voucher.creditLimitWarnings || [];
-    return successResponse(res, { voucher, budgetWarnings, creditLimitWarnings }, 201);
+    const cashWarnings = await getNegativeCashWarnings(companyId, voucher);
+    return successResponse(res, { voucher, budgetWarnings, creditLimitWarnings, cashWarnings }, 201);
   } catch (err) {
     next(err);
   }
@@ -426,10 +451,9 @@ export async function updateVoucher(req, res, next) {
     }
 
     // Keep posting separate unless user has explicit posting/super-admin permission
-    if (existing.status === 'draft' && String(req.body?.status || '').trim().toLowerCase() === 'posted' && !req.isSuperAdmin) {
-      const perms = Array.isArray(req.userPermissions) ? req.userPermissions : [];
-      const postRevoked = req.revokedPermissions instanceof Set && req.revokedPermissions.has('vouchers.post');
-      if (postRevoked || !perms.includes('vouchers.post')) {
+    const requestedStatus = String(req.body?.status ?? '').trim().toLowerCase();
+    if (existing.status === 'draft' && requestedStatus && requestedStatus !== 'draft' && !req.isSuperAdmin) {
+      if (!hasEffectivePermission(req, 'vouchers.post')) {
         return errorResponse(
           res,
           'Forbidden. Separate voucher posting authorization (vouchers.post) is required to post a draft.',
@@ -491,14 +515,15 @@ export async function updateVoucher(req, res, next) {
       sanitizedBody.bankAccount = nextBank ? nextBank.toString() : null;
     }
     if (Array.isArray(sanitizedBody.entries)) {
-      sanitizedBody.entries = sanitizedBody.entries.map((ent) => {
+      sanitizedBody.entries = sanitizedBody.entries.map((rawEntry) => {
+        const ent = rawEntry || {};
         const ledId = ent.ledger && typeof ent.ledger === 'object' ? ent.ledger._id : ent.ledger;
         return { ...ent, ledger: ledId ? ledId.toString() : ledId };
       });
     }
 
-    const voucher = await serviceUpdateVoucher(companyId, id, sanitizedBody, req.user._id);
-    return successResponse(res, { voucher });
+    const voucher = await serviceUpdateVoucher(companyId, id, withCreditOverrideRight(req, sanitizedBody), req.user._id);
+    return successResponse(res, { voucher, cashWarnings: await getNegativeCashWarnings(companyId, voucher) });
   } catch (err) {
     next(err);
   }
@@ -517,10 +542,17 @@ export async function postVoucher(req, res, next) {
 
     assertDocumentBranchAccess(req, existing, 'post vouchers for');
 
-    const voucher = await servicePostVoucher(companyId, id, req.user._id, req.body);
+    const voucher = await servicePostVoucher(companyId, id, req.user._id, withCreditOverrideRight(req, req.body));
     const budgetWarnings = voucher.budgetWarnings || [];
     const creditLimitWarnings = voucher.creditLimitWarnings || [];
-    return successResponse(res, { voucher, budgetWarnings, creditLimitWarnings, message: 'Voucher successfully posted.' });
+    const cashWarnings = await getNegativeCashWarnings(companyId, voucher);
+    return successResponse(res, {
+      voucher,
+      budgetWarnings,
+      creditLimitWarnings,
+      cashWarnings,
+      message: 'Voucher successfully posted.',
+    });
   } catch (err) {
     next(err);
   }
@@ -539,7 +571,7 @@ export async function cancelVoucher(req, res, next) {
 
     assertDocumentBranchAccess(req, existing, 'cancel vouchers for');
 
-    const { reason } = req.body;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
     const voucher = await serviceCancelVoucher(companyId, id, reason, req.user._id);
     return successResponse(res, { voucher, message: 'Voucher successfully cancelled.' });
   } catch (err) {
@@ -610,13 +642,19 @@ export async function correctPostedVoucher(req, res, next) {
       sanitizedBody.bankAccount = nextBank ? nextBank.toString() : null;
     }
     if (Array.isArray(sanitizedBody.entries)) {
-      sanitizedBody.entries = sanitizedBody.entries.map((ent) => {
+      sanitizedBody.entries = sanitizedBody.entries.map((rawEntry) => {
+        const ent = rawEntry || {};
         const ledId = ent.ledger && typeof ent.ledger === 'object' ? ent.ledger._id : ent.ledger;
         return { ...ent, ledger: ledId ? ledId.toString() : ledId };
       });
     }
 
-    const result = await serviceCorrectPostedVoucher(companyId, id, sanitizedBody, req.user._id);
+    const result = await serviceCorrectPostedVoucher(
+      companyId,
+      id,
+      withCreditOverrideRight(req, sanitizedBody),
+      req.user._id
+    );
     return successResponse(
       res,
       {
@@ -625,6 +663,7 @@ export async function correctPostedVoucher(req, res, next) {
         voucher: result.voucher,
         budgetWarnings: result.budgetWarnings,
         creditLimitWarnings: result.creditLimitWarnings,
+        cashWarnings: await getNegativeCashWarnings(companyId, result.voucher),
         message: `Voucher ${result.originalVoucherNumber} reversed and replaced by ${result.voucher?.voucherNumber || ''}.`,
       },
       200

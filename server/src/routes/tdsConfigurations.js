@@ -76,7 +76,9 @@ router.post(
   '/advance-payments',
   requirePermission('vouchers.create'),
   (req, res, next) =>
-    req.body?.status === 'posted' ? requirePermission('vouchers.post')(req, res, next) : next(),
+    !req.body?.status || String(req.body.status).trim().toLowerCase() === 'draft'
+      ? next()
+      : requirePermission('vouchers.post')(req, res, next),
   createAdvancePayment
 );
 

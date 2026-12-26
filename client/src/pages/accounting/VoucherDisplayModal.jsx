@@ -20,8 +20,10 @@ import {
   Scale,
   Link2,
 } from 'lucide-react';
-import { postVoucher, cancelVoucher } from '../../api/vouchers.js';
+import { cancelVoucher } from '../../api/vouchers.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import { notify } from '../../utils/notificationStore.js';
+import { describeVoucher, isProvisionalVoucherType, postDraftVoucher, saveWarnings } from '../../utils/voucherEntry.js';
 
 function formatVoucherDate(val) {
   if (!val) return 'Not Provided';
@@ -72,6 +74,8 @@ export default function VoucherDisplayModal({
   canPost = false,
   canCancel = false,
   canUpdate = false,
+  canCorrect = false,
+  canOverrideCredit = false,
   onEdit,
   onStatusChanged,
 }) {
@@ -88,6 +92,7 @@ export default function VoucherDisplayModal({
   const isPosted = voucher.status === 'posted';
   const isDraft = voucher.status === 'draft';
   const isCancelled = voucher.status === 'cancelled';
+  const isProvisional = isDraft && isProvisionalVoucherType(voucher.voucherType);
 
   const entriesList = Array.isArray(voucher.entries) ? voucher.entries : [];
   const hasEntries = entriesList.length > 0;
@@ -121,7 +126,7 @@ export default function VoucherDisplayModal({
   const branchDisplay =
     voucher.branch && typeof voucher.branch === 'object' && voucher.branch.name
       ? `${voucher.branch.name}${voucher.branch.code ? ` (${voucher.branch.code})` : ''}`
-      : 'Main Branch / Head Office';
+      : 'Not assigned';
 
   const supplyJurisdictionLabel =
     voucher.isInterstate === true || voucher.gstSupplyType === 'inter'
@@ -131,10 +136,14 @@ export default function VoucherDisplayModal({
       : null;
 
   const handlePostDirectly = async () => {
+    if (actionLoading) return;
     setActionLoading(true);
     setActionError(null);
     try {
-      const res = await postVoucher(companyId, voucher._id);
+      const res = await postDraftVoucher(companyId, voucher._id, canOverrideCredit);
+      notify.success(`${describeVoucher(voucher)} posted.`);
+      const warnings = saveWarnings(res);
+      if (warnings) notify.warning(warnings, { duration: 12000 });
       if (onStatusChanged) onStatusChanged(res.data?.voucher || res.voucher);
       onClose();
     } catch (err) {
@@ -155,6 +164,7 @@ export default function VoucherDisplayModal({
       const res = await cancelVoucher(companyId, voucher._id, cancelReason);
       setCancelModalOpen(false);
       setCancelReason('');
+      notify.success(`${describeVoucher(voucher)} cancelled.`);
       if (onStatusChanged) onStatusChanged(res.data?.voucher || res.voucher);
       onClose();
     } catch (err) {
@@ -190,7 +200,7 @@ export default function VoucherDisplayModal({
                 border: `1px solid ${isPosted ? '#a7f3d0' : isDraft ? '#fde68a' : '#fecaca'}`,
               }}
             >
-              {isPosted ? 'Posted' : isDraft ? 'Draft' : 'Cancelled'}
+              {isPosted ? 'Posted' : isProvisional ? 'Provisional' : isDraft ? 'Draft' : 'Cancelled'}
             </span>
           </div>
         }
@@ -219,6 +229,8 @@ export default function VoucherDisplayModal({
               <span>
                 {isPosted
                   ? 'Posted Voucher — Recorded in accounting books and ledger balances.'
+                  : isProvisional
+                  ? 'Provisional Voucher — Kept for reference only. It never affects ledgers or reports and cannot be posted.'
                   : isDraft
                   ? 'Draft Voucher — Saved as draft only; not yet posted to accounting ledgers.'
                   : 'Cancelled Voucher — Voided and excluded from ledger balances.'}
@@ -757,7 +769,23 @@ export default function VoucherDisplayModal({
               </button>
             )}
 
-            {isDraft && canPost && (
+            {isPosted && canCorrect && onEdit && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  onClose();
+                  onEdit(voucher);
+                }}
+                title="Reverse this voucher and post a corrected one"
+                style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem' }}
+              >
+                <Edit2 size={15} />
+                <span>Correct Voucher</span>
+              </button>
+            )}
+
+            {isDraft && canPost && !isProvisional && (
               <button
                 type="button"
                 className="btn btn-primary"
@@ -805,7 +833,7 @@ export default function VoucherDisplayModal({
         >
           <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <p style={{ fontSize: '0.85rem', color: '#475569' }}>
-              Are you sure you want to cancel voucher <strong>{voucher.voucherNumber}</strong>? Cancelled
+              Are you sure you want to cancel <strong>{describeVoucher(voucher)}</strong>? Cancelled
               vouchers remain in the system for accounting audit compliance and cannot be un-cancelled.
             </p>
 

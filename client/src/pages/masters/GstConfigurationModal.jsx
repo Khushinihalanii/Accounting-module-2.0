@@ -25,6 +25,7 @@ import {
   CheckCircle2,
   Edit3,
 } from 'lucide-react';
+import { todayInput } from '../../utils/localDate.js';
 
 const COMMON_SLABS = [
   { rate: 0, title: '0%', subtitle: 'Nil / Exempt' },
@@ -77,7 +78,7 @@ function buildInitialFormState(config = null) {
       inputIgstLedgerId: extractRefId(config.inputIgstLedgerId),
       effectiveDate: config.effectiveDate
         ? new Date(config.effectiveDate).toISOString().slice(0, 10)
-        : new Date().toISOString().slice(0, 10),
+        : todayInput(),
       status: config.status || 'Active',
       description: config.description || '',
     };
@@ -101,7 +102,7 @@ function buildInitialFormState(config = null) {
     inputCgstLedgerId: '',
     inputSgstLedgerId: '',
     inputIgstLedgerId: '',
-    effectiveDate: new Date().toISOString().slice(0, 10),
+    effectiveDate: todayInput(),
     status: 'Active',
     description: '',
   };
@@ -252,8 +253,28 @@ export default function GstConfigurationModal({
     if (sgstErr) errs.sgstRate = sgstErr;
     if (igstErr) errs.igstRate = igstErr;
     if (cessErr) errs.cessRate = cessErr;
+    const isSplitUnchanged =
+      config &&
+      ['taxType', 'gstRate', 'cgstRate', 'sgstRate', 'igstRate', 'applicableFor'].every(
+        (field) => String(formData[field]) === String(config[field])
+      );
+    if (formData.taxType === 'GST' && !isSplitUnchanged && Object.keys(errs).length === 0) {
+      const gst = Number(formData.gstRate);
+      const cgst = Number(formData.cgstRate);
+      const sgst = Number(formData.sgstRate);
+      const igst = Number(formData.igstRate);
+      const differs = (a, b) => Math.abs(a - b) > 0.011;
+      const localUnused = formData.applicableFor === 'Interstate' && cgst === 0 && sgst === 0;
+      const integratedUnused = formData.applicableFor === 'Intrastate' && igst === 0;
+      if (!localUnused && (differs(cgst, sgst) || differs(cgst + sgst, gst))) {
+        errs.cgstRate = `CGST and SGST must be equal and add up to the GST rate of ${gst}%.`;
+      }
+      if (!integratedUnused && differs(igst, gst)) {
+        errs.igstRate = `IGST must equal the GST rate of ${gst}%.`;
+      }
+    }
     return errs;
-  }, [formData]);
+  }, [formData, config]);
 
   const isFormValid = Object.keys(validationErrors).length === 0;
 
@@ -686,7 +707,13 @@ export default function GstConfigurationModal({
               validationErrors.cessRate) && (
               <div className="gst-error-text" style={{ marginTop: '0.5rem' }}>
                 <AlertCircle size={13} />
-                <span>All tax rates must be valid percentages between 0% and 100%.</span>
+                <span>
+                  {validationErrors.gstRate ||
+                    validationErrors.cgstRate ||
+                    validationErrors.sgstRate ||
+                    validationErrors.igstRate ||
+                    validationErrors.cessRate}
+                </span>
               </div>
             )}
           </section>

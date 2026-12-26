@@ -7,13 +7,19 @@ import Transaction from '../models/Transaction.js';
 import TdsConfiguration from '../models/TdsConfiguration.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import AuditLog from '../models/AuditLog.js';
-import { processAndValidateEntries } from './voucherService.js';
+import { cancelVoucher, processAndValidateEntries, resolveRequestedStatus } from './voucherService.js';
 import { ensureTdsPayableLedger } from './tdsConfigurationService.js';
 import { calculateApplicableTds } from './tdsCalculationEngine.js';
+import {
+  resolveVendorPartyType,
+  validatePanNumber,
+} from './tdsComplianceCatalog.js';
 import { getOutstandingReport } from './outstandingService.js';
 import { checkVoucherBudgetImpact } from './budgetService.js';
 import { validateNarration } from '../utils/narrationValidator.js';
 import { escapeRegex } from '../utils/regex.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
+import { requireMoney } from '../utils/money.js';
 import {
   round2,
   resolveSupplyType,
@@ -26,7 +32,17 @@ import {
   sanitizeAttachment,
   runAtomicTransaction,
   enrichDocumentsWithSettlementStatus,
+  billingError,
+  resolveCounterLedger,
+  assertItemLedgers,
+  groupItemsByLedger,
+  inheritDraftSupply,
+  resolveDueDate,
+  assertVoucherNumberFree,
+  trailingNumber,
 } from './invoiceBillingHelper.js';
+
+const SOURCE_DOCUMENT = 'vendorBill';
 
 /**
  * Resolve Vendor ledger + optional Vendor master record.
@@ -77,6 +93,7 @@ async function resolveVendorLedgerAndMaster(companyId, vendorLedgerId) {
 /**
  * Calculate previous cumulative purchases for a vendor in the current Financial Year
  * across posted VendorBills and direct Purchase Vouchers (excluding linked VendorBill vouchers to avoid double counting).
+ * `undeducted` is the part of the bills under this section on which no TDS was deducted yet.
  */
 async function getVendorFyCumulativePurchases({
   companyId,
@@ -99,7 +116,7 @@ async function getVendorFyCumulativePurchases({
   }
 
   const postedBills = await VendorBill.find(billMatch)
-    .select('taxableTotal otherCharges gstTotal totalAmount isRcm voucher')
+    .select('taxableTotal otherCharges gstTotal totalAmount isRcm voucher tdsConfiguration tdsSection tdsBaseAmount')
     .lean();
 
   const linkedVoucherIds = new Set(
@@ -111,9 +128,16 @@ async function getVendorFyCumulativePurchases({
     (rule?.gstTreatment !== 'Exclude GST from TDS Calculation' && rule?.calculationBase !== 'Before GST');
 
   let cumulative = 0;
+  let sectionTotal = 0;
+  let sectionDeducted = 0;
   for (const b of postedBills) {
     const base = round2((b.taxableTotal || 0) + (b.otherCharges || 0));
-    cumulative = round2(cumulative + (includeGst && !b.isRcm ? base + (b.gstTotal || 0) : base));
+    const eligible = round2(includeGst && !b.isRcm ? base + (b.gstTotal || 0) : base);
+    cumulative = round2(cumulative + eligible);
+    if (isSameTdsSection(b, rule)) {
+      sectionTotal = round2(sectionTotal + eligible);
+      sectionDeducted = round2(sectionDeducted + (b.tdsBaseAmount || 0));
+    }
   }
 
   // Also include any direct Purchase Vouchers not created via VendorBill
@@ -135,7 +159,198 @@ async function getVendorFyCumulativePurchases({
     cumulative = round2(cumulative + (includeGst ? gross : Math.max(0, gross - gst)));
   }
 
-  return cumulative;
+  return { cumulative, undeducted: Math.max(0, round2(sectionTotal - sectionDeducted)) };
+}
+
+const compactSection = (section) => String(section || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** True when a bill or advance voucher carries TDS under the same rule or section. */
+function isSameTdsSection(doc, rule) {
+  if (doc.tdsConfiguration && String(doc.tdsConfiguration) === String(rule._id)) return true;
+  const docSection = compactSection(doc.tdsSection);
+  const ruleSection = compactSection(rule.tdsNature);
+  return Boolean(docSection && ruleSection) && (docSection.startsWith(ruleSection) || ruleSection.startsWith(docSection));
+}
+
+/**
+ * TDS already deducted on the vendor's open advances under the same section and not yet
+ * credited to another posted bill. Tax is due once, on payment or on credit, whichever is earlier.
+ */
+async function getOpenAdvanceTds({ companyId, vendorLedgerId, billDate, rule, excludeBillId = null }) {
+  const endOfBillDay = new Date(billDate);
+  endOfBillDay.setHours(23, 59, 59, 999);
+
+  const advances = await Voucher.find({
+    company: companyId,
+    party: vendorLedgerId,
+    status: 'posted',
+    isAdvance: true,
+    tdsDeductedOnAdvance: { $gt: 0 },
+    advanceRemaining: { $gt: 0 },
+    date: { $lte: endOfBillDay },
+  })
+    .select('voucherNumber date tdsConfiguration tdsSection tdsDeductedOnAdvance grossAdvanceAmount docValue advanceRemaining')
+    .sort({ date: 1, createdAt: 1 })
+    .lean();
+  const sameSection = advances.filter((adv) => isSameTdsSection(adv, rule));
+  if (sameSection.length === 0) return [];
+
+  const creditedBills = await VendorBill.find({
+    company: companyId,
+    status: 'posted',
+    'tdsAdvanceCredits.advanceVoucher': { $in: sameSection.map((adv) => adv._id) },
+    ...(excludeBillId ? { _id: { $ne: excludeBillId } } : {}),
+  })
+    .select('tdsAdvanceCredits')
+    .lean();
+  const credited = new Map();
+  for (const credit of creditedBills.flatMap((bill) => bill.tdsAdvanceCredits || [])) {
+    const key = String(credit.advanceVoucher);
+    credited.set(key, round2((credited.get(key) || 0) + (credit.amount || 0)));
+  }
+
+  return sameSection
+    .map((adv) => {
+      const gross = Number(adv.grossAdvanceAmount) || Number(adv.docValue) || 0;
+      const openShare = gross > 0 ? Math.min(1, adv.advanceRemaining / gross) : 1;
+      const available = Math.min(
+        round2(adv.tdsDeductedOnAdvance * openShare),
+        round2(adv.tdsDeductedOnAdvance - (credited.get(String(adv._id)) || 0))
+      );
+      return { advanceVoucher: adv._id, voucherNumber: adv.voucherNumber, amount: Math.max(0, available) };
+    })
+    .filter((adv) => adv.amount > 0);
+}
+
+/** Spread a TDS credit over the advances, oldest first. */
+function takeAdvanceCredits(openAdvances, limit) {
+  let remaining = round2(limit);
+  const credits = [];
+  for (const adv of openAdvances) {
+    const amount = Math.min(adv.amount, remaining);
+    if (amount <= 0) break;
+    credits.push({ ...adv, amount: round2(amount) });
+    remaining = round2(remaining - amount);
+  }
+  return credits;
+}
+
+/** Rate rows of a rule may distinguish individuals/HUF from companies and other parties. */
+function resolvePartyRate(rule, partyType) {
+  const pattern =
+    partyType === 'Individual / HUF'
+      ? /individual|huf|\bind\b/i
+      : partyType === 'Company / Firm / Other'
+        ? /company|firm|other|\both\b/i
+        : null;
+  const row =
+    pattern &&
+    (rule.taxDetails || []).find(
+      (t) =>
+        t.status === 'active' &&
+        !/non.?pan|no.?pan/i.test(`${t.taxId} ${t.taxDescription}`) &&
+        pattern.test(`${t.taxId} ${t.taxDescription}`)
+    );
+  return row ? Number(row.tdsPercentage) : Number(rule.tdsPercentage);
+}
+
+function assertRuleValidOnDate(rule, billDate) {
+  const day = new Date(billDate).toISOString().slice(0, 10);
+  const from = rule.effectiveFrom ? new Date(rule.effectiveFrom).toISOString().slice(0, 10) : '';
+  const to = rule.effectiveTo ? new Date(rule.effectiveTo).toISOString().slice(0, 10) : '';
+  if ((from && day < from) || (to && day > to)) {
+    throw billingError(
+      `TDS rule "${rule.ruleName}" is valid ${from ? `from ${from}` : ''}${to ? ` to ${to}` : ''} and cannot be used for a bill dated ${day}.`,
+      'TDS_RULE_NOT_EFFECTIVE'
+    );
+  }
+}
+
+function readTdsOverride(value, savedValue, read) {
+  if (value === undefined) return savedValue ?? null;
+  if (value === null || value === '') return null;
+  return read(value);
+}
+
+/**
+ * Work out every TDS value of a bill: calculated amount, credit for TDS already deducted on
+ * advances, and the amount typed by hand (kept on the draft so that posting uses it too).
+ */
+async function resolveBillTds(companyId, { data, existing, vendorLedger, billDate, calc, isRcm, vendorGrossPayable }) {
+  const applicable = data.tdsApplicable !== undefined ? Boolean(data.tdsApplicable) : Boolean(existing?.tdsApplicable);
+  const none = {
+    tdsApplicable: false,
+    tdsConfiguration: null,
+    tdsSection: '',
+    tdsRate: 0,
+    tdsBaseAmount: 0,
+    tdsAmount: 0,
+    tdsPayableLedger: null,
+    tdsCalculationDetails: null,
+    tdsAmountOverride: null,
+    tdsRateOverride: null,
+    tdsAdvanceCredit: 0,
+    tdsAdvanceCredits: [],
+  };
+  if (!applicable) return none;
+
+  const configId = data.tdsConfiguration !== undefined ? data.tdsConfiguration : existing?.tdsConfiguration;
+  if (!configId || !mongoose.Types.ObjectId.isValid(configId)) {
+    throw billingError('Select a TDS rule or switch off TDS for this bill.', 'TDS_RULE_REQUIRED');
+  }
+
+  const preview = await previewVendorBillTds(companyId, {
+    vendorLedger: vendorLedger._id,
+    tdsConfiguration: configId,
+    billDate,
+    taxableAmount: round2(calc.taxableTotal + calc.otherCharges),
+    gstAmount: calc.gstTotal,
+    isRcm,
+    excludeBillId: existing?._id || null,
+  });
+
+  const ruleChanged = Boolean(existing) && String(existing.tdsConfiguration || '') !== String(configId);
+  const amountOverride = readTdsOverride(
+    data.tdsAmountOverride,
+    ruleChanged ? null : existing?.tdsAmountOverride,
+    (value) => requireMoney(value, 'TDS amount')
+  );
+  const rateOverride = readTdsOverride(
+    data.tdsRateOverride,
+    ruleChanged ? null : existing?.tdsRateOverride,
+    (value) => requireMoney(value, 'TDS rate')
+  );
+  if (amountOverride !== null && !preview.details.allowManualOverride) {
+    throw billingError('This TDS rule does not allow the amount to be changed by hand.', 'TDS_OVERRIDE_NOT_ALLOWED');
+  }
+  if (rateOverride !== null && rateOverride > 100) {
+    throw billingError('TDS rate must be between 0 and 100.', 'INVALID_TDS_RATE');
+  }
+
+  const isManual = amountOverride !== null;
+  const tdsAmount = isManual ? amountOverride : preview.tdsAmount;
+  if (tdsAmount > vendorGrossPayable) {
+    throw billingError('TDS amount cannot exceed the gross vendor payable amount.', 'INVALID_TDS_AMOUNT');
+  }
+  // With a typed amount, only the part it leaves out counts as covered by the advances
+  const credits = isManual
+    ? takeAdvanceCredits(preview.tdsAdvanceCredits, Math.max(0, preview.tdsGrossAmount - amountOverride))
+    : preview.tdsAdvanceCredits;
+
+  return {
+    tdsApplicable: true,
+    tdsConfiguration: configId,
+    tdsSection: preview.tdsSection,
+    tdsRate: isManual && rateOverride !== null ? rateOverride : preview.tdsRate,
+    tdsBaseAmount: preview.tdsBaseAmount,
+    tdsAmount,
+    tdsPayableLedger: preview.tdsPayableLedger?._id || null,
+    tdsCalculationDetails: preview.details,
+    tdsAmountOverride: amountOverride,
+    tdsRateOverride: isManual ? rateOverride : null,
+    tdsAdvanceCredit: round2(credits.reduce((sum, credit) => sum + credit.amount, 0)),
+    tdsAdvanceCredits: credits,
+  };
 }
 
 /**
@@ -179,41 +394,61 @@ export async function previewVendorBillTds(companyId, payload = {}) {
     throw err;
   }
 
+  const effectiveBillDate = billDate ? new Date(billDate) : new Date();
+  assertRuleValidOnDate(rule, effectiveBillDate);
+
   let isPanAvailable = true;
+  let partyRate = Number(rule.tdsPercentage);
   let previousCumulative = 0;
+  let previousUndeducted = 0;
+  let openAdvances = [];
 
   if (vendorLedgerId && mongoose.Types.ObjectId.isValid(vendorLedgerId)) {
     const { ledger, vendorMaster } = await resolveVendorLedgerAndMaster(companyId, vendorLedgerId);
-    const pan = String(vendorMaster?.pan || ledger.taxDetails?.panNumber || '').trim();
-    isPanAvailable = pan.length === 10;
+    const pan = validatePanNumber(vendorMaster?.pan || ledger.taxDetails?.panNumber || '');
+    isPanAvailable = pan.isValid;
+    partyRate = resolvePartyRate(rule, resolveVendorPartyType({ pan: pan.normalized, vendorMaster }));
 
     if (rule.applyVendorCumulativeThreshold !== false) {
-      previousCumulative = await getVendorFyCumulativePurchases({
+      const purchases = await getVendorFyCumulativePurchases({
         companyId,
         vendorLedgerId,
-        billDate: billDate || new Date(),
+        billDate: effectiveBillDate,
         financialYearFrom: company.financialYearFrom,
         rule,
         excludeBillId,
       });
+      previousCumulative = purchases.cumulative;
+      previousUndeducted = purchases.undeducted;
     }
+    openAdvances = await getOpenAdvanceTds({
+      companyId,
+      vendorLedgerId,
+      billDate: effectiveBillDate,
+      rule,
+      excludeBillId,
+    });
   }
 
   // Resolve non-PAN rate from rule taxDetails if configured, else statutory 20%
   const nonPanDetail = (rule.taxDetails || []).find(
     (t) => t.status === 'active' && /nonpan|no.?pan/i.test(`${t.taxId} ${t.taxDescription}`)
   );
-  const nonPanRate = nonPanDetail ? Number(nonPanDetail.tdsPercentage) || 20 : 20;
+  const nonPanRate = Number(nonPanDetail?.tdsPercentage) || Number(rule.nonPanTdsPercentage) || 20;
 
   const effectiveGst = isRcm ? 0 : Math.max(0, Number(gstAmount) || 0);
   const tdsCalc = calculateApplicableTds({
-    rule,
+    rule: { ...rule, tdsPercentage: partyRate },
     previousCumulativeAmount: previousCumulative,
+    previousUndeductedAmount: previousUndeducted,
     taxableAmount: Math.max(0, Number(taxableAmount) || 0),
     gstAmount: effectiveGst,
     isPanAvailable,
     nonPanRate,
   });
+
+  const tdsAdvanceCredits = takeAdvanceCredits(openAdvances, tdsCalc.tdsAmount);
+  const tdsAdvanceCredit = round2(tdsAdvanceCredits.reduce((sum, credit) => sum + credit.amount, 0));
 
   let tdsPayableLedger = rule.tdsPayableLedger || rule.tdsAccount || null;
   if (!tdsPayableLedger) {
@@ -227,7 +462,10 @@ export async function previewVendorBillTds(companyId, payload = {}) {
     tdsSection: rule.tdsNature,
     tdsRate: tdsCalc.tdsPercentage,
     tdsBaseAmount: tdsCalc.amountSubjectToTds,
-    tdsAmount: tdsCalc.tdsAmount,
+    tdsGrossAmount: tdsCalc.tdsAmount,
+    tdsAdvanceCredit,
+    tdsAdvanceCredits,
+    tdsAmount: round2(tdsCalc.tdsAmount - tdsAdvanceCredit),
     tdsPayableLedger: {
       _id: tdsPayableLedger._id || tdsPayableLedger,
       name: tdsPayableLedger.name || 'TDS Payable A/c',
@@ -238,6 +476,10 @@ export async function previewVendorBillTds(companyId, payload = {}) {
       previousCumulative: tdsCalc.previousCumulative,
       newCumulativeAmount: tdsCalc.newCumulativeAmount,
       thresholdExceeded: tdsCalc.thresholdExceeded,
+      singleTransactionThreshold: tdsCalc.singleTransactionThreshold,
+      earlierBillsIncluded: Math.max(0, round2(tdsCalc.amountSubjectToTds - tdsCalc.currentTransactionAmount)),
+      calculatedTdsAmount: tdsCalc.tdsAmount,
+      advanceTdsCredit: tdsAdvanceCredit,
       gstTreatmentApplied: tdsCalc.gstTreatmentApplied,
       deductionRule: rule.deductionRule || 'Exceeding Threshold',
       isNonPanRateApplied: tdsCalc.isNonPanRateApplied,
@@ -281,26 +523,18 @@ async function buildVendorBillVoucherEntries({
   const billRefLabel = vendorInvoiceNumber ? `${billNumber} (Sup Inv: ${vendorInvoiceNumber})` : billNumber;
 
   // 1. Debit Purchase / Expense Ledger(s)
-  const purchaseByLedger = new Map();
-  for (const item of processedItems) {
-    const targetPurchaseId = (item.purchaseLedger || purchaseLedger._id).toString();
-    purchaseByLedger.set(targetPurchaseId, round2((purchaseByLedger.get(targetPurchaseId) || 0) + item.taxableAmount));
-  }
-
-  for (const [pLedgerId, amt] of purchaseByLedger.entries()) {
-    if (amt > 0) {
-      entries.push({
-        ledger: pLedgerId,
-        type: 'Dr',
-        amount: amt,
-        narration: `Purchase / Expense for Bill ${billRefLabel}`,
-        hsnCode: processedItems[0]?.hsnSacCode || '',
-        gstRate: processedItems[0]?.gstRate || 0,
-        taxAmount: round2(cgstTotal + sgstTotal + igstTotal),
-        isRcm: Boolean(isRcm),
-        rcmAmount: isRcm ? round2(cgstTotal + sgstTotal + igstTotal) : 0,
-      });
-    }
+  for (const row of groupItemsByLedger(processedItems, 'purchaseLedger', purchaseLedger._id)) {
+    entries.push({
+      ledger: row.ledgerId,
+      type: 'Dr',
+      amount: row.amount,
+      narration: `Purchase / Expense for Bill ${billRefLabel}`,
+      hsnCode: row.hsnCode,
+      gstRate: row.gstRate,
+      taxAmount: row.taxAmount,
+      isRcm: Boolean(isRcm),
+      rcmAmount: isRcm ? row.taxAmount : 0,
+    });
   }
 
   // 2. Other Charges
@@ -319,7 +553,12 @@ async function buildVendorBillVoucherEntries({
     const inputLedgers = await resolveGstLedgers(companyId, 'input', headerGstConfig);
 
     if (cgstTotal > 0) {
-      if (!inputLedgers.cgstLedger) throw new Error('Input CGST ledger not found for this company.');
+      if (!inputLedgers.cgstLedger) {
+        const err = new Error('Input CGST ledger not found for this company. Configure Input CGST under Duties & Taxes.');
+        err.code = 'MISSING_GST_LEDGER';
+        err.statusCode = 400;
+        throw err;
+      }
       entries.push({
         ledger: inputLedgers.cgstLedger._id,
         type: 'Dr',
@@ -328,7 +567,12 @@ async function buildVendorBillVoucherEntries({
       });
     }
     if (sgstTotal > 0) {
-      if (!inputLedgers.sgstLedger) throw new Error('Input SGST ledger not found for this company.');
+      if (!inputLedgers.sgstLedger) {
+        const err = new Error('Input SGST ledger not found for this company. Configure Input SGST under Duties & Taxes.');
+        err.code = 'MISSING_GST_LEDGER';
+        err.statusCode = 400;
+        throw err;
+      }
       entries.push({
         ledger: inputLedgers.sgstLedger._id,
         type: 'Dr',
@@ -337,7 +581,12 @@ async function buildVendorBillVoucherEntries({
       });
     }
     if (igstTotal > 0) {
-      if (!inputLedgers.igstLedger) throw new Error('Input IGST ledger not found for this company.');
+      if (!inputLedgers.igstLedger) {
+        const err = new Error('Input IGST ledger not found for this company. Configure Input IGST under Duties & Taxes.');
+        err.code = 'MISSING_GST_LEDGER';
+        err.statusCode = 400;
+        throw err;
+      }
       entries.push({
         ledger: inputLedgers.igstLedger._id,
         type: 'Dr',
@@ -348,7 +597,17 @@ async function buildVendorBillVoucherEntries({
 
     if (isRcm) {
       const outputLedgers = await resolveGstLedgers(companyId, 'output', headerGstConfig);
-      if (cgstTotal > 0 && outputLedgers.cgstLedger) {
+      if (
+        (cgstTotal > 0 && !outputLedgers.cgstLedger) ||
+        (sgstTotal > 0 && !outputLedgers.sgstLedger) ||
+        (igstTotal > 0 && !outputLedgers.igstLedger)
+      ) {
+        throw billingError(
+          'Output GST ledgers for reverse charge were not found. Configure Output CGST, SGST and IGST under Duties & Taxes.',
+          'MISSING_GST_LEDGER'
+        );
+      }
+      if (cgstTotal > 0) {
         entries.push({
           ledger: outputLedgers.cgstLedger._id,
           type: 'Cr',
@@ -356,7 +615,7 @@ async function buildVendorBillVoucherEntries({
           narration: `RCM Output CGST Payable on Bill ${billRefLabel}`,
         });
       }
-      if (sgstTotal > 0 && outputLedgers.sgstLedger) {
+      if (sgstTotal > 0) {
         entries.push({
           ledger: outputLedgers.sgstLedger._id,
           type: 'Cr',
@@ -364,7 +623,7 @@ async function buildVendorBillVoucherEntries({
           narration: `RCM Output SGST Payable on Bill ${billRefLabel}`,
         });
       }
-      if (igstTotal > 0 && outputLedgers.igstLedger) {
+      if (igstTotal > 0) {
         entries.push({
           ledger: outputLedgers.igstLedger._id,
           type: 'Cr',
@@ -436,6 +695,10 @@ export async function getNextVendorBillNumber(companyId, branchId = null, target
  * Create a new Vendor Bill (Draft or Posted).
  */
 export async function createVendorBill(companyId, data, userId = null) {
+  return withCompanyBooksLock(companyId, () => createVendorBillLocked(companyId, data, userId));
+}
+
+async function createVendorBillLocked(companyId, data, userId) {
   const idempotencyKey = String(data.idempotencyKey || '').trim();
   if (idempotencyKey) {
     const existing = await VendorBill.findOne({ company: companyId, idempotencyKey }).lean();
@@ -444,21 +707,13 @@ export async function createVendorBill(companyId, data, userId = null) {
     }
   }
 
-  const targetStatus = data.status === 'draft' ? 'draft' : 'posted';
+  const targetStatus = resolveRequestedStatus(data.status);
   const branchId = data.branch || null;
   const { company, branch, parsedDate: billDate } = await validateCompanyBranchAndDate(
     companyId,
     branchId,
     data.billDate
   );
-
-  const dueDate = data.dueDate ? new Date(data.dueDate) : new Date(billDate.getTime());
-  if (isNaN(dueDate.getTime()) || dueDate < billDate) {
-    const err = new Error('Due date must be valid and cannot be earlier than bill date.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
-  }
 
   const narrationCheck = validateNarration(data.narration || '');
   if (!narrationCheck.isValid) {
@@ -473,24 +728,12 @@ export async function createVendorBill(companyId, data, userId = null) {
     data.vendorLedger
   );
 
-  if (!data.purchaseLedger || !mongoose.Types.ObjectId.isValid(data.purchaseLedger)) {
-    const err = new Error('Valid Purchase / Expense ledger selection is required.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
-  }
-  const purchaseLedger = await Ledger.findOne({ _id: data.purchaseLedger, company: companyId }).lean();
-  if (!purchaseLedger) {
-    const err = new Error('Selected Purchase / Expense ledger not found in this company.');
-    err.code = 'LEDGER_NOT_FOUND';
-    err.statusCode = 404;
-    throw err;
-  }
-
-  let otherChargesLedger = null;
-  if (data.otherChargesLedger && mongoose.Types.ObjectId.isValid(data.otherChargesLedger)) {
-    otherChargesLedger = await Ledger.findOne({ _id: data.otherChargesLedger, company: companyId }).lean();
-  }
+  const dueDate = resolveDueDate(data.dueDate, billDate, vendorLedger.defaultCreditPeriod, 'bill');
+  const purchaseLedger = await resolveCounterLedger(companyId, data.purchaseLedger, 'Purchase / Expense', {
+    required: true,
+  });
+  const otherChargesLedger = await resolveCounterLedger(companyId, data.otherChargesLedger, 'Other Charges');
+  await assertItemLedgers(companyId, data.items, 'purchaseLedger', 'Purchase / Expense');
 
   const partyGstin = vendorMaster?.gstin || vendorLedger.taxDetails?.gstin || '';
   const partyPan = vendorMaster?.pan || vendorLedger.taxDetails?.panNumber || '';
@@ -563,13 +806,11 @@ export async function createVendorBill(companyId, data, userId = null) {
     billNumber = seq.nextNumber;
     numericalNumber = seq.numericalNumber;
   } else {
-    const match = billNumber.match(/(\d+)$/);
-    numericalNumber = match ? parseInt(match[1], 10) : 0;
+    numericalNumber = trailingNumber(billNumber);
 
     const dupBill = await VendorBill.findOne({
       company: companyId,
       billNumber,
-      status: { $ne: 'cancelled' },
     })
       .collation({ locale: 'en', strength: 2 })
       .lean();
@@ -580,77 +821,22 @@ export async function createVendorBill(companyId, data, userId = null) {
       throw err;
     }
 
-    const dupVoucher = await Voucher.findOne({
-      company: companyId,
-      branch: branchId || null,
-      voucherType: purchaseVoucherType._id,
-      voucherNumber: billNumber,
-      status: { $ne: 'cancelled' },
-    })
-      .collation({ locale: 'en', strength: 2 })
-      .lean();
-    if (dupVoucher) {
-      const err = new Error(`Voucher number "${billNumber}" already exists for Purchase vouchers.`);
-      err.code = 'DUPLICATE_VOUCHER_NUMBER';
-      err.statusCode = 409;
-      throw err;
-    }
-  }
-
-  // Server-side TDS computation from TdsConfiguration master
-  let tdsApplicable = Boolean(data.tdsApplicable);
-  let tdsConfigId = data.tdsConfiguration && mongoose.Types.ObjectId.isValid(data.tdsConfiguration) ? data.tdsConfiguration : null;
-  let tdsSection = '';
-  let tdsRate = 0;
-  let tdsBaseAmount = 0;
-  let tdsAmount = 0;
-  let tdsPayableLedgerId = null;
-  let tdsCalculationDetails = null;
-
-  if (tdsApplicable && tdsConfigId) {
-    const tdsPreview = await previewVendorBillTds(companyId, {
-      vendorLedger: vendorLedger._id,
-      tdsConfiguration: tdsConfigId,
-      billDate,
-      taxableAmount: round2(calc.taxableTotal + calc.otherCharges),
-      gstAmount: calc.gstTotal,
-      isRcm,
-    });
-
-    tdsSection = tdsPreview.tdsSection;
-    tdsRate = tdsPreview.tdsRate;
-    tdsBaseAmount = tdsPreview.tdsBaseAmount;
-    tdsAmount = tdsPreview.tdsAmount;
-    tdsPayableLedgerId = tdsPreview.tdsPayableLedger?._id || null;
-    tdsCalculationDetails = tdsPreview.details;
-
-    if (
-      tdsPreview.details?.allowManualOverride &&
-      data.tdsAmountOverride !== undefined &&
-      data.tdsAmountOverride !== null &&
-      data.tdsAmountOverride !== ''
-    ) {
-      tdsAmount = Math.max(0, round2(Number(data.tdsAmountOverride)));
-      if (data.tdsRateOverride !== undefined && data.tdsRateOverride !== '') {
-        tdsRate = Math.max(0, Number(data.tdsRateOverride));
-      }
-    }
-  } else {
-    tdsApplicable = false;
+    await assertVoucherNumberFree(companyId, branchId, purchaseVoucherType, billNumber);
   }
 
   const vendorGrossPayable = isRcm
     ? round2(calc.taxableTotal + calc.otherCharges + calc.roundOff)
     : calc.totalAmount;
-
-  if (tdsAmount > vendorGrossPayable) {
-    const err = new Error('TDS amount cannot exceed the gross vendor payable amount.');
-    err.code = 'INVALID_TDS_AMOUNT';
-    err.statusCode = 400;
-    throw err;
-  }
-
-  const netPayableAmount = Math.max(0, round2(vendorGrossPayable - tdsAmount));
+  const tds = await resolveBillTds(companyId, {
+    data,
+    existing: null,
+    vendorLedger,
+    billDate,
+    calc,
+    isRcm,
+    vendorGrossPayable,
+  });
+  const netPayableAmount = round2(vendorGrossPayable - tds.tdsAmount);
   const sanitizedAttachment = sanitizeAttachment(data.attachment);
 
   let processedEntries = [];
@@ -671,11 +857,11 @@ export async function createVendorBill(companyId, data, userId = null) {
       otherCharges: calc.otherCharges,
       roundOff: calc.roundOff,
       isRcm,
-      tdsApplicable,
-      tdsAmount,
-      tdsPayableLedgerId,
-      tdsSection,
-      tdsRate,
+      tdsApplicable: tds.tdsApplicable,
+      tdsAmount: tds.tdsAmount,
+      tdsPayableLedgerId: tds.tdsPayableLedger,
+      tdsSection: tds.tdsSection,
+      tdsRate: tds.tdsRate,
       netPayableAmount,
       billNumber,
       vendorInvoiceNumber,
@@ -713,9 +899,9 @@ export async function createVendorBill(companyId, data, userId = null) {
         docValue: netPayableAmount,
         taxAmount: calc.gstTotal,
         rcmAmount: isRcm ? calc.gstTotal : 0,
-        tdsSection,
-        tdsRate,
-        tdsLedger: tdsPayableLedgerId || null,
+        tdsSection: tds.tdsSection,
+        tdsRate: tds.tdsRate,
+        tdsLedger: tds.tdsPayableLedger,
         status: 'posted',
         party: vendorLedger._id,
         allocationMethod: 'None',
@@ -787,14 +973,7 @@ export async function createVendorBill(companyId, data, userId = null) {
       otherChargesDescription: String(data.otherChargesDescription || '').trim(),
       roundOff: calc.roundOff,
       totalAmount: calc.totalAmount,
-      tdsApplicable,
-      tdsConfiguration: tdsConfigId,
-      tdsSection,
-      tdsRate,
-      tdsBaseAmount,
-      tdsAmount,
-      tdsPayableLedger: tdsPayableLedgerId,
-      tdsCalculationDetails,
+      ...tds,
       netPayableAmount,
       narration: narrationCheck.value,
       attachment: sanitizedAttachment,
@@ -832,6 +1011,10 @@ export async function createVendorBill(companyId, data, userId = null) {
  * Update a draft Vendor Bill (and optionally post it).
  */
 export async function updateVendorBill(companyId, billId, data, userId = null) {
+  return withCompanyBooksLock(companyId, () => updateVendorBillLocked(companyId, billId, data, userId));
+}
+
+async function updateVendorBillLocked(companyId, billId, data, userId) {
   const existing = await VendorBill.findOne({ _id: billId, company: companyId });
   if (!existing) {
     const err = new Error('Vendor bill not found.');
@@ -847,7 +1030,7 @@ export async function updateVendorBill(companyId, billId, data, userId = null) {
     throw err;
   }
 
-  const targetStatus = data.status === 'posted' ? 'posted' : 'draft';
+  const targetStatus = data.status ? resolveRequestedStatus(data.status) : 'draft';
   const branchId = data.branch !== undefined ? (data.branch || null) : existing.branch;
   const { company, branch, parsedDate: billDate } = await validateCompanyBranchAndDate(
     companyId,
@@ -876,32 +1059,36 @@ export async function updateVendorBill(companyId, billId, data, userId = null) {
     data.vendorLedger || existing.vendorLedger
   );
 
-  const purchaseLedgerId = data.purchaseLedger || existing.purchaseLedger;
-  const purchaseLedger = await Ledger.findOne({ _id: purchaseLedgerId, company: companyId }).lean();
-  if (!purchaseLedger) {
-    const err = new Error('Selected Purchase / Expense ledger not found.');
-    err.code = 'LEDGER_NOT_FOUND';
-    err.statusCode = 404;
-    throw err;
-  }
-
-  let otherChargesLedger = null;
-  const ocLedgerId = data.otherChargesLedger !== undefined ? data.otherChargesLedger : existing.otherChargesLedger;
-  if (ocLedgerId && mongoose.Types.ObjectId.isValid(ocLedgerId)) {
-    otherChargesLedger = await Ledger.findOne({ _id: ocLedgerId, company: companyId }).lean();
-  }
+  const purchaseLedger = await resolveCounterLedger(
+    companyId,
+    data.purchaseLedger || existing.purchaseLedger,
+    'Purchase / Expense',
+    { required: true }
+  );
+  const otherChargesLedger = await resolveCounterLedger(
+    companyId,
+    data.otherChargesLedger !== undefined ? data.otherChargesLedger : existing.otherChargesLedger,
+    'Other Charges'
+  );
+  await assertItemLedgers(companyId, data.items || existing.items, 'purchaseLedger', 'Purchase / Expense');
 
   const partyGstin = vendorMaster?.gstin || vendorLedger.taxDetails?.gstin || '';
   const partyPan = vendorMaster?.pan || vendorLedger.taxDetails?.panNumber || '';
   const partyState = vendorMaster?.state || vendorLedger.mailingDetails?.state || '';
+  const draftSupply = inheritDraftSupply(
+    existing,
+    data,
+    String(vendorLedger._id) !== String(existing.vendorLedger) ||
+      String(branchId || '') !== String(existing.branch || '')
+  );
   const supplyMeta = resolveSupplyType({
     companyState: company.state,
     companyGstin: company.gstNumber || company.gstin,
     branchState: branch?.state,
     branchGstin: branch?.gstin,
-    partyState: data.placeOfSupplyState || partyState,
+    partyState: draftSupply.placeOfSupplyState || partyState,
     partyGstin,
-    explicitSupplyType: data.supplyType || existing.supplyType,
+    explicitSupplyType: draftSupply.supplyType,
   });
 
   const isRcm = data.isRcm !== undefined ? Boolean(data.isRcm) : existing.isRcm;
@@ -913,6 +1100,7 @@ export async function updateVendorBill(companyId, billId, data, userId = null) {
     supplyType: supplyMeta.supplyType,
     otherCharges: data.otherCharges !== undefined ? data.otherCharges : existing.otherCharges,
     roundOff: data.roundOff !== undefined ? data.roundOff : existing.roundOff,
+    savedGstConfigIds: [existing.gstConfiguration, ...existing.items.map((item) => item.gstConfiguration)],
   });
 
   if (targetStatus === 'posted' && calc.totalAmount <= 0) {
@@ -948,52 +1136,34 @@ export async function updateVendorBill(companyId, billId, data, userId = null) {
 
   const purchaseVoucherType = await resolveVoucherTypeByCategory(companyId, 'Purchase');
   const billNumber = String(data.billNumber || existing.billNumber).trim().toUpperCase();
-
-  let tdsApplicable = data.tdsApplicable !== undefined ? Boolean(data.tdsApplicable) : existing.tdsApplicable;
-  let tdsConfigId = data.tdsConfiguration !== undefined
-    ? (data.tdsConfiguration && mongoose.Types.ObjectId.isValid(data.tdsConfiguration) ? data.tdsConfiguration : null)
-    : existing.tdsConfiguration;
-
-  let tdsSection = '';
-  let tdsRate = 0;
-  let tdsBaseAmount = 0;
-  let tdsAmount = 0;
-  let tdsPayableLedgerId = null;
-  let tdsCalculationDetails = null;
-
-  if (tdsApplicable && tdsConfigId) {
-    const tdsPreview = await previewVendorBillTds(companyId, {
-      vendorLedger: vendorLedger._id,
-      tdsConfiguration: tdsConfigId,
-      billDate,
-      taxableAmount: round2(calc.taxableTotal + calc.otherCharges),
-      gstAmount: calc.gstTotal,
-      isRcm,
-      excludeBillId: existing._id,
-    });
-    tdsSection = tdsPreview.tdsSection;
-    tdsRate = tdsPreview.tdsRate;
-    tdsBaseAmount = tdsPreview.tdsBaseAmount;
-    tdsAmount = tdsPreview.tdsAmount;
-    tdsPayableLedgerId = tdsPreview.tdsPayableLedger?._id || null;
-    tdsCalculationDetails = tdsPreview.details;
-
-    if (
-      tdsPreview.details?.allowManualOverride &&
-      data.tdsAmountOverride !== undefined &&
-      data.tdsAmountOverride !== null &&
-      data.tdsAmountOverride !== ''
-    ) {
-      tdsAmount = Math.max(0, round2(Number(data.tdsAmountOverride)));
-    }
-  } else {
-    tdsApplicable = false;
+  const dupBill = await VendorBill.findOne({
+    _id: { $ne: existing._id },
+    company: companyId,
+    billNumber,
+  })
+    .collation({ locale: 'en', strength: 2 })
+    .select('_id')
+    .lean();
+  if (dupBill) {
+    throw billingError(`Bill number "${billNumber}" already exists in this company.`, 'DUPLICATE_BILL_NUMBER', 409);
   }
+  await assertVoucherNumberFree(companyId, branchId, purchaseVoucherType, billNumber);
+  const numericalNumber =
+    billNumber === existing.billNumber ? existing.numericalNumber || 0 : trailingNumber(billNumber);
 
   const vendorGrossPayable = isRcm
     ? round2(calc.taxableTotal + calc.otherCharges + calc.roundOff)
     : calc.totalAmount;
-  const netPayableAmount = Math.max(0, round2(vendorGrossPayable - tdsAmount));
+  const tds = await resolveBillTds(companyId, {
+    data,
+    existing: existing,
+    vendorLedger,
+    billDate,
+    calc,
+    isRcm,
+    vendorGrossPayable,
+  });
+  const netPayableAmount = round2(vendorGrossPayable - tds.tdsAmount);
 
   let processedEntries = [];
   let totalDebit = 0;
@@ -1013,11 +1183,11 @@ export async function updateVendorBill(companyId, billId, data, userId = null) {
       otherCharges: calc.otherCharges,
       roundOff: calc.roundOff,
       isRcm,
-      tdsApplicable,
-      tdsAmount,
-      tdsPayableLedgerId,
-      tdsSection,
-      tdsRate,
+      tdsApplicable: tds.tdsApplicable,
+      tdsAmount: tds.tdsAmount,
+      tdsPayableLedgerId: tds.tdsPayableLedger,
+      tdsSection: tds.tdsSection,
+      tdsRate: tds.tdsRate,
       netPayableAmount,
       billNumber,
       vendorInvoiceNumber,
@@ -1042,7 +1212,7 @@ export async function updateVendorBill(companyId, billId, data, userId = null) {
         branch: branchId || null,
         voucherType: purchaseVoucherType._id,
         voucherNumber: billNumber,
-        numericalNumber: existing.numericalNumber || 0,
+        numericalNumber,
         date: billDate,
         referenceNumber: refNum,
         referenceDate: billDate,
@@ -1051,9 +1221,9 @@ export async function updateVendorBill(companyId, billId, data, userId = null) {
         docValue: netPayableAmount,
         taxAmount: calc.gstTotal,
         rcmAmount: isRcm ? calc.gstTotal : 0,
-        tdsSection,
-        tdsRate,
-        tdsLedger: tdsPayableLedgerId || null,
+        tdsSection: tds.tdsSection,
+        tdsRate: tds.tdsRate,
+        tdsLedger: tds.tdsPayableLedger,
         status: 'posted',
         party: vendorLedger._id,
         allocationMethod: 'None',
@@ -1092,6 +1262,7 @@ export async function updateVendorBill(companyId, billId, data, userId = null) {
 
     existing.branch = branchId || null;
     existing.billNumber = billNumber;
+    existing.numericalNumber = numericalNumber;
     existing.vendorInvoiceNumber = vendorInvoiceNumber;
     existing.billDate = billDate;
     existing.dueDate = dueDate;
@@ -1125,14 +1296,7 @@ export async function updateVendorBill(companyId, billId, data, userId = null) {
     ).trim();
     existing.roundOff = calc.roundOff;
     existing.totalAmount = calc.totalAmount;
-    existing.tdsApplicable = tdsApplicable;
-    existing.tdsConfiguration = tdsConfigId;
-    existing.tdsSection = tdsSection;
-    existing.tdsRate = tdsRate;
-    existing.tdsBaseAmount = tdsBaseAmount;
-    existing.tdsAmount = tdsAmount;
-    existing.tdsPayableLedger = tdsPayableLedgerId;
-    existing.tdsCalculationDetails = tdsCalculationDetails;
+    existing.set(tds);
     existing.netPayableAmount = netPayableAmount;
     existing.narration = narrationCheck.value;
     if (data.attachment !== undefined) {
@@ -1151,6 +1315,10 @@ export async function updateVendorBill(companyId, billId, data, userId = null) {
  * Post an existing Draft Vendor Bill (idempotent if already posted).
  */
 export async function postVendorBill(companyId, billId, userId = null) {
+  return withCompanyBooksLock(companyId, () => postVendorBillLocked(companyId, billId, userId));
+}
+
+async function postVendorBillLocked(companyId, billId, userId) {
   const existing = await VendorBill.findOne({ _id: billId, company: companyId });
   if (!existing) {
     const err = new Error('Vendor bill not found.');
@@ -1173,10 +1341,23 @@ export async function postVendorBill(companyId, billId, userId = null) {
   return await updateVendorBill(companyId, billId, { status: 'posted' }, userId);
 }
 
+/** Cancels the bill's voucher, which also frees payments and advances settled against it. */
+async function takeBillVoucherOutOfBooks(companyId, bill, reason, userId) {
+  if (!bill.voucher) return;
+  const active = await Voucher.exists({ _id: bill.voucher, company: companyId, status: { $ne: 'cancelled' } });
+  if (active) {
+    await cancelVoucher(companyId, bill.voucher, reason, userId, { sourceDocument: SOURCE_DOCUMENT });
+  }
+}
+
 /**
- * Cancel a Vendor Bill and atomically cancel its linked Purchase Voucher & Transaction.
+ * Cancel a Vendor Bill together with its linked Purchase Voucher & Transaction.
  */
 export async function cancelVendorBill(companyId, billId, reason, userId = null) {
+  return withCompanyBooksLock(companyId, () => cancelVendorBillLocked(companyId, billId, reason, userId));
+}
+
+async function cancelVendorBillLocked(companyId, billId, reason, userId) {
   if (!reason || !String(reason).trim()) {
     const err = new Error('Cancellation reason is required.');
     err.code = 'CANCELLATION_REASON_REQUIRED';
@@ -1199,37 +1380,14 @@ export async function cancelVendorBill(companyId, billId, reason, userId = null)
     throw err;
   }
 
-  await runAtomicTransaction(async (session) => {
-    const now = new Date();
-    bill.status = 'cancelled';
-    bill.cancelledAt = now;
-    bill.cancelledBy = userId;
-    bill.cancellationReason = String(reason).trim();
-    bill.updatedBy = userId;
-    await bill.save(session ? { session } : {});
+  await takeBillVoucherOutOfBooks(companyId, bill, String(reason).trim(), userId);
 
-    if (bill.voucher) {
-      await Voucher.updateOne(
-        { _id: bill.voucher, company: companyId },
-        {
-          $set: {
-            status: 'cancelled',
-            cancelledAt: now,
-            cancelledBy: userId,
-            cancellationReason: String(reason).trim(),
-            updatedBy: userId,
-          },
-        },
-        session ? { session } : {}
-      );
-
-      await Transaction.updateMany(
-        { company: companyId, referenceNumber: bill.billNumber },
-        { $set: { status: 'cancelled' } },
-        session ? { session } : {}
-      );
-    }
-  });
+  bill.status = 'cancelled';
+  bill.cancelledAt = new Date();
+  bill.cancelledBy = userId;
+  bill.cancellationReason = String(reason).trim();
+  bill.updatedBy = userId;
+  await bill.save();
 
   return await getVendorBillById(companyId, bill._id);
 }
@@ -1238,6 +1396,10 @@ export async function cancelVendorBill(companyId, billId, reason, userId = null)
  * Delete a Draft Vendor Bill.
  */
 export async function deleteVendorBill(companyId, billId, isSuperAdmin = false, userId = null) {
+  return withCompanyBooksLock(companyId, () => deleteVendorBillLocked(companyId, billId, isSuperAdmin, userId));
+}
+
+async function deleteVendorBillLocked(companyId, billId, isSuperAdmin, userId) {
   const bill = await VendorBill.findOne({ _id: billId, company: companyId });
   if (!bill) {
     const err = new Error('Vendor bill not found.');
@@ -1253,11 +1415,21 @@ export async function deleteVendorBill(companyId, billId, isSuperAdmin = false, 
     throw err;
   }
 
+  await takeBillVoucherOutOfBooks(companyId, bill, 'Vendor bill deleted', userId);
+  const voucher = bill.voucher
+    ? await Voucher.findOne({ _id: bill.voucher, company: companyId }).select('branch voucherType voucherNumber').lean()
+    : null;
+
   await runAtomicTransaction(async (session) => {
-    if (bill.voucher) {
-      await Voucher.deleteOne({ _id: bill.voucher, company: companyId }, session ? { session } : {});
+    if (voucher) {
+      await Voucher.deleteOne({ _id: voucher._id, company: companyId }, session ? { session } : {});
       await Transaction.deleteMany(
-        { company: companyId, referenceNumber: bill.billNumber },
+        {
+          company: companyId,
+          branch: voucher.branch || null,
+          voucherType: voucher.voucherType,
+          referenceNumber: voucher.voucherNumber,
+        },
         session ? { session } : {}
       );
     }
@@ -1348,12 +1520,12 @@ export async function listVendorBills(companyId, query = {}) {
   );
 
   const tabCounts = {
-    ALL: enriched.filter((d) => d.status !== 'cancelled').length,
+    ALL: enriched.filter((d) => d.paymentStatus !== 'Cancelled').length,
     PENDING: enriched.filter((d) => d.status === 'posted' && (d.paymentStatus === 'Pending' || d.paymentStatus === 'Partial')).length,
     OVERDUE: enriched.filter((d) => d.status === 'posted' && d.paymentStatus === 'Overdue').length,
     SETTLED: enriched.filter((d) => d.status === 'posted' && d.paymentStatus === 'Paid').length,
     DRAFT: enriched.filter((d) => d.status === 'draft').length,
-    CANCELLED: enriched.filter((d) => d.status === 'cancelled').length,
+    CANCELLED: enriched.filter((d) => d.paymentStatus === 'Cancelled').length,
   };
 
   let filtered = enriched;
@@ -1369,7 +1541,7 @@ export async function listVendorBills(companyId, query = {}) {
   } else if (upperTab === 'DRAFT') {
     filtered = filtered.filter((d) => d.status === 'draft');
   } else if (upperTab === 'CANCELLED') {
-    filtered = filtered.filter((d) => d.status === 'cancelled');
+    filtered = filtered.filter((d) => d.paymentStatus === 'Cancelled');
   }
 
   if (upperStatus !== 'ALL') {
@@ -1384,7 +1556,7 @@ export async function listVendorBills(companyId, query = {}) {
     } else if (upperStatus === 'DRAFT') {
       filtered = filtered.filter((d) => d.status === 'draft');
     } else if (upperStatus === 'CANCELLED') {
-      filtered = filtered.filter((d) => d.status === 'cancelled');
+      filtered = filtered.filter((d) => d.paymentStatus === 'Cancelled');
     }
   }
 

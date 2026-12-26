@@ -250,6 +250,29 @@ export async function listCompanies(req, res, next) {
   }
 }
 
+const COMPANY_SELECTOR_FIELDS = [
+  'name', 'mailingName', 'status', 'address', 'city', 'state', 'country', 'pinCode', 'gstin', 'gstRegistrationType',
+  'financialYearFrom', 'booksBeginningFrom', 'currencyCode', 'currencySymbol', 'currencyFormalName', 'decimalPlaces',
+  'wordRepresentingAmountAfterDecimal', 'decimalPlacesForAmountInWords', 'suffixSymbolToAmount',
+  'addSpaceBetweenAmountAndSymbol', 'showAmountInMillions',
+].join(' ');
+
+/** Company selector of a user without company permissions: only the companies assigned to that user. */
+export async function listOwnCompanies(req, res, next) {
+  try {
+    const companies = await Company.find({ _id: { $in: req.user.assignedCompanies || [] } })
+      .select(COMPANY_SELECTOR_FIELDS)
+      .sort({ createdAt: -1 })
+      .lean();
+    return successResponse(res, {
+      companies,
+      pagination: { page: 1, limit: companies.length, total: companies.length, pages: 1 },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function createCompany(req, res, next) {
   try {
     const hasCreatePerm =

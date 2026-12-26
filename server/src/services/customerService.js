@@ -7,7 +7,9 @@ import {
   getNextCustomerCode,
   allocateNextCustomerCode,
   syncPartyToLinkedLedger,
+  resolveOpeningChange,
 } from './partySyncService.js';
+import { assertPartyNotInBooks } from './ledgerService.js';
 import { escapeRegex } from '../utils/regex.js';
 import { pickAllowedFields, sanitizeScalarFilter, safeSortField } from '../utils/dto.js';
 
@@ -484,7 +486,7 @@ export async function getCustomerById(companyId, customerId) {
 /**
  * Update an existing customer record.
  */
-export async function updateCustomer(companyId, customerId, data, userId = null) {
+export async function updateCustomer(companyId, customerId, data, userId = null, { canEditOpeningBalance = true } = {}) {
   const existingCustomer = await getCustomerById(companyId, customerId);
 
   // Strict immutability protection: reject any attempt to modify customerCode
@@ -508,6 +510,7 @@ export async function updateCustomer(companyId, customerId, data, userId = null)
     branchId: data.branchId !== undefined ? data.branchId : existingCustomer.branchId?._id,
   };
   await validateCustomerData(companyId, merged, customerId);
+  const syncOpening = resolveOpeningChange(existingCustomer, data, canEditOpeningBalance);
 
   const safeUpdate = pickAllowedFields(data, CUSTOMER_WRITABLE_FIELDS);
   const updateFields = {
@@ -528,7 +531,7 @@ export async function updateCustomer(companyId, customerId, data, userId = null)
   await Customer.updateOne({ _id: customerId, companyId }, { $set: updateFields }, { runValidators: true });
 
   const updatedCustomer = await getCustomerById(companyId, customerId);
-  await syncPartyToLinkedLedger(companyId, updatedCustomer, 'Customer');
+  await syncPartyToLinkedLedger(companyId, updatedCustomer, 'Customer', { syncOpening });
   return await getCustomerById(companyId, customerId);
 }
 
@@ -565,6 +568,8 @@ export async function deleteCustomer(companyId, customerId, userId = null) {
     err.code = 'SUB_BUYERS_EXIST';
     throw err;
   }
+
+  await assertPartyNotInBooks(companyId, customer.linkedLedgerId, `customer "${customer.customerName}"`);
 
   // Perform deletion
   await Customer.deleteOne({ _id: customerId, companyId });

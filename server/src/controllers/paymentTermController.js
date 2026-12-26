@@ -1,4 +1,6 @@
 import * as paymentTermService from '../services/paymentTermService.js';
+import { previewNextCode } from '../services/codeGeneratorService.js';
+import PaymentTerm from '../models/PaymentTerm.js';
 
 export async function listPaymentTerms(req, res) {
   try {
@@ -23,7 +25,15 @@ export async function getPaymentTermById(req, res) {
 export async function getNextTermCode(req, res) {
   try {
     const companyId = req.companyId || req.params.companyId;
-    const code = await paymentTermService.allocateNextTermCode(companyId);
+    const { code } = await previewNextCode({
+      companyId,
+      entityType: 'PaymentTerm',
+      entityPrefix: 'TERM',
+      padLength: 4,
+      model: PaymentTerm,
+      companyField: 'companyId',
+      codeField: 'termCode',
+    });
     res.json({ success: true, data: { nextCode: code } });
   } catch (err) {
     res.status(400).json({ success: false, error: { message: err.message } });

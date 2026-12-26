@@ -8,6 +8,8 @@ import Zone from '../models/Zone.js';
 import Company from '../models/Company.js';
 import Customer from '../models/Customer.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
+import { getTradePartyNature } from './outstandingService.js';
+import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
 
 /**
  * Determine a ledger's sub-ledger category:
@@ -15,15 +17,26 @@ import { resolveReportBranchFilter } from './branchFilterResolver.js';
  * - 'vendor': Suppliers / Vendors (Creditors)
  * - 'employee': Staff / Employees (Salary advances, staff loans, travel imprest)
  * - 'member': Members / Shareholders (Cooperative/Club deposits, member shares)
- * - 'other': General accounts
+ * - 'other': General accounts (bank, cash, tax, income, expense ...), never a party
  */
-export async function getLedgerSubLedgerCategory(companyId, ledgerDoc) {
+export async function getLedgerSubLedgerCategory(companyId, ledgerDoc, groupsById = null) {
   if (!ledgerDoc) return 'other';
 
   const accountType = (ledgerDoc.accountType || '').toLowerCase();
-  if (accountType === 'customer') return 'customer';
-  if (accountType === 'vendor') return 'vendor';
   if (accountType === 'employee') return 'employee';
+  if (accountType === 'bank' || accountType === 'cash') return 'other';
+
+  const tradeNature = await getTradePartyNature(ledgerDoc, groupsById);
+  if (tradeNature === 'receivable') return 'customer';
+  if (tradeNature === 'payable') return 'vendor';
+
+  const groupId = ledgerDoc.group?._id || ledgerDoc.group;
+  if (!groupId) return 'other';
+  const group = groupsById
+    ? groupsById.get(String(groupId))
+    : await AccountingGroup.findById(groupId).select('name parent nature').lean();
+  // An income or expense ledger such as "Staff Salary" is not somebody who owes us money.
+  if (!group || !['Assets', 'Liabilities'].includes(group.nature)) return 'other';
 
   const lName = (ledgerDoc.name || '').toLowerCase();
   if (lName.includes('staff') || lName.includes('employee') || lName.includes('salary advance')) {
@@ -33,19 +46,7 @@ export async function getLedgerSubLedgerCategory(companyId, ledgerDoc) {
     return 'member';
   }
 
-  const groupId = ledgerDoc.group?._id || ledgerDoc.group;
-  if (!groupId) return 'other';
-
-  const group = await AccountingGroup.findById(groupId).select('name parent nature').lean();
-  if (!group) return 'other';
-
   const gName = (group.name || '').toLowerCase();
-  if (gName.includes('debtor') || gName.includes('customer') || gName.includes('buyer') || gName.includes('receivable')) {
-    return 'customer';
-  }
-  if (gName.includes('creditor') || gName.includes('vendor') || gName.includes('supplier') || gName.includes('payable')) {
-    return 'vendor';
-  }
   if (gName.includes('staff') || gName.includes('employee') || gName.includes('salary') || gName.includes('imprest')) {
     return 'employee';
   }
@@ -53,34 +54,31 @@ export async function getLedgerSubLedgerCategory(companyId, ledgerDoc) {
     return 'member';
   }
 
-  if (group.nature === 'Assets') return 'customer';
-  if (group.nature === 'Liabilities') return 'vendor';
-
   return 'other';
 }
 
 /**
  * Determine if a ledger's normal operating balance nature is Receivable (Dr) or Payable (Cr)
  */
-export async function getLedgerPartyNature(companyId, ledgerDoc) {
+export async function getLedgerPartyNature(companyId, ledgerDoc, groupsById = null) {
   if (!ledgerDoc) return 'unknown';
 
-  const subCat = await getLedgerSubLedgerCategory(companyId, ledgerDoc);
+  const subCat = await getLedgerSubLedgerCategory(companyId, ledgerDoc, groupsById);
   if (subCat === 'customer') return 'receivable';
   if (subCat === 'vendor') return 'payable';
+  if (subCat === 'other') return 'unknown';
 
-  // For Employee / Member accounts, infer from openingBalanceType or group nature
-  if (ledgerDoc.openingBalanceType === 'Dr') return 'receivable';
-  if (ledgerDoc.openingBalanceType === 'Cr') return 'payable';
-
+  // Employee / Member accounts follow the group they sit in (advances given vs dues payable)
   const groupId = ledgerDoc.group?._id || ledgerDoc.group;
   if (groupId) {
-    const group = await AccountingGroup.findById(groupId).select('nature').lean();
+    const group = groupsById
+      ? groupsById.get(String(groupId))
+      : await AccountingGroup.findById(groupId).select('nature').lean();
     if (group?.nature === 'Assets') return 'receivable';
     if (group?.nature === 'Liabilities') return 'payable';
   }
 
-  return 'receivable';
+  return ledgerDoc.openingBalanceType === 'Cr' ? 'payable' : 'receivable';
 }
 
 /**
@@ -186,7 +184,10 @@ export async function getAgeingReport(companyId, query = {}) {
   // Normalize asOfDate to end of that calendar day (23:59:59.999)
   const asOfDate = asOfDateParam ? new Date(asOfDateParam) : new Date();
   if (isNaN(asOfDate.getTime())) {
-    throw new Error('Invalid As On Date parameter.');
+    const err = new Error('Invalid As On Date.');
+    err.code = 'VALIDATION_ERROR';
+    err.statusCode = 400;
+    throw err;
   }
   asOfDate.setHours(23, 59, 59, 999);
 
@@ -235,10 +236,9 @@ export async function getAgeingReport(companyId, query = {}) {
   // 3. Build bucket configuration (Default 8–10 slabs)
   const { cleanPeriods, buckets } = buildAgeingBuckets(periods, ageingBasis);
 
-  // 4. Query candidate party ledgers
+  // 4. Query candidate party ledgers (inactive ones too, a balance they still owe must not vanish)
   const ledgerMatch = {
     company: compId,
-    isActive: true,
   };
 
   if (partyId && partyId !== 'all' && mongoose.Types.ObjectId.isValid(partyId)) {
@@ -251,17 +251,17 @@ export async function getAgeingReport(companyId, query = {}) {
     .lean();
 
   // Filter ledgers by sub-ledger scope and receivable/payable nature
+  const groups = await AccountingGroup.find({ company: compId }).select('name parent nature').lean();
+  const groupsById = new Map(groups.map((g) => [String(g._id), g]));
   const matchedParties = [];
   for (const ledger of candidateLedgers) {
-    const subCat = await getLedgerSubLedgerCategory(compId, ledger);
+    const subCat = await getLedgerSubLedgerCategory(compId, ledger, groupsById);
     ledger.subLedgerCategory = subCat;
 
-    // Filter by subLedgerScope if specific
-    if (subLedgerScope !== 'all') {
-      if (subCat !== subLedgerScope.toLowerCase()) continue;
-    }
+    const wantedCategories = subLedgerScope === 'all' ? ['customer', 'vendor'] : [subLedgerScope.toLowerCase()];
+    if (subCat === 'other' || !wantedCategories.includes(subCat)) continue;
 
-    const nature = await getLedgerPartyNature(compId, ledger);
+    const nature = await getLedgerPartyNature(compId, ledger, groupsById);
     if (nature === targetNature) {
       matchedParties.push(ledger);
     }
@@ -289,6 +289,10 @@ export async function getAgeingReport(companyId, query = {}) {
   } else if (divisionId !== 'all' || zoneId !== 'all') {
     voucherQuery.branch = { $in: eligibleBranchIds.map((id) => new mongoose.Types.ObjectId(id)) };
   }
+
+  const openingScope = voucherQuery.branch
+    ? { isFiltered: true, branchIds: voucherQuery.branch.$in }
+    : { isFiltered: false };
 
   const vouchers = await Voucher.find(voucherQuery)
     .populate('voucherType', 'name category')
@@ -365,8 +369,9 @@ export async function getAgeingReport(companyId, query = {}) {
     // A. Opening balance handling (Tier 1 vs Tier 2 Fallback)
     // If explicit opening vouchers exist for this party, skip static ledger.openingBalance to prevent double counting
     const hasExplicitOpeningVoucher = explicitOpeningVoucherPartyIds.has(pIdStr);
+    const opening = getLedgerOpeningForScope(party, openingScope);
 
-    if (party.openingBalance > 0 && !hasExplicitOpeningVoucher) {
+    if (opening.amount > 0 && !hasExplicitOpeningVoucher) {
       const creditDays = party.defaultCreditPeriod || 0;
       // Attribution date anchor: booksBeginningFrom or financialYearFrom
       const baselineDate = company.booksBeginningFrom
@@ -379,8 +384,8 @@ export async function getAgeingReport(companyId, query = {}) {
 
       const dueDate = new Date(baselineDate.getTime() + creditDays * 86400000);
 
-      if (party.openingBalanceType === 'Dr') historicalDrSum += party.openingBalance;
-      if (party.openingBalanceType === 'Cr') historicalCrSum += party.openingBalance;
+      if (opening.type === 'Dr') historicalDrSum += opening.amount;
+      if (opening.type === 'Cr') historicalCrSum += opening.amount;
 
       if (party.openingBalanceType === invoiceEntryType) {
         openBills.push({
@@ -400,9 +405,9 @@ export async function getAgeingReport(companyId, query = {}) {
           refDate: baselineDate,
           dueDate,
           creditPeriod: creditDays,
-          billAmount: party.openingBalance,
+          billAmount: opening.amount,
           allocatedAmount: 0,
-          pendingAmount: party.openingBalance,
+          pendingAmount: opening.amount,
           entryType: party.openingBalanceType,
           isOpening: true,
           voucherId: null,
@@ -411,7 +416,7 @@ export async function getAgeingReport(companyId, query = {}) {
       } else {
         payments.push({
           date: baselineDate,
-          amount: party.openingBalance,
+          amount: opening.amount,
           reference: 'OPENING-ADV',
           voucherNumber: 'Opening Advance',
           voucherId: null,
@@ -483,6 +488,8 @@ export async function getAgeingReport(companyId, query = {}) {
           isOpening: false,
           billAllocations: v.billAllocations || [],
           advanceAdjustments: v.advanceAdjustments || [],
+          // Same rule as the outstanding report: an advance waits until someone allocates it.
+          standsAsAdvance: Boolean(v.isAdvance) || v.referenceType === 'ADVANCE TO SUPPLIER',
         });
       }
     }
@@ -526,7 +533,7 @@ export async function getAgeingReport(companyId, query = {}) {
       }
 
       // 3. Chronological FIFO settlement for remaining unallocated amount (oldest bills/opening first)
-      if (unapplied > 0) {
+      if (unapplied > 0 && !p.standsAsAdvance) {
         for (const bill of openBills) {
           if (bill.isPaymentHold) continue; // Skip bills on Payment Hold
           if (bill.pendingAmount > 0 && unapplied > 0) {

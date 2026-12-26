@@ -12,6 +12,28 @@ import {
   allocateNextCode,
 } from './codeGeneratorService.js';
 import { syncLedgerToPartyMaster } from './partySyncService.js';
+import { parseDateBounds } from './dayBookService.js';
+import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
+import { MAX_MONEY, parseMoney, roundMoney } from '../utils/money.js';
+import { cleanName, nameKey } from '../utils/textInput.js';
+
+/**
+ * Ledgers under Sundry Debtors are customers and ledgers under Sundry Creditors are vendors,
+ * at any depth. Returns null for every other group.
+ */
+export async function inferPartyAccountType(companyId, group) {
+  let current = group;
+  for (let depth = 0; current && depth < 20; depth++) {
+    const name = nameKey(current.name);
+    if (name === 'sundry debtors') return 'Customer';
+    if (name === 'sundry creditors') return 'Vendor';
+    if (!current.parent) return null;
+    current = await AccountingGroup.findOne({ _id: current.parent._id || current.parent, company: companyId })
+      .select('name parent')
+      .lean();
+  }
+  return null;
+}
 
 /**
  * Auto-initialize the 2 predefined system ledgers mandated by Tally.ERP 9:
@@ -248,9 +270,30 @@ export async function validateLedgerGroup(companyId, groupId) {
 }
 
 /**
+ * A customer or vendor whose ledger carries entries or an opening balance must stay on record;
+ * it can be marked Inactive instead.
+ */
+export async function assertPartyNotInBooks(companyId, linkedLedger, partyLabel) {
+  const ledgerId = linkedLedger?._id || linkedLedger;
+  if (!ledgerId) return;
+  try {
+    await validateLedgerDeletion(companyId, ledgerId);
+  } catch (err) {
+    if (!['LEDGER_REFERENCED_IN_TRANSACTIONS', 'LEDGER_HAS_OPENING_BALANCE'].includes(err.code)) return;
+    const inUse = new Error(
+      `Cannot delete ${partyLabel} because its account has entries or an opening balance in the books. Mark it Inactive instead.`
+    );
+    inUse.code = 'PARTY_IN_USE';
+    inUse.statusCode = 409;
+    throw inUse;
+  }
+}
+
+/**
  * Validate that a ledger can be safely deleted:
  * - System ledgers (Cash, Profit & Loss A/c) are protected and cannot be deleted.
  * - Ledgers referenced by transactions or vouchers cannot be deleted.
+ * - Ledgers with an opening balance cannot be deleted, because the opening balances would no longer agree.
  */
 export async function validateLedgerDeletion(companyId, ledgerId) {
   const ledger = await Ledger.findOne({ _id: ledgerId, company: companyId });
@@ -310,6 +353,15 @@ export async function validateLedgerDeletion(companyId, ledgerId) {
     throw err;
   }
 
+  if (Number(ledger.openingBalance) > 0) {
+    const err = new Error(
+      `Cannot delete account "${ledger.name}" because it has an opening balance. Set the opening balance to zero first.`
+    );
+    err.code = 'LEDGER_HAS_OPENING_BALANCE';
+    err.statusCode = 400;
+    throw err;
+  }
+
   return ledger;
 }
 
@@ -319,42 +371,30 @@ export async function validateLedgerDeletion(companyId, ledgerId) {
  * Respects company isolation and optional date boundaries.
  *
  * @param {string|mongoose.Types.ObjectId} companyId
- * @param {Object} options - Optional: { fromDate, toDate, ledgerIds }
- * @returns {Promise<Map<string, { totalDebit: number, totalCredit: number }>>}
+ * When `fromDate` is given, totals cover the period and `priorSigned` holds the net movement
+ * before it (Dr positive), so closing balances stay correct.
+ *
+ * @param {Object} options - Optional: { fromDate, toDate, ledgerIds, branchFilter }
+ * @returns {Promise<Map<string, { totalDebit: number, totalCredit: number, priorSigned: number }>>}
  */
 export async function getLedgerVoucherMovements(companyId, options = {}) {
   if (!mongoose.Types.ObjectId.isValid(companyId)) {
     throw new Error('Invalid company ID for voucher movements calculation.');
   }
 
-  const { fromDate, toDate, ledgerIds } = options;
+  const { fromDate, toDate, ledgerIds, branchFilter } = options;
 
   const matchFilter = {
     company: new mongoose.Types.ObjectId(companyId),
     status: 'posted',
   };
 
-  // Respect company booksBeginningFrom date
-  const companyDoc = await Company.findById(companyId).select('booksBeginningFrom').lean();
-  const booksBeginningFrom = companyDoc?.booksBeginningFrom ? new Date(companyDoc.booksBeginningFrom) : null;
+  const { from, to } = parseDateBounds(fromDate, toDate);
+  if (to) matchFilter.date = { $lte: to };
+  if (branchFilter?.isFiltered) matchFilter.branch = { $in: branchFilter.branchIds };
 
-  if (booksBeginningFrom || fromDate || toDate) {
-    matchFilter.date = {};
-
-    let effectiveStartDate = fromDate ? new Date(fromDate) : booksBeginningFrom;
-    if (effectiveStartDate && !isNaN(effectiveStartDate.getTime())) {
-      effectiveStartDate.setHours(0, 0, 0, 0);
-      matchFilter.date.$gte = effectiveStartDate;
-    }
-
-    if (toDate) {
-      const effectiveEndDate = new Date(toDate);
-      if (!isNaN(effectiveEndDate.getTime())) {
-        effectiveEndDate.setHours(23, 59, 59, 999);
-        matchFilter.date.$lte = effectiveEndDate;
-      }
-    }
-  }
+  const inPeriod = from ? { $gte: ['$date', from] } : true;
+  const isType = (type) => ({ $and: [{ $eq: ['$entries.type', type] }, inPeriod] });
 
   const pipeline = [
     { $match: matchFilter },
@@ -377,12 +417,17 @@ export async function getLedgerVoucherMovements(companyId, options = {}) {
       _id: '$entries.ledger',
       totalDebit: {
         $sum: {
-          $cond: [{ $eq: ['$entries.type', 'Dr'] }, '$entries.amount', 0],
+          $cond: [isType('Dr'), '$entries.amount', 0],
         },
       },
       totalCredit: {
         $sum: {
-          $cond: [{ $eq: ['$entries.type', 'Cr'] }, '$entries.amount', 0],
+          $cond: [isType('Cr'), '$entries.amount', 0],
+        },
+      },
+      signedToDate: {
+        $sum: {
+          $cond: [{ $eq: ['$entries.type', 'Dr'] }, '$entries.amount', { $multiply: ['$entries.amount', -1] }],
         },
       },
     },
@@ -396,6 +441,7 @@ export async function getLedgerVoucherMovements(companyId, options = {}) {
       movementsMap.set(row._id.toString(), {
         totalDebit: Math.round((row.totalDebit || 0) * 100) / 100,
         totalCredit: Math.round((row.totalCredit || 0) * 100) / 100,
+        priorSigned: roundMoney((row.signedToDate || 0) - (row.totalDebit || 0) + (row.totalCredit || 0)),
       });
     }
   }
@@ -449,10 +495,25 @@ export function calculateClosingBalance(
   };
 }
 
+/** Closing balance of one ledger for the branches in scope. */
+function closingForScope(ledger, movement, branchFilter) {
+  const opening = getLedgerOpeningForScope(ledger, branchFilter);
+  const start = opening.signed + (movement?.priorSigned || 0);
+  let startType = opening.type;
+  if (start > 0) startType = 'Dr';
+  else if (start < 0) startType = 'Cr';
+  return {
+    opening,
+    ...calculateClosingBalance(Math.abs(start), startType, movement?.totalDebit || 0, movement?.totalCredit || 0),
+  };
+}
+
 /**
  * Enriches a ledger document with dynamically calculated closing balances and posted movements.
+ * `openingBalance` stays the saved master value; `openingInScope` says whether the closing
+ * balance includes it (a branch view leaves out ledgers of other branches).
  */
-export function enrichLedgerWithBalances(ledgerDoc, movementMap = null) {
+export function enrichLedgerWithBalances(ledgerDoc, movementMap = null, branchFilter = null) {
   const doc = ledgerDoc && typeof ledgerDoc.toObject === 'function'
     ? ledgerDoc.toObject()
     : { ...ledgerDoc };
@@ -463,13 +524,13 @@ export function enrichLedgerWithBalances(ledgerDoc, movementMap = null) {
   const totalDebit = movement ? movement.totalDebit : 0;
   const totalCredit = movement ? movement.totalCredit : 0;
 
-  const { closingBalance, closingBalanceType, closingSignedBalance } = calculateClosingBalance(
-    doc.openingBalance,
-    doc.openingBalanceType,
-    totalDebit,
-    totalCredit
+  const { opening, closingBalance, closingBalanceType, closingSignedBalance } = closingForScope(
+    doc,
+    movement,
+    branchFilter
   );
 
+  doc.openingInScope = opening.included;
   doc.totalDebit = totalDebit;
   doc.totalCredit = totalCredit;
   doc.closingBalance = closingBalance;
@@ -488,10 +549,10 @@ export function enrichLedgerWithBalances(ledgerDoc, movementMap = null) {
  * - Total Closing Debit & Credit sums
  * - Total Debit & Credit Movements from posted vouchers
  */
-export async function calculateLedgerStats(companyId, movementMap = null) {
+export async function calculateLedgerStats(companyId, movementMap = null, branchFilter = null) {
   const [ledgers, movements] = await Promise.all([
-    Ledger.find({ company: companyId }).select('openingBalance openingBalanceType isSystem isActive accountType').lean(),
-    movementMap ? Promise.resolve(movementMap) : getLedgerVoucherMovements(companyId),
+    Ledger.find({ company: companyId }).select('openingBalance openingBalanceType branch isSystem isActive accountType').lean(),
+    movementMap ? Promise.resolve(movementMap) : getLedgerVoucherMovements(companyId, { branchFilter }),
   ]);
 
   let totalDr = 0;
@@ -510,8 +571,8 @@ export async function calculateLedgerStats(companyId, movementMap = null) {
   let totalCreditMovement = 0;
 
   for (const l of ledgers) {
-    const bal = Number(l.openingBalance) || 0;
-    if (l.openingBalanceType === 'Dr') {
+    const bal = getLedgerOpeningForScope(l, branchFilter).amount;
+    if (l.openingBalanceType !== 'Cr') {
       totalDr += bal;
     } else {
       totalCr += bal;
@@ -534,12 +595,7 @@ export async function calculateLedgerStats(companyId, movementMap = null) {
     totalDebitMovement += lDr;
     totalCreditMovement += lCr;
 
-    const { closingBalance, closingBalanceType } = calculateClosingBalance(
-      l.openingBalance,
-      l.openingBalanceType,
-      lDr,
-      lCr
-    );
+    const { closingBalance, closingBalanceType } = closingForScope(l, mov, branchFilter);
 
     if (closingBalanceType === 'Dr') {
       totalClosingDr += closingBalance;
@@ -636,7 +692,7 @@ export async function allocateNextLedgerCode(companyId, accountType = 'General L
  * - Debit and Credit opening balance rollups
  * - Debit and Credit closing balance rollups
  */
-export async function buildChartOfAccountsHierarchy(companyId) {
+export async function buildChartOfAccountsHierarchy(companyId, branchFilter = null) {
   // Ensure predefined groups and ledgers exist for this company
   await seedCompanyPredefinedGroups(companyId);
   await seedCompanyPredefinedLedgers(companyId);
@@ -649,10 +705,10 @@ export async function buildChartOfAccountsHierarchy(companyId) {
     Ledger.find({ company: companyId })
       .sort({ isSystem: -1, name: 1 })
       .lean(),
-    getLedgerVoucherMovements(companyId),
+    getLedgerVoucherMovements(companyId, { branchFilter }),
   ]);
 
-  const ledgers = rawLedgers.map((l) => enrichLedgerWithBalances(l, movements));
+  const ledgers = rawLedgers.map((l) => enrichLedgerWithBalances(l, movements, branchFilter));
 
   // Group ledgers by group ID
   const ledgersByGroup = new Map();
@@ -671,10 +727,10 @@ export async function buildChartOfAccountsHierarchy(companyId) {
   for (const g of groups) {
     const directLedgers = ledgersByGroup.get(g._id.toString()) || [];
     const directDr = Math.round(
-      directLedgers.reduce((sum, l) => sum + (l.openingBalanceType === 'Dr' ? (Number(l.openingBalance) || 0) : 0), 0) * 100
+      directLedgers.reduce((sum, l) => sum + (l.openingInScope && l.openingBalanceType !== 'Cr' ? (Number(l.openingBalance) || 0) : 0), 0) * 100
     ) / 100;
     const directCr = Math.round(
-      directLedgers.reduce((sum, l) => sum + (l.openingBalanceType === 'Cr' ? (Number(l.openingBalance) || 0) : 0), 0) * 100
+      directLedgers.reduce((sum, l) => sum + (l.openingInScope && l.openingBalanceType === 'Cr' ? (Number(l.openingBalance) || 0) : 0), 0) * 100
     ) / 100;
     const directClosingDr = Math.round(
       directLedgers.reduce((sum, l) => sum + (l.closingBalanceType === 'Dr' ? (Number(l.closingBalance) || 0) : 0), 0) * 100
@@ -757,14 +813,17 @@ export async function buildChartOfAccountsHierarchy(companyId) {
   };
 
   // Canonical sort: System first, then alphabetical
-  const sortTreeNodes = (nodes) => {
+  const sortTreeNodes = (nodes, parent = null) => {
     nodes.sort((a, b) => {
       if (a.isSystem !== b.isSystem) return a.isSystem ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
     for (const n of nodes) {
+      // Set from the top down: a child can be linked before its own parent is placed
+      n.level = parent ? parent.level + 1 : 0;
+      n.path = parent ? `${parent.path} → ${n.name}` : n.name;
       if (n.subgroups && n.subgroups.length > 0) {
-        sortTreeNodes(n.subgroups);
+        sortTreeNodes(n.subgroups, n);
       }
     }
   };
@@ -772,7 +831,7 @@ export async function buildChartOfAccountsHierarchy(companyId) {
   roots.forEach(rollup);
   sortTreeNodes(roots);
 
-  const stats = await calculateLedgerStats(companyId, movements);
+  const stats = await calculateLedgerStats(companyId, movements, branchFilter);
 
   return {
     roots,
@@ -815,7 +874,7 @@ export async function previewImportLedgers(companyId, rawRows) {
 
   const existingLedgerMap = new Map();
   for (const l of existingLedgers) {
-    existingLedgerMap.set(l.name.trim().toLowerCase(), l);
+    existingLedgerMap.set(nameKey(l.name), l);
   }
 
   const seenInFileNames = new Set();
@@ -825,15 +884,17 @@ export async function previewImportLedgers(companyId, rawRows) {
   let conflictCount = 0;
 
   for (let idx = 0; idx < rawRows.length; idx++) {
-    const row = rawRows[idx];
+    const row = rawRows[idx] && typeof rawRows[idx] === 'object' ? rawRows[idx] : {};
     const errors = [];
     const warnings = [];
 
-    const rawName = String(row.name ?? row['Ledger Name'] ?? row['ledgerName'] ?? '').trim();
+    const rawName = String(row.name ?? row['Ledger Name'] ?? row['ledgerName'] ?? '').replace(/\s+/g, ' ').trim();
     const rawGroup = String(row.group ?? row['Accounting Group'] ?? row['Under'] ?? row['groupName'] ?? '').trim();
     const rawAlias = String(row.alias ?? row['Alias'] ?? '').trim();
     const rawCode = String(row.code ?? row['Ledger Code'] ?? row['code'] ?? '').trim();
-    const rawBalance = row.openingBalance ?? row['Opening Balance'] ?? row['balance'] ?? 0;
+    const rawBalance = row.openingBalance ?? row['Opening Balance'] ?? row['balance'];
+    const openingBalanceProvided =
+      row.openingBalanceProvided !== false && rawBalance !== undefined && rawBalance !== null && String(rawBalance).trim() !== '';
     const rawBalType = String(row.openingBalanceType ?? row['Dr/Cr'] ?? row['Type'] ?? '').trim();
 
     // Mailing
@@ -877,7 +938,7 @@ export async function previewImportLedgers(companyId, rawRows) {
     }
 
     // 2. In-File Duplicate Check
-    const nameLower = rawName.toLowerCase();
+    const nameLower = nameKey(rawName);
     if (rawName) {
       if (seenInFileNames.has(nameLower)) {
         errors.push(`Duplicate ledger name "${rawName}" in this file.`);
@@ -898,9 +959,11 @@ export async function previewImportLedgers(companyId, rawRows) {
     }
 
     // 4. Opening Balance Validation
-    const numBalance = parseFloat(rawBalance);
+    const numBalance = parseMoney(rawBalance);
     if (isNaN(numBalance) || numBalance < 0) {
-      errors.push('Opening Balance must be a valid non-negative number.');
+      errors.push(`Opening Balance "${rawBalance}" must be a valid non-negative number. Use the Dr/Cr column for credit balances.`);
+    } else if (numBalance > MAX_MONEY) {
+      errors.push('Opening Balance is too large.');
     }
 
     // 5. Balance Type (Dr / Cr)
@@ -961,7 +1024,8 @@ export async function previewImportLedgers(companyId, rawRows) {
         groupName: rawGroup,
         groupId: matchedGroup ? matchedGroup._id : null,
         groupNature: matchedGroup ? matchedGroup.nature : null,
-        openingBalance: isNaN(numBalance) ? 0 : Math.max(0, numBalance),
+        openingBalance: isNaN(numBalance) ? 0 : roundMoney(Math.max(0, numBalance)),
+        openingBalanceProvided,
         openingBalanceType: balType,
         mailingDetails: {
           name: rawMailingName,
@@ -1005,11 +1069,96 @@ export async function previewImportLedgers(companyId, rawRows) {
 /**
  * Execute import of ledgers into the company database following the user's chosen policy.
  */
-export async function executeImportLedgers(companyId, previewResult, options = {}) {
+function toImportRow(parsed = {}) {
+  const mailing = parsed.mailingDetails || {};
+  const tax = parsed.taxDetails || {};
+  const banking = parsed.bankingDetails || {};
+  return {
+    name: parsed.name,
+    group: parsed.groupName,
+    alias: parsed.alias,
+    code: parsed.code,
+    openingBalance: parsed.openingBalance,
+    openingBalanceProvided: parsed.openingBalanceProvided,
+    openingBalanceType: parsed.openingBalanceType,
+    mailingName: mailing.name,
+    address: mailing.address,
+    state: mailing.state,
+    city: mailing.city,
+    country: mailing.country,
+    pincode: mailing.pincode,
+    phone: mailing.phone,
+    email: mailing.email,
+    panNumber: tax.panNumber,
+    gstin: tax.gstin,
+    gstRegistrationType: tax.gstRegistrationType,
+    taxType: tax.taxType,
+    taxSubtype: tax.taxSubtype,
+    taxRate: tax.taxRate,
+    bankName: banking.bankName,
+    accountNumber: banking.accountNumber,
+    ifscCode: banking.ifscCode,
+    branchName: banking.branchName,
+    maintainBalancesBillByBill: parsed.maintainBalancesBillByBill,
+    defaultCreditPeriod: parsed.defaultCreditPeriod,
+  };
+}
+
+/** The preview comes back from the browser, so every row is checked again against the live company. */
+async function recheckImportPreview(companyId, submitted) {
+  const rows = (Array.isArray(submitted?.rows) ? submitted.rows : []).map((row) => row || {});
+  if (rows.length === 0) {
+    const err = new Error('No rows found to import.');
+    err.code = 'EMPTY_IMPORT_FILE';
+    err.statusCode = 400;
+    throw err;
+  }
+  const checked = await previewImportLedgers(companyId, rows.map((row) => toImportRow(row.parsedData)));
+  checked.rows.forEach((row, index) => {
+    row.rowIndex = rows[index].rowIndex || row.rowIndex;
+    if (rows[index].status === 'ERROR' && row.status !== 'ERROR') {
+      row.status = 'ERROR';
+      row.errors = Array.isArray(rows[index].errors) ? rows[index].errors : [];
+      checked.errorCount++;
+    }
+  });
+  return checked;
+}
+
+/** Fields of an existing ledger to change: only columns that actually had a value in the file. */
+function buildImportUpdate(parsed) {
+  const update = { group: parsed.groupId };
+  const setIfFilled = (path, value) => {
+    if (value !== undefined && value !== null && value !== '') update[path] = value;
+  };
+  setIfFilled('alias', parsed.alias);
+  for (const section of ['mailingDetails', 'taxDetails', 'bankingDetails']) {
+    for (const [key, value] of Object.entries(parsed[section] || {})) {
+      const isDefault =
+        (section === 'mailingDetails' && key === 'name' && value === parsed.name) ||
+        (key === 'country' && value === 'India') ||
+        (key === 'gstRegistrationType' && value === 'Unregistered') ||
+        (key === 'taxType' && value === 'Not Applicable') ||
+        (key === 'taxRate' && !value);
+      if (!isDefault) setIfFilled(`${section}.${key}`, value);
+    }
+  }
+  if (parsed.openingBalanceProvided) {
+    update.openingBalance = parsed.openingBalance;
+    update.openingBalanceType = parsed.openingBalanceType;
+  }
+  if (parsed.maintainBalancesBillByBill) update.maintainBalancesBillByBill = true;
+  if (parsed.defaultCreditPeriod > 0) update.defaultCreditPeriod = parsed.defaultCreditPeriod;
+  return update;
+}
+
+export async function executeImportLedgers(companyId, submittedPreview, options = {}) {
   const {
     conflictPolicy = 'skip', // 'skip' | 'update' | 'error'
     errorPolicy = 'import_valid', // 'import_valid' | 'reject_all'
+    userId = null,
   } = options;
+  const previewResult = await recheckImportPreview(companyId, submittedPreview);
 
   if (errorPolicy === 'reject_all' && previewResult.errorCount > 0) {
     const err = new Error(`Import rejected: ${previewResult.errorCount} row(s) contain validation errors.`);
@@ -1048,39 +1197,50 @@ export async function executeImportLedgers(companyId, previewResult, options = {
           await Ledger.updateOne(
             { _id: existingLedger._id, company: companyId },
             {
-              $set: {
-                group: parsedData.groupId,
-                alias: parsedData.alias,
-                code: parsedData.code,
-                openingBalance: parsedData.openingBalance,
-                openingBalanceType: parsedData.openingBalanceType,
-                mailingDetails: parsedData.mailingDetails,
-                taxDetails: parsedData.taxDetails,
-                bankingDetails: parsedData.bankingDetails,
-                maintainBalancesBillByBill: parsedData.maintainBalancesBillByBill,
-                defaultCreditPeriod: parsedData.defaultCreditPeriod,
-              },
+              $set: buildImportUpdate(parsedData),
             }
           );
           updatedCount++;
           const syncedDoc = await Ledger.findOne({ _id: existingLedger._id, company: companyId });
           if (syncedDoc && ['Customer', 'Vendor'].includes(syncedDoc.accountType)) {
-            await syncLedgerToPartyMaster(syncedDoc);
+            await syncLedgerToPartyMaster(syncedDoc, { userId });
           }
         } catch (err) {
           failureErrors.push({ row: item.rowIndex, name: parsedData.name, message: err.message });
         }
         continue;
       }
+
+      failureErrors.push({
+        row: item.rowIndex,
+        name: parsedData.name,
+        message: `A ledger named "${parsedData.name}" already exists.`,
+      });
+      continue;
     }
 
     // Create new ledger
+    let created = null;
     try {
-      await Ledger.create({
+      const group = await AccountingGroup.findOne({ _id: parsedData.groupId, company: companyId })
+        .select('name parent status')
+        .lean();
+      if (group?.status === 'inactive') throw new Error(`Accounting Group "${group.name}" is inactive.`);
+      const accountType = (await inferPartyAccountType(companyId, group)) || 'General Ledger';
+      const code = cleanName(parsedData.code).toUpperCase();
+      if (code) {
+        const codeTaken = await Ledger.findOne({ company: companyId, code })
+          .collation({ locale: 'en', strength: 2 })
+          .select('_id')
+          .lean();
+        if (codeTaken) throw new Error(`Account code "${code}" already exists in this company.`);
+      }
+      created = await Ledger.create({
         company: companyId,
         name: parsedData.name,
         alias: parsedData.alias,
-        code: parsedData.code,
+        accountType,
+        code: code || (await allocateNextLedgerCode(companyId, accountType)),
         group: parsedData.groupId,
         openingBalance: parsedData.openingBalance,
         openingBalanceType: parsedData.openingBalanceType,
@@ -1092,8 +1252,10 @@ export async function executeImportLedgers(companyId, previewResult, options = {
         isSystem: false,
         isActive: true,
       });
+      if (accountType !== 'General Ledger') await syncLedgerToPartyMaster(created, { userId });
       createdCount++;
     } catch (err) {
+      if (created) await Ledger.deleteOne({ _id: created._id, company: companyId });
       failureErrors.push({ row: item.rowIndex, name: parsedData.name, message: err.message });
     }
   }

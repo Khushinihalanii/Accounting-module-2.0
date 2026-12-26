@@ -32,7 +32,7 @@ const FIDS_FIELDS = [
   { key: 'address', label: 'Address', required: false, aliases: ['address', 'street', 'location'] },
   { key: 'state', label: 'State / Region', required: false, aliases: ['state', 'province', 'region'] },
   { key: 'city', label: 'City', required: false, aliases: ['city', 'town'] },
-  { key: 'pincode', label: 'PIN / Postal Code', required: false, aliases: ['pincode', 'pin', 'postal code', 'zip'] },
+  { key: 'pincode', label: 'PIN / Postal Code', required: false, aliases: ['pincode', 'pin code', 'pin', 'postal code', 'zip'] },
   { key: 'phone', label: 'Phone', required: false, aliases: ['phone', 'telephone', 'landline'] },
   { key: 'mobile', label: 'Mobile Number', required: false, aliases: ['mobile', 'cell', 'phone number'] },
   { key: 'email', label: 'Email Address', required: false, aliases: ['email', 'email address'] },
@@ -41,12 +41,12 @@ const FIDS_FIELDS = [
   { key: 'gstin', label: 'GSTIN / UIN', required: false, aliases: ['gstin', 'gstin/uin', 'gst number'] },
   { key: 'taxType', label: 'Tax Type (GST/TDS/TCS)', required: false, aliases: ['tax type', 'duty type', 'type of duty'] },
   { key: 'taxSubtype', label: 'Tax Subtype (CGST/SGST/IGST)', required: false, aliases: ['tax subtype', 'tax component', 'duty head'] },
-  { key: 'taxRate', label: 'Tax Rate (%)', required: false, aliases: ['tax rate', 'rate', 'percentage', 'tax %'] },
+  { key: 'taxRate', label: 'Tax Rate (%)', required: false, aliases: ['tax rate', 'tax rate %', 'rate', 'percentage', 'tax %'] },
   { key: 'bankName', label: 'Bank Name', required: false, aliases: ['bank name', 'bank'] },
   { key: 'accountNumber', label: 'Bank Account Number', required: false, aliases: ['account number', 'a/c no', 'bank a/c no'] },
   { key: 'ifscCode', label: 'IFSC Code', required: false, aliases: ['ifsc', 'ifsc code'] },
   { key: 'branchName', label: 'Branch Name', required: false, aliases: ['branch', 'branch name'] },
-  { key: 'maintainBalancesBillByBill', label: 'Bill-by-Bill Tracking (Yes/No)', required: false, aliases: ['bill by bill', 'maintain balances bill-by-bill', 'bill-wise'] },
+  { key: 'maintainBalancesBillByBill', label: 'Bill-by-Bill Tracking (Yes/No)', required: false, aliases: ['bill by bill', 'bill-by-bill', 'maintain balances bill-by-bill', 'bill-wise'] },
   { key: 'defaultCreditPeriod', label: 'Credit Period (Days)', required: false, aliases: ['credit period', 'credit days', 'terms'] },
 ];
 

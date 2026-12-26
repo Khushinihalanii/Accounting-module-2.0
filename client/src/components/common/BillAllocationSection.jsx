@@ -13,7 +13,6 @@ import {
   Coins,
   ChevronDown,
   ChevronUp,
-  Plus,
   Trash2,
   User,
   Info,
@@ -128,8 +127,7 @@ export default function BillAllocationSection({
   // Selected bill keys in Bill-to-Bill
   const [selectedBillKeys, setSelectedBillKeys] = useState(() => new Set());
 
-  // Custom ad-hoc bills for Bill-to-Bill if party has no open bills
-  const [customBills, setCustomBills] = useState([]);
+  const restoredInitialRef = React.useRef(null);
 
   // Prior Advance Accordion state
   const [showAdvanceAccordion, setShowAdvanceAccordion] = useState(false);
@@ -167,15 +165,21 @@ export default function BillAllocationSection({
       });
 
       // Pre-select any initial allocation keys
-      if (initialData?.billAllocations && initialData.billAllocations.length > 0) {
+      if (initialData?.billAllocations?.length > 0 && restoredInitialRef.current !== initialData) {
+        restoredInitialRef.current = initialData;
         const preSelected = new Set();
+        const savedAmounts = {};
         initialData.billAllocations.forEach((alloc) => {
           const match = bills.find(
             (b) => (alloc.billVoucher && b.voucherId === alloc.billVoucher) || b.billReference === alloc.billReference
           );
-          if (match) preSelected.add(match.id);
+          if (match) {
+            preSelected.add(match.id);
+            savedAmounts[match.id] = alloc.allocatedAmount || 0;
+          }
         });
         setSelectedBillKeys(preSelected);
+        setManualAllocations(savedAmounts);
       }
     } catch (err) {
       console.warn('Could not load party open bills:', err.message);
@@ -189,10 +193,7 @@ export default function BillAllocationSection({
     fetchPartyBills();
   }, [fetchPartyBills]);
 
-  // Combined list of bills for Bill-to-Bill (openBills + any user-added customBills)
-  const allEligibleBills = useMemo(() => {
-    return [...openBills, ...customBills];
-  }, [openBills, customBills]);
+  const allEligibleBills = openBills;
 
   // 1. AUTO (FIFO) Calculation
   const fifoAllocations = useMemo(() => {
@@ -206,6 +207,7 @@ export default function BillAllocationSection({
 
     for (const bill of sorted) {
       if (remainingToDistribute <= 0) break;
+      if (bill.isPaymentHold) continue;
       const rem = Math.round(bill.remainingAmount * 100) / 100;
       if (rem <= 0) continue;
 
@@ -393,6 +395,7 @@ export default function BillAllocationSection({
     const sorted = [...allEligibleBills].sort((a, b) => new Date(a.billDate) - new Date(b.billDate));
     for (const b of sorted) {
       if (remaining <= 0) break;
+      if (b.isPaymentHold) continue;
       const alloc = Math.min(remaining, b.remainingAmount);
       if (alloc > 0) {
         newManual[b.id] = Math.round(alloc * 100) / 100;
@@ -410,33 +413,6 @@ export default function BillAllocationSection({
     if (readOnly) return;
     setManualAllocations({});
     setSelectedBillKeys(new Set());
-  };
-
-  // Allow adding an ad-hoc bill reference in Bill-to-Bill mode
-  const handleAddCustomBill = () => {
-    if (readOnly) return;
-    const refNum = window.prompt('Enter Bill / Invoice Reference Number (e.g. INV-2026-001):');
-    if (!refNum || !refNum.trim()) return;
-
-    const amtStr = window.prompt(`Enter Bill Amount (₹) for "${refNum.trim()}":`, String(numericVoucherAmount || '1000'));
-    const billAmt = Math.round((parseFloat(amtStr) || numericVoucherAmount || 1000) * 100) / 100;
-
-    const newBill = {
-      id: `custom_${Date.now()}`,
-      billReference: refNum.trim(),
-      voucherId: null,
-      voucherNumber: refNum.trim(),
-      voucherType: 'Custom Bill',
-      billDate: voucherDate || new Date().toISOString().split('T')[0],
-      dueDate: voucherDate || new Date().toISOString().split('T')[0],
-      originalAmount: billAmt,
-      settledAmount: 0,
-      remainingAmount: billAmt,
-      isOpening: false,
-    };
-
-    setCustomBills((prev) => [...prev, newBill]);
-    handleToggleBillSelect(newBill);
   };
 
   // Handle party selection directly from the section dropdown
@@ -649,7 +625,7 @@ export default function BillAllocationSection({
                 </div>
                 <div style={{ backgroundColor: '#ffffff', padding: '0.65rem', borderRadius: '6px', border: '1px solid #d1fae5' }}>
                   <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>SETTLEMENT RULE</div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#065f46' }}>FIFO Against Future Invoices</div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#065f46' }}>Kept as advance until allocated to bills</div>
                 </div>
                 <div style={{ backgroundColor: '#ffffff', padding: '0.65rem', borderRadius: '6px', border: '1px solid #d1fae5' }}>
                   <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>CURRENT OUTSTANDING</div>
@@ -811,26 +787,6 @@ export default function BillAllocationSection({
                 >
                   Clear Allocations
                 </button>
-                <button
-                  type="button"
-                  onClick={handleAddCustomBill}
-                  style={{
-                    fontSize: '0.74rem',
-                    padding: '0.25rem 0.55rem',
-                    borderRadius: '5px',
-                    border: '1px solid #86efac',
-                    backgroundColor: '#f0fdf4',
-                    color: '#15803d',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.25rem',
-                  }}
-                  title="Add custom bill or invoice reference"
-                >
-                  <Plus size={12} /> Add Bill Ref
-                </button>
               </div>
             )}
           </div>
@@ -849,23 +805,6 @@ export default function BillAllocationSection({
             >
               <div>No open bills on file for <strong>{activePartyName}</strong>.</div>
               <div style={{ marginTop: '0.5rem' }}>
-                <button
-                  type="button"
-                  onClick={handleAddCustomBill}
-                  style={{
-                    fontSize: '0.76rem',
-                    padding: '0.35rem 0.75rem',
-                    borderRadius: '5px',
-                    border: '1px solid #0284c7',
-                    backgroundColor: '#0284c7',
-                    color: '#ffffff',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  + Add Bill Reference to Settle
-                </button>
-                <span style={{ margin: '0 0.5rem', color: '#94a3b8' }}>or</span>
                 <button
                   type="button"
                   onClick={() => setAllocationMethod('On Account (FIFO)')}

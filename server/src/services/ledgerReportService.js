@@ -5,6 +5,13 @@ import Company from '../models/Company.js';
 import { calculateClosingBalance } from './ledgerService.js';
 import { parseDateBounds } from './dayBookService.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
+import {
+  getCarryForwardStart,
+  getCarriedForwardResult,
+  isNominalNature,
+  isProfitLossLedger,
+} from './yearCarryForward.js';
+import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
 
 /**
  * Extract counter (opposite) particulars for a ledger in a voucher.
@@ -160,12 +167,22 @@ export async function getLedgerReport(companyId, ledgerId, query = {}) {
     }
   }
 
+  // Income/expense ledgers restart from zero each financial year; Profit & Loss A/c receives the earlier result
+  let carriedForward = 0;
+  const yearStart = getCarryForwardStart(company, from);
+  if (yearStart && (isNominalNature(ledger.group?.nature) || isProfitLossLedger(ledger))) {
+    const carried = await getCarriedForwardResult(companyId, yearStart, branchFilter);
+    carriedForward = isProfitLossLedger(ledger) ? carried.total : -(carried.byLedger.get(String(ledger._id)) || 0);
+  }
+
   // Calculate opening balance for the report period
+  const masterOpening = getLedgerOpeningForScope(ledger, branchFilter);
+  const openingSigned = masterOpening.signed + prePeriodDebit - prePeriodCredit + carriedForward;
   const periodOpening = calculateClosingBalance(
-    ledger.openingBalance || 0,
-    ledger.openingBalanceType || 'Dr',
-    prePeriodDebit,
-    prePeriodCredit
+    0,
+    masterOpening.type,
+    Math.max(openingSigned, 0),
+    Math.max(-openingSigned, 0)
   );
 
   const openingAmount = periodOpening.closingBalance;
@@ -317,6 +334,7 @@ export async function getLedgerReport(companyId, ledgerId, query = {}) {
       signedBalance: periodOpening.closingSignedBalance,
       prePeriodDebit,
       prePeriodCredit,
+      carriedForward,
     },
     transactions,
     totals: {

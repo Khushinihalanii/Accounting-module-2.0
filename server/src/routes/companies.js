@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   listCompanies,
+  listOwnCompanies,
   listCompanyCurrencies,
   checkCompanyDuplicates,
   createCompany,
@@ -26,6 +27,13 @@ import { successResponse } from '../utils/response.js';
 
 const BREEDER_READ_PERMISSIONS = BREEDER_MODULE_IDS.map((m) => `${m}.read`);
 
+const hasAnyPermission = (req, permissions) => {
+  const granted = Array.isArray(req.userPermissions) ? req.userPermissions : [];
+  const revoked = req.revokedPermissions instanceof Set ? req.revokedPermissions : new Set();
+  const holds = (permission) => granted.includes(permission) && !revoked.has(permission);
+  return permissions.some((p) => !revoked.has(p) && (holds(p) || holds(`${p.split('.')[0]}.manage`)));
+};
+
 const router = Router();
 
 router.use(authenticate);
@@ -34,7 +42,10 @@ router.use(authenticate);
 router.get('/currencies', listCompanyCurrencies);
 router.post('/check-duplicates', requirePermission('companies.create', 'companies.update'), checkCompanyDuplicates);
 
-router.get('/', requirePermission('companies.read', 'companies.create', 'branches.manage', ...BREEDER_READ_PERMISSIONS, ...HATCHERY_READ_PERMISSIONS), listCompanies);
+const COMPANY_LIST_PERMISSIONS = ['companies.read', 'companies.create', 'branches.manage', ...BREEDER_READ_PERMISSIONS, ...HATCHERY_READ_PERMISSIONS];
+router.get('/', (req, res, next) =>
+  hasAnyPermission(req, COMPANY_LIST_PERMISSIONS) ? listCompanies(req, res, next) : listOwnCompanies(req, res, next)
+);
 router.post('/', requirePermission('companies.create'), createCompany);
 router.get('/:id', requirePermission('companies.read', 'branches.manage'), getCompany);
 router.patch('/:id', requireSuperAdmin, updateCompany);

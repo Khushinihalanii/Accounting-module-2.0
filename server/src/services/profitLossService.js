@@ -7,6 +7,7 @@ import { parseDateBounds } from './dayBookService.js';
 import { seedCompanyPredefinedGroups } from './accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from './ledgerService.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
+import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
 
 /**
  * Generate a complete, hierarchical Profit & Loss Account (P&L) Report.
@@ -172,7 +173,7 @@ export async function getProfitLoss(companyId, query = {}) {
     const nature = group.nature || 'Expenses';
     const affectsGrossProfit = Boolean(group.affectsGrossProfit);
 
-    const openAmt = Number(ledger.openingBalance) || 0;
+    const openAmt = getLedgerOpeningForScope(ledger, branchFilter).amount;
     const openType = ledger.openingBalanceType || (nature === 'Income' ? 'Cr' : 'Dr');
 
     let netAmount = 0;

@@ -722,7 +722,7 @@ export default function AppRoutes() {
         <Route
           path="reports/budget-vs-actual"
           element={
-            <ProtectedRoute permission={['reports.read', 'budgets.read', 'ledgers.read']}>
+            <ProtectedRoute permission={['reports.read', 'budgets.read']}>
               <BudgetVsActualPage />
             </ProtectedRoute>
           }
@@ -838,7 +838,7 @@ export default function AppRoutes() {
         <Route
           path="accounting/interest-calculation"
           element={
-            <ProtectedRoute permission={['reports.read', 'interest_calculation.read', 'ledgers.read']}>
+            <ProtectedRoute permission={['reports.read', 'interest_calculation.read', 'interest_calculation.calculate']}>
               <InterestCalculationPage />
             </ProtectedRoute>
           }
@@ -846,7 +846,7 @@ export default function AppRoutes() {
         <Route
           path="reports/interest-calculation"
           element={
-            <ProtectedRoute permission={['reports.read', 'interest_calculation.read', 'ledgers.read']}>
+            <ProtectedRoute permission={['reports.read', 'interest_calculation.read', 'interest_calculation.calculate']}>
               <InterestCalculationPage />
             </ProtectedRoute>
           }
@@ -858,7 +858,7 @@ export default function AppRoutes() {
         <Route
           path="accounting/banking"
           element={
-            <ProtectedRoute permission={['banking.read', 'ledgers.read', 'vouchers.read', 'reports.read']}>
+            <ProtectedRoute permission={['banking.read', 'reports.read']}>
               <BankingPage />
             </ProtectedRoute>
           }
@@ -874,7 +874,7 @@ export default function AppRoutes() {
         <Route
           path="reports/bank-reconciliation"
           element={
-            <ProtectedRoute permission={['banking.read', 'reports.read', 'ledgers.read']}>
+            <ProtectedRoute permission={['banking.read', 'reports.read']}>
               <BankReconciliationReportPage />
             </ProtectedRoute>
           }

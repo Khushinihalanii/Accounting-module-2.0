@@ -16,16 +16,204 @@ import { checkVoucherBudgetImpact } from './budgetService.js';
 import {
   validateStockAvailability,
   postInventoryMovements,
+  assertInventoryReversible,
   revertInventoryMovements,
   calculateInventoryRow,
 } from './inventoryService.js';
-import { checkCreditLimit, recordCreditLimitOverride } from './outstandingService.js';
+import { recordCreditLimitOverride } from './outstandingService.js';
+import { enforceCreditLimits } from './creditLimitService.js';
 import { validateNarration } from '../utils/narrationValidator.js';
 import {
   validateAndProcessAllocation,
   applyAdvanceAdjustmentsOnPost,
   revertAdvanceAdjustments,
+  releaseVoucherAllocations,
 } from './billAllocationService.js';
+import { releaseVoucherLinks } from './voucherLinkService.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
+import { requireMoney } from '../utils/money.js';
+import { withTextFields } from '../utils/textInput.js';
+
+function voucherError(message, code = 'VALIDATION_ERROR', statusCode = 400) {
+  const err = new Error(message);
+  err.code = code;
+  err.statusCode = statusCode;
+  return err;
+}
+
+// Provisional categories never reach the books. They are kept as drafts, which every report leaves out.
+const PROVISIONAL_CATEGORIES = ['memorandum', 'reversing journal'];
+const isProvisionalType = (voucherType) =>
+  PROVISIONAL_CATEGORIES.includes((voucherType?.category || '').trim().toLowerCase());
+
+/** A blank status means "posted" (existing API behaviour); anything unknown is refused. */
+export function resolveRequestedStatus(status) {
+  if (status === undefined || status === null || String(status).trim() === '') return 'posted';
+  const clean = String(status).trim().toLowerCase();
+  if (clean !== 'draft' && clean !== 'posted') {
+    throw voucherError(`Invalid voucher status "${status}". Use draft or posted.`, 'INVALID_STATUS');
+  }
+  return clean;
+}
+
+const MAX_FUTURE_DAYS = 366;
+
+export function resolveVoucherDate(company, value) {
+  const voucherDate = value ? new Date(value) : new Date();
+  if (isNaN(voucherDate.getTime())) throw voucherError('Invalid voucher date provided.');
+
+  if (company?.booksBeginningFrom) {
+    const booksStart = new Date(company.booksBeginningFrom);
+    booksStart.setHours(0, 0, 0, 0);
+    const day = new Date(voucherDate);
+    day.setHours(0, 0, 0, 0);
+    if (day < booksStart) {
+      throw voucherError(
+        `Voucher date (${day.toISOString().split('T')[0]}) cannot precede company books beginning date (${booksStart.toISOString().split('T')[0]}).`,
+        'VOUCHER_DATE_BEFORE_BOOKS_BEGINNING'
+      );
+    }
+  }
+  if (voucherDate.getTime() > Date.now() + MAX_FUTURE_DAYS * 24 * 60 * 60 * 1000) {
+    throw voucherError(
+      `Voucher date (${voucherDate.toISOString().split('T')[0]}) is more than one year in the future. Please check the date.`,
+      'VOUCHER_DATE_TOO_FAR'
+    );
+  }
+  return voucherDate;
+}
+
+async function generateDraftNumber(companyId, voucherTypeId, branchId) {
+  for (;;) {
+    const candidate = `DRAFT-${Math.floor(10000000 + Math.random() * 90000000)}`;
+    const taken = await Voucher.exists({
+      company: companyId,
+      branch: branchId || null,
+      voucherType: voucherTypeId,
+      voucherNumber: candidate,
+    });
+    if (!taken) return candidate;
+  }
+}
+
+/** Advance fields of a payment/receipt, worked out the same way however the voucher gets posted. */
+function resolveAdvance(source, allocation, amount) {
+  const isAdvance = Boolean(source.isAdvance || allocation.isAdvance);
+  const grossAdvanceAmount =
+    typeof source.grossAdvanceAmount === 'number' && source.grossAdvanceAmount > 0
+      ? source.grossAdvanceAmount
+      : parseFloat(source.grossAdvanceAmount) || (isAdvance ? amount : 0);
+  let advanceRemaining = 0;
+  if (isAdvance) {
+    advanceRemaining =
+      allocation.billAllocations?.length > 0
+        ? allocation.advanceRemaining
+        : grossAdvanceAmount || allocation.advanceRemaining;
+  }
+  return { isAdvance, grossAdvanceAmount, advanceRemaining };
+}
+
+const VOUCHER_TEXT_FIELDS = [
+  'voucherNumber',
+  'referenceNumber',
+  'referenceType',
+  'instrumentNumber',
+  'payFavour',
+  'creditNoteNumber',
+  'debitNoteNumber',
+  'overrideReason',
+  'sorNumber',
+];
+
+async function markServiceOrderBilled(companyId, serviceOrderRecordId, voucherId) {
+  if (!serviceOrderRecordId) return;
+  await ServiceOrderRecord.updateOne(
+    { _id: serviceOrderRecordId, company: companyId },
+    { $set: { status: 'billed', billedVoucher: voucherId } }
+  );
+}
+
+async function assertServiceOrderBillable(companyId, serviceOrderRecordId, voucherId = null) {
+  if (!serviceOrderRecordId) return;
+  const order = await ServiceOrderRecord.findOne({ _id: serviceOrderRecordId, company: companyId })
+    .select('status billedVoucher sorNumber')
+    .lean();
+  if (!order) return;
+  if (order.status === 'billed' && String(order.billedVoucher || '') !== String(voucherId || 'none')) {
+    throw voucherError('This service order is already billed.', 'SERVICE_ORDER_ALREADY_BILLED', 409);
+  }
+  if (order.status === 'cancelled') {
+    throw voucherError('A cancelled service order cannot be billed.', 'SERVICE_ORDER_CANCELLED');
+  }
+}
+
+/**
+ * Refuses to take a posted voucher out of the books while something else still relies on it.
+ * `sourceDocument` names the module that owns the voucher when that module itself is cancelling it.
+ */
+export async function assertVoucherReversible(companyId, voucher, { action = 'cancel', sourceDocument = '' } = {}) {
+  if (voucher.status !== 'posted') return;
+
+  const reconciled = await mongoose.models.BankReconciliation?.exists({
+    company: companyId,
+    voucher: voucher._id,
+    status: 'reconciled',
+  });
+  if (reconciled) {
+    throw voucherError(
+      `Cannot ${action} this voucher because its bank entry has already been reconciled. Unmatch the bank reconciliation first.`,
+      'BANK_RECONCILED'
+    );
+  }
+
+  if (voucher.isAdvance) {
+    const creditedBill = await mongoose.models.VendorBill?.findOne({
+      company: companyId,
+      status: 'posted',
+      'tdsAdvanceCredits.advanceVoucher': voucher._id,
+    })
+      .select('billNumber')
+      .lean();
+    if (creditedBill) {
+      throw voucherError(
+        `Cannot ${action} this advance because its TDS is already counted on vendor bill ${creditedBill.billNumber}. Cancel that bill first.`,
+        'ADVANCE_TDS_CREDITED',
+        409
+      );
+    }
+  }
+
+  if (!sourceDocument) {
+    const link = { company: companyId, voucher: voucher._id, status: { $ne: 'cancelled' } };
+    if (await mongoose.models.ReceivableInvoice?.exists(link)) {
+      throw voucherError(
+        `Cannot ${action} this voucher because it belongs to a Receivable Invoice. Cancel that invoice instead.`,
+        'LINKED_RECEIVABLE_INVOICE'
+      );
+    }
+    if (await mongoose.models.VendorBill?.exists(link)) {
+      throw voucherError(
+        `Cannot ${action} this voucher because it belongs to a Vendor Bill. Cancel that bill instead.`,
+        'LINKED_VENDOR_BILL'
+      );
+    }
+  }
+}
+
+/** Undoes everything a posted voucher changed outside its own ledger rows. */
+async function releaseVoucherEffects(companyId, voucher, userId) {
+  await revertInventoryMovements(voucher._id);
+  await revertAdvanceAdjustments(companyId, voucher);
+  await releaseVoucherAllocations(companyId, voucher._id, userId);
+  await releaseVoucherLinks(companyId, voucher._id, userId);
+  // Loaded on demand because interestService itself imports this file.
+  const { releaseInterestPostings } = await import('./interestService.js');
+  await releaseInterestPostings(companyId, voucher._id);
+  await ServiceOrderRecord.updateMany(
+    { company: companyId, billedVoucher: voucher._id, status: 'billed' },
+    { $set: { status: 'approved', billedVoucher: null } }
+  );
+}
 
 async function validateVoucherAuxiliaryReferences(companyId, payload = {}) {
   const ledgerFields = [
@@ -181,17 +369,6 @@ export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate 
   }
 
   const method = branchConfig?.numberingMethod || voucherType.numberingMethod || 'Automatic';
-  if (method === 'None') {
-    return {
-      nextNumber: '',
-      numericalNumber: 0,
-      numberingMethod: method,
-      preventDuplicates: false,
-      prefix: '',
-      suffix: '',
-      branchId: branchId || null,
-    };
-  }
 
   const prefix = branchConfig ? branchConfig.prefix : (voucherType.prefix || '');
   const suffix = branchConfig ? branchConfig.suffix : (voucherType.suffix || '');
@@ -243,32 +420,20 @@ export async function getNextVoucherNumber(companyId, voucherTypeId, targetDate 
     return `${prefix || ''}${numStr}${suffix || ''}`;
   };
 
+  // The database keeps numbers unique per branch and voucher type across all years, cancelled ones
+  // included, so a number that was ever used is skipped by continuing after the highest one.
+  const series = { company: companyId, branch: branchId || null, voucherType: voucherTypeId };
+  const isTaken = (number) =>
+    Voucher.exists({ ...series, voucherNumber: number }).collation({ locale: 'en', strength: 2 });
+
   let candidateNumber = formatNumber(nextNumerical);
-
-  // If preventDuplicates is true, check whether candidateNumber exists within this branch, increment until unique
-  if (preventDuplicates) {
-    let exists = await Voucher.findOne({
-      company: companyId,
-      branch: branchId ? branchId : null,
-      voucherType: voucherTypeId,
-      voucherNumber: candidateNumber,
-      status: { $ne: 'cancelled' },
-    });
-
-    while (exists) {
+  if (await isTaken(candidateNumber)) {
+    const highestEver = await Voucher.findOne(series).sort({ numericalNumber: -1 }).select('numericalNumber').lean();
+    nextNumerical = Math.max(nextNumerical, highestEver?.numericalNumber || 0) + 1;
+    candidateNumber = formatNumber(nextNumerical);
+    while (await isTaken(candidateNumber)) {
       nextNumerical += 1;
-      let nextStr = String(nextNumerical);
-      if (prefillWithZero && widthOfNumericalPart > 0) {
-        nextStr = nextStr.padStart(widthOfNumericalPart, '0');
-      }
-      candidateNumber = `${prefix || ''}${nextStr}${suffix || ''}`;
-      exists = await Voucher.findOne({
-        company: companyId,
-        branch: branchId ? branchId : null,
-        voucherType: voucherTypeId,
-        voucherNumber: candidateNumber,
-        status: { $ne: 'cancelled' },
-      });
+      candidateNumber = formatNumber(nextNumerical);
     }
   }
 
@@ -594,13 +759,7 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
       throw err;
     }
 
-    const amount = Number(item.amount) || 0;
-    if (amount < 0) {
-      const err = new Error(`Row #${rowNum}: Amount cannot be negative.`);
-      err.code = 'VALIDATION_ERROR';
-      err.statusCode = 400;
-      throw err;
-    }
+    const amount = requireMoney(item.amount, `Row #${rowNum}: Amount`);
 
     if (!isDraft && !allowZero && amount === 0) {
       const err = new Error(`Row #${rowNum}: Amount must be greater than zero.`);
@@ -699,7 +858,7 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
         }
         seenCentres.add(allocCentreId);
 
-        const allocAmount = Number(alloc.amount) || 0;
+        const allocAmount = requireMoney(alloc.amount, `Row #${rowNum}, Allocation #${allocNum}: Amount`);
         if (allocAmount <= 0) {
           const err = new Error(
             `Row #${rowNum}, Allocation #${allocNum}: Allocation amount must be greater than zero.`
@@ -729,7 +888,7 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
       if (!isDraft) {
         const roundedRowAmount = Math.round(amount * 100) / 100;
         const diff = Math.round(Math.abs(allocatedTotal - roundedRowAmount) * 100) / 100;
-        if (diff > 0.01) {
+        if (diff > 0) {
           const err = new Error(
             `Row #${rowNum} ("${ledgerDoc.name}"): Total Cost Centre allocation (₹${allocatedTotal.toFixed(
               2
@@ -765,6 +924,15 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
       isRcm: Boolean(item.isRcm),
       rcmAmount: parseFloat(item.rcmAmount) || 0,
     });
+  }
+
+  // Debit and credit of one and the same ledger changes nothing, unless it moves an amount between cost centres
+  if (
+    !isDraft &&
+    new Set(processedEntries.map((e) => String(e.ledger))).size === 1 &&
+    processedEntries.every((e) => e.costCentreAllocations.length === 0)
+  ) {
+    throw voucherError('Debit and credit cannot be the same ledger. Please select different ledgers.', 'SAME_LEDGER_BOTH_SIDES');
   }
 
   // Round totals to 2 decimal places to eliminate floating point issues
@@ -806,6 +974,11 @@ export async function processAndValidateEntries(companyId, entries, isDraft = fa
  * Create a new voucher (Posted or Draft).
  */
 export async function createVoucher(companyId, data, userId = null) {
+  return withCompanyBooksLock(companyId, () => createVoucherLocked(companyId, data, userId));
+}
+
+async function createVoucherLocked(companyId, rawData, userId = null) {
+  const data = withTextFields(rawData, VOUCHER_TEXT_FIELDS);
   const {
     branch,
     voucherNumber,
@@ -822,7 +995,6 @@ export async function createVoucher(companyId, data, userId = null) {
     debitNoteNumber,
     taxAmount,
     rcmAmount,
-    status = 'posted',
     entries = [],
     narration = '',
     party = null,
@@ -875,31 +1047,11 @@ export async function createVoucher(companyId, data, userId = null) {
     throw err;
   }
 
-  const voucherDate = date ? new Date(date) : new Date();
-  if (isNaN(voucherDate.getTime())) {
-    const err = new Error('Invalid voucher date provided.');
-    err.code = 'VALIDATION_ERROR';
-    err.statusCode = 400;
-    throw err;
-  }
+  const voucherDate = resolveVoucherDate(company, date);
 
-  // Validate voucher date cannot precede company's booksBeginningFrom
-  if (company.booksBeginningFrom) {
-    const booksStart = new Date(company.booksBeginningFrom);
-    booksStart.setHours(0, 0, 0, 0);
-    const vDateOnly = new Date(voucherDate);
-    vDateOnly.setHours(0, 0, 0, 0);
-    if (vDateOnly < booksStart) {
-      const err = new Error(
-        `Voucher date (${vDateOnly.toISOString().split('T')[0]}) cannot precede company books beginning date (${booksStart.toISOString().split('T')[0]}).`
-      );
-      err.code = 'VOUCHER_DATE_BEFORE_BOOKS_BEGINNING';
-      err.statusCode = 400;
-      throw err;
-    }
-  }
-
-  const isDraft = status === 'draft';
+  const isProvisional = isProvisionalType(voucherType);
+  const isDraft = resolveRequestedStatus(data.status) === 'draft' || isProvisional;
+  if (!isDraft) await assertServiceOrderBillable(companyId, data.serviceOrderRecord);
 
   // Process & calculate inventory rows if provided
   let inventorySubtotal = 0;
@@ -935,15 +1087,6 @@ export async function createVoucher(companyId, data, userId = null) {
       inventoryTaxTotal += calc.gstAmount;
       inventoryGrandTotal += calc.totalAmount;
     }
-
-    // Validate outward stock availability if posting
-    if (!isDraft) {
-      await validateStockAvailability({
-        companyId,
-        inventoryItems: processedInventoryItems,
-        voucherCategory: voucherType.category,
-      });
-    }
   }
 
   const { processedEntries, totalDebit, totalCredit, difference } =
@@ -955,14 +1098,24 @@ export async function createVoucher(companyId, data, userId = null) {
       voucherType
     );
 
+  // Validate stock availability and item totals if posting
+  if (!isDraft && processedInventoryItems.length > 0) {
+    await validateStockAvailability({
+      companyId,
+      inventoryItems: processedInventoryItems,
+      voucherCategory: voucherType.category,
+      voucherTotal: totalDebit,
+    });
+  }
+
   // Resolve voucher number
   let finalVoucherNumber = (voucherNumber || '').trim();
   let numericalNumber = 0;
   const effectiveBranchId = branch || null;
 
-  if (isDraft && !finalVoucherNumber) {
+  if (isDraft && !isProvisional && !finalVoucherNumber) {
     // For drafts without number, assign temporary draft identifier
-    finalVoucherNumber = `DRAFT-${Date.now().toString().slice(-6)}`;
+    finalVoucherNumber = await generateDraftNumber(companyId, voucherTypeId, effectiveBranchId);
   } else if (!finalVoucherNumber) {
     const autoGen = await getNextVoucherNumber(companyId, voucherTypeId, voucherDate, effectiveBranchId);
     finalVoucherNumber = autoGen.nextNumber;
@@ -976,14 +1129,13 @@ export async function createVoucher(companyId, data, userId = null) {
   }
 
   // Check duplicate voucher number within branch (or legacy null)
-  if (voucherType.preventDuplicates && finalVoucherNumber && !finalVoucherNumber.startsWith('DRAFT-')) {
-    let duplicate = await Voucher.findOne({
+  if (!finalVoucherNumber.startsWith('DRAFT-')) {
+    const duplicate = await Voucher.exists({
       company: companyId,
       branch: effectiveBranchId,
       voucherType: voucherTypeId,
       voucherNumber: finalVoucherNumber,
-      status: { $ne: 'cancelled' },
-    });
+    }).collation({ locale: 'en', strength: 2 });
 
     if (duplicate) {
       const isManualOverride = Boolean(data.isManualNumberOverride);
@@ -1004,42 +1156,16 @@ export async function createVoucher(companyId, data, userId = null) {
     }
   }
 
-  let creditLimitWarnings = [];
-  const overridesToRecord = [];
-
-  if (!isDraft) {
-    for (const entry of processedEntries) {
-      const ledgerDoc = await Ledger.findOne({ _id: entry.ledger, company: companyId }).select('name accountType creditLimit creditLimitAction allowCreditOverride').lean();
-      if (!ledgerDoc || !ledgerDoc.creditLimit || ledgerDoc.creditLimit <= 0) continue;
-
-      const isCustomer = (ledgerDoc.accountType || '').toLowerCase() === 'customer';
-      const isVendor = (ledgerDoc.accountType || '').toLowerCase() === 'vendor';
-      const isDebtIncreasing = (isCustomer && entry.type === 'Dr') || (isVendor && entry.type === 'Cr');
-      if (!isDebtIncreasing) continue;
-
-      const clCheck = await checkCreditLimit(companyId, entry.ledger, entry.amount, voucherDate);
-      if (clCheck.requiresOverride) {
-        if (data.overrideCreditLimit && (data.overrideReason || '').trim()) {
-          overridesToRecord.push({
-            ledgerId: entry.ledger,
-            amount: entry.amount,
-            check: clCheck,
-            reason: (data.overrideReason || '').trim(),
-          });
-        } else {
-          const err = new Error(
-            `Credit limit exceeded for "${clCheck.ledgerName}". Limit: ₹${clCheck.creditLimit}, Current Outstanding: ₹${clCheck.currentOutstanding}, Projected: ₹${clCheck.projectedOutstanding}, Exceeded by: ₹${clCheck.exceededAmount}. An authorized override with reason is required to post this transaction.`
-          );
-          err.code = 'CREDIT_LIMIT_EXCEEDED';
-          err.statusCode = 400;
-          err.creditLimitDetails = clCheck;
-          throw err;
-        }
-      } else if (clCheck.warning) {
-        creditLimitWarnings.push(clCheck);
-      }
-    }
-  }
+  const { warnings: creditLimitWarnings, overrides: overridesToRecord } = isDraft
+    ? { warnings: [], overrides: [] }
+    : await enforceCreditLimits(companyId, processedEntries, {
+        voucherDate,
+        override: {
+          requested: Boolean(data.overrideCreditLimit),
+          reason: (data.overrideReason || '').trim(),
+          permitted: data.canOverrideCreditLimit === true,
+        },
+      });
 
   // Process Bill Allocation (Bill-to-Bill, On Account FIFO, Auto FIFO)
   const primaryPartyId = party || null;
@@ -1072,18 +1198,7 @@ export async function createVoucher(companyId, data, userId = null) {
     }
   }
 
-  const effectiveIsAdvance = Boolean(data.isAdvance || allocationProcessing.isAdvance);
-  const effectiveGrossAdvance =
-    typeof data.grossAdvanceAmount === 'number'
-      ? data.grossAdvanceAmount
-      : parseFloat(data.grossAdvanceAmount) || (effectiveIsAdvance ? effectiveVoucherAmt : 0);
-  const effectiveAdvanceRemaining = isDraft
-    ? 0
-    : effectiveIsAdvance
-    ? (allocationProcessing.billAllocations?.length > 0
-        ? allocationProcessing.advanceRemaining
-        : effectiveGrossAdvance || allocationProcessing.advanceRemaining)
-    : 0;
+  const advance = resolveAdvance(data, allocationProcessing, effectiveVoucherAmt);
 
   const voucher = new Voucher({
     company: companyId,
@@ -1114,8 +1229,8 @@ export async function createVoucher(companyId, data, userId = null) {
     billAllocations: allocationProcessing.billAllocations,
     totalAllocated: allocationProcessing.totalAllocated,
     unallocatedAmount: allocationProcessing.unallocatedAmount,
-    isAdvance: effectiveIsAdvance,
-    advanceRemaining: effectiveAdvanceRemaining,
+    isAdvance: advance.isAdvance,
+    advanceRemaining: isDraft ? 0 : advance.advanceRemaining,
     advanceAdjustments: allocationProcessing.advanceAdjustments,
     tdsDeductedOnAdvance: parseFloat(data.tdsDeductedOnAdvance) || 0,
     tdsSection: (data.tdsSection || '').trim(),
@@ -1123,7 +1238,7 @@ export async function createVoucher(companyId, data, userId = null) {
     tdsCalculationMode: ['Normal', 'GrossUp', 'None'].includes(data.tdsCalculationMode)
       ? data.tdsCalculationMode
       : 'None',
-    grossAdvanceAmount: effectiveGrossAdvance,
+    grossAdvanceAmount: advance.grossAdvanceAmount,
     netDisbursedAmount:
       typeof data.netDisbursedAmount === 'number'
         ? data.netDisbursedAmount
@@ -1192,34 +1307,26 @@ export async function createVoucher(companyId, data, userId = null) {
     }
   }
 
-  // Post inventory movements atomically if posted and has inventory items
-  if (!isDraft && processedInventoryItems.length > 0) {
+  // Stock and advance deductions belong to the voucher: if either is refused, nothing is kept
+  if (!isDraft) {
     try {
-      await postInventoryMovements({
-        companyId,
-        branch: branch || voucher.branch || null,
-        voucher,
-        voucherCategory: voucherType.category,
-      });
-    } catch (invErr) {
-      // Revert saved voucher to preserve atomicity
+      if (processedInventoryItems.length > 0) {
+        await postInventoryMovements({
+          companyId,
+          branchId: branch || voucher.branch || null,
+          voucher,
+          voucherCategory: voucherType.category,
+        });
+      }
+      await applyAdvanceAdjustmentsOnPost(companyId, voucher);
+    } catch (effectErr) {
+      await revertInventoryMovements(voucher._id);
       await Voucher.deleteOne({ _id: voucher._id });
-      throw invErr;
+      throw effectErr;
     }
   }
 
-  // Link and update Service Order Record if referenced
-  if (data.serviceOrderRecord && !isDraft) {
-    try {
-      const ServiceOrderRecord = mongoose.model('ServiceOrderRecord');
-      await ServiceOrderRecord.findOneAndUpdate(
-        { _id: data.serviceOrderRecord, company: companyId },
-        { status: 'billed', voucher: savedVoucher._id }
-      );
-    } catch {
-      // Ignore if ServiceOrderRecord model is not registered yet in this context
-    }
-  }
+  if (!isDraft) await markServiceOrderBilled(companyId, data.serviceOrderRecord, savedVoucher._id);
 
   // Credit limit overrides recorded for createVoucher
   for (const ov of overridesToRecord) {
@@ -1264,15 +1371,6 @@ export async function createVoucher(companyId, data, userId = null) {
       description: voucher.narration || `${voucherType.name} #${finalVoucherNumber}`,
       createdBy: userId,
     });
-  }
-
-  // If posted, apply any advance deductions atomically
-  if (!isDraft && allocationProcessing.advanceAdjustments?.length > 0) {
-    try {
-      await applyAdvanceAdjustmentsOnPost(companyId, voucher);
-    } catch (adjErr) {
-      console.error('Failed to apply advance adjustments on post:', adjErr);
-    }
   }
 
   let budgetWarnings = [];
@@ -1333,6 +1431,11 @@ export async function createVoucher(companyId, data, userId = null) {
  * Update an existing voucher (Edit Draft or modify unposted/posted voucher).
  */
 export async function updateVoucher(companyId, voucherId, updateData, userId = null) {
+  return withCompanyBooksLock(companyId, () => updateVoucherLocked(companyId, voucherId, updateData, userId));
+}
+
+async function updateVoucherLocked(companyId, voucherId, rawUpdateData, userId = null) {
+  const updateData = withTextFields(rawUpdateData || {}, [...VOUCHER_TEXT_FIELDS, 'narration']);
   const voucher = await Voucher.findOne({
     _id: voucherId,
     company: companyId,
@@ -1366,16 +1469,36 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
 
   await validateVoucherAuxiliaryReferences(companyId, updateData);
 
-  if (voucher.status === 'posted' && updateData.status === 'draft') {
+  const requestedStatus =
+    updateData.status === undefined || updateData.status === null || updateData.status === ''
+      ? voucher.status
+      : resolveRequestedStatus(updateData.status);
+
+  if (voucher.status === 'draft' && requestedStatus === 'posted') {
+    const before = await Voucher.findById(voucher._id).lean();
+    await updateVoucherLocked(companyId, voucherId, { ...updateData, status: 'draft' }, userId);
+    try {
+      return await postVoucherLocked(companyId, voucherId, userId, updateData);
+    } catch (postErr) {
+      // Nothing of a refused edit may stay behind.
+      await Voucher.replaceOne({ _id: before._id }, before);
+      throw postErr;
+    }
+  }
+
+  if (voucher.status === 'posted' && requestedStatus === 'draft') {
     const err = new Error('Posted vouchers cannot be reverted to draft.');
     err.code = 'CANNOT_REVERT_POSTED_TO_DRAFT';
     err.statusCode = 400;
     throw err;
   }
 
-  const targetStatus = updateData.status || voucher.status;
+  if (voucher.status === 'posted') await assertVoucherReversible(companyId, voucher, { action: 'edit' });
+
+  const targetStatus = requestedStatus;
   const isDraft = targetStatus === 'draft';
-  const newDate = updateData.date ? new Date(updateData.date) : voucher.date;
+  const company = await Company.findById(companyId).select('booksBeginningFrom').lean();
+  const newDate = updateData.date ? resolveVoucherDate(company, updateData.date) : voucher.date;
 
   const entriesToValidate = updateData.entries || voucher.entries;
   const { processedEntries, totalDebit, totalCredit, difference } =
@@ -1391,15 +1514,15 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
     ? updateData.voucherNumber.trim()
     : voucher.voucherNumber;
 
-  // Validate duplicate voucher number if number or voucherType changed
-  if (!isDraft && voucherType.preventDuplicates) {
-    const duplicate = await Voucher.findOne({
+  // Validate duplicate voucher number within the same branch
+  {
+    const duplicate = await Voucher.exists({
       _id: { $ne: voucher._id },
       company: companyId,
+      branch: (updateData.branch !== undefined ? updateData.branch : voucher.branch) || null,
       voucherType: voucherType._id,
       voucherNumber: newVoucherNumber,
-      status: { $ne: 'cancelled' },
-    });
+    }).collation({ locale: 'en', strength: 2 });
 
     if (duplicate) {
       const err = new Error(
@@ -1513,6 +1636,24 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
 
   if (updateData.party !== undefined) voucher.party = updateData.party || null;
   if (updateData.isAdvance !== undefined) voucher.isAdvance = Boolean(updateData.isAdvance);
+  if (isDraft) {
+    const allocation = await validateAndProcessAllocation(
+      companyId,
+      voucher.party,
+      {
+        allocationMethod: updateData.allocationMethod ?? voucher.allocationMethod,
+        billAllocations: updateData.billAllocations ?? voucher.billAllocations,
+        advanceAdjustments: updateData.advanceAdjustments ?? voucher.advanceAdjustments,
+      },
+      voucher.docValue > 0 ? voucher.docValue : totalDebit || totalCredit || 0
+    );
+    voucher.allocationMethod = allocation.allocationMethod;
+    voucher.billAllocations = allocation.billAllocations;
+    voucher.totalAllocated = allocation.totalAllocated;
+    voucher.unallocatedAmount = allocation.unallocatedAmount;
+    voucher.advanceAdjustments = allocation.advanceAdjustments;
+    if (updateData.isAdvance === undefined) voucher.isAdvance = allocation.isAdvance;
+  }
   if (updateData.tdsDeductedOnAdvance !== undefined) voucher.tdsDeductedOnAdvance = parseFloat(updateData.tdsDeductedOnAdvance) || 0;
   if (updateData.tdsSection !== undefined) voucher.tdsSection = (updateData.tdsSection || '').trim();
   if (updateData.tdsRate !== undefined) voucher.tdsRate = parseFloat(updateData.tdsRate) || 0;
@@ -1590,22 +1731,27 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
     voucher.advanceRemaining = voucher.grossAdvanceAmount || voucher.unallocatedAmount || totalDebit || 0;
   }
 
-  await voucher.save();
-
-  // Manage inventory movements on update
-  if (targetStatus === 'posted' && voucher.inventoryItems && voucher.inventoryItems.length > 0) {
+  if (targetStatus === 'posted') {
     await validateStockAvailability({
       companyId,
       inventoryItems: voucher.inventoryItems,
       voucherCategory: voucherType.category,
+      excludeVoucherId: voucher._id,
+      voucherTotal: totalDebit,
     });
+  }
+
+  await voucher.save();
+
+  // Manage inventory movements on update
+  if (targetStatus === 'posted' && voucher.inventoryItems && voucher.inventoryItems.length > 0) {
     await postInventoryMovements({
       companyId,
-      branch: voucher.branch,
+      branchId: voucher.branch,
       voucher,
       voucherCategory: voucherType.category,
     });
-  } else if (targetStatus === 'draft') {
+  } else {
     await revertInventoryMovements(voucher._id);
   }
 
@@ -1682,6 +1828,10 @@ export async function updateVoucher(companyId, voucherId, updateData, userId = n
  * Post an existing draft voucher.
  */
 export async function postVoucher(companyId, voucherId, userId = null, overrideData = {}) {
+  return withCompanyBooksLock(companyId, () => postVoucherLocked(companyId, voucherId, userId, overrideData));
+}
+
+async function postVoucherLocked(companyId, voucherId, userId = null, overrideData = {}) {
   const voucher = await Voucher.findOne({
     _id: voucherId,
     company: companyId,
@@ -1710,6 +1860,20 @@ export async function postVoucher(companyId, voucherId, userId = null, overrideD
     company: companyId,
   });
 
+  if (!voucherType) throw voucherError('Voucher type not found.', 'VOUCHER_TYPE_NOT_FOUND', 404);
+  if (!voucherType.isActive) {
+    throw voucherError(`Voucher type "${voucherType.name}" is currently disabled.`, 'VOUCHER_TYPE_INACTIVE');
+  }
+  if (isProvisionalType(voucherType)) {
+    throw voucherError(
+      `${voucherType.name} vouchers are provisional and never affect the books. Enter a Journal voucher to record this amount.`,
+      'PROVISIONAL_VOUCHER'
+    );
+  }
+  const company = await Company.findById(companyId).select('booksBeginningFrom').lean();
+  resolveVoucherDate(company, voucher.date);
+  await assertServiceOrderBillable(companyId, voucher.serviceOrderRecord, voucher._id);
+
   // Re-run validation as posted (debit == credit required)
   const { processedEntries, totalDebit, totalCredit, difference } =
     await processAndValidateEntries(
@@ -1730,15 +1894,14 @@ export async function postVoucher(companyId, voucherId, userId = null, overrideD
   }
 
   // Check duplicate voucher number within branch before posting
-  if (voucherType?.preventDuplicates) {
-    const duplicate = await Voucher.findOne({
+  {
+    const duplicate = await Voucher.exists({
       _id: { $ne: voucher._id },
       company: companyId,
       branch: voucher.branch || null,
       voucherType: voucher.voucherType,
       voucherNumber,
-      status: { $ne: 'cancelled' },
-    });
+    }).collation({ locale: 'en', strength: 2 });
     if (duplicate) {
       const err = new Error(
         `Voucher number "${voucherNumber}" already exists for this branch. Cannot post draft.`
@@ -1759,50 +1922,66 @@ export async function postVoucher(companyId, voucherId, userId = null, overrideD
   voucher.postedAt = new Date();
   voucher.postedBy = userId;
   voucher.updatedBy = userId;
-  if (
-    voucher.isAdvance &&
-    (!voucher.billAllocations || voucher.billAllocations.length === 0) &&
-    (voucher.advanceRemaining || 0) === 0
-  ) {
-    voucher.advanceRemaining = voucher.grossAdvanceAmount || voucher.unallocatedAmount || totalDebit || 0;
-  }
 
-  let postCreditLimitWarnings = [];
-  const postOverridesToRecord = [];
+  // Bills may have been settled since the draft was saved, so the allocation is worked out again.
+  const voucherAmount = voucher.docValue > 0 ? voucher.docValue : totalDebit;
+  const allocation = await validateAndProcessAllocation(
+    companyId,
+    voucher.party,
+    {
+      allocationMethod: voucher.allocationMethod,
+      billAllocations: voucher.billAllocations,
+      advanceAdjustments: voucher.advanceAdjustments,
+    },
+    voucherAmount
+  );
+  const advance = resolveAdvance(voucher, allocation, voucherAmount);
+  voucher.allocationMethod = allocation.allocationMethod;
+  voucher.billAllocations = allocation.billAllocations;
+  voucher.totalAllocated = allocation.totalAllocated;
+  voucher.unallocatedAmount = allocation.unallocatedAmount;
+  voucher.advanceAdjustments = allocation.advanceAdjustments;
+  voucher.isAdvance = advance.isAdvance;
+  voucher.grossAdvanceAmount = advance.grossAdvanceAmount;
+  voucher.advanceRemaining = advance.advanceRemaining;
 
-  for (const entry of processedEntries) {
-    const ledgerDoc = await Ledger.findOne({ _id: entry.ledger, company: companyId }).select('name accountType creditLimit creditLimitAction allowCreditOverride').lean();
-    if (!ledgerDoc || !ledgerDoc.creditLimit || ledgerDoc.creditLimit <= 0) continue;
-
-    const isCustomer = (ledgerDoc.accountType || '').toLowerCase() === 'customer';
-    const isVendor = (ledgerDoc.accountType || '').toLowerCase() === 'vendor';
-    const isDebtIncreasing = (isCustomer && entry.type === 'Dr') || (isVendor && entry.type === 'Cr');
-    if (!isDebtIncreasing) continue;
-
-    const clCheck = await checkCreditLimit(companyId, entry.ledger, entry.amount, voucher.date);
-    if (clCheck.requiresOverride) {
-      if (overrideData.overrideCreditLimit && (overrideData.overrideReason || '').trim()) {
-        postOverridesToRecord.push({
-          ledgerId: entry.ledger,
-          amount: entry.amount,
-          check: clCheck,
-          reason: (overrideData.overrideReason || '').trim(),
-        });
-      } else {
-        const err = new Error(
-          `Credit limit exceeded for "${clCheck.ledgerName}". Limit: ₹${clCheck.creditLimit}, Current Outstanding: ₹${clCheck.currentOutstanding}, Projected: ₹${clCheck.projectedOutstanding}, Exceeded by: ₹${clCheck.exceededAmount}. An authorized override with reason is required to post this transaction.`
-        );
-        err.code = 'CREDIT_LIMIT_EXCEEDED';
-        err.statusCode = 400;
-        err.creditLimitDetails = clCheck;
-        throw err;
-      }
-    } else if (clCheck.warning) {
-      postCreditLimitWarnings.push(clCheck);
+  const { warnings: postCreditLimitWarnings, overrides: postOverridesToRecord } = await enforceCreditLimits(
+    companyId,
+    processedEntries,
+    {
+      voucherDate: voucher.date,
+      excludeVoucherId: voucher._id,
+      override: {
+        requested: Boolean(overrideData.overrideCreditLimit),
+        reason: (overrideData.overrideReason || '').trim(),
+        permitted: overrideData.canOverrideCreditLimit === true,
+      },
     }
-  }
+  );
 
+  await validateStockAvailability({
+    companyId,
+    inventoryItems: voucher.inventoryItems,
+    voucherCategory: voucherType.category,
+    voucherTotal: totalDebit,
+  });
+
+  const draftBefore = await Voucher.findById(voucher._id).lean();
   await voucher.save();
+  try {
+    await postInventoryMovements({
+      companyId,
+      branchId: voucher.branch,
+      voucher,
+      voucherCategory: voucherType.category,
+    });
+    await applyAdvanceAdjustmentsOnPost(companyId, voucher);
+  } catch (postErr) {
+    await revertInventoryMovements(voucher._id);
+    await Voucher.replaceOne({ _id: draftBefore._id }, draftBefore);
+    throw postErr;
+  }
+  await markServiceOrderBilled(companyId, voucher.serviceOrderRecord, voucher._id);
 
   // Credit limit overrides recorded for postVoucher
   for (const ov of postOverridesToRecord) {
@@ -1901,13 +2080,22 @@ export async function postVoucher(companyId, voucherId, userId = null, overrideD
 /**
  * Cancel an existing voucher with reason and audit timestamp.
  */
-export async function cancelVoucher(companyId, voucherId, reason, userId = null) {
+export async function cancelVoucher(companyId, voucherId, reason, userId = null, options = {}) {
+  return withCompanyBooksLock(companyId, () => cancelVoucherLocked(companyId, voucherId, reason, userId, options));
+}
+
+async function cancelVoucherLocked(companyId, voucherId, reason, userId, options) {
   if (!reason || !reason.trim()) {
     const err = new Error('A cancellation reason is required to cancel a voucher.');
     err.code = 'CANCELLATION_REASON_REQUIRED';
     err.statusCode = 400;
     throw err;
   }
+
+  const target = await Voucher.findOne({ _id: voucherId, company: companyId }).lean();
+  if (target) await assertVoucherReversible(companyId, target, { ...options, action: 'cancel' });
+  // A correction checks the stock of the replacement instead
+  if (target?.status === 'posted' && !options.isCorrection) await assertInventoryReversible(companyId, target._id);
 
   // Atomic conditional state claim prevents concurrent double-cancellation / double-correction races
   const voucher = await Voucher.findOneAndUpdate(
@@ -1944,15 +2132,8 @@ export async function cancelVoucher(companyId, voucherId, reason, userId = null)
     throw err;
   }
 
-  // Revert any posted inventory movements
-  await revertInventoryMovements(voucher._id);
-
-  // Revert any advance adjustments if applied
-  try {
-    await revertAdvanceAdjustments(companyId, voucher);
-  } catch (adjErr) {
-    console.error('Failed to revert advance adjustments on voucher cancel:', adjErr);
-  }
+  // A draft never had any effect to undo
+  if (target?.status === 'posted') await releaseVoucherEffects(companyId, voucher, userId);
 
   // Update underlying Transaction if present (scoped by branch & voucherType for multi-branch numbering)
   await Transaction.updateMany(
@@ -1991,6 +2172,10 @@ export async function cancelVoucher(companyId, voucherId, reason, userId = null)
  * Preserves the original voucher (marked cancelled with reason & editHistory) and creates a balanced replacement posted voucher.
  */
 export async function correctPostedVoucher(companyId, voucherId, correctionData = {}, userId = null) {
+  return withCompanyBooksLock(companyId, () => correctPostedVoucherLocked(companyId, voucherId, correctionData, userId));
+}
+
+async function correctPostedVoucherLocked(companyId, voucherId, correctionData, userId) {
   const reason = String(correctionData.correctionReason || correctionData.reason || '').trim();
   if (!reason) {
     const err = new Error('A correction reason is required to reverse and repost a posted voucher.');
@@ -2115,6 +2300,18 @@ export async function correctPostedVoucher(companyId, voucherId, correctionData 
     throw err;
   }
 
+  const hasInterest = await mongoose.models.InterestPosting?.exists({
+    company: companyId,
+    voucher: existing._id,
+    status: 'posted',
+  });
+  if (hasInterest) {
+    throw voucherError(
+      'This voucher was created by interest calculation. Cancel it and post the interest again instead of correcting it.',
+      'LINKED_INTEREST_POSTING'
+    );
+  }
+
   const voucherType = await VoucherType.findOne({
     _id: existing.voucherType,
     company: companyId,
@@ -2197,7 +2394,13 @@ export async function correctPostedVoucher(companyId, voucherId, correctionData 
       narrationValidation.value ? ' ' : ''
     }[Corrected from ${existing.voucherNumber}: ${reason}]`.slice(0, 1000),
     entries: candidateEntries,
+    inventoryItems: Array.isArray(correctionData.inventoryItems)
+      ? correctionData.inventoryItems
+      : (existing.toObject().inventoryItems || []),
+    serviceOrderRecord: existing.serviceOrderRecord || null,
+    sorNumber: existing.sorNumber || '',
     status: 'posted',
+    canOverrideCreditLimit: correctionData.canOverrideCreditLimit === true,
     idempotencyKey: correctionData.idempotencyKey
       ? String(correctionData.idempotencyKey).trim()
       : '',
@@ -2223,6 +2426,9 @@ export async function correctPostedVoucher(companyId, voucherId, correctionData 
     }
   }
 
+  const company = await Company.findById(companyId).select('booksBeginningFrom').lean();
+  resolveVoucherDate(company, nextDate);
+
   // Pre-validate references & double-entry integrity BEFORE modifying the original posted voucher
   await validateVoucherAuxiliaryReferences(companyId, replacementInput);
   const { processedEntries, totalDebit, totalCredit } = await processAndValidateEntries(
@@ -2232,6 +2438,16 @@ export async function correctPostedVoucher(companyId, voucherId, correctionData 
     voucherType.allowZeroValuedTransactions,
     voucherType
   );
+  const interstate = Boolean(replacementInput.isInterstate);
+  await validateStockAvailability({
+    companyId,
+    inventoryItems: replacementInput.inventoryItems
+      .filter((item) => item?.stockItem)
+      .map((item) => ({ ...item, ...calculateInventoryRow(item, interstate) })),
+    voucherCategory: voucherType.category,
+    excludeVoucherId: existing._id,
+    voucherTotal: totalDebit,
+  });
 
   // Snapshot original posted voucher & transaction state for safe rollback on failure
   const previousSnapshot = {
@@ -2255,7 +2471,9 @@ export async function correctPostedVoucher(companyId, voucherId, correctionData 
   };
 
   // Step 1: Reverse/cancel original posted voucher cleanly
-  await cancelVoucher(companyId, existing._id, `Reversed for correction: ${reason}`, userId);
+  await cancelVoucher(companyId, existing._id, `Reversed for correction: ${reason}`, userId, {
+    isCorrection: true,
+  });
 
   let replacementVoucher;
   try {
@@ -2284,6 +2502,14 @@ export async function correctPostedVoucher(companyId, voucherId, correctionData 
       },
       { $set: { status: 'posted' } }
     );
+    const restored = await Voucher.findById(existing._id);
+    await postInventoryMovements({
+      companyId,
+      branchId: restored.branch,
+      voucher: restored,
+      voucherCategory: voucherType.category,
+    });
+    await markServiceOrderBilled(companyId, restored.serviceOrderRecord, restored._id);
     throw createErr;
   }
 
@@ -2370,6 +2596,10 @@ export async function correctPostedVoucher(companyId, voucherId, correctionData 
  * Note: Only draft vouchers can be deleted. Posted or cancelled vouchers must be cancelled, not deleted.
  */
 export async function deleteVoucher(companyId, voucherId, userId = null, isCompanyAdmin = false) {
+  return withCompanyBooksLock(companyId, () => deleteVoucherLocked(companyId, voucherId, userId, isCompanyAdmin));
+}
+
+async function deleteVoucherLocked(companyId, voucherId, userId = null, isCompanyAdmin = false) {
   const voucher = await Voucher.findOne({
     _id: voucherId,
     company: companyId,
@@ -2389,6 +2619,9 @@ export async function deleteVoucher(companyId, voucherId, userId = null, isCompa
     throw err;
   }
 
+  await assertVoucherReversible(companyId, voucher, { action: 'delete' });
+  if (voucher.status === 'posted') await assertInventoryReversible(companyId, voucher._id);
+
   const voucherNumber = voucher.voucherNumber;
   const status = voucher.status;
 
@@ -2402,7 +2635,7 @@ export async function deleteVoucher(companyId, voucherId, userId = null, isCompa
     });
   }
 
-  await revertInventoryMovements(voucherId);
+  if (status === 'posted') await releaseVoucherEffects(companyId, voucher, userId);
   await Voucher.deleteOne({ _id: voucherId, company: companyId });
 
   if (userId) {
