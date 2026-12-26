@@ -556,14 +556,14 @@ describe('Breeder Enhancements – Bird Stages, Culling Traceability, Strict Dis
       .patch(`/api/companies/${companyAId}/breeder/vaccinations/${vaccRes.body.data._id}/approve`)
       .set('Authorization', `Bearer ${fullSupToken}`);
 
-    // Security checks: Accountant & cross-company blocked (403); integrated Super Admin allowed (200)
+    // Security checks: Accountant, cross-company and Super Admin blocked (403)
     const [accRep, saRep, crossRep] = await Promise.all([
       request(app).get(`/api/companies/${companyAId}/breeder/reports/consolidated`).set('Authorization', `Bearer ${accountantToken}`),
       request(app).get(`/api/companies/${companyAId}/breeder/reports/consolidated`).set('Authorization', `Bearer ${superAdminToken}`),
       request(app).get(`/api/companies/${companyBId}/breeder/reports/consolidated`).set('Authorization', `Bearer ${fullSupToken}`),
     ]);
     assert.equal(accRep.status, 403);
-    assert.equal(saRep.status, 200);
+    assert.equal(saRep.status, 403);
     assert.equal(crossRep.status, 403);
 
     // Date-range report (2026-12-10 to 2026-12-11) accessed by Report-Only Supervisor

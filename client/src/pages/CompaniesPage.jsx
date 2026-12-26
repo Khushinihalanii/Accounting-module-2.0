@@ -6,6 +6,7 @@ import {
   Eye,
   Archive,
   RotateCcw,
+  Trash2,
   CheckCircle,
   GitBranch,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ import Badge from '../components/common/Badge.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../components/common/Feedback.jsx';
 import CompanyFormModal from './CompanyFormModal.jsx';
 import CompanyDetailsModal from './CompanyDetailsModal.jsx';
+import CompanyDeleteModal from './CompanyDeleteModal.jsx';
 
 export default function CompaniesPage() {
   const { isSuperAdmin, hasPermission, refreshUser } = useAuth();
@@ -35,6 +37,7 @@ export default function CompaniesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCompany, setEditingCompany] = useState(null);
   const [detailsCompanyId, setDetailsCompanyId] = useState(null);
+  const [deletingCompany, setDeletingCompany] = useState(null);
 
   const fetchCompanies = useCallback(async () => {
     try {
@@ -84,6 +87,11 @@ export default function CompaniesPage() {
     } catch (err) {
       alert(`Error updating company status: ${err.message}`);
     }
+  };
+
+  const handleDeleted = async () => {
+    await fetchCompanies();
+    await refreshCompanies();
   };
 
   const handleFormSuccess = async (savedCompany) => {
@@ -243,7 +251,9 @@ export default function CompaniesPage() {
                       month: 'short',
                       year: 'numeric',
                     })
-                  : 'No entries yet';
+                  : isSuperAdmin
+                    ? '—'
+                    : 'No entries yet';
 
                 return (
                   <tr key={comp._id} style={{ backgroundColor: isSelected ? '#f8fafc' : undefined }}>
@@ -321,7 +331,7 @@ export default function CompaniesPage() {
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#475569', fontSize: '0.85rem' }}>
                         <GitBranch size={14} color="#64748b" />
-                        <span>{comp.branchCount || 0}</span>
+                        <span>{comp.branchCount ?? '—'}</span>
                       </div>
                     </td>
 
@@ -340,7 +350,7 @@ export default function CompaniesPage() {
                     </td>
 
                     <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: '0.45rem', alignItems: 'center' }}>
+                      <div style={{ display: 'inline-flex', gap: '0.45rem', alignItems: 'center', whiteSpace: 'nowrap' }}>
                         {!isSelected && (
                           <button
                             type="button"
@@ -377,6 +387,20 @@ export default function CompaniesPage() {
                             {comp.status === 'active' ? <Archive size={14} /> : <RotateCcw size={14} />}
                           </button>
                         )}
+
+                        {canArchiveCompany && (
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            style={{ padding: '0.35rem 0.6rem', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            title="Delete Company"
+                            aria-label={`Delete ${comp.name}`}
+                            onClick={() => setDeletingCompany(comp)}
+                          >
+                            <Trash2 size={14} />
+                            <span>Delete</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -393,6 +417,12 @@ export default function CompaniesPage() {
         onClose={() => setDetailsCompanyId(null)}
         companyId={detailsCompanyId}
         onSuperAdminEdit={(comp) => handleOpenEdit(comp)}
+      />
+
+      <CompanyDeleteModal
+        company={deletingCompany}
+        onClose={() => setDeletingCompany(null)}
+        onDeleted={handleDeleted}
       />
 
       {/* Create / Controlled Super Admin Edit Company Modal */}

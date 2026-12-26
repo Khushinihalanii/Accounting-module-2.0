@@ -10,6 +10,8 @@ import {
   updateCompanyStatus,
   getLastEntryDate,
   provisionCompanyAdmin,
+  getCompanyDeletionCheck,
+  deleteCompany,
 } from '../controllers/companyController.js';
 import {
   getNextBranchCode,
@@ -52,6 +54,8 @@ router.patch('/:id', requireSuperAdmin, updateCompany);
 router.put('/:id', requireSuperAdmin, updateCompany);
 router.patch('/:id/status', requireSuperAdmin, updateCompanyStatus);
 router.post('/:id/provision-admin', requireSuperAdmin, provisionCompanyAdmin);
+router.get('/:id/deletion-check', requireSuperAdmin, requirePermission('companies.archive'), getCompanyDeletionCheck);
+router.delete('/:id', requireSuperAdmin, requirePermission('companies.archive'), deleteCompany);
 router.get('/:id/last-entry', requireOperationalUser, requirePermission('companies.read', 'vouchers.read', 'reports.read'), getLastEntryDate);
 
 // Sub-resource: Branches under a company (operational company administration only)
@@ -89,7 +93,7 @@ router.post('/:companyId/branch-groups', requireOperationalUser, requireCompanyA
 // Branch access verification endpoints:
 router.get(
   '/:companyId/branches/validate-access',
-  requireCompanyAccess('companyId', { allowSuperAdmin: true }),
+  requireCompanyAccess('companyId'),
   requireBranchAccess({ required: false }),
   (req, res) => {
     return successResponse(res, {
@@ -103,7 +107,7 @@ router.get(
 
 router.get(
   '/:companyId/branches/:branchId/validate-access',
-  requireCompanyAccess('companyId', { allowSuperAdmin: true }),
+  requireCompanyAccess('companyId'),
   requireBranchAccess({ required: false }),
   (req, res) => {
     return successResponse(res, {

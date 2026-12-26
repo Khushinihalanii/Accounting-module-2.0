@@ -779,9 +779,10 @@ export const HATCHERY_ALL_PERMISSIONS = Array.from(
 );
 
 /**
- * Explicit platform, Breeder, and Hatchery permissions assigned to the fixed Super Admin role.
- * Strictly excludes financial accounting, branch, voucher, ledger, report, inventory,
- * purchasing, sales, production, and HR access.
+ * The complete permission set of the fixed Super Admin role: companies, groups, users, roles
+ * and system settings. Operational modules (accounting, Breeder, Hatchery, CRM, FPO, villages,
+ * inventory, HR and so on) are deliberately absent; the API gate in middleware/auth.js enforces
+ * the same boundary.
  */
 export const SUPER_ADMIN_PLATFORM_PERMISSIONS = [
   'companies.read',
@@ -800,38 +801,9 @@ export const SUPER_ADMIN_PLATFORM_PERMISSIONS = [
   'roles.create',
   'roles.update',
   'roles.delete',
-  'crm.read',
-  'crm.create',
-  'crm.update',
-  'crm.delete',
-  'crm.export',
-  'crm.import',
-  'crm.manage',
   'system_settings.read',
   'system_settings.update',
   'system_settings.manage',
-  'fpo.read',
-  'fpo.create',
-  'fpo.update',
-  'fpo.disable',
-  'fpo.manage',
-  'fpo_branch_mapping.read',
-  'fpo_branch_mapping.create',
-  'fpo_branch_mapping.update',
-  'fpo_branch_mapping.disable',
-  'fpo_branch_mapping.manage',
-  'village.read',
-  'village.create',
-  'village.update',
-  'village.disable',
-  'village.manage',
-  'village_master.read',
-  'village_master.create',
-  'village_master.update',
-  'village_master.disable',
-  'village_master.manage',
-  ...BREEDER_ALL_PERMISSIONS,
-  ...HATCHERY_ALL_PERMISSIONS,
 ];
 
 export const FINANCIAL_ACCOUNTING_MODULE_IDS = [

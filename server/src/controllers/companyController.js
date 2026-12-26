@@ -32,6 +32,7 @@ import {
   validateOptionalWebsite,
 } from '../services/companyValidationService.js';
 import { listCurrencies, validateAndResolveCompanyCurrency } from '../services/currencyService.js';
+import { CompanyDeletionError, checkCompanyDeletion, softDeleteCompany } from '../services/companyDeletionService.js';
 
 export async function listCompanyCurrencies(req, res, next) {
   try {
@@ -150,7 +151,8 @@ export async function checkCompanyDuplicates(req, res, next) {
 }
 
 async function generateNextFpoCode() {
-  const companies = await Company.find({ fpoCode: /^FPO-\d+$/i }).select('fpoCode').lean();
+  // Codes of deleted companies are not handed out again
+  const companies = await Company.find({ fpoCode: /^FPO-\d+$/i }).setOptions({ withDeleted: true }).select('fpoCode').lean();
   let maxSeq = 0;
   for (const c of companies) {
     const m = /^FPO-(\d+)$/i.exec(String(c.fpoCode || ''));
@@ -1294,6 +1296,34 @@ export async function updateCompanyStatus(req, res, next) {
     });
   } catch (err) {
     next(err);
+  }
+}
+
+function handleDeletionError(res, err, next) {
+  if (err instanceof CompanyDeletionError) {
+    return errorResponse(res, err.message, err.code, err.statusCode, err.details);
+  }
+  return next(err);
+}
+
+export async function getCompanyDeletionCheck(req, res, next) {
+  try {
+    return successResponse(res, await checkCompanyDeletion(req.params.id));
+  } catch (err) {
+    return handleDeletionError(res, err, next);
+  }
+}
+
+export async function deleteCompany(req, res, next) {
+  try {
+    const result = await softDeleteCompany({
+      companyId: req.params.id,
+      actorId: req.user._id,
+      ipAddress: getClientIp(req),
+    });
+    return successResponse(res, { message: `Company "${result.name}" was deleted.`, ...result });
+  } catch (err) {
+    return handleDeletionError(res, err, next);
   }
 }
 

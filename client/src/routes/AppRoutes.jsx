@@ -182,7 +182,7 @@ function ProtectedRoute({
   if (permission) {
     if (isSuperAdmin && !allowSuperAdmin && !superAdminOnly) {
       return (
-        <UnauthorizedPage reason="Super Admin accounts administer the platform, companies, CRM, Breeder operations, and system settings and cannot access company operational accounting modules." />
+        <UnauthorizedPage reason="Super Admin accounts manage companies, groups, users, roles, and system settings, and cannot access operational or accounting modules." />
       );
     }
     const hasAccess = Array.isArray(permission)
@@ -1014,7 +1014,7 @@ export default function AppRoutes() {
         <Route
           path="master-records/villages"
           element={
-            <ProtectedRoute permission="village_master.read" allowSuperAdmin>
+            <ProtectedRoute permission="village_master.read">
               <MasterRecordVillagePage />
             </ProtectedRoute>
           }
@@ -1026,7 +1026,7 @@ export default function AppRoutes() {
         <Route
           path="fpo-management/fpo-master"
           element={
-            <ProtectedRoute permission="fpo.read" allowSuperAdmin>
+            <ProtectedRoute permission="fpo.read">
               <FpoMasterPage />
             </ProtectedRoute>
           }
@@ -1034,7 +1034,7 @@ export default function AppRoutes() {
         <Route
           path="fpo-management/branch-mapping"
           element={
-            <ProtectedRoute permission="fpo_branch_mapping.read" allowSuperAdmin>
+            <ProtectedRoute permission="fpo_branch_mapping.read">
               <FpoBranchMappingPage />
             </ProtectedRoute>
           }
@@ -1042,7 +1042,7 @@ export default function AppRoutes() {
         <Route
           path="fpo-management/villages"
           element={
-            <ProtectedRoute permission="village.read" superAdminOnly>
+            <ProtectedRoute permission="village.read">
               <VillageMasterPage />
             </ProtectedRoute>
           }
@@ -1070,7 +1070,6 @@ export default function AppRoutes() {
                 'breeder_dispatch.read',
                 'breeder_reports.read',
               ]}
-              allowSuperAdmin
             >
               <BreederEntryPage />
             </ProtectedRoute>
@@ -1080,7 +1079,7 @@ export default function AppRoutes() {
         <Route
           path="breeder/breeds"
           element={
-            <ProtectedRoute permission="breeder_masters.read" allowSuperAdmin>
+            <ProtectedRoute permission="breeder_masters.read">
               <BreederBreedsPage />
             </ProtectedRoute>
           }
@@ -1088,7 +1087,7 @@ export default function AppRoutes() {
         <Route
           path="breeder/sheds"
           element={
-            <ProtectedRoute permission="breeder_sheds.read" allowSuperAdmin>
+            <ProtectedRoute permission="breeder_sheds.read">
               <BreederShedsPage />
             </ProtectedRoute>
           }
@@ -1096,7 +1095,7 @@ export default function AppRoutes() {
         <Route
           path="breeder/flocks"
           element={
-            <ProtectedRoute permission="breeder_flocks.read" allowSuperAdmin>
+            <ProtectedRoute permission="breeder_flocks.read">
               <BreederFlocksPage />
             </ProtectedRoute>
           }
@@ -1104,7 +1103,7 @@ export default function AppRoutes() {
         <Route
           path="breeder/breed-standard-curves"
           element={
-            <ProtectedRoute permission="breeder_masters.read" allowSuperAdmin>
+            <ProtectedRoute permission="breeder_masters.read">
               <BreederBreedCurvesPage />
             </ProtectedRoute>
           }
@@ -1112,7 +1111,7 @@ export default function AppRoutes() {
         <Route
           path="breeder/daily-performance"
           element={
-            <ProtectedRoute permission="breeder_production.read" allowSuperAdmin>
+            <ProtectedRoute permission="breeder_production.read">
               <BreederDailyPerformancePage />
             </ProtectedRoute>
           }
@@ -1120,7 +1119,7 @@ export default function AppRoutes() {
         <Route
           path="breeder/feed-details"
           element={
-            <ProtectedRoute permission="breeder_production.read" allowSuperAdmin>
+            <ProtectedRoute permission="breeder_production.read">
               <BreederFeedDetailPage />
             </ProtectedRoute>
           }
@@ -1128,7 +1127,7 @@ export default function AppRoutes() {
         <Route
           path="breeder/egg-grading"
           element={
-            <ProtectedRoute permission="breeder_egg_grading.read" allowSuperAdmin>
+            <ProtectedRoute permission="breeder_egg_grading.read">
               <BreederEggGradingPage />
             </ProtectedRoute>
           }
@@ -1136,7 +1135,7 @@ export default function AppRoutes() {
         <Route
           path="breeder/vaccination"
           element={
-            <ProtectedRoute permission="breeder_vaccination.read" allowSuperAdmin>
+            <ProtectedRoute permission="breeder_vaccination.read">
               <BreederVaccinationPage />
             </ProtectedRoute>
           }
@@ -1144,7 +1143,7 @@ export default function AppRoutes() {
         <Route
           path="breeder/dispatch"
           element={
-            <ProtectedRoute permission="breeder_dispatch.read" allowSuperAdmin>
+            <ProtectedRoute permission="breeder_dispatch.read">
               <BreederDispatchPage />
             </ProtectedRoute>
           }
@@ -1152,7 +1151,7 @@ export default function AppRoutes() {
         <Route
           path="breeder/reports"
           element={
-            <ProtectedRoute permission="breeder_reports.read" allowSuperAdmin>
+            <ProtectedRoute permission="breeder_reports.read">
               <BreederReportsPage />
             </ProtectedRoute>
           }
@@ -1161,7 +1160,7 @@ export default function AppRoutes() {
         <Route
           path="hatchery"
           element={
-            <ProtectedRoute permission={HATCHERY_READ_PERMISSIONS} allowSuperAdmin>
+            <ProtectedRoute permission={HATCHERY_READ_PERMISSIONS}>
               <HatcheryFoundationPage />
             </ProtectedRoute>
           }
@@ -1169,7 +1168,7 @@ export default function AppRoutes() {
         <Route
           path="hatchery/config"
           element={
-            <ProtectedRoute permission="hatchery_masters.read" allowSuperAdmin>
+            <ProtectedRoute permission="hatchery_masters.read">
               <HatcheryConfigPage />
             </ProtectedRoute>
           }
@@ -1177,7 +1176,7 @@ export default function AppRoutes() {
         <Route
           path="hatchery/machines"
           element={
-            <ProtectedRoute permission="hatchery_masters.read" allowSuperAdmin>
+            <ProtectedRoute permission="hatchery_masters.read">
               <HatcheryMachinesPage />
             </ProtectedRoute>
           }
@@ -1185,7 +1184,7 @@ export default function AppRoutes() {
         <Route
           path="hatchery/incubation-settings"
           element={
-            <ProtectedRoute permission="hatchery_masters.read" allowSuperAdmin>
+            <ProtectedRoute permission="hatchery_masters.read">
               <HatcheryIncubationSettingsPage />
             </ProtectedRoute>
           }
@@ -1193,7 +1192,7 @@ export default function AppRoutes() {
         <Route
           path="hatchery/test-inventory"
           element={
-            <ProtectedRoute permission="hatchery_masters.read" allowSuperAdmin>
+            <ProtectedRoute permission="hatchery_masters.read">
               <HatcheryTestInventoryPage />
             </ProtectedRoute>
           }
@@ -1201,7 +1200,7 @@ export default function AppRoutes() {
         <Route
           path="hatchery/operations"
           element={
-            <ProtectedRoute permission={HATCHERY_OPERATIONS_READ_PERMISSIONS} allowSuperAdmin>
+            <ProtectedRoute permission={HATCHERY_OPERATIONS_READ_PERMISSIONS}>
               <HatcheryOperationsPage />
             </ProtectedRoute>
           }
@@ -1209,7 +1208,7 @@ export default function AppRoutes() {
         <Route
           path="hatchery/batches/:id"
           element={
-            <ProtectedRoute permission={HATCHERY_OPERATIONS_READ_PERMISSIONS} allowSuperAdmin>
+            <ProtectedRoute permission={HATCHERY_OPERATIONS_READ_PERMISSIONS}>
               <HatcheryOperationsPage />
             </ProtectedRoute>
           }
@@ -1217,7 +1216,7 @@ export default function AppRoutes() {
         <Route
           path="hatchery/reports"
           element={
-            <ProtectedRoute permission="hatchery_reports.read" allowSuperAdmin>
+            <ProtectedRoute permission="hatchery_reports.read">
               <HatcheryReportsPage />
             </ProtectedRoute>
           }

@@ -400,7 +400,7 @@ describe('Breeder Operations – Vaccination / Medicine Log API, Validations, Wo
     const saRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/vaccinations`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saRes.status, 200);
+    assert.equal(saRes.status, 403);
 
     const accRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/vaccinations`)

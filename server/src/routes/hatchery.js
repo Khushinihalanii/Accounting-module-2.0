@@ -20,7 +20,7 @@ import * as hatcheryReportController from '../controllers/hatcheryReportControll
 const router = Router({ mergeParams: true });
 
 router.use(authenticate);
-router.use(requireCompanyAccess('companyId', { allowSuperAdmin: true }));
+router.use(requireCompanyAccess('companyId'));
 router.use(requireModuleAccess('hatchery'));
 router.use(requireHatcheryAccess);
 

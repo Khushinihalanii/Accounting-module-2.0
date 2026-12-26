@@ -267,6 +267,9 @@ export async function listRoles(req, res, next) {
       if (companyId && mongoose.Types.ObjectId.isValid(companyId)) {
         scopeFilter = { $or: [{ company: companyId }, { company: null }] };
         countCompanyScopeIds = [companyId];
+      } else {
+        const deletedCompanyIds = await Company.distinct('_id', { deletedAt: { $ne: null } });
+        if (deletedCompanyIds.length > 0) scopeFilter = { company: { $nin: deletedCompanyIds } };
       }
     } else {
       if (assignedCompanyIds.length === 0) {

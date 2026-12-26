@@ -228,18 +228,16 @@ describe('MPWPCL Breeder Module Phase 2 – Foundation, RBAC & Masters', () => {
     }
   });
 
-  test('1. Authorized Super Admin and Company Admin access Breeder unit & lookups cleanly', async () => {
+  test('1. Company Admin accesses Breeder unit & lookups cleanly; Super Admin is refused', async () => {
     const saBreederRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/unit`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saBreederRes.status, 200);
-    assert.equal(saBreederRes.body.data.singletonKey, 'GLOBAL_BREEDER_UNIT');
+    assert.equal(saBreederRes.status, 403);
 
     const saLookupRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/lookups`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saLookupRes.status, 200);
-    assert.ok(Array.isArray(saLookupRes.body.data.branches));
+    assert.equal(saLookupRes.status, 403);
 
     const supBreederRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/unit`)

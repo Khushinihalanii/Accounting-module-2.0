@@ -58,6 +58,7 @@ const auditLogSchema = new mongoose.Schema(
         'COMPANY_UPDATED',
         'COMPANY_STATUS_CHANGED',
         'COMPANY_PERMANENTLY_DELETED',
+        'COMPANY_DELETED',
         'COMPANY_ADMIN_PROVISIONED',
         'COMPANY_ADMIN_PENDING_EMAIL',
         'BRANCH_DELETED',

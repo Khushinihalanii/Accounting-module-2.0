@@ -62,6 +62,13 @@ function FieldError({ message }) {
   );
 }
 
+// Kept in FPO Master. For now they are not asked for (or sent) when a company is created; the
+// controlled Super Admin edit still shows them so values saved earlier are not lost.
+const FPO_FIELDS = [
+  "fpoCode", "registeredUnder", "dateOfIncorporation", "cinNumber", "tanNumber",
+  "pfRegistrationCode", "esicRegistrationCode", "ptOrganizationNo", "ptEmployerNo",
+];
+
 export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }) {
   const { isSuperAdmin, hasPermission } = useAuth();
   const isEditing = !!company;
@@ -800,6 +807,9 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
         email: form.email ? form.email.trim().toLowerCase() : "",
         group: form.group || null,
       };
+      if (!isEditing) {
+        for (const field of FPO_FIELDS) delete payload[field];
+      }
       if (!isEditing && form.adminEmail?.trim()) {
         payload.initialAdmin = {
           name: form.adminName.trim(),
@@ -1000,130 +1010,135 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
           </div>
         </div>
 
-        <SH>FPO / Organization Master &amp; Statutory Registration</SH>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem" }}>
-          <div className="form-group">
-            <label className="form-label" htmlFor="company-fpoCode">FPO Code</label>
-            <input
-              id="company-fpoCode"
-              type="text"
-              name="fpoCode"
-              className="form-input"
-              placeholder="Auto-generated if blank (e.g. FPO-001)"
-              value={form.fpoCode}
-              onChange={(e) => setForm((p) => ({ ...p, fpoCode: e.target.value.toUpperCase() }))}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-            />
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor="company-registeredUnder">Registered Under</label>
-            <input
-              id="company-registeredUnder"
-              type="text"
-              name="registeredUnder"
-              className="form-input"
-              placeholder="e.g. Companies Act, 2013 (Producer Company)"
-              value={form.registeredUnder}
-              onChange={handleChange}
-            />
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor="company-dateOfIncorporation">Date of Incorporation</label>
-            <input
-              id="company-dateOfIncorporation"
-              type="date"
-              name="dateOfIncorporation"
-              className="form-input"
-              value={form.dateOfIncorporation}
-              onChange={handleChange}
-            />
-          </div>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem", marginTop: "0.5rem" }}>
-          <div className="form-group">
-            <label className="form-label" htmlFor="company-cinNumber">CIN / Registration No.</label>
-            <input
-              id="company-cinNumber"
-              type="text"
-              name="cinNumber"
-              className="form-input"
-              placeholder="e.g. U01100MP2023PTC012345"
-              value={form.cinNumber}
-              onChange={(e) => setForm((p) => ({ ...p, cinNumber: e.target.value.toUpperCase() }))}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-            />
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor="company-tanNumber">TAN No.</label>
-            <input
-              id="company-tanNumber"
-              type="text"
-              name="tanNumber"
-              maxLength={10}
-              className="form-input"
-              placeholder="e.g. BPLA12345E"
-              value={form.tanNumber}
-              onChange={(e) => setForm((p) => ({ ...p, tanNumber: e.target.value.toUpperCase().trim() }))}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-            />
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor="company-pfRegistrationCode">PF Registration Code</label>
-            <input
-              id="company-pfRegistrationCode"
-              type="text"
-              name="pfRegistrationCode"
-              className="form-input"
-              placeholder="e.g. MPBPL0012345000"
-              value={form.pfRegistrationCode}
-              onChange={handleChange}
-            />
-          </div>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem", marginTop: "0.5rem", marginBottom: "0.5rem" }}>
-          <div className="form-group">
-            <label className="form-label" htmlFor="company-esicRegistrationCode">ESIC Registration Code</label>
-            <input
-              id="company-esicRegistrationCode"
-              type="text"
-              name="esicRegistrationCode"
-              className="form-input"
-              placeholder="e.g. 18000123450000101"
-              value={form.esicRegistrationCode}
-              onChange={handleChange}
-            />
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor="company-ptOrganizationNo">PT No. (Organization)</label>
-            <input
-              id="company-ptOrganizationNo"
-              type="text"
-              name="ptOrganizationNo"
-              className="form-input"
-              placeholder="Organization PT No."
-              value={form.ptOrganizationNo}
-              onChange={handleChange}
-            />
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor="company-ptEmployerNo">PT No. (Employer)</label>
-            <input
-              id="company-ptEmployerNo"
-              type="text"
-              name="ptEmployerNo"
-              className="form-input"
-              placeholder="Employer PT No."
-              value={form.ptEmployerNo}
-              onChange={handleChange}
-            />
-          </div>
-        </div>
+        {isEditing && (
+          <>
+            <SH>FPO / Organization Master &amp; Statutory Registration</SH>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem" }}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="company-fpoCode">FPO Code</label>
+                <input
+                  id="company-fpoCode"
+                  type="text"
+                  name="fpoCode"
+                  className="form-input"
+                  placeholder="Auto-generated if blank (e.g. FPO-001)"
+                  value={form.fpoCode}
+                  onChange={(e) => setForm((p) => ({ ...p, fpoCode: e.target.value.toUpperCase() }))}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="company-registeredUnder">Registered Under</label>
+                <input
+                  id="company-registeredUnder"
+                  type="text"
+                  name="registeredUnder"
+                  className="form-input"
+                  placeholder="e.g. Companies Act, 2013 (Producer Company)"
+                  value={form.registeredUnder}
+                  onChange={handleChange}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="company-dateOfIncorporation">Date of Incorporation</label>
+                <input
+                  id="company-dateOfIncorporation"
+                  type="date"
+                  name="dateOfIncorporation"
+                  className="form-input"
+                  value={form.dateOfIncorporation}
+                  onChange={handleChange}
+                />
+              </div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem", marginTop: "0.5rem" }}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="company-cinNumber">CIN / Registration No.</label>
+                <input
+                  id="company-cinNumber"
+                  type="text"
+                  name="cinNumber"
+                  className="form-input"
+                  placeholder="e.g. U01100MP2023PTC012345"
+                  value={form.cinNumber}
+                  onChange={(e) => setForm((p) => ({ ...p, cinNumber: e.target.value.toUpperCase() }))}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="company-tanNumber">TAN No.</label>
+                <input
+                  id="company-tanNumber"
+                  type="text"
+                  name="tanNumber"
+                  maxLength={10}
+                  className="form-input"
+                  placeholder="e.g. BPLA12345E"
+                  value={form.tanNumber}
+                  onChange={(e) => setForm((p) => ({ ...p, tanNumber: e.target.value.toUpperCase().trim() }))}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="company-pfRegistrationCode">PF Registration Code</label>
+                <input
+                  id="company-pfRegistrationCode"
+                  type="text"
+                  name="pfRegistrationCode"
+                  className="form-input"
+                  placeholder="e.g. MPBPL0012345000"
+                  value={form.pfRegistrationCode}
+                  onChange={handleChange}
+                />
+              </div>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "0.75rem", marginTop: "0.5rem", marginBottom: "0.5rem" }}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="company-esicRegistrationCode">ESIC Registration Code</label>
+                <input
+                  id="company-esicRegistrationCode"
+                  type="text"
+                  name="esicRegistrationCode"
+                  className="form-input"
+                  placeholder="e.g. 18000123450000101"
+                  value={form.esicRegistrationCode}
+                  onChange={handleChange}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="company-ptOrganizationNo">PT No. (Organization)</label>
+                <input
+                  id="company-ptOrganizationNo"
+                  type="text"
+                  name="ptOrganizationNo"
+                  className="form-input"
+                  placeholder="Organization PT No."
+                  value={form.ptOrganizationNo}
+                  onChange={handleChange}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="company-ptEmployerNo">PT No. (Employer)</label>
+                <input
+                  id="company-ptEmployerNo"
+                  type="text"
+                  name="ptEmployerNo"
+                  className="form-input"
+                  placeholder="Employer PT No."
+                  value={form.ptEmployerNo}
+                  onChange={handleChange}
+                />
+              </div>
+            </div>
+          </>
+        )}
+        <SH>Legal Name &amp; Tax Registration</SH>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
           <div className="form-group">
             <label className="form-label">Legal Name</label>
@@ -1484,7 +1499,7 @@ export default function CompanyFormModal({ isOpen, onClose, company, onSuccess }
             </select>
           </div>
           <div className="form-group">
-            <label className="form-label" htmlFor="company-logo-input">FPO / Organization Logo (PNG, JPG, WEBP up to 1.5 MB)</label>
+            <label className="form-label" htmlFor="company-logo-input">Company Logo (PNG, JPG, WEBP up to 1.5 MB)</label>
             <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
               {form.logo && (
                 <img

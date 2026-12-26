@@ -12,7 +12,7 @@ const __dirname = path.dirname(__filename);
 const CLIENT_ROOT = path.resolve(__dirname, '..');
 
 describe('MPWPCL ERP – FPO Phase 3 (Village Mapping) Client Verification', () => {
-  test('Sidebar and AppRoutes enforce Super Admin-only RBAC for Village Mapping', () => {
+  test('Sidebar and AppRoutes guard Village Mapping by permission and never open it for Super Admin', () => {
     const fpoSection = fs.readFileSync(path.join(CLIENT_ROOT, 'src/components/layout/FpoSidebarSection.jsx'), 'utf8');
     const routes = fs.readFileSync(path.join(CLIENT_ROOT, 'src/routes/AppRoutes.jsx'), 'utf8');
 
@@ -21,8 +21,7 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping) Client Verification', () 
     assert.ok(fpoSection.includes('Village Mapping'));
 
     assert.ok(routes.includes('path="fpo-management/villages"'));
-    assert.ok(routes.includes('permission="village.read"'));
-    assert.ok(routes.includes('superAdminOnly'));
+    assert.ok(routes.includes('<ProtectedRoute permission="village.read">'));
     assert.ok(routes.includes('<VillageMasterPage />'));
   });
 

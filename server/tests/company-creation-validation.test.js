@@ -302,7 +302,7 @@ describe('Company Creation — Complete Validation, PIN, Currency & Security Sui
     for (const action of ['send', 'verify']) {
       const res = await request(app)
         .post(`/api/companies/email-otp/${action}`)
-        .set('Authorization', `Bearer ${superAdminToken}`)
+        .set('Authorization', `Bearer ${accountantToken}`)
         .send({ email: 'gone@gmail.com', otp: '123456' });
       assert.equal(res.status, 404);
     }

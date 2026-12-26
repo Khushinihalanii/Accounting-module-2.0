@@ -254,7 +254,7 @@ describe('MPWPCL Breeder Phase 3 – Dedicated Login & Supervisor-Only Authentic
     assert.equal(ledgerRes.status, 200);
   });
 
-  test('5. Super Admin has integrated Breeder permissions, accesses Breeder APIs (200), still manages Companies, and stays blocked on Accounting', async () => {
+  test('5. Super Admin has no Breeder permissions, is refused by Breeder and Accounting APIs (403), and still manages Companies', async () => {
     const loginRes = await request(app)
       .post('/api/auth/login')
       .send({ email: 'Admin@fids.local', password: 'superadmin' });
@@ -262,16 +262,16 @@ describe('MPWPCL Breeder Phase 3 – Dedicated Login & Supervisor-Only Authentic
     assert.equal(loginRes.body.data.user.isSuperAdmin, true);
     assert.equal(loginRes.body.data.user.isBreederSupervisor, false);
     assert.equal(loginRes.body.data.user.activeRoleContext, 'super_admin');
-    assert.equal(loginRes.body.data.user.moduleAccess.breeder.visible, true);
+    assert.equal(loginRes.body.data.user.moduleAccess.breeder.visible, false);
     assert.equal(
       loginRes.body.data.user.permissions.some((p) => p.startsWith('breeder_')),
-      true
+      false
     );
 
     const breederRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/unit`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(breederRes.status, 200);
+    assert.equal(breederRes.status, 403);
 
     const companiesRes = await request(app)
       .get('/api/companies')

@@ -197,7 +197,7 @@ describe('MPWPCL Breeder Phase 4 – Breeder Home Dashboard API & Calculations',
     const saRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/dashboard`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(saRes.status, 200);
+    assert.equal(saRes.status, 403);
 
     const accRes = await request(app)
       .get(`/api/companies/${companyAId}/breeder/dashboard`)

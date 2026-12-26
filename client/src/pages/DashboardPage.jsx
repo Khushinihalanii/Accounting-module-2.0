@@ -264,7 +264,7 @@ export default function DashboardPage() {
           <div>
             <h1 className="page-title">Platform Administration Overview</h1>
             <p className="page-subtitle">
-              Welcome back, {user?.name}. Manage tenant companies, initial Company Admins, CRM configuration, and global ERP settings.
+              Welcome back, {user?.name}. Manage companies, company groups, users, roles, and global ERP settings.
             </p>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>

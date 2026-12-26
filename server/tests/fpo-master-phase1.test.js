@@ -18,6 +18,7 @@ import AuditLog from '../src/models/AuditLog.js';
 import { seedCompanyPredefinedGroups } from '../src/services/accountingGroupService.js';
 import { seedCompanyPredefinedLedgers } from '../src/services/ledgerService.js';
 import { removeStoredFpoLogo } from '../src/services/fpoLogoStorageService.js';
+import { createCompanyAdminToken } from './helpers/companyAdminToken.js';
 
 const TEST_DB_URI = 'mongodb://127.0.0.1:27017/fids_fpo_phase1_test';
 
@@ -33,6 +34,7 @@ const VALID_JPEG_BUFFER = Buffer.from([
 
 describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
   let superAdminToken;
+  let fpoOperatorToken;
   let companyAId;
   let companyBId;
   let readOnlyToken;
@@ -182,6 +184,7 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     unauthorizedToken = generateToken(unauthUser);
     companyAOfficerToken = generateToken(officerUserA);
     companyBOfficerToken = generateToken(officerUserB);
+    fpoOperatorToken = await createCompanyAdminToken([companyA, companyB]);
   });
 
   after(async () => {
@@ -198,14 +201,14 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // Reject SVG/text masquerading as file
     const badExtRes = await request(app)
       .post('/api/fpos/logo')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .attach('logo', Buffer.from('<svg></svg>'), { filename: 'logo.svg', contentType: 'image/svg+xml' });
     assert.equal(badExtRes.status, 400);
 
     // Reject fake PNG bytes
     const fakePngRes = await request(app)
       .post('/api/fpos/logo')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .attach('logo', Buffer.from('not-actually-a-png'), { filename: 'fake.png', contentType: 'image/png' });
     assert.equal(fakePngRes.status, 400);
 
@@ -213,14 +216,14 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     const oversized = Buffer.concat([VALID_PNG_BUFFER, Buffer.alloc(2 * 1024 * 1024 + 512, 0)]);
     const bigRes = await request(app)
       .post('/api/fpos/logo')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .attach('logo', oversized, { filename: 'huge.png', contentType: 'image/png' });
     assert.equal(bigRes.status, 400);
 
     // Accept valid PNG via multipart/form-data
     const pngRes = await request(app)
       .post('/api/fpos/logo')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .attach('logo', VALID_PNG_BUFFER, { filename: 'fpo-badge.png', contentType: 'image/png' });
     assert.equal(pngRes.status, 201);
     assert.ok(pngRes.body.data.logo.storageKey.endsWith('.png'));
@@ -230,7 +233,7 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // Accept valid JPEG via base64 JSON payload
     const jpgRes = await request(app)
       .post('/api/fpos/logo')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fileName: 'fpo-mark.jpg',
         mimeType: 'image/jpeg',
@@ -246,7 +249,7 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
 
     const authLogoFetch = await request(app)
       .get(pngRes.body.data.logo.url)
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(authLogoFetch.status, 200);
     assert.equal(authLogoFetch.headers['content-type'], 'image/png');
   });
@@ -254,26 +257,26 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
   test('1. Valid FPO Creation – Dynamic auto FPO code, configurable registration, 3 separate addresses, logo metadata only', async () => {
     const configRes = await request(app)
       .get('/api/fpos/config')
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(configRes.status, 200);
     assert.ok(configRes.body.data.registrationTypes.length >= 4);
 
     const nextCodeRes = await request(app)
       .get('/api/fpos/next-code')
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(nextCodeRes.status, 200);
     assert.equal(nextCodeRes.body.data.nextCode, 'FPO-001'); // Dynamic, NOT hardcoded FPO-019
 
     const logoRes = await request(app)
       .post('/api/fpos/logo')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .attach('logo', VALID_PNG_BUFFER, { filename: 'narmada-logo.png', contentType: 'image/png' });
     assert.equal(logoRes.status, 201);
     uploadedKeys.push(logoRes.body.data.logo.storageKey);
 
     const createRes = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpoName: 'Narmada Kisan Producer Company Limited',
         registeredUnder: 'Producer Company (Companies Act, 2013)',
@@ -320,7 +323,7 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // Missing mandatory fields
     const emptyRes = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({});
     assert.equal(emptyRes.status, 400);
 
@@ -342,48 +345,48 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // 3. Invalid PAN
     const badPan = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ ...baseValid, pan: 'BADPAN123' });
     assert.equal(badPan.status, 400);
 
     // 4. Invalid TAN
     const badTan = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ ...baseValid, tan: '12345ABCDE' });
     assert.equal(badTan.status, 400);
 
     // 5. Invalid official email & invalid personal email
     const badEmail1 = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ ...baseValid, officialEmail: 'invalid@domain' });
     assert.equal(badEmail1.status, 400);
 
     const badEmail2 = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ ...baseValid, personalEmail: 'bad..email@gmail.com' });
     assert.equal(badEmail2.status, 400);
 
     // 6. Invalid mobile
     const badMobile = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ ...baseValid, mobile: '12345' });
     assert.equal(badMobile.status, 400);
 
     // 7. Negative Share Face Value
     const negShare = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ ...baseValid, faceValuePerShare: -10 });
     assert.equal(negShare.status, 400);
 
     // Reject inline base64 image in JSON logo field
     const inlineBinary = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         ...baseValid,
         logo: { url: 'data:image/png;base64,iVBORw==', storageKey: 'x.png', mimeType: 'image/png', size: 10 },
@@ -393,7 +396,7 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // Companies Act rejects non-CIN format
     const badCinForCompany = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         ...baseValid,
         registeredUnder: 'Producer Company (Companies Act, 2013)',
@@ -404,7 +407,7 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // Valid Cooperative Societies Act non-CIN registration succeeds
     const validCoop = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send(baseValid);
     assert.equal(validCoop.status, 201);
     assert.equal(validCoop.body.data.fpo.fpoCode, 'FPO-002');
@@ -429,35 +432,35 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // Duplicate FPO Code
     const dupCodeRes = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ ...dupBase, fpoCode: 'FPO-001' });
     assert.equal(dupCodeRes.status, 409);
 
     // Duplicate CIN/Reg No.
     const dupCinRes = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ ...dupBase, cinOrRegNo: 'U01110MP2021PTC055432' });
     assert.equal(dupCinRes.status, 409);
 
     // Duplicate PAN
     const dupPanRes = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ ...dupBase, pan: 'AAACN1234A' });
     assert.equal(dupPanRes.status, 409);
 
     // Controlled migration code preservation (e.g. importing FPO-018 advances dynamic sequence to FPO-019)
     const migRes = await request(app)
       .post('/api/fpos')
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ ...dupBase, fpoCode: 'FPO-018', isMigrated: true });
     assert.equal(migRes.status, 201);
     assert.equal(migRes.body.data.fpo.fpoCode, 'FPO-018');
 
     const previewAfterMig = await request(app)
       .get('/api/fpos/next-code')
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(previewAfterMig.status, 200);
     assert.equal(previewAfterMig.body.data.nextCode, 'FPO-019');
   });
@@ -466,7 +469,7 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // List with search by FPO Code
     const listRes = await request(app)
       .get('/api/fpos?search=FPO-001&status=active&page=1&limit=10')
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(listRes.status, 200);
     assert.equal(listRes.body.data.fpos.length, 1);
     assert.equal(listRes.body.data.fpos[0].panMasked, 'AA••••234A');
@@ -475,21 +478,21 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // View details returns full profile
     const detailRes = await request(app)
       .get(`/api/fpos/${createdFpoId}`)
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(detailRes.status, 200);
     assert.equal(detailRes.body.data.fpo.pan, 'AAACN1234A');
 
     // Attempt to mutate immutable fpoCode fails
     const immutableCodeRes = await request(app)
       .put(`/api/fpos/${createdFpoId}`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ fpoCode: 'FPO-999' });
     assert.equal(immutableCodeRes.status, 400);
 
     // Valid Edit preserves fpoCode and updates independent addresses
     const editRes = await request(app)
       .put(`/api/fpos/${createdFpoId}`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({
         fpoName: 'Narmada Kisan Producer Co. Ltd. (Updated)',
         faceValuePerShare: 25,
@@ -507,20 +510,20 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
   test('11. Deactivate & Reactivate FPO – Safe status toggle preserves record & records audit trail', async () => {
     const deactRes = await request(app)
       .patch(`/api/fpos/${createdFpoId}/status`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ status: 'inactive' });
     assert.equal(deactRes.status, 200);
     assert.equal(deactRes.body.data.fpo.status, 'inactive');
 
     const inactiveFilterRes = await request(app)
       .get('/api/fpos?status=inactive')
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(inactiveFilterRes.status, 200);
     assert.ok(inactiveFilterRes.body.data.fpos.some((r) => r.fpoCode === 'FPO-001'));
 
     const reactRes = await request(app)
       .patch(`/api/fpos/${createdFpoId}/status`)
-      .set('Authorization', `Bearer ${superAdminToken}`)
+      .set('Authorization', `Bearer ${fpoOperatorToken}`)
       .send({ status: 'active' });
     assert.equal(reactRes.status, 200);
     assert.equal(reactRes.body.data.fpo.status, 'active');
@@ -536,6 +539,10 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // 401 unauthenticated
     const unauthRes = await request(app).get('/api/fpos');
     assert.equal(unauthRes.status, 401);
+
+    // 403 Super Admin: FPO is an operational module
+    const superRes = await request(app).get('/api/fpos').set('Authorization', `Bearer ${superAdminToken}`);
+    assert.equal(superRes.status, 403);
 
     // 403 unrelated role without fpo.* permissions
     const forbiddenUserRes = await request(app)
@@ -605,12 +612,12 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     // 14. Error handling: bad ObjectId & non-existent ObjectId
     const badIdRes = await request(app)
       .get('/api/fpos/not-an-object-id')
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(badIdRes.status, 400);
 
     const notFoundRes = await request(app)
       .get(`/api/fpos/${new mongoose.Types.ObjectId().toString()}`)
-      .set('Authorization', `Bearer ${superAdminToken}`);
+      .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(notFoundRes.status, 404);
   });
 

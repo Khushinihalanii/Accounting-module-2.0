@@ -227,7 +227,7 @@ describe('Hatchery Module Foundation & Branch-Level RBAC', () => {
     assert.ok(regRes.body.data.moduleTree.some((m) => m.id === 'hatchery'));
   });
 
-  test('2. Super Admin preserves strict platform RBAC while gaining Hatchery access', async () => {
+  test('2. Super Admin keeps strict platform RBAC and has no Hatchery access', async () => {
     const meRes = await request(app)
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${superAdminToken}`);
@@ -237,15 +237,14 @@ describe('Hatchery Module Foundation & Branch-Level RBAC', () => {
     assert.equal(me.isSuperAdmin, true);
     assert.deepEqual([...me.permissions].sort(), [...SUPER_ADMIN_PLATFORM_PERMISSIONS].sort());
     assert.equal(me.moduleAccess.system_settings.visible, true);
-    assert.equal(me.moduleAccess.hatchery.visible, true);
+    assert.equal(me.moduleAccess.hatchery.visible, false);
     assert.equal(me.moduleAccess.financial_accounting.visible, false);
     assert.equal(me.moduleAccess.inventory_management.visible, false);
 
     const ctxRes = await request(app)
       .get(`/api/companies/${companyAId}/hatchery/context`)
       .set('Authorization', `Bearer ${superAdminToken}`);
-    assert.equal(ctxRes.status, 200);
-    assert.equal(ctxRes.body.data.accessControl.isSuperAdmin, true);
+    assert.equal(ctxRes.status, 403);
   });
 
   test('3. Hatchery Manager role has ONLY Hatchery permissions and no unrelated ERP permissions', async () => {

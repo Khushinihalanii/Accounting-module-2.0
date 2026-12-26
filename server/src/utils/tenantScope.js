@@ -593,7 +593,7 @@ export function buildAvailableRoleContexts({ user, company = null, systemSetting
         activeRole: 'Super Admin',
         type: 'erp',
         landingPath: '/',
-        hasBreederAccess: true,
+        hasBreederAccess: false,
       },
     ];
   }
@@ -649,7 +649,7 @@ export function buildNavigationModuleAccess({
   const permSet = new Set(userPermissions || []);
   const isSupervisorCtx = !isSuperAdmin && activeRoleContext === 'supervisor';
 
-  // Super Admin has access strictly to platform administration + Breeder (never Financial Accounting).
+  // Super Admin has access strictly to platform administration (no operational module).
   // Supervisor context strictly hides Accounting, Financial, Reports, Planned Modules, and Admin settings.
   const hasAnyFinPerm =
     !isSuperAdmin &&
@@ -666,7 +666,7 @@ export function buildNavigationModuleAccess({
   const hasAnyBreederPerm = BREEDER_MODULE_IDS.some((modId) =>
     Array.from(permSet).some((p) => p.startsWith(`${modId}.`))
   );
-  const breederEnabled = isModuleEnabledForCompany('breeder', company, systemSettings);
+  const breederEnabled = !isSuperAdmin && isModuleEnabledForCompany('breeder', company, systemSettings);
 
   const hasAnyHatcheryPerm =
     !isSupervisorCtx &&
@@ -674,6 +674,7 @@ export function buildNavigationModuleAccess({
       Array.from(permSet).some((p) => p.startsWith(`${modId}.`))
     );
   const hatcheryEnabled =
+    !isSuperAdmin &&
     !isSupervisorCtx &&
     isModuleEnabledForCompany('hatchery', company, systemSettings);
 
@@ -702,17 +703,8 @@ export function buildNavigationModuleAccess({
 
   for (const modId of PLANNED_MODULE_IDS) {
     const modDef = ERP_MODULES.find((m) => m.id === modId);
-    if (modId === 'crm') {
-      const crmEnabled = Boolean(systemSettings?.crmConfig?.enabled ?? true);
-      result.crm = {
-        visible: isSuperAdmin,
-        enabled: isSuperAdmin && crmEnabled,
-        comingSoon: Boolean(modDef?.comingSoon ?? true),
-      };
-      continue;
-    }
-
-    if (isSuperAdmin || isSupervisorCtx) {
+    // CRM has no screens yet and no role may hold its permissions, so it is not shown to anyone
+    if (modId === 'crm' || isSuperAdmin || isSupervisorCtx) {
       result[modId] = {
         visible: false,
         enabled: false,

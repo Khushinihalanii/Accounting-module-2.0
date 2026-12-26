@@ -4,7 +4,7 @@ import User from '../models/User.js';
 import Branch from '../models/Branch.js';
 import Company from '../models/Company.js';
 import { getOrCreateGlobalSettings } from '../models/SystemSettings.js';
-import { isModuleEnabledForCompany, BREEDER_MODULE_IDS, HATCHERY_MODULE_IDS } from '../config/modulesRegistry.js';
+import { isModuleEnabledForCompany } from '../config/modulesRegistry.js';
 import {
   aggregateUserAuthorization,
   getRequestedCompanyId,
@@ -22,6 +22,19 @@ import { getUserBranchAuthContext } from '../utils/branchAccess.js';
 import { errorResponse } from '../utils/response.js';
 
 const PASSWORD_CHANGE_EXEMPT_PATHS = ['/api/auth/me', '/api/auth/logout', '/api/auth/change-password'];
+
+/**
+ * The only API areas a Super Admin may call. Everything else is refused, so a new operational
+ * module is closed to Super Admin from the start instead of having to be blocked one by one.
+ */
+const SUPER_ADMIN_API_PATHS = [
+  /^\/api\/auth(\/|$)/i,
+  /^\/api\/(users|roles|groups|system-settings)(\/|$)/i,
+  /^\/api\/companies$/i,
+  /^\/api\/companies\/[^/]+(\/(status|provision-admin|deletion-check))?$/i,
+];
+
+const requestPath = (req) => (req.originalUrl || req.url || '').split('?')[0].replace(/\/+$/, '') || '/';
 
 export async function authenticate(req, res, next) {
   try {
@@ -78,8 +91,7 @@ export async function authenticate(req, res, next) {
 
     // Force password change before permitting ERP access when flagged
     if (user.mustChangePassword) {
-      const pathOnly = (req.originalUrl || req.url || '').split('?')[0].replace(/\/+$/, '') || '/';
-      if (!PASSWORD_CHANGE_EXEMPT_PATHS.includes(pathOnly)) {
+      if (!PASSWORD_CHANGE_EXEMPT_PATHS.includes(requestPath(req))) {
         return errorResponse(
           res,
           'Password change required on first login before accessing ERP resources.',
@@ -102,6 +114,15 @@ export async function authenticate(req, res, next) {
         res,
         'Unauthorized Super Admin identity. Only the canonical Super Admin account is permitted.',
         'UNAUTHORIZED',
+        403
+      );
+    }
+
+    if (hasSuperRole && !SUPER_ADMIN_API_PATHS.some((allowed) => allowed.test(requestPath(req)))) {
+      return errorResponse(
+        res,
+        'Forbidden. Super Admin accounts are restricted to platform administration (companies, groups, users, roles and system settings) and cannot access company operational or financial records.',
+        'FORBIDDEN',
         403
       );
     }
@@ -216,11 +237,7 @@ export function requireModuleAccess(moduleId) {
     if (!req.user) {
       return errorResponse(res, 'Authentication required.', 'UNAUTHORIZED', 401);
     }
-    const isSuperAdminAllowed =
-      ['system_settings', 'groups', 'companies', 'crm', 'breeder', 'hatchery'].includes(moduleId) ||
-      BREEDER_MODULE_IDS.includes(moduleId) ||
-      HATCHERY_MODULE_IDS.includes(moduleId);
-    if (req.isSuperAdmin && !isSuperAdminAllowed) {
+    if (req.isSuperAdmin && !['system_settings', 'groups', 'companies'].includes(moduleId)) {
       return errorResponse(
         res,
         'Forbidden. Super Admin accounts cannot access company operational modules.',
@@ -256,13 +273,8 @@ export function requireOperationalUser(req, res, next) {
 }
 
 /**
- * Enforces strict Supervisor-only access for Breeder module APIs.
- * Rejects unauthenticated, inactive, Super Admin, and non-Supervisor users even if they
- * hold broad permissions in other roles.
- */
-/**
  * Enforces integrated Breeder Module RBAC:
- * - Super Admin & Company Admin / authorized ERP roles with breeder_* permissions are allowed.
+ * - Company Admin / authorized ERP roles with breeder_* permissions are allowed; Super Admin is not.
  * - Supervisor active role context strictly requires an active Supervisor role with Breeder permissions.
  * - Accountant-only / users lacking Breeder permissions in the active role context receive 403 Forbidden.
  */
@@ -306,7 +318,7 @@ export function requireBreederAccess(req, res, next) {
 
 /**
  * Enforces integrated Hatchery Module RBAC:
- * - Super Admin, Company Admin, and authorized ERP/Hatchery roles with hatchery* permissions are allowed.
+ * - Company Admin and authorized ERP/Hatchery roles with hatchery* permissions are allowed; Super Admin is not.
  * - Rejects Breeder-only `supervisor` active role context and users lacking Hatchery permissions.
  */
 export function requireHatcheryAccess(req, res, next) {

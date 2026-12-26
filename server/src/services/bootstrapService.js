@@ -23,7 +23,7 @@ export const DEFAULT_ROLES = [
     code: 'SUPER_ADMIN',
     department: 'Platform Administration',
     description:
-      'Fixed platform-level administrator: manages companies, company groups, initial Company Admins, platform users, CRM, and System Settings. Restricted from company financial and operational modules.',
+      'Fixed platform-level administrator: manages companies, company groups, users, roles, and System Settings. Restricted from company financial and operational modules.',
     permissions: SUPER_ADMIN_PLATFORM_PERMISSIONS,
     schemaVersion: 2,
     isSystem: true,

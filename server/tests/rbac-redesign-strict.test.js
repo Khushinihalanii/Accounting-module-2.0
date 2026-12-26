@@ -144,7 +144,9 @@ describe('RBAC Two-Role Architecture Redesign — Strict Security & Isolation Su
     assert.equal(me.permissions.includes('branches.manage'), false);
 
     assert.equal(me.moduleAccess.system_settings.visible, true);
-    assert.equal(me.moduleAccess.crm.visible, true);
+    assert.equal(me.moduleAccess.crm.visible, false);
+    assert.equal(me.moduleAccess.breeder.visible, false);
+    assert.equal(me.moduleAccess.hatchery.visible, false);
     assert.equal(me.moduleAccess.financial_accounting.visible, false);
     assert.equal(me.moduleAccess.inventory_management.visible, false);
     assert.equal(me.moduleAccess.purchasing.visible, false);
