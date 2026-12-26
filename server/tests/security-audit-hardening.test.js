@@ -11,6 +11,7 @@ import { ensureDefaultRoles, bootstrapSuperAdmin, ensureCompanyAdminRole } from 
 import { generateToken } from '../src/utils/token.js';
 import Company from '../src/models/Company.js';
 import Branch from '../src/models/Branch.js';
+import Fpo from '../src/models/Fpo.js';
 import Group from '../src/models/Group.js';
 import Role from '../src/models/Role.js';
 import User from '../src/models/User.js';
@@ -496,15 +497,38 @@ describe('Complete ERP Security Audit Hardening Regression Suite', () => {
     assert.ok(reportItems.length >= 1);
     assert.equal(reportItems[0].actualAmount, 1000);
 
-    // Cross-company fpoId mismatch on Branch update is rejected (403)
+    // An FPO of another company is rejected on Branch update (403)
+    const companyBFpo = await Fpo.create({
+      fpoCode: 'FPO-SECB',
+      fpoName: 'Company B Secure FPO',
+      registeredUnder: 'Cooperative Societies Act',
+      dateOfIncorporation: '2020-01-10',
+      cinOrRegNo: 'SEC/COOP/2020/77',
+      faceValuePerShare: 10,
+      pan: 'AABCS7777F',
+      tan: 'BPLS77777E',
+      registeredAddress: 'Registered Road, Bhopal',
+      officeAddress: 'Office Road, Bhopal',
+      communicationAddress: 'Post Road, Bhopal',
+      mobile: '9876577777',
+      officialEmail: 'fpo.b@secco.in',
+      company: companyBId,
+    });
     const fpoMismatchRes = await request(app)
       .patch(`/api/branches/${branchA1Id}`)
       .set('Authorization', `Bearer ${adminAToken}`)
       .send({
         name: 'Rogue FPO Branch',
-        fpoId: companyBId,
+        fpoId: companyBFpo._id.toString(),
       });
     assert.equal(fpoMismatchRes.status, 403);
+
+    // A company id is not an FPO Master record
+    const companyAsFpoRes = await request(app)
+      .patch(`/api/branches/${branchA1Id}`)
+      .set('Authorization', `Bearer ${adminAToken}`)
+      .send({ name: 'Rogue FPO Branch', fpoId: companyBId });
+    assert.equal(companyAsFpoRes.status, 404);
 
     // Role named "Accounts Supervisor" without breeder_* permissions is NOT classified as Breeder Supervisor
     const acctSupRole = await Role.create({

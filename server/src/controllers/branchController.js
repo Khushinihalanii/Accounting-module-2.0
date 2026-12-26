@@ -1,4 +1,3 @@
-import mongoose from 'mongoose';
 import Branch from '../models/Branch.js';
 import BranchGroup from '../models/BranchGroup.js';
 import Company from '../models/Company.js';
@@ -24,56 +23,18 @@ import {
   MOBILE_REGEX,
   EMAIL_REGEX,
   validateLogoInput,
-  resolveFpoCode,
+  extractFpoMasterSnapshot,
   extractFpoProfileSnapshot,
   enrichBranchResponse,
 } from '../utils/branchProfileUtils.js';
+import {
+  findSelectableFpo,
+  getLinkedFpoId,
+  loadLinkedFpoSnapshots,
+} from '../services/branchFpoService.js';
 
-const FPO_POPULATE_FIELDS =
+const COMPANY_POPULATE_FIELDS =
   'name fpoCode registeredUnder dateOfIncorporation cinNumber pan tanNumber gstRegistrationType gstin pfRegistrationCode esicRegistrationCode ptOrganizationNo ptEmployerNo address logo';
-
-async function resolveFpoCompany(req, fallbackCompany, fpoId, fpoCode) {
-  if (fpoId && String(fpoId).trim()) {
-    const cleanId = String(fpoId).trim();
-    if (!mongoose.Types.ObjectId.isValid(cleanId)) {
-      return { error: 'Invalid FPO ID.', code: 'VALIDATION_ERROR', status: 400 };
-    }
-    if (fallbackCompany && fallbackCompany._id.toString() === cleanId) {
-      return { fpoCompany: fallbackCompany };
-    }
-    const found = await Company.findById(cleanId);
-    if (!found) {
-      return { error: 'Selected FPO does not exist.', code: 'NOT_FOUND', status: 404 };
-    }
-    if (!req.isSuperAdmin) {
-      const assigned = (req.user.assignedCompanies || []).map((id) => id.toString());
-      if (!assigned.includes(found._id.toString())) {
-        return { error: 'Access denied to selected FPO.', code: 'FORBIDDEN', status: 403 };
-      }
-    }
-    return { fpoCompany: found };
-  }
-
-  if (fpoCode && String(fpoCode).trim()) {
-    const cleanCode = String(fpoCode).trim().toUpperCase();
-    if (fallbackCompany && resolveFpoCode(fallbackCompany) === cleanCode) {
-      return { fpoCompany: fallbackCompany };
-    }
-    const found = await Company.findOne({ fpoCode: cleanCode });
-    if (!found) {
-      return { error: `FPO with code '${cleanCode}' does not exist.`, code: 'NOT_FOUND', status: 404 };
-    }
-    if (!req.isSuperAdmin) {
-      const assigned = (req.user.assignedCompanies || []).map((id) => id.toString());
-      if (!assigned.includes(found._id.toString())) {
-        return { error: 'Access denied to selected FPO.', code: 'FORBIDDEN', status: 403 };
-      }
-    }
-    return { fpoCompany: found };
-  }
-
-  return { fpoCompany: fallbackCompany };
-}
 
 function validateBranchProfileInputs({
   isCreate,
@@ -426,10 +387,8 @@ export async function listBranches(req, res, next) {
 
     const totalCompanyBranches = await Branch.countDocuments({ company: companyId });
 
-    const branches = await Branch.find(query)
-      .populate('fpoId', FPO_POPULATE_FIELDS)
-      .sort({ isPrimary: -1, code: 1 })
-      .lean();
+    const branches = await Branch.find(query).sort({ isPrimary: -1, code: 1 }).lean();
+    const getFpoSnapshot = await loadLinkedFpoSnapshots(branches);
 
     // Query active branch groups for this company to attach associated groups
     const branchGroups = await BranchGroup.find({ company: companyId, status: 'active' })
@@ -455,7 +414,7 @@ export async function listBranches(req, res, next) {
     }
 
     const branchesWithGroups = branches.map((b) => ({
-      ...enrichBranchResponse(b, b.fpoId || company),
+      ...enrichBranchResponse(b, getFpoSnapshot(b)),
       branchGroups: branchToGroupsMap.get(b._id.toString()) || [],
     }));
 
@@ -594,21 +553,17 @@ export async function createBranch(req, res, next) {
       );
     }
 
-    const fpoResolution = await resolveFpoCompany(req, company, fpoId, fpoCode);
-    if (fpoResolution.error) {
-      return errorResponse(res, fpoResolution.error, fpoResolution.code, fpoResolution.status);
-    }
-    const fpoCompany = fpoResolution.fpoCompany;
-    if (fpoCompany && fpoCompany._id.toString() !== company._id.toString()) {
-      return errorResponse(
-        res,
-        'Cross-company FPO mismatch denied: FPO company must match the selected company route.',
-        'FORBIDDEN',
-        403
-      );
-    }
     const targetCompanyId = company._id;
-    const fpoSnapshot = extractFpoProfileSnapshot(fpoCompany);
+    let fpoSnapshot;
+    if (String(fpoId || '').trim() || String(fpoCode || '').trim()) {
+      const fpo = await findSelectableFpo({ fpoId, fpoCode, companyId: targetCompanyId });
+      fpoSnapshot = extractFpoMasterSnapshot(fpo);
+    } else if (strictProfileValidation === true) {
+      return errorResponse(res, 'Please select an FPO from FPO Master.', 'VALIDATION_ERROR', 400);
+    } else {
+      // Simple API calls that do not name an FPO keep using the company's own profile.
+      fpoSnapshot = extractFpoProfileSnapshot(company);
+    }
 
     const profileValidation = validateBranchProfileInputs({
       isCreate: true,
@@ -663,7 +618,7 @@ export async function createBranch(req, res, next) {
 
     const buildBranchPayload = (assignedCode) => ({
       company: targetCompanyId,
-      fpoId: fpoCompany._id,
+      fpoId: fpoSnapshot.fpoId,
       fpoCode: fpoSnapshot.fpoCode,
       fpoName: fpoSnapshot.fpoName,
       registeredUnder: fpoSnapshot.registeredUnder,
@@ -753,7 +708,7 @@ export async function createBranch(req, res, next) {
 
     return successResponse(
       res,
-      { branch: enrichBranchResponse(branch.toObject(), fpoCompany) },
+      { branch: enrichBranchResponse(branch.toObject(), fpoSnapshot) },
       201
     );
   } catch (err) {
@@ -764,9 +719,7 @@ export async function createBranch(req, res, next) {
 export async function getBranch(req, res, next) {
   try {
     const { id } = req.params;
-    const branch = await Branch.findById(id)
-      .populate('company', `name mailingName ${FPO_POPULATE_FIELDS}`)
-      .populate('fpoId', FPO_POPULATE_FIELDS);
+    const branch = await Branch.findById(id).populate('company', `mailingName ${COMPANY_POPULATE_FIELDS}`);
 
     if (!branch) {
       return errorResponse(res, 'Branch not found.', 'NOT_FOUND', 404);
@@ -789,7 +742,8 @@ export async function getBranch(req, res, next) {
       }
     }
 
-    const enriched = enrichBranchResponse(branch.toObject(), branch.fpoId || branch.company);
+    const getFpoSnapshot = await loadLinkedFpoSnapshots([branch]);
+    const enriched = enrichBranchResponse(branch.toObject(), getFpoSnapshot(branch));
     return successResponse(res, { branch: enriched });
   } catch (err) {
     next(err);
@@ -827,7 +781,6 @@ export async function updateBranch(req, res, next) {
       code,
       strictProfileValidation,
       fpoId,
-      fpoCode,
       reSyncFpo,
       hasSeparateGstin,
       address,
@@ -855,29 +808,28 @@ export async function updateBranch(req, res, next) {
 
     assertCodeImmutable(branch.code, code, 'Branch');
 
-    const parentCompany = await Company.findById(branch.company);
-    const fpoResolution = await resolveFpoCompany(
-      req,
-      parentCompany,
-      fpoId !== undefined ? fpoId : branch.fpoId || branch.company,
-      fpoCode
-    );
-    if (fpoResolution.error) {
-      return errorResponse(res, fpoResolution.error, fpoResolution.code, fpoResolution.status);
+    const requestedFpoId = String(fpoId || '').trim();
+    if (strictProfileValidation === true && fpoId !== undefined && !requestedFpoId) {
+      return errorResponse(res, 'Please select an FPO from FPO Master.', 'VALIDATION_ERROR', 400);
     }
-    const fpoCompany = fpoResolution.fpoCompany;
 
-    // Prevent moving branch across tenant companies via FPO mismatch
-    if (fpoCompany && fpoCompany._id.toString() !== branch.company.toString()) {
+    // Keeping the linked FPO is always allowed, even if it was made inactive later.
+    // A different FPO must pass the same checks as on a new branch.
+    const fpoChanged = Boolean(requestedFpoId) && requestedFpoId !== getLinkedFpoId(branch);
+    const fpoSnapshot = fpoChanged
+      ? extractFpoMasterSnapshot(
+          await findSelectableFpo({ fpoId: requestedFpoId, companyId: branch.company })
+        )
+      : (await loadLinkedFpoSnapshots([branch]))(branch);
+    if (!fpoSnapshot) {
       return errorResponse(
         res,
-        'Cross-company FPO transfer denied: FPO company must match the branch company.',
-        'FORBIDDEN',
-        403
+        'The FPO linked to this branch is no longer available. Please select an FPO from FPO Master.',
+        'NOT_FOUND',
+        404
       );
     }
 
-    const fpoSnapshot = extractFpoProfileSnapshot(fpoCompany);
     const isProfileBranch = Boolean(
       branch.communicationAddress && branch.district && branch.mobile
     );
@@ -885,7 +837,7 @@ export async function updateBranch(req, res, next) {
       strictProfileValidation === true ||
       isProfileBranch ||
       fpoId !== undefined ||
-      fpoCode !== undefined ||
+      req.body.fpoCode !== undefined ||
       officeAddress !== undefined ||
       communicationAddress !== undefined ||
       district !== undefined ||
@@ -976,9 +928,8 @@ export async function updateBranch(req, res, next) {
     }
 
     // Apply FPO-derived snapshot when FPO changed, branch lacks snapshot, or reSyncFpo is requested
-    const fpoChanged = fpoCompany && (!branch.fpoId || fpoCompany._id.toString() !== branch.fpoId.toString());
-    if (fpoSnapshot && (fpoChanged || reSyncFpo === true || !branch.fpoCode)) {
-      branch.fpoId = fpoCompany._id;
+    if (fpoChanged || reSyncFpo === true || !branch.fpoId || !branch.fpoCode) {
+      branch.fpoId = fpoSnapshot.fpoId;
       branch.fpoCode = fpoSnapshot.fpoCode;
       branch.fpoName = fpoSnapshot.fpoName;
       branch.registeredUnder = fpoSnapshot.registeredUnder;
@@ -1025,7 +976,7 @@ export async function updateBranch(req, res, next) {
     branch.updatedBy = req.user._id;
     await branch.save();
 
-    return successResponse(res, { branch: enrichBranchResponse(branch.toObject(), fpoCompany) });
+    return successResponse(res, { branch: enrichBranchResponse(branch.toObject(), fpoSnapshot) });
   } catch (err) {
     next(err);
   }

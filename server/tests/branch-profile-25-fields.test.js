@@ -7,6 +7,7 @@ import User from '../src/models/User.js';
 import Role from '../src/models/Role.js';
 import Company from '../src/models/Company.js';
 import Branch from '../src/models/Branch.js';
+import Fpo from '../src/models/Fpo.js';
 import MasterSequence from '../src/models/MasterSequence.js';
 import { connectDB, disconnectDB } from '../src/config/db.js';
 import { generateToken } from '../src/utils/token.js';
@@ -16,6 +17,7 @@ import { ensureDefaultRoles } from '../src/services/bootstrapService.js';
 const TEST_DB_URI = process.env.MONGODB_URI_TEST || 'mongodb://127.0.0.1:27017/fids_accounting_erp_test';
 const VALID_PNG_DATA_URI =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const FPO_LOGO_URL = '/api/fpos/logos/11111111-2222-3333-4444-555555555555.png';
 const BRANCH_PNG_OVERRIDE_URI =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mNk+M9QzwAEjDAGACcRAwV7X0uLAAAAAElFTkSuQmCC';
 
@@ -27,6 +29,8 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
 
   let fpoOneId;
   let fpoOneCode;
+  let masterFpoId;
+  let masterFpoCode;
   let fpoTwoId;
   let fpoTwoCode;
   let legacyBranchId;
@@ -86,6 +90,9 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
         city: 'Sehore',
         pinCode: '466001',
         logo: VALID_PNG_DATA_URI,
+        mobileCountryCode: '+91',
+        mobile: '9876543210',
+        email: 'office@narmada-branch-test.org',
         financialYearFrom: '2026-04-01',
         booksBeginningFrom: '2026-04-01',
       });
@@ -112,6 +119,9 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
         state: 'Maharashtra',
         city: 'Nashik',
         pinCode: '422001',
+        mobileCountryCode: '+91',
+        mobile: '9876543210',
+        email: 'office@malwa-branch-test.org',
         financialYearFrom: '2026-04-01',
         booksBeginningFrom: '2026-04-01',
       });
@@ -119,6 +129,32 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
     fpoTwoId = fpo2Res.body.data.company._id;
     fpoTwoCode = fpo2Res.body.data.company.fpoCode;
     assert.ok(/^FPO-\d{3}$/.test(fpoTwoCode), 'Expected auto-generated FPO-XXX code when omitted');
+
+    // FPO Master record of company 1: this is what branches select and inherit from
+    await Fpo.deleteMany({ $or: [{ fpoCode: 'FPO-NRMD-M' }, { pan: 'AABCN1234F' }] });
+    const masterFpo = await Fpo.create({
+      fpoCode: 'FPO-NRMD-M',
+      fpoName: 'Narmada Farmers Master FPO',
+      registeredUnder: 'Companies Act, 2013 (Producer Company)',
+      dateOfIncorporation: '2021-05-15',
+      cinOrRegNo: 'U01110MP2021PTC056789',
+      faceValuePerShare: 10,
+      pan: 'AABCN1234F',
+      tan: 'BPLN12345E',
+      gstin: '23AABCN1234F1Z5',
+      pfRegistrationCode: 'MPBPL0099112000',
+      esicRegistrationCode: '18000567890000101',
+      professionalTaxNo: 'PT-ORG-2021-88',
+      registeredAddress: 'Plot 14, Krishi Upaj Mandi Road, Sehore, MP',
+      officeAddress: 'Mandi Road, Sehore, MP',
+      communicationAddress: 'Mandi Road, Sehore, MP',
+      mobile: '9876500000',
+      officialEmail: 'office@narmadafpo.org',
+      logo: { url: FPO_LOGO_URL, mimeType: 'image/png', size: 100 },
+      company: fpoOneId,
+    });
+    masterFpoId = masterFpo._id.toString();
+    masterFpoCode = masterFpo.fpoCode;
 
     // Legacy branch (without 25-field profile extras) to verify backward compatibility
     const legacy = await Branch.create({
@@ -197,6 +233,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
       await Branch.deleteMany({ company: { $in: ids } });
       await MasterSequence.deleteMany({ company: { $in: ids } });
       await Company.deleteMany({ _id: { $in: ids } });
+      await Fpo.deleteMany({ _id: masterFpoId });
     }
     await Role.deleteMany({ key: { $in: ['test_branch_viewer'] } });
     await User.deleteMany({
@@ -220,7 +257,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
         strictProfileValidation: true,
         codeFormat: 'BRN',
         code: 'MANUAL-999',
-        fpoId: fpoOneId,
+        fpoId: masterFpoId,
         name: 'Tampered Code Branch',
         officeAddress: 'Main Road, Sehore',
         communicationAddress: 'Main Road, Sehore',
@@ -241,7 +278,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
         strictProfileValidation: true,
         codeFormat: 'BRN',
         autoGenerateCode: true,
-        fpoId: fpoOneId,
+        fpoId: masterFpoId,
         name: 'Sehore Mandi Branch',
         officeAddress: 'Shop 12, Mandi Parisar, Sehore',
         communicationAddress: 'Post Box 4, Sehore',
@@ -260,8 +297,9 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
     createdBranchId = branch._id;
 
     assert.equal(branch.code, 'BRN-001');
-    assert.equal(branch.fpoCode, fpoOneCode);
-    assert.equal(branch.fpoName, 'Narmada Producer FPO Ltd');
+    assert.equal(branch.fpoId, masterFpoId);
+    assert.equal(branch.fpoCode, masterFpoCode);
+    assert.equal(branch.fpoName, 'Narmada Farmers Master FPO');
     assert.equal(branch.registeredUnder, 'Companies Act, 2013 (Producer Company)');
     assert.ok(branch.dateOfIncorporation);
     assert.equal(branch.cinNumber, 'U01110MP2021PTC056789');
@@ -271,7 +309,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
     assert.equal(branch.pfRegistrationCode, 'MPBPL0099112000');
     assert.equal(branch.esicRegistrationCode, '18000567890000101');
     assert.equal(branch.ptOrganizationNo, 'PT-ORG-2021-88');
-    assert.equal(branch.ptEmployerNo, 'PT-EMP-2021-99');
+    assert.equal(branch.ptEmployerNo, '', 'FPO Master has no employer PT number, so none may be shown');
     assert.equal(branch.registeredAddress, 'Plot 14, Krishi Upaj Mandi Road, Sehore, MP');
     assert.equal(branch.officeAddress, 'Shop 12, Mandi Parisar, Sehore');
     assert.equal(branch.address, 'Shop 12, Mandi Parisar, Sehore');
@@ -280,7 +318,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
     assert.equal(branch.city, 'Sehore');
     assert.equal(branch.mobile, '9876543210');
     assert.equal(branch.phone, '9876543210');
-    assert.equal(branch.effectiveLogo, VALID_PNG_DATA_URI);
+    assert.equal(branch.effectiveLogo, FPO_LOGO_URL);
 
     // Second & third sequential codes BRN-002 & BRN-003
     const create2 = await request(app)
@@ -290,7 +328,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
         strictProfileValidation: true,
         codeFormat: 'BRN',
         autoGenerateCode: true,
-        fpoId: fpoOneId,
+        fpoId: masterFpoId,
         name: 'Ashta Branch',
         officeAddress: 'Station Road, Ashta',
         communicationAddress: 'Station Road, Ashta',
@@ -311,7 +349,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
         strictProfileValidation: true,
         codeFormat: 'BRN',
         autoGenerateCode: true,
-        fpoId: fpoOneId,
+        fpoId: masterFpoId,
         name: 'Nasrullaganj Branch',
         officeAddress: 'Bus Stand Road, Nasrullaganj',
         communicationAddress: 'Bus Stand Road, Nasrullaganj',
@@ -335,7 +373,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
         strictProfileValidation: true,
         codeFormat: 'BRN',
         autoGenerateCode: true,
-        fpoId: fpoOneId,
+        fpoId: masterFpoId,
         name: 'Pune Liaison Desk',
         officeAddress: 'FC Road, Pune',
         communicationAddress: 'FC Road, Pune',
@@ -358,7 +396,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
         strictProfileValidation: true,
         codeFormat: 'BRN',
         autoGenerateCode: true,
-        fpoId: fpoOneId,
+        fpoId: masterFpoId,
         name: 'Nagpur Warehouse Branch',
         officeAddress: 'MIDC Hingna, Nagpur',
         communicationAddress: 'MIDC Hingna, Nagpur',
@@ -377,7 +415,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
     assert.equal(separateGstinRes.body.data.branch.stateCode, '27');
 
     // Source FPO record must remain untouched with original MP GSTIN
-    const fpoDoc = await Company.findById(fpoOneId).lean();
+    const fpoDoc = await Fpo.findById(masterFpoId).lean();
     assert.equal(fpoDoc.gstin, '23AABCN1234F1Z5');
   });
 
@@ -386,7 +424,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
       strictProfileValidation: true,
       codeFormat: 'BRN',
       autoGenerateCode: true,
-      fpoId: fpoOneId,
+      fpoId: masterFpoId,
       name: 'Validation Branch',
       officeAddress: 'Office Road',
       communicationAddress: 'Comm Road',
@@ -471,7 +509,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
     assert.equal(editRes.body.data.branch.mobile, '9998887776');
     assert.equal(editRes.body.data.branch.useFpoLogo, false);
     assert.equal(editRes.body.data.branch.effectiveLogo, BRANCH_PNG_OVERRIDE_URI);
-    assert.equal(editRes.body.data.branch.fpoCode, fpoOneCode);
+    assert.equal(editRes.body.data.branch.fpoCode, masterFpoCode);
 
     // Attempt to mutate Branch Code must fail (immutability)
     const mutateCodeRes = await request(app)
@@ -487,14 +525,14 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
       .send({ useFpoLogo: true, logo: '' });
     assert.equal(revertLogoRes.status, 200);
     assert.equal(revertLogoRes.body.data.branch.useFpoLogo, true);
-    assert.equal(revertLogoRes.body.data.branch.effectiveLogo, VALID_PNG_DATA_URI);
+    assert.equal(revertLogoRes.body.data.branch.effectiveLogo, FPO_LOGO_URL);
 
     const getRes = await request(app)
       .get(`/api/branches/${createdBranchId}`)
       .set('Authorization', `Bearer ${companyAdminToken}`);
     assert.equal(getRes.status, 200);
-    assert.equal(getRes.body.data.branch.fpoCode, fpoOneCode);
-    assert.equal(getRes.body.data.branch.effectiveLogo, VALID_PNG_DATA_URI);
+    assert.equal(getRes.body.data.branch.fpoCode, masterFpoCode);
+    assert.equal(getRes.body.data.branch.effectiveLogo, FPO_LOGO_URL);
   });
 
   test('14-15. Legacy branches remain functional & unauthorized users are blocked (403)', async () => {
@@ -511,7 +549,7 @@ describe('Branch Profile 25-Field Specification & FPO Integration', () => {
       .send({
         strictProfileValidation: true,
         codeFormat: 'BRN',
-        fpoId: fpoOneId,
+        fpoId: masterFpoId,
         name: 'Unauthorized Branch',
         officeAddress: 'Addr',
         communicationAddress: 'Addr',

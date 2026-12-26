@@ -4,8 +4,17 @@ import Modal from '../components/common/Modal.jsx';
 import AutoCodeField from '../components/common/AutoCodeField.jsx';
 import SearchableSelect from '../components/common/SearchableSelect.jsx';
 import { branchesApi } from '../api/branches.js';
-import { companiesApi } from '../api/companies.js';
+import { getFpoById, getSelectableFpos } from '../api/fpos.js';
+import FpoLogoPreview from './fpo/FpoLogoPreview.jsx';
 import { normalizeIndianState } from '../utils/gstUtils.js';
+import {
+  EMPTY_FPO_FIELDS,
+  applyFpoFields,
+  formatDateInput,
+  formatFpoOption,
+  mapBranchToFpoFields,
+  mapFpoToBranchFields,
+} from '../utils/branchFpo.js';
 import { getCountryOptions, getStateOptions, getDistrictOptions } from '../utils/geoMaster.js';
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
@@ -28,26 +37,15 @@ const INITIAL_FORM = {
   code: '',
   name: '',
   fpoId: '',
-  fpoCode: '',
-  // 2. FPO Profile Details (read-only from selected FPO)
-  fpoName: '',
-  registeredUnder: '',
-  dateOfIncorporation: '',
-  cinNumber: '',
+  // 2. Read-only details from the selected FPO Master record
+  ...EMPTY_FPO_FIELDS,
   // 3. Statutory & Registration Details
-  pan: '',
-  tanNumber: '',
   hasSeparateGstin: false,
   gstRegistrationType: 'Unregistered',
   gstin: '',
   stateCode: '',
   gstRegistrationDate: '',
-  pfRegistrationCode: '',
-  esicRegistrationCode: '',
-  ptOrganizationNo: '',
-  ptEmployerNo: '',
   // 4. Address Details
-  registeredAddress: '',
   officeAddress: '',
   communicationAddress: '',
   country: 'India',
@@ -59,42 +57,9 @@ const INITIAL_FORM = {
   email: '',
   personalEmail: '',
   // 6. Branch Logo
-  fpoLogo: '',
   logo: '',
   useFpoLogo: true,
 };
-
-function formatDateInput(value) {
-  if (!value) return '';
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0];
-}
-
-function getFallbackFpoCode(fpo) {
-  if (!fpo) return '';
-  if (fpo.fpoCode && String(fpo.fpoCode).trim()) return String(fpo.fpoCode).trim().toUpperCase();
-  return fpo._id ? `FPO-${String(fpo._id).slice(-4).toUpperCase()}` : '';
-}
-
-function extractFpoFields(fpo) {
-  if (!fpo) return {};
-  return {
-    fpoId: fpo._id || '',
-    fpoCode: getFallbackFpoCode(fpo),
-    fpoName: fpo.name || '',
-    registeredUnder: fpo.registeredUnder || '',
-    dateOfIncorporation: formatDateInput(fpo.dateOfIncorporation),
-    cinNumber: fpo.cinNumber || '',
-    pan: fpo.pan || '',
-    tanNumber: fpo.tanNumber || '',
-    pfRegistrationCode: fpo.pfRegistrationCode || '',
-    esicRegistrationCode: fpo.esicRegistrationCode || '',
-    ptOrganizationNo: fpo.ptOrganizationNo || '',
-    ptEmployerNo: fpo.ptEmployerNo || '',
-    registeredAddress: fpo.address || '',
-    fpoLogo: fpo.logo || '',
-  };
-}
 
 function SectionHeading({ icon: Icon, title, subtitle }) {
   return (
@@ -125,6 +90,7 @@ const READONLY_STYLE = {
 export default function BranchFormModal({ isOpen, onClose, companyId, branch, onSuccess }) {
   const isEditing = !!branch;
   const formRef = useRef(null);
+  const fpoRequestRef = useRef(0);
 
   const [form, setForm] = useState(INITIAL_FORM);
   const [fpoList, setFpoList] = useState([]);
@@ -144,23 +110,32 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
     [form.country, form.state]
   );
 
-  // Sync GSTIN/Registration Type/State Code from selected FPO when not using a separate branch GSTIN
-  const applyFpoToForm = (fpo, prevForm) => {
-    const derived = extractFpoFields(fpo);
-    const next = { ...prevForm, ...derived };
-    if (!prevForm.hasSeparateGstin) {
-      next.gstin = fpo.gstin || '';
-      next.gstRegistrationType = fpo.gstRegistrationType || (fpo.gstin ? 'Regular' : 'Unregistered');
-      next.stateCode = fpo.gstin ? fpo.gstin.slice(0, 2) : prevForm.stateCode;
-      next.gstRegistrationDate = '';
+  // The branch's own link stays selectable on edit, even if that FPO is inactive now or the
+  // branch was saved before the FPO Master link (it then points to the company profile).
+  const linkedFpoId = branch?.fpoId?._id || branch?.fpoId || '';
+  const isCompanyProfileLink = Boolean(branch) && branch.fpoSource !== 'fpo_master';
+  const showLinkedOption =
+    Boolean(linkedFpoId) && !fpoListLoading && !fpoList.some((fpo) => fpo._id === linkedFpoId);
+
+  // Loads the latest saved FPO record. Only the most recent selection may fill the form.
+  const loadFpoDetails = async (fpoId) => {
+    fpoRequestRef.current += 1;
+    const requestId = fpoRequestRef.current;
+    setFpoDetailLoading(true);
+    try {
+      const data = await getFpoById(fpoId);
+      if (requestId !== fpoRequestRef.current) return;
+      setForm((prev) => applyFpoFields(prev, mapFpoToBranchFields(data?.fpo)));
+    } catch (err) {
+      if (requestId !== fpoRequestRef.current) return;
+      setForm((prev) => ({ ...applyFpoFields(prev, EMPTY_FPO_FIELDS), fpoId: '' }));
+      setError(err.message || 'Failed to load the selected FPO details. Please select the FPO again.');
+    } finally {
+      if (requestId === fpoRequestRef.current) setFpoDetailLoading(false);
     }
-    if (prevForm.useFpoLogo) {
-      next.logo = '';
-    }
-    return next;
   };
 
-  // Load authorized FPO list & initialize modal state when opened
+  // Load the company's FPO list & initialize modal state when opened
   useEffect(() => {
     if (!isOpen) return undefined;
 
@@ -169,171 +144,88 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
     setFieldErrors({});
     setTouched({});
     setSameAsOffice(false);
+    setFpoList([]);
+    setFpoDetailLoading(false);
 
-    const initialize = async () => {
-      setFpoListLoading(true);
-      let loadedFpos = [];
-      try {
-        const res = await companiesApi.list({ status: 'active', limit: 200 });
-        loadedFpos = res.companies || [];
-        if (active) setFpoList(loadedFpos);
-      } catch {
-        if (active) setFpoList([]);
-      } finally {
+    if (branch) {
+      const branchOffice = branch.officeAddress || branch.address || '';
+      const branchComm = branch.communicationAddress || '';
+      const hasOverrideLogo = branch.useFpoLogo === false && Boolean(branch.logo);
+
+      setForm({
+        ...INITIAL_FORM,
+        ...mapBranchToFpoFields(branch),
+        code: branch.code || '',
+        name: branch.name || '',
+        fpoId: linkedFpoId,
+        hasSeparateGstin: Boolean(branch.hasSeparateGstin),
+        gstRegistrationType: branch.gstRegistrationType || 'Unregistered',
+        gstin: branch.gstin || '',
+        stateCode: branch.stateCode || '',
+        gstRegistrationDate: formatDateInput(branch.gstRegistrationDate),
+        officeAddress: branchOffice,
+        communicationAddress: branchComm,
+        country: branch.country || 'India',
+        state: branch.state || '',
+        district: branch.district || branch.city || '',
+        pinCode: branch.pinCode || '',
+        mobile: branch.mobile || branch.phone || '',
+        email: branch.email || '',
+        personalEmail: branch.personalEmail || '',
+        logo: hasOverrideLogo ? branch.logo : '',
+        useFpoLogo: !hasOverrideLogo,
+      });
+      setSameAsOffice(Boolean(branchOffice && branchComm && branchOffice === branchComm));
+      if (linkedFpoId && !isCompanyProfileLink) loadFpoDetails(linkedFpoId);
+    } else {
+      setForm(INITIAL_FORM);
+      setCodeLoading(true);
+      branchesApi
+        .getNextCode(companyId, { prefix: 'BRN' })
+        .then((res) => {
+          if (active && res?.nextCode) setForm((prev) => ({ ...prev, code: res.nextCode }));
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setCodeLoading(false);
+        });
+    }
+
+    setFpoListLoading(true);
+    getSelectableFpos(companyId)
+      .then((fpos) => {
+        if (active) setFpoList(fpos);
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Failed to load the FPO Master list.');
+      })
+      .finally(() => {
         if (active) setFpoListLoading(false);
-      }
+      });
 
-      if (!active) return;
-
-      if (branch) {
-        const branchFpoId = branch.fpoId?._id || branch.fpoId || branch.company?._id || branch.company || companyId || '';
-        const matchedFpo = loadedFpos.find((c) => c._id === branchFpoId) || (typeof branch.fpoId === 'object' ? branch.fpoId : null);
-        const branchOffice = branch.officeAddress || branch.address || '';
-        const branchComm = branch.communicationAddress || '';
-        const branchDistrict = branch.district || branch.city || '';
-        const branchMobile = branch.mobile || branch.phone || '';
-        const hasOverrideLogo = branch.useFpoLogo === false && Boolean(branch.logo);
-
-        const initialEdit = {
-          ...INITIAL_FORM,
-          code: branch.code || '',
-          name: branch.name || '',
-          fpoId: branchFpoId,
-          fpoCode: branch.fpoCode || getFallbackFpoCode(matchedFpo),
-          fpoName: branch.fpoName || matchedFpo?.name || '',
-          registeredUnder: branch.registeredUnder || matchedFpo?.registeredUnder || '',
-          dateOfIncorporation: formatDateInput(branch.dateOfIncorporation || matchedFpo?.dateOfIncorporation),
-          cinNumber: branch.cinNumber || matchedFpo?.cinNumber || '',
-          pan: branch.pan || matchedFpo?.pan || '',
-          tanNumber: branch.tanNumber || matchedFpo?.tanNumber || '',
-          hasSeparateGstin: Boolean(branch.hasSeparateGstin),
-          gstRegistrationType: branch.gstRegistrationType || 'Unregistered',
-          gstin: branch.gstin || '',
-          stateCode: branch.stateCode || '',
-          gstRegistrationDate: formatDateInput(branch.gstRegistrationDate),
-          pfRegistrationCode: branch.pfRegistrationCode || matchedFpo?.pfRegistrationCode || '',
-          esicRegistrationCode: branch.esicRegistrationCode || matchedFpo?.esicRegistrationCode || '',
-          ptOrganizationNo: branch.ptOrganizationNo || matchedFpo?.ptOrganizationNo || '',
-          ptEmployerNo: branch.ptEmployerNo || matchedFpo?.ptEmployerNo || '',
-          registeredAddress: branch.registeredAddress || matchedFpo?.address || '',
-          officeAddress: branchOffice,
-          communicationAddress: branchComm,
-          country: branch.country || 'India',
-          state: branch.state || '',
-          district: branchDistrict,
-          pinCode: branch.pinCode || '',
-          mobile: branchMobile,
-          email: branch.email || '',
-          personalEmail: branch.personalEmail || '',
-          fpoLogo: branch.fpoLogo || matchedFpo?.logo || '',
-          logo: hasOverrideLogo ? branch.logo : '',
-          useFpoLogo: !hasOverrideLogo,
-        };
-
-        setForm(initialEdit);
-        setSameAsOffice(Boolean(branchOffice && branchComm && branchOffice === branchComm));
-
-        // Ensure fresh FPO details (e.g., FPO logo if populated) without overwriting branch overrides
-        if (branchFpoId) {
-          setFpoDetailLoading(true);
-          try {
-            const detailRes = await companiesApi.getById(branchFpoId);
-            if (active && detailRes?.company) {
-              setForm((prev) => applyFpoToForm(detailRes.company, prev));
-            }
-          } catch {
-            // Retain already loaded FPO snapshot on fallback
-          } finally {
-            if (active) setFpoDetailLoading(false);
-          }
-        }
-      } else {
-        const defaultFpoId = companyId || loadedFpos[0]?._id || '';
-        setForm({ ...INITIAL_FORM, fpoId: defaultFpoId, country: 'India' });
-
-        if (defaultFpoId) {
-          setFpoDetailLoading(true);
-          setCodeLoading(true);
-          try {
-            const [fpoRes, codeRes] = await Promise.all([
-              companiesApi.getById(defaultFpoId).catch(() => null),
-              branchesApi.getNextCode(defaultFpoId, { prefix: 'BRN' }).catch(() => null),
-            ]);
-            if (active) {
-              setForm((prev) => {
-                let updated = { ...prev, fpoId: defaultFpoId };
-                if (fpoRes?.company) {
-                  updated = applyFpoToForm(fpoRes.company, updated);
-                } else {
-                  const cachedFpo = loadedFpos.find((f) => f._id === defaultFpoId);
-                  if (cachedFpo) updated = applyFpoToForm(cachedFpo, updated);
-                }
-                if (codeRes?.nextCode) {
-                  updated.code = codeRes.nextCode;
-                }
-                return updated;
-              });
-            }
-          } finally {
-            if (active) {
-              setFpoDetailLoading(false);
-              setCodeLoading(false);
-            }
-          }
-        }
-      }
-    };
-
-    initialize();
     return () => {
       active = false;
+      fpoRequestRef.current += 1;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, branch, companyId]);
 
-  const handleFpoChange = async (e) => {
+  const handleFpoChange = (e) => {
     const selectedFpoId = e.target.value;
     clearFieldError('fpoId');
+    clearFieldError('gstin');
+    setError('');
+    fpoRequestRef.current += 1;
+    setFpoDetailLoading(false);
 
-    if (!selectedFpoId) {
-      setForm((prev) => ({
-        ...prev,
-        ...extractFpoFields({}),
-        fpoId: '',
-        fpoCode: '',
-        gstin: prev.hasSeparateGstin ? prev.gstin : '',
-      }));
+    if (selectedFpoId && selectedFpoId === linkedFpoId && isCompanyProfileLink) {
+      setForm((prev) => ({ ...applyFpoFields(prev, mapBranchToFpoFields(branch)), fpoId: selectedFpoId }));
       return;
     }
 
-    const previewFpo = fpoList.find((c) => c._id === selectedFpoId);
-    if (previewFpo) {
-      setForm((prev) => applyFpoToForm(previewFpo, { ...prev, fpoId: selectedFpoId }));
-    } else {
-      setForm((prev) => ({ ...prev, fpoId: selectedFpoId }));
-    }
-
-    setFpoDetailLoading(true);
-    if (!isEditing) setCodeLoading(true);
-    try {
-      const [fpoRes, codeRes] = await Promise.all([
-        companiesApi.getById(selectedFpoId),
-        !isEditing ? branchesApi.getNextCode(selectedFpoId, { prefix: 'BRN' }) : Promise.resolve(null),
-      ]);
-      if (fpoRes?.company) {
-        setForm((prev) => {
-          const next = applyFpoToForm(fpoRes.company, prev);
-          if (!isEditing && codeRes?.nextCode) {
-            next.code = codeRes.nextCode;
-          }
-          return next;
-        });
-      }
-    } catch (err) {
-      setError(err.message || 'Failed to load selected FPO profile details.');
-    } finally {
-      setFpoDetailLoading(false);
-      setCodeLoading(false);
-    }
+    // Clear the previous FPO first so its details can never be shown for the new one
+    setForm((prev) => ({ ...applyFpoFields(prev, EMPTY_FPO_FIELDS), fpoId: selectedFpoId }));
+    if (selectedFpoId) loadFpoDetails(selectedFpoId);
   };
 
   const clearFieldError = (field) => {
@@ -354,7 +246,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
       case 'name':
         return !trimmed ? 'Branch Name is mandatory.' : '';
       case 'fpoId':
-        return !trimmed ? 'Please select an FPO Code.' : '';
+        return !trimmed ? 'Please select an FPO.' : '';
       case 'officeAddress':
         return !trimmed ? 'Office Address is mandatory.' : '';
       case 'communicationAddress':
@@ -475,7 +367,6 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
   const handleSeparateGstinToggle = (e) => {
     const checked = e.target.checked;
     clearFieldError('gstin');
-    const selectedFpo = fpoList.find((c) => c._id === form.fpoId);
     setForm((prev) => {
       if (checked) {
         return {
@@ -487,16 +378,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
           stateCode: prev.country === 'India' ? normalizeIndianState(prev.state).code || '' : '',
         };
       }
-      const fallbackGstin = selectedFpo?.gstin || (branch?.hasSeparateGstin === false ? branch.gstin : '') || '';
-      return {
-        ...prev,
-        hasSeparateGstin: false,
-        gstin: fallbackGstin,
-        gstRegistrationType:
-          selectedFpo?.gstRegistrationType || (fallbackGstin ? 'Regular' : 'Unregistered'),
-        stateCode: fallbackGstin ? fallbackGstin.slice(0, 2) : '',
-        gstRegistrationDate: '',
-      };
+      return applyFpoFields({ ...prev, hasSeparateGstin: false }, { fpoGstin: prev.fpoGstin });
     });
   };
 
@@ -590,7 +472,6 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
         strictProfileValidation: true,
         codeFormat: 'BRN',
         fpoId: form.fpoId,
-        fpoCode: form.fpoCode,
         name: form.name.trim(),
         officeAddress: form.officeAddress.trim(),
         address: form.officeAddress.trim(),
@@ -620,12 +501,14 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
 
       if (!isEditing) {
         payload.autoGenerateCode = true;
+      } else if (!(isCompanyProfileLink && form.fpoId === linkedFpoId)) {
+        // Save the FPO Master details that the form is showing
+        payload.reSyncFpo = true;
       }
 
-      const targetCompanyId = form.fpoId || companyId;
       const result = isEditing
         ? await branchesApi.update(branch._id, payload)
-        : await branchesApi.createForCompany(targetCompanyId, payload);
+        : await branchesApi.createForCompany(companyId, payload);
 
       onSuccess(result?.branch || null);
       onClose();
@@ -637,6 +520,16 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
   };
 
   const displayedLogo = !form.useFpoLogo && form.logo ? form.logo : form.fpoLogo;
+
+  const showsCompanyProfile = isCompanyProfileLink && form.fpoId === linkedFpoId;
+  let fpoHint = 'Auto-fills FPO statutory & registered profile';
+  if (fpoDetailLoading) {
+    fpoHint = 'Fetching FPO Master details...';
+  } else if (showsCompanyProfile) {
+    fpoHint = 'This branch uses the company profile. Select an FPO to use FPO Master details.';
+  } else if (!fpoListLoading && !error && fpoList.length === 0) {
+    fpoHint = 'No active FPO found for this company. Add it in FPO Master first.';
+  }
 
   const renderFieldError = (fieldName, id) =>
     fieldErrors[fieldName] ? (
@@ -711,7 +604,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
 
               <div className="form-group">
                 <label className="form-label required" htmlFor="branch-fpoId">
-                  FPO Code
+                  FPO Profile
                 </label>
                 <select
                   id="branch-fpoId"
@@ -721,21 +614,27 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
                   value={form.fpoId}
                   onChange={handleFpoChange}
                   onBlur={() => handleFieldBlur('fpoId')}
-                  disabled={fpoListLoading || (isEditing && fpoList.length <= 1)}
+                  disabled={fpoListLoading}
                   aria-invalid={Boolean(fieldErrors.fpoId)}
                   aria-describedby={fieldErrors.fpoId ? 'err-branch-fpoId' : 'hint-branch-fpoId'}
                 >
                   <option value="">
-                    {fpoListLoading ? 'Loading FPO Master...' : 'Select FPO Code...'}
+                    {fpoListLoading ? 'Loading FPO Master...' : 'Select FPO...'}
                   </option>
+                  {showLinkedOption && (
+                    <option value={linkedFpoId}>
+                      {formatFpoOption(branch)}
+                      {isCompanyProfileLink ? ' (company profile)' : branch.fpoStatus === 'inactive' ? ' (inactive)' : ''}
+                    </option>
+                  )}
                   {fpoList.map((fpo) => (
                     <option key={fpo._id} value={fpo._id}>
-                      {getFallbackFpoCode(fpo)} — {fpo.name}
+                      {formatFpoOption(fpo)}
                     </option>
                   ))}
                 </select>
                 <div id="hint-branch-fpoId" style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem' }}>
-                  {fpoDetailLoading ? 'Fetching FPO Master details...' : 'Auto-fills FPO statutory & registered profile'}
+                  {fpoHint}
                 </div>
                 {renderFieldError('fpoId', 'err-branch-fpoId')}
               </div>
@@ -747,7 +646,13 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
             <SectionHeading
               icon={ShieldCheck}
               title="2. FPO Profile Details"
-              subtitle={fpoDetailLoading ? 'Loading from FPO Master...' : 'Auto-filled from selected FPO Master (read-only)'}
+              subtitle={
+                fpoDetailLoading
+                  ? 'Loading from FPO Master...'
+                  : showsCompanyProfile
+                    ? 'From the company profile (read-only)'
+                    : 'Auto-filled from selected FPO Master (read-only)'
+              }
             />
             <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 0.9fr 1.1fr', gap: '0.75rem' }}>
               <div className="form-group">
@@ -756,7 +661,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
                   id="branch-fpoName"
                   type="text"
                   className="form-input"
-                  value={form.fpoName}
+                  value={form.fpoName || '—'}
                   readOnly
                   style={READONLY_STYLE}
                 />
@@ -839,11 +744,11 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
                   name="gstin"
                   maxLength={15}
                   className="form-input"
-                  value={form.gstin}
+                  value={form.hasSeparateGstin ? form.gstin : form.gstin || '—'}
                   readOnly={!form.hasSeparateGstin}
                   onChange={handleChange}
                   onBlur={() => handleFieldBlur('gstin')}
-                  placeholder={form.hasSeparateGstin ? 'e.g. 23ABCDE1234F1Z5' : 'Inherited from FPO'}
+                  placeholder="e.g. 23ABCDE1234F1Z5"
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
@@ -1225,7 +1130,9 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
                   flexShrink: 0,
                 }}
               >
-                {displayedLogo ? (
+                {displayedLogo.startsWith('/api/') ? (
+                  <FpoLogoPreview logoUrl={displayedLogo} alt="Inherited FPO Logo" size={66} rounded={8} />
+                ) : displayedLogo ? (
                   <img
                     src={displayedLogo}
                     alt={form.useFpoLogo ? 'Inherited FPO Logo' : 'Branch Override Logo'}
@@ -1300,7 +1207,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={loading}>
+          <button type="submit" className="btn btn-primary" disabled={loading || fpoDetailLoading}>
             {loading ? <span className="loading-spinner" /> : isEditing ? 'Update Branch Profile' : 'Create Branch'}
           </button>
         </div>

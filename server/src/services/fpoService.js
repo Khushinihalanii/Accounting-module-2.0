@@ -591,6 +591,18 @@ function buildTenantReadFilter({ isSuperAdmin, assignedCompanyIds = [] }) {
   };
 }
 
+/** FPOs one company can use: its own, plus central FPOs that belong to no company. */
+function buildCompanyFpoFilter(companyId, { isSuperAdmin, assignedCompanyIds = [] }) {
+  const cleanId = String(companyId).trim();
+  if (!/^[a-f\d]{24}$/i.test(cleanId)) {
+    throw new FpoServiceError('Invalid company identifier.', 'INVALID_COMPANY_ID', 400);
+  }
+  if (!isSuperAdmin && !assignedCompanyIds.includes(cleanId)) {
+    throw new FpoServiceError('Cross-company access denied for FPO records.', 'FORBIDDEN', 403);
+  }
+  return { $or: [{ company: null }, { company: cleanId }] };
+}
+
 function assertFpoTenantAccess(fpoDoc, { isSuperAdmin, assignedCompanyIds = [] }) {
   if (isSuperAdmin || !fpoDoc?.company) return;
   const fpoCompanyId = fpoDoc.company.toString();
@@ -604,6 +616,7 @@ export async function listFpos({
   status = '',
   page = 1,
   limit = 20,
+  companyId = '',
   isSuperAdmin = false,
   assignedCompanyIds = [],
 } = {}) {
@@ -612,7 +625,9 @@ export async function listFpos({
   const skip = (safePage - 1) * safeLimit;
 
   const andFilters = [];
-  const tenantFilter = buildTenantReadFilter({ isSuperAdmin, assignedCompanyIds });
+  const tenantFilter = companyId
+    ? buildCompanyFpoFilter(companyId, { isSuperAdmin, assignedCompanyIds })
+    : buildTenantReadFilter({ isSuperAdmin, assignedCompanyIds });
   if (Object.keys(tenantFilter).length > 0) {
     andFilters.push(tenantFilter);
   }

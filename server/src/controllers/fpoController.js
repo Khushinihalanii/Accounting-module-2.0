@@ -118,6 +118,7 @@ export async function listFposHandler(req, res, next) {
       status: req.query.status || '',
       page: req.query.page || 1,
       limit: req.query.limit || 20,
+      companyId: req.query.companyId || '',
       isSuperAdmin: req.isSuperAdmin,
       assignedCompanyIds,
     });
