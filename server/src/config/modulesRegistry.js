@@ -432,7 +432,6 @@ export const ERP_MODULES = [
     name: 'Village Mapping',
     description: 'Manage FPO Village Master, geographical hierarchy, FPO/Branch mapping history, and migration readiness',
     category: 'FPO Management',
-    superAdminOnly: true,
     actions: [
       { key: 'read', actionType: 'view', name: 'View Villages', description: 'View Village Master records and mapping history' },
       { key: 'create', actionType: 'create', name: 'Create Villages', description: 'Create new Village Master entries and import from Excel/CSV' },
@@ -699,7 +698,7 @@ export function expandEffectivePermissions(permissions = [], { legacyAliasExpand
  * Sensitive administrative modules excluded from custom role permission selection.
  * These modules cannot be granted via custom roles to prevent unauthorized administrative escalation.
  */
-export const CUSTOM_ROLE_EXCLUDED_MODULES = ['system_settings', 'groups', 'crm', 'village'];
+export const CUSTOM_ROLE_EXCLUDED_MODULES = ['system_settings', 'groups', 'crm'];
 
 export const PLANNED_MODULE_IDS = [
   'inventory_management',
@@ -712,7 +711,7 @@ export const PLANNED_MODULE_IDS = [
   'crm',
 ];
 
-export const SUPER_ADMIN_ONLY_MODULES = ['system_settings', 'groups', 'crm', 'village'];
+export const SUPER_ADMIN_ONLY_MODULES = ['system_settings', 'groups', 'crm'];
 
 export const SUPER_ADMIN_ONLY_PERMISSIONS = [
   'companies.create',
@@ -2213,16 +2212,15 @@ export const ERP_MODULE_TREE = [
       {
         id: 'village_mapping',
         name: 'Village Mapping',
-        superAdminOnly: true,
         features: [
           {
             id: 'village_master_feature',
             name: 'Village Master, Mapping History & Excel Migration',
             operations: [
-              op('view', 'village.read', 'View Villages & Mapping History (Super Admin)'),
-              op('create', 'village.create', 'Create & Import Villages (Super Admin)'),
-              op('edit', 'village.update', 'Edit & Reassign Villages (Super Admin)'),
-              op('delete', 'village.disable', 'Activate / Deactivate Villages (Super Admin)'),
+              op('view', 'village.read', 'View Villages & Mapping History'),
+              op('create', 'village.create', 'Create & Import Villages'),
+              op('edit', 'village.update', 'Edit & Reassign Villages'),
+              op('delete', 'village.disable', 'Activate / Deactivate Villages'),
             ],
           },
         ],

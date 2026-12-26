@@ -30,7 +30,7 @@ describe('MPWPCL ERP – FPO Master Phase 1 Client Verification', () => {
     assert.ok(sidebarSource.includes('/fpo-management/fpo-master'));
     assert.ok(sidebarSource.includes("permission: 'fpo.read'"));
     assert.ok(!sidebarSource.includes('/fpo-management/branch-mapping'));
-    assert.ok(!sidebarSource.includes('/fpo-management/villages'));
+    assert.ok(sidebarSource.includes("path: '/fpo-management/villages', icon: MapPin, permission: 'village.read'"));
 
     assert.ok(routesSource.includes('path="fpo-management/fpo-master"'));
     assert.ok(routesSource.includes('permission="fpo.read"'));

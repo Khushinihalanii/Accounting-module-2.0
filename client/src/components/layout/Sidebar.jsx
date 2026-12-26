@@ -113,7 +113,9 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   ].some((p) => location.pathname.startsWith(p));
 
   const isFpoMasterActive = location.pathname.startsWith('/fpo-management/fpo-master');
-  const isVillageMasterActive = location.pathname.startsWith('/master-records/villages');
+  const isVillageMasterActive = ['/master-records/villages', '/fpo-management/villages'].some((p) =>
+    location.pathname.startsWith(p)
+  );
 
   const isMasterRecordsActive =
     location.pathname.startsWith('/master-management') ||
@@ -240,6 +242,7 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   const fpoMastersNavItems = [
     { label: 'FPO Master', path: '/fpo-management/fpo-master', icon: Building2, permission: 'fpo.read' },
     { label: 'Village Master', path: '/master-records/villages', icon: MapPin, permission: 'village_master.read' },
+    { label: 'Village Mapping', path: '/fpo-management/villages', icon: MapPin, permission: 'village.read' },
     { label: 'Service Provider Profile', path: '/master-management/service-providers', icon: UserCheck, permission: 'service_providers.read' },
     { label: 'Sundry Debtors Profile', path: '/master-management/sundry-debtors', icon: Users, permission: 'sundry_debtors.read' },
     { label: 'Sundry Creditor Profile', path: '/master-management/sundry-creditors', icon: Building2, permission: 'sundry_creditors.read' },

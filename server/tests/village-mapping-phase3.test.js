@@ -1,6 +1,5 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import express from 'express';
 import request from 'supertest';
 import mongoose from 'mongoose';
 
@@ -18,22 +17,13 @@ import FpoBranchMapping from '../src/models/FpoBranchMapping.js';
 import Village from '../src/models/Village.js';
 import VillageMappingHistory from '../src/models/VillageMappingHistory.js';
 import AuditLog from '../src/models/AuditLog.js';
-import {
-  getNextVillageCodeHandler,
-  getVillageHistoryHandler,
-  createVillageHandler,
-  updateVillageHandler,
-  updateVillageStatusHandler,
-  validateImportHandler,
-  bulkImportHandler,
-} from '../src/controllers/villageController.js';
 
 const TEST_DB_URI = process.env.MONGODB_URI_TEST || 'mongodb://127.0.0.1:27019/fids_fpo_phase3_test';
 
 describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
   let superAdminToken;
-  let villageApi;
   let companyAdminAToken;
+  let companyAdminBToken;
   let supervisorToken;
 
   let companyA;
@@ -197,6 +187,7 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
     ]);
 
     const compAdminRoleA = await ensureCompanyAdminRole(companyA._id, companyA.name);
+    const compAdminRoleB = await ensureCompanyAdminRole(companyB._id, companyB.name);
     const supRole = await Role.create({
       key: 'vil_sup_block',
       code: 'SUPERVISOR',
@@ -206,13 +197,22 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
       isSystem: false,
     });
 
-    const [compAdminA, supUser] = await Promise.all([
+    const [compAdminA, compAdminB, supUser] = await Promise.all([
       User.create({
         name: 'Company Admin A',
         email: 'admin.a@vtca.in',
         passwordHash: 'Password@123',
         roles: [compAdminRoleA._id],
         assignedCompanies: [companyA._id],
+        allBranchesAccess: true,
+        status: 'active',
+      }),
+      User.create({
+        name: 'Company Admin B',
+        email: 'admin.b@vtcb.in',
+        passwordHash: 'Password@123',
+        roles: [compAdminRoleB._id],
+        assignedCompanies: [companyB._id],
         allBranchesAccess: true,
         status: 'active',
       }),
@@ -226,25 +226,10 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
       }),
     ]);
 
-    await Promise.all([compAdminA.populate('roles'), supUser.populate('roles')]);
+    await Promise.all([compAdminA, compAdminB, supUser].map((user) => user.populate('roles')));
     companyAdminAToken = generateToken(compAdminA);
+    companyAdminBToken = generateToken(compAdminB);
     supervisorToken = generateToken(supUser);
-
-    // No role may currently call /api/villages (village.* was Super Admin only), so the module's
-    // own behaviour is tested on its handlers, without the permission layer.
-    villageApi = express();
-    villageApi.use(express.json());
-    villageApi.use((req, _res, next) => {
-      req.user = compAdminA;
-      next();
-    });
-    villageApi.get('/api/villages/next-code', getNextVillageCodeHandler);
-    villageApi.post('/api/villages/import/validate', validateImportHandler);
-    villageApi.post('/api/villages/import/commit', bulkImportHandler);
-    villageApi.post('/api/villages', createVillageHandler);
-    villageApi.get('/api/villages/:id/history', getVillageHistoryHandler);
-    villageApi.patch('/api/villages/:id', updateVillageHandler);
-    villageApi.patch('/api/villages/:id/status', updateVillageStatusHandler);
   });
 
   after(async () => {
@@ -252,7 +237,7 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
     await disconnectDB();
   });
 
-  test('1. DB indexes, RBAC registration & no access for Super Admin or company roles', async () => {
+  test('1. DB indexes, RBAC registration & access for Company Admin only', async () => {
     await Village.syncIndexes();
     const indexes = await Village.collection.indexes();
     assert.ok(indexes.some((i) => i.key?.village_id === 1 && i.unique === true));
@@ -278,11 +263,11 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
       .set('Authorization', `Bearer ${superAdminToken}`);
     assert.equal(saVillagesRes.status, 403);
 
-    // Non-Super-Admin must NOT receive village.* permissions automatically
+    // Company Admin holds village.* by default; other roles do not
     const adminVillagesRes = await request(app)
       .get('/api/villages')
       .set('Authorization', `Bearer ${companyAdminAToken}`);
-    assert.equal(adminVillagesRes.status, 403);
+    assert.equal(adminVillagesRes.status, 200);
 
     const supVillagesRes = await request(app)
       .get('/api/villages')
@@ -295,13 +280,15 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
   });
 
   test('2. Create Village with auto VIL-001 code, optional LGD code & same village allowed under different FPO', async () => {
-    const nextCodeRes = await request(villageApi)
-      .get('/api/villages/next-code');
+    const nextCodeRes = await request(app)
+      .get('/api/villages/next-code')
+      .set('Authorization', `Bearer ${companyAdminAToken}`);
     assert.equal(nextCodeRes.status, 200);
     assert.equal(nextCodeRes.body.data.nextCode, 'VIL-001');
 
-    const createRes = await request(villageApi)
+    const createRes = await request(app)
       .post('/api/villages')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({
         village_name: 'Kolar Kalan',
         state: 'Madhya Pradesh',
@@ -321,8 +308,9 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
     assert.equal(v1.lgd_village_code, '482105');
 
     // Duplicate within SAME FPO + State + District + Tehsil + Normalized Name -> 409
-    const dupSameFpo = await request(villageApi)
+    const dupSameFpo = await request(app)
       .post('/api/villages')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({
         village_name: '  kolar   kalan ',
         state: 'madhya pradesh',
@@ -336,8 +324,9 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
     assert.equal(dupSameFpo.body.error.code, 'DUPLICATE_VILLAGE');
 
     // Same geographical village under DIFFERENT FPO -> ALLOWED (approved rule)
-    const sameGeoDiffFpo = await request(villageApi)
+    const sameGeoDiffFpo = await request(app)
       .post('/api/villages')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({
         village_name: 'Kolar Kalan',
         state: 'Madhya Pradesh',
@@ -363,39 +352,45 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
     };
 
     // Bad PIN
-    const badPin = await request(villageApi)
+    const badPin = await request(app)
       .post('/api/villages')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ ...base, pincode: '012345' });
     assert.equal(badPin.status, 400);
 
     // Invalid FPO
-    const badFpo = await request(villageApi)
+    const badFpo = await request(app)
       .post('/api/villages')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ ...base, fpo_id: new mongoose.Types.ObjectId() });
     assert.equal(badFpo.status, 404);
 
     // Inactive FPO
-    const inactFpo = await request(villageApi)
+    const inactFpo = await request(app)
       .post('/api/villages')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ ...base, fpo_id: inactiveFpo._id });
     assert.equal(inactFpo.status, 400);
 
     // Inactive Branch
-    const inactBranch = await request(villageApi)
+    const inactBranch = await request(app)
       .post('/api/villages')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ ...base, branch_id: inactiveBranchA._id });
     assert.equal(inactBranch.status, 400);
 
     // Cross-company Branch
-    const crossComp = await request(villageApi)
+    const crossComp = await request(app)
       .post('/api/villages')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ ...base, branch_id: branchB1._id });
     assert.equal(crossComp.status, 400);
     assert.equal(crossComp.body.error.code, 'CROSS_COMPANY_MAPPING');
 
     // Unmapped (fpo2, branchA2) active branch but NOT mapped in FpoBranchMapping
-    const unmappedPair = await request(villageApi)
+    const unmappedPair = await request(app)
       .post('/api/villages')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ ...base, fpo_id: fpo2._id, branch_id: branchA2._id });
     assert.equal(unmappedPair.status, 400);
     assert.equal(unmappedPair.body.error.code, 'UNMAPPED_FPO_BRANCH');
@@ -416,14 +411,16 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
   });
 
   test('5. Edit Village, immutable codes, Reassignment history & soft Activate/Deactivate', async () => {
-    const immutRes = await request(villageApi)
+    const immutRes = await request(app)
       .patch(`/api/villages/${createdVillage1Id}`)
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ village_code: 'VIL-999' });
     assert.equal(immutRes.status, 400);
 
     // Reassign village from branchA1 to branchA2
-    const reassignRes = await request(villageApi)
+    const reassignRes = await request(app)
       .patch(`/api/villages/${createdVillage1Id}`)
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({
         branch_id: branchA2._id,
         remarks: 'Transferred operational coverage to Ashta branch',
@@ -433,20 +430,23 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
     assert.equal(String(reassignRes.body.data.village.branch_id), String(branchA2._id));
 
     // Deactivate & Reactivate
-    const deactRes = await request(villageApi)
+    const deactRes = await request(app)
       .patch(`/api/villages/${createdVillage1Id}/status`)
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ status: 'inactive' });
     assert.equal(deactRes.status, 200);
     assert.equal(deactRes.body.data.village.status, 'inactive');
 
-    const reactRes = await request(villageApi)
+    const reactRes = await request(app)
       .patch(`/api/villages/${createdVillage1Id}/status`)
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ status: 'active' });
     assert.equal(reactRes.status, 200);
     assert.equal(reactRes.body.data.village.status, 'active');
 
-    const histRes = await request(villageApi)
-      .get(`/api/villages/${createdVillage1Id}/history`);
+    const histRes = await request(app)
+      .get(`/api/villages/${createdVillage1Id}/history`)
+      .set('Authorization', `Bearer ${companyAdminAToken}`);
     assert.equal(histRes.status, 200);
     assert.ok(histRes.body.data.history.some((h) => h.action === 'ASSIGNED'));
     assert.ok(histRes.body.data.history.some((h) => h.action === 'REASSIGNED'));
@@ -500,8 +500,9 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
       },
     ];
 
-    const previewRes = await request(villageApi)
+    const previewRes = await request(app)
       .post('/api/villages/import/validate')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ rows: sampleRows });
     assert.equal(previewRes.status, 200);
     assert.equal(previewRes.body.data.summary.totalRows, 4);
@@ -509,8 +510,9 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
     assert.equal(previewRes.body.data.summary.invalidCount, 3);
     assert.equal(previewRes.body.data.summary.duplicateCount, 2);
 
-    const commitRes = await request(villageApi)
+    const commitRes = await request(app)
       .post('/api/villages/import/commit')
+      .set('Authorization', `Bearer ${companyAdminAToken}`)
       .send({ rows: sampleRows });
     assert.equal(commitRes.status, 201);
     assert.equal(commitRes.body.data.summary.importedCount, 1);
@@ -522,5 +524,66 @@ describe('MPWPCL ERP – FPO Phase 3 (Village Mapping)', () => {
 
     const bulkAudit = await AuditLog.findOne({ action: 'VILLAGE_BULK_IMPORTED' }).lean();
     assert.ok(bulkAudit);
+  });
+
+  test('7. A Company Admin cannot see, change or import into another company', async () => {
+    const asB = (method, url) => request(app)[method](url).set('Authorization', `Bearer ${companyAdminBToken}`);
+    const list = await asB('get', '/api/villages');
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.data.villages, []);
+    assert.equal(list.body.data.summary.totalCount, 0);
+
+    const lookups = await asB('get', '/api/villages/lookups');
+    assert.equal(lookups.status, 200);
+    assert.deepEqual(lookups.body.data, { fpos: [], mappedBranchesByFpo: {}, states: [] });
+
+    const url = `/api/villages/${createdVillage1Id}`;
+    const before = await Village.findById(createdVillage1Id).lean();
+    assert.equal((await asB('get', url)).status, 403);
+    assert.equal((await asB('get', `${url}/history`)).status, 403);
+    assert.equal((await asB('patch', url).send({ village_name: 'Taken Over' })).status, 403);
+    assert.equal((await asB('patch', `${url}/status`).send({ status: 'inactive' })).status, 403);
+    const geo = { village_name: 'Foreign Gram', state: 'Madhya Pradesh', district: 'Sehore', tehsil: 'Sehore', pincode: '466001' };
+    const created = await asB('post', '/api/villages').send({ ...geo, fpo_id: fpo1._id, branch_id: branchA1._id });
+    assert.equal(created.status, 403);
+
+    const rows = [{ rowNumber: 2, ...geo, fpo_code: 'FPO-001', branch_code: 'BR-SEH' }];
+    const preview = await asB('post', '/api/villages/import/validate').send({ rows });
+    assert.equal(preview.body.data.summary.validCount, 0);
+    assert.match(preview.body.data.errors[0].messages.join(' '), /Active FPO not found.*Active Branch not found/);
+    assert.equal((await asB('post', '/api/villages/import/commit').send({ rows })).status, 400);
+
+    assert.deepEqual(await Village.findById(createdVillage1Id).lean(), before);
+    assert.equal(await Village.countDocuments({ village_name: 'Foreign Gram' }), 0);
+  });
+
+  test('8. Import uses the own branch when two companies share an FPO and a branch code', async () => {
+    const source = await Fpo.findById(fpo1._id).lean();
+    const { _id, createdAt, updatedAt, ...copy } = source;
+    const shared = await Fpo.create({
+      ...copy, fpoCode: 'FPO-050', fpoName: 'Shared FPO', cinOrRegNo: 'COOP/MP/2024/5050', pan: 'AAACS5050D',
+      tan: 'BPLS50500D', mobile: '9826015050', officialEmail: 'shared@viltest.in', company: null,
+    });
+    const branches = [];
+    for (const [i, company] of [companyA, companyB].entries()) {
+      const branch = await Branch.create({ company: company._id, name: `Head Office ${i}`, code: 'HO', city: 'Bhopal', state: 'Madhya Pradesh', status: 'active' });
+      await FpoBranchMapping.create({
+        mapping_id: `FBM-05${i}`, fpo_id: shared._id, company_id: company._id, branch_id: branch._id,
+        is_primary: i === 0, status: 'active', effective_from: new Date('2026-04-01'),
+      });
+      branches.push(branch);
+    }
+    for (const [i, token] of [companyAdminAToken, companyAdminBToken].entries()) {
+      const res = await request(app)
+        .post('/api/villages/import/commit')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ rows: [{ rowNumber: 2, village_name: `Shared Gram ${i}`, state: 'Madhya Pradesh', district: 'Sehore', tehsil: 'Sehore', pincode: '466001', fpo_code: 'FPO-050', branch_code: 'HO' }] });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const saved = await Village.findOne({ village_name: `Shared Gram ${i}` }).lean();
+      assert.equal(String(saved.branch_id), String(branches[i]._id));
+      const company = [companyA, companyB][i];
+      assert.equal(String(saved.company_id), String(company._id));
+      assert.ok(await AuditLog.exists({ action: 'VILLAGE_BULK_IMPORTED', company: company._id }));
+    }
   });
 });

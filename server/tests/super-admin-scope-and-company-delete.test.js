@@ -277,12 +277,16 @@ describe('Super Admin is limited to platform administration', () => {
       [companyAdminToken, `${base}/hatchery/context`, 200],
       [companyAdminToken, '/api/fpos', 200],
       [companyAdminToken, '/api/village-masters', 200],
+      [companyAdminToken, '/api/villages', 200],
+      [companyAdminToken, '/api/villages/lookups', 200],
       [accountantToken, `${base}/ledgers`, 200],
       [accountantToken, `${base}/vouchers`, 200],
       [accountantToken, `${base}/breeder/sheds`, 403],
       [accountantToken, `${base}/hatchery/context`, 403],
       [supervisorToken, `${base}/breeder/sheds`, 200],
+      [accountantToken, '/api/villages', 403],
       [supervisorToken, `${base}/ledgers`, 403],
+      [supervisorToken, '/api/villages', 403],
     ];
     for (const [token, url, status] of expected) {
       const res = await as(token, 'get', url);
