@@ -15,15 +15,19 @@ import {
 } from '../src/services/bootstrapService.js';
 import { ensureDefaultCurrencies } from '../src/services/currencyService.js';
 import { generateToken } from '../src/utils/token.js';
+import AccountingGroup from '../src/models/AccountingGroup.js';
 import AuditLog from '../src/models/AuditLog.js';
 import Branch from '../src/models/Branch.js';
 import Company from '../src/models/Company.js';
+import Customer from '../src/models/Customer.js';
+import Division from '../src/models/Division.js';
 import Fpo from '../src/models/Fpo.js';
 import Group from '../src/models/Group.js';
 import Ledger from '../src/models/Ledger.js';
 import Role from '../src/models/Role.js';
 import User from '../src/models/User.js';
 import Voucher from '../src/models/Voucher.js';
+import Zone from '../src/models/Zone.js';
 
 const TEST_DB_URI = process.env.MONGODB_URI_TEST
   ? process.env.MONGODB_URI_TEST.replace(/\/[^/?]+(\?|$)/, '/fids_super_scope_test$1')
@@ -367,8 +371,7 @@ describe('Company deletion', () => {
   test('is blocked by each kind of linked record and changes nothing', async () => {
     const adds = {
       Voucher: (id) => Voucher.collection.insertOne({ company: id, voucherNumber: 'V-1', status: 'posted' }),
-      Branch: (id) => Branch.create({ company: id, name: 'Linked Branch', code: 'LNK-1' }),
-      Ledger: (id) => Ledger.collection.updateOne({ company: id, isSystem: true }, { $set: { openingBalance: 500 } }),
+      Customer: (id) => Customer.collection.insertOne({ companyId: id, customerCode: 'LNK-C1', customerName: 'Linked Customer' }),
       Fpo: (id) => Fpo.collection.insertOne({ company: id, fpoCode: 'FPO-900', fpoName: 'Linked FPO' }),
       User: async (id) => {
         const role = await Role.findOne({ key: 'scope_accountant' });
@@ -393,6 +396,58 @@ describe('Company deletion', () => {
       const archive = await as(superToken, 'patch', `/api/companies/${target._id}/status`, { status: 'archived' });
       assert.equal(archive.status, 200, JSON.stringify(archive.body));
     }
+  });
+
+  test('setup records are listed, do not block, and stay in the database', async () => {
+    const target = await createCompany();
+    const id = new mongoose.Types.ObjectId(target._id);
+    const branch = await Branch.create({ company: id, name: 'Setup Branch', code: 'SET-1' });
+    await Division.collection.insertMany([1, 2].map((n) => ({ company: id, name: `Division ${n}`, code: `D${n}` })));
+    await Zone.collection.insertOne({ company: id, name: 'Zone 1', code: 'Z1' });
+    await AccountingGroup.collection.insertOne({ company: id, name: 'Own Group', isSystem: false });
+    await Ledger.collection.insertMany([
+      { company: id, name: 'Own Ledger', code: 'OWN-1', openingBalance: 0 },
+      { company: id, name: 'Own Opening', code: 'OWN-2', openingBalance: 750 },
+    ]);
+    const adminRole = await ensureCompanyAdminRole(target._id, target.name);
+    const shared = await createUser('shared.branch@test.local', adminRole._id, [target._id, company._id]);
+    await User.collection.updateOne(
+      { _id: shared.user._id },
+      { $set: { assignedBranches: [branch._id], defaultBranch: branch._id } }
+    );
+    const ledgersBefore = await Ledger.countDocuments({ company: id });
+
+    const expected = { AccountingGroup: 1, Branch: 1, Division: 2, Ledger: 1, LedgerOpeningBalance: 1, Zone: 1 };
+    const check = (await as(superToken, 'get', `/api/companies/${id}/deletion-check`)).body.data;
+    assert.equal(check.canDelete, true, JSON.stringify(check));
+    assert.deepEqual(Object.fromEntries(check.setupRecords.map((r) => [r.key, r.count])), expected);
+    assert.equal(check.setupRecords[0].key, 'LedgerOpeningBalance');
+
+    // An archived company can be deleted as well
+    await as(superToken, 'patch', `/api/companies/${id}/status`, { status: 'archived' });
+    const res = await as(superToken, 'delete', `/api/companies/${id}`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+
+    assert.equal(await Ledger.countDocuments({ company: id }), ledgersBefore);
+    assert.equal(await Branch.countDocuments({ company: id }), 1);
+    assert.equal(await Division.countDocuments({ company: id }), 2);
+    const log = await AuditLog.findOne({ action: 'COMPANY_DELETED', targetId: id }).lean();
+    assert.deepEqual(log.details.setupRecords, expected);
+    const user = await User.findById(shared.user._id).lean();
+    assert.deepEqual(user.assignedCompanies.map(String), [company._id]);
+    assert.deepEqual(user.assignedBranches, []);
+    assert.equal(user.defaultBranch, null);
+  });
+
+  test('one voucher blocks even when everything else is setup', async () => {
+    const target = await createCompany();
+    const id = new mongoose.Types.ObjectId(target._id);
+    await Branch.create({ company: id, name: 'Busy Branch', code: 'BSY-1' });
+    await Voucher.collection.insertOne({ company: id, voucherNumber: 'V-2', status: 'draft' });
+    const res = await as(superToken, 'delete', `/api/companies/${id}`);
+    assert.equal(res.status, 409);
+    assert.deepEqual(res.body.error.details.dependencies.map((d) => d.key), ['Voucher']);
+    assert.equal((await Company.findById(id)).deletedAt, null);
   });
 
   test('two requests at the same time delete once', async () => {

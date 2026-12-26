@@ -4,6 +4,8 @@ import Group from '../models/Group.js';
 import Role from '../models/Role.js';
 import User from '../models/User.js';
 import AuditLog from '../models/AuditLog.js';
+import Branch from '../models/Branch.js';
+import Ledger from '../models/Ledger.js';
 import { withKeyedLock } from '../utils/keyedLock.js';
 
 export class CompanyDeletionError extends Error {
@@ -29,12 +31,28 @@ const SEEDED_GST_LEDGERS = [
   { code: 'OUT-IGST', name: 'Output IGST' },
 ];
 
-// The rows every company receives automatically when it is created do not block deletion.
+// The rows every company receives automatically when it is created are not counted.
 const OWN_RECORDS_FILTER = {
   AccountingGroup: { isSystem: { $ne: true } },
   VoucherType: { isSystem: { $ne: true } },
-  Ledger: { $or: [{ $nor: [{ isSystem: true }, ...SEEDED_GST_LEDGERS] }, { openingBalance: { $nin: [0, null] } }] },
+  Ledger: { openingBalance: { $in: [0, null] }, $nor: [{ isSystem: true }, ...SEEDED_GST_LEDGERS] },
 };
+
+/**
+ * Structure entered while setting a company up. It means nothing without the company and stays in
+ * the database, so it is shown for confirmation instead of blocking. Every other model blocks.
+ */
+const SETUP_MODELS = new Set([
+  'AccountBranchMapping',
+  'AccountingGroup',
+  'Branch',
+  'BranchGroup',
+  'BranchVoucherNumbering',
+  'Division',
+  'Ledger',
+  'VoucherType',
+  'Zone',
+]);
 
 const FINANCIAL_MODELS = new Set([
   'Voucher',
@@ -79,7 +97,8 @@ function dependentModels() {
   return found;
 }
 
-export async function getCompanyDependencies(company) {
+/** Linked records of a company: `blocking` ones stop deletion, `setup` ones are hidden with it. */
+export async function getCompanyRecords(company) {
   const id = company._id;
   const counts = await Promise.all(
     dependentModels().map(async ({ modelName, model, paths }) => {
@@ -90,9 +109,17 @@ export async function getCompanyDependencies(company) {
         label: labelOf(modelName),
         count: await model.countDocuments({ $and: conditions }),
         financial: FINANCIAL_MODELS.has(modelName),
+        setup: SETUP_MODELS.has(modelName),
       };
     })
   );
+  counts.push({
+    key: 'LedgerOpeningBalance',
+    label: 'Ledger with opening balance',
+    count: await Ledger.countDocuments({ company: id, openingBalance: { $nin: [0, null] } }),
+    financial: true,
+    setup: true,
+  });
 
   // The company's own Company Admin and the user who created it do not block deletion
   const adminRoles = await Role.find(companyAdminRoleFilter(id)).select('_id').lean();
@@ -108,9 +135,10 @@ export async function getCompanyDependencies(company) {
   counts.push({ key: 'User', label: 'User', count: otherUsers, financial: false });
   counts.push({ key: 'Role', label: 'Custom Role', count: customRoles, financial: false });
 
-  return counts
+  const found = counts
     .filter((item) => item.count > 0)
     .sort((a, b) => Number(b.financial) - Number(a.financial) || b.count - a.count || a.label.localeCompare(b.label));
+  return { blocking: found.filter((item) => !item.setup), setup: found.filter((item) => item.setup) };
 }
 
 function blockedMessage(company, dependencies) {
@@ -129,13 +157,14 @@ export async function checkCompanyDeletion(companyId) {
     : null;
   if (!company) throw new CompanyDeletionError('Company not found.', 'NOT_FOUND', 404);
 
-  const dependencies = await getCompanyDependencies(company);
+  const { blocking: dependencies, setup: setupRecords } = await getCompanyRecords(company);
   return {
     companyId: company._id,
     name: company.name,
     status: company.status,
     canDelete: dependencies.length === 0,
     dependencies,
+    setupRecords,
     message: dependencies.length > 0 ? blockedMessage(company, dependencies) : '',
   };
 }
@@ -144,8 +173,9 @@ const blockedError = (company, dependencies) =>
   new CompanyDeletionError(blockedMessage(company, dependencies), 'COMPANY_HAS_DEPENDENCIES', 409, { dependencies });
 
 /**
- * Soft-deletes a company that has no dependent records. Nothing is removed from the database:
- * the company is hidden and closed, and its name, email, GSTIN and PAN become free to use again.
+ * Soft-deletes a company that has no blocking records. Nothing is removed from the database: the
+ * company is hidden and closed together with its setup records, and its name, email, GSTIN and PAN
+ * become free to use again.
  */
 export function softDeleteCompany({ companyId, actorId, ipAddress = '' }) {
   return withKeyedLock(`company-delete:${companyId}`, async () => {
@@ -189,8 +219,8 @@ export function softDeleteCompany({ companyId, actorId, ipAddress = '' }) {
 
     try {
       // Something may have been saved between the first check and closing the company
-      const late = await getCompanyDependencies(before);
-      if (late.length > 0) throw blockedError(before, late);
+      const late = await getCompanyRecords(before);
+      if (late.blocking.length > 0) throw blockedError(before, late.blocking);
 
       const adminRoles = await Role.find(companyAdminRoleFilter(companyId)).select('_id').lean();
       const users = await User.find({ assignedCompanies: companyId }).select('_id assignedCompanies').lean();
@@ -207,6 +237,7 @@ export function softDeleteCompany({ companyId, actorId, ipAddress = '' }) {
         oldValues: identity,
         details: {
           softDelete: true,
+          setupRecords: Object.fromEntries(late.setup.map((item) => [item.key, item.count])),
           affectedUserIds: users.map((user) => user._id),
           unassignedUserIds: inOtherCompanies,
           deactivatedRoleIds: adminRoles.map((role) => role._id),
@@ -219,7 +250,17 @@ export function softDeleteCompany({ companyId, actorId, ipAddress = '' }) {
       );
       // Users who only had this company keep the link, so sign-in refuses them as "company inactive"
       await User.updateMany({ _id: { $in: users.map((user) => user._id) } }, { $inc: { tokenVersion: 1 } });
-      await User.updateMany({ _id: { $in: inOtherCompanies } }, { $pull: { assignedCompanies: before._id } });
+      if (inOtherCompanies.length > 0) {
+        const branchIds = await Branch.distinct('_id', { company: before._id });
+        await User.updateMany(
+          { _id: { $in: inOtherCompanies } },
+          { $pull: { assignedCompanies: before._id, assignedBranches: { $in: branchIds } } }
+        );
+        await User.updateMany(
+          { _id: { $in: inOtherCompanies }, defaultBranch: { $in: branchIds } },
+          { $set: { defaultBranch: null } }
+        );
+      }
       if (before.group) await Group.updateOne({ _id: before.group }, { $pull: { members: before._id } });
 
       return { companyId: before._id, name: before.name, signedOutUsers: users.length };

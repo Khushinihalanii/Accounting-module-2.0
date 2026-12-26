@@ -97,9 +97,23 @@ export default function CompanyDeleteModal({ company, onClose, onDeleted }) {
                 <p style={{ margin: 0 }}>
                   Are you sure you want to delete <strong>{company.name}</strong>?
                 </p>
+                {check.setupRecords?.length > 0 && (
+                  <>
+                    <p style={{ margin: '0.6rem 0 0' }}>
+                      It has no transactions. These setup records will be hidden together with the company:
+                    </p>
+                    <ul style={{ margin: '0.4rem 0 0', paddingLeft: '1.1rem', maxHeight: '180px', overflowY: 'auto' }}>
+                      {check.setupRecords.map((item) => (
+                        <li key={item.key}>
+                          {item.label}: <strong>{item.count}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
                 <p style={{ margin: '0.6rem 0 0' }}>
-                  It has no linked records. It will be removed from the company list and its Company Admin will no longer
-                  be able to work in it. The action is recorded in the audit log.
+                  The company will be removed from the company list and its Company Admin will no longer be able to work in
+                  it. It cannot be brought back from this screen. The action is recorded in the audit log.
                 </p>
               </>
             )}
