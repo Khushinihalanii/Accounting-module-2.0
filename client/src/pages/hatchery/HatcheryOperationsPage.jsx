@@ -376,14 +376,34 @@ export default function HatcheryOperationsPage() {
 
   const batchSourceInwards = useMemo(() => {
     if (!currentBatch) return [];
-    const ids = (currentBatch.sources || []).map((s) => String(s.eggInward?._id || s.eggInward)).filter(Boolean);
-    return ids.map((id) => inwards.find((i) => String(i._id) === id)).filter(Boolean);
+    const seen = new Set();
+    const list = [];
+    for (const s of currentBatch.sources || []) {
+      const populated = s.eggInward && typeof s.eggInward === 'object' ? s.eggInward : null;
+      const id = String(populated?._id || s.eggInward || '');
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const fromList = inwards.find((i) => String(i._id) === id);
+      const resolved = fromList || populated;
+      if (resolved) list.push(resolved);
+    }
+    return list;
   }, [currentBatch, inwards]);
 
   const batchSourceGradings = useMemo(() => {
     if (!currentBatch) return [];
-    const ids = (currentBatch.sources || []).map((s) => String(s.eggGrading?._id || s.eggGrading)).filter(Boolean);
-    return ids.map((id) => gradings.find((g) => String(g._id) === id)).filter(Boolean);
+    const seen = new Set();
+    const list = [];
+    for (const s of currentBatch.sources || []) {
+      const populated = s.eggGrading && typeof s.eggGrading === 'object' ? s.eggGrading : null;
+      const id = String(populated?._id || s.eggGrading || '');
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const fromList = gradings.find((g) => String(g._id) === id);
+      const resolved = fromList || populated;
+      if (resolved) list.push(resolved);
+    }
+    return list;
   }, [currentBatch, gradings]);
 
   // Compute current active stage whenever selected record changes
@@ -1000,6 +1020,7 @@ export default function HatcheryOperationsPage() {
         <div ref={historyRef}>
           <BatchHistoryPanel
             inwardRecord={currentInward || batchSourceInwards[0] || null}
+            inwardRecords={currentBatch ? batchSourceInwards : currentInward ? [currentInward] : []}
             batchDetail={selectedBatchDetail}
             gradings={currentBatch ? batchSourceGradings : gradingsForCurrentInward}
             fumigations={currentBatch ? selectedBatchDetail?.fumigations || [] : fumigationsForCurrentInward}

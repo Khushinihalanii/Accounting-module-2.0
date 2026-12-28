@@ -279,8 +279,8 @@ function populateBatchQuery(query) {
     )
     .populate('operationalBatch', 'code name batchType status startDate expectedEndDate openingQuantity')
     .populate('costCentre', 'code name status')
-    .populate('sources.eggGrading', 'gradingNumber gradingDateKey totalEggsProcessed settableEggs')
-    .populate('sources.eggInward', 'inwardNumber inwardDateKey sourceName dispatchReferenceSnapshot')
+    .populate('sources.eggGrading', 'gradingNumber gradingDateKey totalEggsProcessed settableEggs status')
+    .populate('sources.eggInward', 'inwardNumber inwardDateKey sourceName dispatchReferenceSnapshot eggsReceived acceptedEggs transitBrokenEggs otherRejectedEggs status')
     .populate('sources.breed', 'breedCode breedName')
     .populate('sources.sourceFlock', 'flockCode flockName')
     .populate('createdBy', 'name email');
