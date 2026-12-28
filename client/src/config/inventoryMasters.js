@@ -7,7 +7,7 @@ export const INVENTORY_MASTERS_PATH = '/inventory/masters';
  */
 export const INVENTORY_MASTERS = [
   { key: 'items', slug: 'stock-items', label: 'Stock Item Master' },
-  { key: 'warehouses', slug: 'godowns', label: 'Godown Master', hidden: true },
+  { key: 'warehouses', slug: 'godowns', label: 'Godown Master' },
   { key: 'uoms', slug: 'uoms', label: 'UOM Master', hidden: true },
   { key: 'categories', slug: 'item-categories', label: 'Item Category Master', hidden: true },
 ].map((master) => ({ ...master, path: `${INVENTORY_MASTERS_PATH}/${master.slug}` }));

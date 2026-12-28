@@ -10,10 +10,13 @@ test('Inventory Management is one sidebar module and no longer a "Soon" entry', 
   assert.ok(!read('components/layout/EnterpriseModulesMenu.jsx').includes('Inventory Management'));
 });
 
-test('Masters Record comes first and shows only the Stock Item Master, then Inventory Transactions with GRN', () => {
+test('Masters Record comes first and shows Stock Item and Godown Master, then Inventory Transactions with GRN', () => {
   assert.deepEqual(
     INVENTORY_MASTERS.filter((m) => !m.hidden).map((m) => [m.label, m.path]),
-    [['Stock Item Master', '/inventory/masters/stock-items']]
+    [
+      ['Stock Item Master', '/inventory/masters/stock-items'],
+      ['Godown Master', '/inventory/masters/godowns'],
+    ]
   );
   const menu = read('components/layout/InventoryManagementMenu.jsx');
   assert.match(menu, /INVENTORY_MASTERS\.filter\(\(master\) => !master\.hidden\)/);
