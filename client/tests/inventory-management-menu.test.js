@@ -10,17 +10,13 @@ test('Inventory Management is one sidebar module and no longer a "Soon" entry', 
   assert.ok(!read('components/layout/EnterpriseModulesMenu.jsx').includes('Inventory Management'));
 });
 
-test('Masters Record comes first with the four masters, then Inventory Transactions with GRN', () => {
+test('Masters Record comes first and shows only the Stock Item Master, then Inventory Transactions with GRN', () => {
   assert.deepEqual(
-    INVENTORY_MASTERS.map((m) => [m.label, m.path]),
-    [
-      ['Stock Item Master', '/inventory/masters/stock-items'],
-      ['Godown Master', '/inventory/masters/godowns'],
-      ['UOM Master', '/inventory/masters/uoms'],
-      ['Item Category Master', '/inventory/masters/item-categories'],
-    ]
+    INVENTORY_MASTERS.filter((m) => !m.hidden).map((m) => [m.label, m.path]),
+    [['Stock Item Master', '/inventory/masters/stock-items']]
   );
   const menu = read('components/layout/InventoryManagementMenu.jsx');
+  assert.match(menu, /INVENTORY_MASTERS\.filter\(\(master\) => !master\.hidden\)/);
   assert.ok(menu.indexOf("label: 'Masters Record'") > 0);
   assert.ok(menu.indexOf("label: 'Masters Record'") < menu.indexOf("label: 'Inventory Transactions'"));
   assert.match(menu, /path: '\/inventory\/goods-receipts',\s+label: 'Goods Receipt Note \(GRN\)'/);
@@ -28,8 +24,11 @@ test('Masters Record comes first with the four masters, then Inventory Transacti
   assert.match(menu, /permission: 'purchasing\.read'/);
 });
 
-test('only the four known addresses are masters; anything else falls back to the stock items', () => {
-  assert.equal(findInventoryMaster('uoms').key, 'uoms');
+test('the hidden masters keep their address; an unknown one falls back to the stock items', () => {
+  assert.deepEqual(
+    ['godowns', 'uoms', 'item-categories'].map((slug) => findInventoryMaster(slug).key),
+    ['warehouses', 'uoms', 'categories']
+  );
   for (const slug of [undefined, '', 'constructor', 'items']) assert.equal(findInventoryMaster(slug), undefined);
   assert.equal(STOCK_ITEMS_PATH, '/inventory/masters/stock-items');
 });

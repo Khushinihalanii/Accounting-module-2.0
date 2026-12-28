@@ -12,7 +12,7 @@ const MENU_GROUPS = [
     key: 'inventory_masters',
     label: 'Masters Record',
     icon: Layers,
-    items: INVENTORY_MASTERS.map(({ key, path, label }) => ({
+    items: INVENTORY_MASTERS.filter((master) => !master.hidden).map(({ key, path, label }) => ({
       path,
       label,
       icon: MASTER_ICONS[key],
@@ -39,7 +39,7 @@ const MENU_GROUPS = [
 /**
  * Inventory Management module menu for the unified ERP Sidebar.
  * Structure:
- *  - Masters Record (Stock Item, Godown, UOM and Item Category Master)
+ *  - Masters Record (Stock Item Master; the other masters are hidden for now, see inventoryMasters.js)
  *  - Inventory Transactions (Goods Receipt Note)
  */
 export default function InventoryManagementMenu({ accordion }) {
