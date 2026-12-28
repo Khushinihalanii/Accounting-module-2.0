@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import sundryDebtorsApi from '../../api/sundryDebtors.js';
 import SundryDebtorFormModal from './SundryDebtorFormModal.jsx';
 import SundryDebtorDisplayModal from './SundryDebtorDisplayModal.jsx';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
 
 export default function SundryDebtorsPage() {
   const { selectedCompany } = useCompany();
@@ -145,7 +146,7 @@ export default function SundryDebtorsPage() {
                     <td>{row.accountType || 'Sundry Debtor'}</td>
                     <td>{row.mobile || '—'}</td>
                     <td>{row.generalLedgerId?.name || '—'}</td>
-                    <td>{row.billAllocationMethod || '—'}</td>
+                    <td>{billAllocationLabel(row.billAllocationMethod) || '—'}</td>
                     <td>
                       <span style={{
                         fontSize: '0.72rem', fontWeight: 700, padding: '2px 8px', borderRadius: '999px',

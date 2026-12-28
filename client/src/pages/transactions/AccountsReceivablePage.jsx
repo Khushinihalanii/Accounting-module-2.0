@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCompany } from '../../context/CompanyContext.jsx';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
 import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { listBranches } from '../../api/branches.js';
@@ -705,7 +706,7 @@ export default function AccountsReceivablePage() {
                               {inv.customerName || inv.customerLedger?.name || 'Standard Customer'}
                             </div>
                             <div className="ar-customer-meta">
-                              {inv.customerGstin || 'Unregistered'} • {inv.billingType || 'Bill-to-Bill'}
+                              {inv.customerGstin || 'Unregistered'} • {billAllocationLabel(inv.billingType) || 'Against Bill'}
                             </div>
                           </td>
                           <td>

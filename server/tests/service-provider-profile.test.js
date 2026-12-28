@@ -113,6 +113,46 @@ describe('Service Provider Profile – Backend API, Validation & RBAC', () => {
     createdId = sp._id;
   });
 
+  test('One name fills both name columns; mandatory fields are checked', async () => {
+    const url = `/api/companies/${company._id}/service-providers`;
+    const unique = { spoCode: 'SPO-T-010', pan: 'ABCPZ1234D', aadhaarNumber: '234567890199', mobile: '9876543299' };
+    const send = (body) => apiCall(baseUrl, url, { method: 'POST', token: spToken, body: valid({ ...unique, ...body }) });
+    let res = await send({ accountName: ' ', serviceProviderName: undefined });
+    assert.equal(res.status, 400);
+    assert.equal(res.json.error.details.fieldErrors.accountName, 'Account Name / Service Provider Name is required.');
+    res = await send({ fatherName: '', husbandName: '' });
+    assert.equal(res.status, 400);
+    assert.equal(res.json.error.details.fieldErrors.fatherName, "Father's / Husband's Name is required.");
+    assert.equal((await send({ serviceProviderName: 'Somebody Else' })).status, 400);
+
+    res = await send({ accountName: 'Sunita Verma', serviceProviderName: undefined, fatherName: 'Hari Verma', husbandName: '' });
+    assert.equal(res.status, 201);
+    const sp = await ServiceProviderProfile.findById(res.json.data._id).lean();
+    assert.deepEqual([sp.accountName, sp.serviceProviderName, sp.fatherName, sp.husbandName], ['Sunita Verma', 'Sunita Verma', 'Hari Verma', '']);
+    assert.equal(sp.billAllocationMethod, 'Against Bill');
+
+    const renamed = await apiCall(baseUrl, `${url}/${sp._id}`, { method: 'PUT', token: spToken, body: { accountName: 'Sunita Devi' } });
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.json));
+    const after = await ServiceProviderProfile.findById(sp._id).lean();
+    assert.deepEqual([after.accountName, after.serviceProviderName, after.accountCode], ['Sunita Devi', 'Sunita Devi', sp.accountCode]);
+    await ServiceProviderProfile.deleteOne({ _id: sp._id });
+  });
+
+  test('An older profile with two different names keeps both when other details are edited', async () => {
+    const id = new mongoose.Types.ObjectId(createdId);
+    await ServiceProviderProfile.collection.updateOne({ _id: id }, { $set: { accountName: 'Kavita Y', billAllocationMethod: 'Agst Ref' } });
+    const url = `/api/companies/${company._id}/service-providers`;
+    const read = await apiCall(baseUrl, `${url}/${createdId}`, { token: spToken });
+    assert.equal(read.status, 200);
+    const edit = await apiCall(baseUrl, `${url}/${createdId}`, { method: 'PUT', token: spToken, body: { address: 'New Road, Harrai' } });
+    assert.equal(edit.status, 200, JSON.stringify(edit.json));
+    const sp = await ServiceProviderProfile.findById(id).lean();
+    assert.deepEqual(
+      [sp.accountName, sp.serviceProviderName, sp.fatherName, sp.husbandName, sp.address, sp.accountCode],
+      ['Kavita Y', 'Kavita Yadav', 'Ramesh Yadav', 'Mohan Yadav', 'New Road, Harrai', 'ACC-SPO-0001']
+    );
+  });
+
   test('Rejects duplicate PAN/SPO/Aadhaar/Mobile and invalid TDS section', async () => {
     assert.equal((await apiCall(baseUrl, `/api/companies/${company._id}/service-providers`, { method: 'POST', token: spToken, body: valid() })).status, 409);
     assert.equal((await apiCall(baseUrl, `/api/companies/${company._id}/service-providers`, { method: 'POST', token: spToken, body: valid({ spoCode: 'SPO-T-002', pan: 'ZZZPY1234Z', aadhaarNumber: '999999999999', mobile: '9999999999', tdsSection: 'BAD' }) })).status, 400);

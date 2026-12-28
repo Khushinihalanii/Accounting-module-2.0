@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import BillAllocationMethodSelect from '../../components/common/BillAllocationMethodSelect.jsx';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
 import { employeesApi } from '../../api/employees.js';
@@ -59,7 +60,6 @@ const WORK_LOCATIONS = ['Office', 'Remote', 'Hybrid', 'Site / Field'];
 const GENDERS = ['Male', 'Female', 'Non-Binary', 'Prefer not to say', 'Other'];
 const MARITAL_STATUSES = ['Single', 'Married', 'Widowed', 'Divorced', 'Separated'];
 const NOMINEE_RELATIONSHIPS = ['Spouse', 'Father', 'Mother', 'Son', 'Daughter', 'Brother', 'Sister', 'Other'];
-const BILL_ALLOCATION_METHODS = ['New Ref', 'Agst Ref', 'Advance', 'On Account'];
 const EMPLOYEE_SUB_TYPES = ['Employee'];
 
 function toDateInput(val) {
@@ -1307,10 +1307,7 @@ export default function EmployeeFormModal({
                 )}
                 <div>
                   <label className="form-label">Bill Allocation Method <span style={{ color: '#dc2626' }}>*</span></label>
-                  <select className="form-input" value={formData.billAllocationMethod} onChange={(e) => setField('billAllocationMethod', e.target.value)}>
-                    <option value="">Select Method</option>
-                    {BILL_ALLOCATION_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
-                  </select>
+                  <BillAllocationMethodSelect value={formData.billAllocationMethod} onChange={(method) => setField('billAllocationMethod', method)} placeholder="Select Method" />
                   <FieldError message={fieldErrors.billAllocationMethod} />
                 </div>
                 <div>

@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { BILL_ALLOCATION_METHODS } from '../config/erpDropdowns.js';
+import { STORED_BILL_ALLOCATION_VALUES } from '../config/billAllocation.js';
 
 function maskTail(value, visible = 4) {
   const s = String(value || '').trim();
@@ -177,7 +177,7 @@ const sundryDebtorSchema = new mongoose.Schema(
     },
     billAllocationMethod: {
       type: String,
-      enum: [...BILL_ALLOCATION_METHODS, ''],
+      enum: [...STORED_BILL_ALLOCATION_VALUES, ''],
       default: '',
     },
 

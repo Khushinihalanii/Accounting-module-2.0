@@ -4,7 +4,7 @@
  * (Employee, Buyer, Supplier, Service Provider, Sundry Debtor).
  */
 
-export const BILL_ALLOCATION_METHODS = ['New Ref', 'Agst Ref', 'Advance', 'On Account'];
+export { BILL_ALLOCATION_METHODS } from './billAllocation.js';
 
 export const GST_TYPES = [
   'Regular',

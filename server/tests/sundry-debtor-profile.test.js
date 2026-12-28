@@ -165,7 +165,7 @@ describe('Sundry Debtors Profile – Backend API, Validation & RBAC', () => {
     const optRes = await apiCall(baseUrl, `/api/companies/${company._id}/sundry-debtors/options`, { token: adminToken });
     assert.equal(optRes.status, 200);
     assert.ok(optRes.json.data.ledgers.length >= 1);
-    assert.deepEqual(optRes.json.data.billAllocationMethods, ['New Ref', 'Agst Ref', 'Advance', 'On Account']);
+    assert.deepEqual(optRes.json.data.billAllocationMethods, ['Against Bill', 'Advance', 'On Account']);
 
     const res = await apiCall(baseUrl, `/api/companies/${company._id}/sundry-debtors`, {
       method: 'POST',
@@ -187,7 +187,7 @@ describe('Sundry Debtors Profile – Backend API, Validation & RBAC', () => {
         tdsApplicable: true,
         tdsConfigurationId: String(tds._id),
         generalLedgerId: String(ledger._id),
-        billAllocationMethod: 'New Ref',
+        billAllocationMethod: 'Against Bill',
       },
     });
     assert.equal(res.status, 201);

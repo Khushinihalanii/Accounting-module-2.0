@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
 import { formatLedger, getOwnPartyLedger } from '../../utils/partyLedger.js';
 import { Eye, EyeOff } from 'lucide-react';
 
@@ -91,7 +92,7 @@ export default function VendorDisplayModal({ isOpen, onClose, vendor }) {
             <Row label="IFSC Code" value={vendor.ifscCode} mono />
             <Row label="Bank / Branch" value={[vendor.bankName, vendor.bankBranch].filter(Boolean).join(' — ')} />
             <Row label="TDS Applicable" value={vendor.tdsApplicable ? `Yes (${vendor.tdsSection || '—'})` : 'No'} />
-            <Row label="Bill Allocation" value={vendor.billAllocationMethod} />
+            <Row label="Bill Allocation" value={billAllocationLabel(vendor.billAllocationMethod)} />
           </div>
         </div>
 

@@ -31,6 +31,7 @@ import {
 } from './voucherService.js';
 import { executeManualBillAllocation } from './billAllocationService.js';
 import { requireMoney } from '../utils/money.js';
+import { BILL_ALLOCATION } from '../config/billAllocation.js';
 
 const round2 = (val) => Math.round((Number(val) || 0) * 100) / 100;
 
@@ -679,7 +680,7 @@ export async function createAdvancePaymentVoucher(companyId, payload = {}, userI
       payFavour: (payFavour || calc.vendorName || '').trim(),
       bankAccount: paymentLedger._id,
       party: vendorLedgerId,
-      allocationMethod: 'None',
+      allocationMethod: BILL_ALLOCATION.ADVANCE,
       billAllocations: [],
       advanceAdjustments: [],
       isAdvance: true,

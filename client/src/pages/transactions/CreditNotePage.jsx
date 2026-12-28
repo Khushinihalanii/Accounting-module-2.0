@@ -67,6 +67,7 @@ import {
 } from '../../utils/voucherEntry.js';
 import { useVoucherSaveGuard } from '../../hooks/useVoucherSaveGuard.js';
 import AmountInput from '../../components/common/AmountInput.jsx';
+import BillAllocationSection from '../../components/common/BillAllocationSection.jsx';
 import LockedVoucherNotice from '../../components/common/LockedVoucherNotice.jsx';
 
 const CREDIT_NOTE_REFERENCES = [
@@ -113,6 +114,8 @@ export default function CreditNotePage() {
   const [loadedVoucherStatus, setLoadedVoucherStatus] = useState(null);
   const [loadedVoucherLabel, setLoadedVoucherLabel] = useState('');
   const [formKey, setFormKey] = useState(0);
+  const [loadedAllocation, setLoadedAllocation] = useState(null);
+  const [billAllocationData, setBillAllocationData] = useState(null);
   const rights = voucherRights(hasPermission, { voucherId: loadedVoucherId, status: loadedVoucherStatus });
 
   // Accounting Rows: Array of { id, type: 'Dr'|'Cr', ledgerId, accountCode, accountHead, hsnCode, debit, credit, gstRate, taxAmount, isRcm, rcmAmount }
@@ -322,7 +325,8 @@ export default function CreditNotePage() {
   // Direct Account Code input handler
   const handleAccountCodeInput = (index, codeVal) => {
     const copy = [...rows];
-    copy[index].accountCode = codeVal;
+    // A new row object, so everything that depends on the row sees the party change
+    copy[index] = { ...copy[index], accountCode: codeVal };
     const matched = ledgers.find((l) => (l.code || '').toLowerCase() === codeVal.trim().toLowerCase());
     if (matched) {
       copy[index].ledgerId = matched._id;
@@ -443,10 +447,22 @@ export default function CreditNotePage() {
     setDocValue('');
     setNarration('');
     setRows(blankRows());
+    setLoadedAllocation(null);
+    setBillAllocationData(null);
     setFormKey((key) => key + 1);
     renewIdempotencyKey();
     fetchNextNumber();
   };
+
+  // The party is the first credit row; its bills are settled by everything credited to it
+  const partyLedgerId = rows.find((r) => r.type === 'Cr')?.ledgerId || '';
+  const allocationParty = useMemo(
+    () => ledgers.find((l) => l._id === partyLedgerId) || partyLedgerId,
+    [ledgers, partyLedgerId]
+  );
+  const partyAmount = rows
+    .filter((r) => r.type === 'Cr' && r.ledgerId === partyLedgerId)
+    .reduce((sum, r) => sum + parseAmount(r.credit), 0);
 
   const handleFullClear = () => {
     if (window.confirm('Reset Credit Note form? Any unsaved edits will be discarded.')) {
@@ -483,6 +499,7 @@ export default function CreditNotePage() {
     setLoadedVoucherStatus(v.status);
     setLoadedVoucherLabel(describeVoucher(v));
     setIsManualNumberOverride(false);
+    setLoadedAllocation({ allocationMethod: v.allocationMethod, billAllocations: v.billAllocations || [] });
     setFormKey((key) => key + 1);
     setVoucherTypeId(v.voucherType?._id || v.voucherType || voucherTypeId);
     setVoucherNumber(v.voucherNumber || '');
@@ -551,7 +568,7 @@ export default function CreditNotePage() {
       alert('Please select an active company.');
       return;
     }
-    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows });
+    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows, allocation: billAllocationData });
     if (blocked) {
       alert(blocked);
       return;
@@ -613,6 +630,8 @@ export default function CreditNotePage() {
         taxAmount: totalTaxAmount,
         rcmAmount: totalRcmAmount,
         party: partyEntry ? partyEntry.ledgerId : null,
+        allocationMethod: billAllocationData?.allocationMethod || 'None',
+        billAllocations: billAllocationData?.billAllocations || [],
         status: isDraft ? 'draft' : 'posted',
         entries: entriesPayload,
         narration: narration.trim(),
@@ -1278,6 +1297,19 @@ export default function CreditNotePage() {
           </table>
         </div>
       </div>
+
+      {/* Bill Allocation */}
+      <BillAllocationSection
+        key={formKey}
+        initialData={loadedAllocation}
+        party={allocationParty}
+        ledgers={ledgers}
+        partyType="Customer"
+        voucherAmount={partyAmount}
+        voucherDate={voucherDate}
+        onChange={setBillAllocationData}
+        readOnly={rights.locked}
+      />
 
       {/* 4. Section 5: Tax & Amount Summary Grid */}
       <div

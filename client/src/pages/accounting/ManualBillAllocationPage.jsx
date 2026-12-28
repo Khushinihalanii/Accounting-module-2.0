@@ -1013,7 +1013,7 @@ export default function ManualBillAllocationPage() {
               Manual Bill Allocation &amp; Payment Hold Management
             </h1>
             <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b' }}>
-              Allocate Credit &amp; Debit bills, manage invoice references &amp; payment holds, and reconcile FIFO or bill-to-bill settlements
+              Allocate Credit &amp; Debit bills, manage invoice references &amp; payment holds, and adjust advances and on-account amounts against bills
             </p>
           </div>
         </div>
@@ -2087,6 +2087,7 @@ export default function ManualBillAllocationPage() {
                   <thead>
                     <tr style={{ backgroundColor: '#f1f5f9', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
                       <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>Advance Voucher</th>
+                      <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>Type</th>
                       <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>Date</th>
                       <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700 }}>Reference</th>
                       <th style={{ padding: '0.65rem 0.85rem', fontWeight: 700, textAlign: 'right' }}>Original Amount</th>
@@ -2099,7 +2100,7 @@ export default function ManualBillAllocationPage() {
                   <tbody>
                     {advances.length === 0 ? (
                       <tr>
-                        <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                        <td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                           No unadjusted advance vouchers found for this party.
                         </td>
                       </tr>
@@ -2120,6 +2121,7 @@ export default function ManualBillAllocationPage() {
                             <td style={{ padding: '0.65rem 0.85rem', fontFamily: 'monospace', fontWeight: 700 }}>
                               {adv.voucherNumber}
                             </td>
+                            <td style={{ padding: '0.65rem 0.85rem', color: '#475569' }}>{adv.allocationType || 'On Account'}</td>
                             <td style={{ padding: '0.65rem 0.85rem', color: '#475569' }}>
                               {formatDateDisplay(adv.date)}
                             </td>

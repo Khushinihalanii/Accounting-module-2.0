@@ -1783,6 +1783,7 @@ export default function AgeingReportPage({ defaultType = null }) {
                       <th style={{ padding: '0.55rem 0.65rem', fontWeight: 700 }}>Voucher No.</th>
                       <th style={{ padding: '0.55rem 0.65rem', fontWeight: 700 }}>Date</th>
                       <th style={{ padding: '0.55rem 0.65rem', fontWeight: 700 }}>Reference</th>
+                      <th style={{ padding: '0.55rem 0.65rem', fontWeight: 700 }}>Type</th>
                       <th style={{ padding: '0.55rem 0.65rem', fontWeight: 700, textAlign: 'right' }}>Unadjusted Amount (₹)</th>
                     </tr>
                   </thead>
@@ -1807,6 +1808,7 @@ export default function AgeingReportPage({ defaultType = null }) {
                         </td>
                         <td style={{ padding: '0.5rem 0.65rem' }}>{formatDate(adv.date)}</td>
                         <td style={{ padding: '0.5rem 0.65rem' }}>{adv.reference}</td>
+                        <td style={{ padding: '0.5rem 0.65rem' }}>{adv.allocationType || 'On Account'}</td>
                         <td style={{ padding: '0.5rem 0.65rem', textAlign: 'right', fontFamily: 'monospace', fontWeight: 700, color: '#c2410c' }}>
                           ₹{formatINR(adv.amount)}
                         </td>

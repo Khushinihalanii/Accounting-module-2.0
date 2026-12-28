@@ -25,6 +25,7 @@ import {
   GST_REQUIRED_TYPES,
   MSME_STATUSES,
 } from '../config/erpDropdowns.js';
+import { normalizeBillAllocationMethod } from '../config/billAllocation.js';
 import {
   validateBankAccountName,
   validateBankAccountNumber,
@@ -180,7 +181,7 @@ export async function getActiveSupplierDropdown(companyId, search = '') {
     vendorName: r.vendorName,
     supplierCategory: r.supplierCategory || '',
     linkedLedgerId: r.linkedLedgerId ? String(r.linkedLedgerId) : null,
-    billAllocationMethod: r.billAllocationMethod || '',
+    billAllocationMethod: normalizeBillAllocationMethod(r.billAllocationMethod),
     tdsApplicable: Boolean(r.tdsApplicable),
     tdsSection: r.tdsSection || '',
   }));
@@ -276,8 +277,8 @@ function normalizeSupplierPayload(data = {}, existing = null) {
         : toIdList(existing?.mappedStockItemIds),
     billAllocationMethod:
       data.billAllocationMethod !== undefined
-        ? trimStr(data.billAllocationMethod)
-        : trimStr(existing?.billAllocationMethod),
+        ? normalizeBillAllocationMethod(data.billAllocationMethod)
+        : normalizeBillAllocationMethod(existing?.billAllocationMethod),
   };
 }
 

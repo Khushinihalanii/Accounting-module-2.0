@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { STORED_BILL_ALLOCATION_VALUES } from '../config/billAllocation.js';
 
 const familyDetailsSchema = new mongoose.Schema(
   {
@@ -303,7 +304,7 @@ const employeeSchema = new mongoose.Schema(
     },
     billAllocationMethod: {
       type: String,
-      enum: ['New Ref', 'Agst Ref', 'Advance', 'On Account', ''],
+      enum: [...STORED_BILL_ALLOCATION_VALUES, ''],
       default: '',
     },
     salaryPayableLedgerId: {

@@ -406,7 +406,8 @@ export default function CashPaymentPage() {
   // Direct Account Code input handler
   const handleAccountCodeInput = (index, codeVal) => {
     const copy = [...rows];
-    copy[index].accountCode = codeVal;
+    // A new row object, so everything that depends on the row sees the party change
+    copy[index] = { ...copy[index], accountCode: codeVal };
     const matched = ledgers.find((l) => (l.code || '').toLowerCase() === codeVal.trim().toLowerCase());
     if (matched) {
       copy[index].ledgerId = matched._id;
@@ -574,7 +575,7 @@ export default function CashPaymentPage() {
       alert('Please select an active company.');
       return;
     }
-    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows });
+    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows, allocation: billAllocationData });
     if (blocked) {
       alert(blocked);
       return;
@@ -628,8 +629,8 @@ export default function CashPaymentPage() {
         referenceType: reference,
         docValue: docValue ? parseFloat(docValue) || 0 : totalDebit,
         party: debitEntry ? debitEntry.ledgerId : null,
-        allocationMethod: advanceTdsMeta ? 'On Account (FIFO)' : (billAllocationData?.allocationMethod || 'None'),
-        billAllocations: advanceTdsMeta ? [] : (billAllocationData?.billAllocations || []),
+        allocationMethod: advanceTdsMeta ? 'Advance' : billAllocationData?.allocationMethod || 'None',
+        billAllocations: billAllocationData?.billAllocations || [],
         advanceAdjustments: billAllocationData?.advanceAdjustments || [],
         ...(advanceTdsMeta
           ? {
@@ -1328,6 +1329,7 @@ export default function CashPaymentPage() {
         voucherDate={voucherDate}
         onChange={setBillAllocationData}
         readOnly={rights.locked}
+        fixedMethod={advanceTdsMeta ? 'Advance' : ''}
       />
 
       {/* 4. Section C: Narration */}

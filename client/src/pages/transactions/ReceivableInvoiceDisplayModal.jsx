@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
 import VoucherDisplayModal from '../accounting/VoucherDisplayModal.jsx';
 import { receivableInvoicesApi } from '../../api/receivableInvoices.js';
 import { getVoucher } from '../../api/vouchers.js';
@@ -248,7 +249,7 @@ export default function ReceivableInvoiceDisplayModal({
                   <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Branch & Supply Type</div>
                   <div style={{ fontWeight: 600 }}>{invoice.branch?.name || 'Head Office'}</div>
                   <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                    {invoice.supplyType} ({isInterstate ? 'IGST' : 'CGST + SGST'}) • {invoice.billingType}
+                    {invoice.supplyType} ({isInterstate ? 'IGST' : 'CGST + SGST'}) • {billAllocationLabel(invoice.billingType)}
                   </div>
                 </div>
                 <div>

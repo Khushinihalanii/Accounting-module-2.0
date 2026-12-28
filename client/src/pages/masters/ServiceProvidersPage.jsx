@@ -8,6 +8,7 @@ import Badge from '../../components/common/Badge.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
 import ServiceProviderFormModal from './ServiceProviderFormModal.jsx';
 import ServiceProviderDisplayModal from './ServiceProviderDisplayModal.jsx';
+import { PROVIDER_NAME_LABEL, providerName } from '../../utils/serviceProviderNames.js';
 
 export default function ServiceProvidersPage() {
   const { selectedCompany } = useCompany() || {};
@@ -130,7 +131,7 @@ export default function ServiceProvidersPage() {
                   <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Account Code</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>SPO Code</th>
-                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Service Provider Name</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>{PROVIDER_NAME_LABEL}</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>FPO Name</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Village</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Mobile</th>
@@ -144,7 +145,7 @@ export default function ServiceProvidersPage() {
                     <tr key={r._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                       <td style={{ padding: '0.65rem 0.75rem', fontFamily: 'monospace', fontWeight: 600 }}>{r.accountCode}</td>
                       <td style={{ padding: '0.65rem 0.75rem', fontFamily: 'monospace' }}>{r.spoCode}</td>
-                      <td style={{ padding: '0.65rem 0.75rem', fontWeight: 600, color: '#0f172a' }}>{r.serviceProviderName}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', fontWeight: 600, color: '#0f172a' }}>{providerName(r)}</td>
                       <td style={{ padding: '0.65rem 0.75rem', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.fpoName || '—'}</td>
                       <td style={{ padding: '0.65rem 0.75rem' }}>{r.villageCode ? `${r.villageCode} (${r.villageName})` : '—'}</td>
                       <td style={{ padding: '0.65rem 0.75rem' }}>{r.mobile || '—'}</td>

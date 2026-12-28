@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import sundryCreditorsApi from '../../api/sundryCreditors.js';
 import SundryCreditorFormModal from './SundryCreditorFormModal.jsx';
 import SundryCreditorDisplayModal from './SundryCreditorDisplayModal.jsx';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
 
 export default function SundryCreditorsPage() {
   const { selectedCompany } = useCompany();
@@ -145,7 +146,7 @@ export default function SundryCreditorsPage() {
                     <td>{row.partyType || '—'}</td>
                     <td>{row.mobile || '—'}</td>
                     <td>{row.generalLedgerId?.name || '—'}</td>
-                    <td>{row.billAllocationMethod || '—'}</td>
+                    <td>{billAllocationLabel(row.billAllocationMethod) || '—'}</td>
                     <td>
                       <span style={{
                         fontSize: '0.72rem', fontWeight: 700, padding: '2px 8px', borderRadius: '999px',

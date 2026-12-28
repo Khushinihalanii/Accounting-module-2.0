@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
+import { STORED_BILL_ALLOCATION_VALUES } from '../config/billAllocation.js';
 import {
   ACCOUNT_TYPES,
-  BILL_ALLOCATION_METHODS,
   GST_TYPES,
   MSME_STATUSES,
   CREDITOR_PARTY_TYPES,
@@ -118,7 +118,7 @@ const sundryCreditorSchema = new mongoose.Schema(
     },
     billAllocationMethod: {
       type: String,
-      enum: BILL_ALLOCATION_METHODS,
+      enum: [...STORED_BILL_ALLOCATION_VALUES],
       required: [true, 'Bill Allocation Method is required'],
     },
 

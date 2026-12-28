@@ -348,7 +348,7 @@ describe('Cash Receipt Load & Edit Workflow (AR Receipt Security)', () => {
     assert.equal(v.referenceNumber, 'INV-2026-099');
     assert.equal(v.referenceType, 'Against Sales Invoice');
     assert.equal(v.docValue, 2500);
-    assert.equal(v.allocationMethod, 'On Account (FIFO)');
+    assert.equal(v.allocationMethod, 'On Account');
     assert.equal(v.entries.length, 2);
     assert.equal(v.entries[0].ledger.name, 'Cash');
     assert.equal(v.entries[0].type, 'Dr');
@@ -416,7 +416,7 @@ describe('Cash Receipt Load & Edit Workflow (AR Receipt Security)', () => {
     assert.equal(replacement.status, 'posted');
     assert.equal(replacement.totalDebit, 4000);
     assert.equal(replacement.totalCredit, 4000);
-    assert.equal(replacement.allocationMethod, 'On Account (FIFO)');
+    assert.equal(replacement.allocationMethod, 'On Account');
 
     // Original voucher is cancelled with editHistory pointing to replacement
     const orig = await Voucher.findById(postedReceiptId).lean();

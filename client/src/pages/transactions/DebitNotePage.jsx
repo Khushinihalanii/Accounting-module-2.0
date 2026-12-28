@@ -14,6 +14,7 @@ import {
 import { listVoucherTypes } from '../../api/voucherTypes.js';
 import { listLedgers } from '../../api/ledgers.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
+import BillAllocationSection from '../../components/common/BillAllocationSection.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
 import {
@@ -112,6 +113,8 @@ export default function DebitNotePage() {
   const [loadedVoucherStatus, setLoadedVoucherStatus] = useState(null);
   const [loadedVoucherLabel, setLoadedVoucherLabel] = useState('');
   const [formKey, setFormKey] = useState(0);
+  const [loadedAllocation, setLoadedAllocation] = useState(null);
+  const [billAllocationData, setBillAllocationData] = useState(null);
   const rights = voucherRights(hasPermission, { voucherId: loadedVoucherId, status: loadedVoucherStatus });
 
   // Accounting Rows: In Debit Note (Accounts Payable), Row 1 is Dr (Creditor/Supplier) and Row 2 is Cr (Purchase Return/Expense)
@@ -311,6 +314,16 @@ export default function DebitNotePage() {
     },
   ];
 
+  // The party is the first debit row; its bills are settled by everything debited to it
+  const partyLedgerId = rows.find((r) => r.type === 'Dr')?.ledgerId || '';
+  const allocationParty = useMemo(
+    () => ledgers.find((l) => l._id === partyLedgerId) || partyLedgerId,
+    [ledgers, partyLedgerId]
+  );
+  const partyAmount = rows
+    .filter((r) => r.type === 'Dr' && r.ledgerId === partyLedgerId)
+    .reduce((sum, r) => sum + parseAmount(r.debit), 0);
+
   const clearGrid = () => {
     setRows(blankRows());
     setDocValue('');
@@ -503,6 +516,7 @@ export default function DebitNotePage() {
       setLoadedVoucherStatus(v.status);
       setLoadedVoucherLabel(describeVoucher(v));
       setIsManualNumberOverride(false);
+      setLoadedAllocation({ allocationMethod: v.allocationMethod, billAllocations: v.billAllocations || [] });
       setFormKey((key) => key + 1);
       setVoucherNumber(v.voucherNumber);
       setVoucherTypeId(v.voucherType?._id || v.voucherType || '');
@@ -558,6 +572,8 @@ export default function DebitNotePage() {
     setVoucherDate(todayInput());
     setRefDate(todayInput());
     setRows(blankRows());
+    setLoadedAllocation(null);
+    setBillAllocationData(null);
     setFormKey((key) => key + 1);
     renewIdempotencyKey();
     fetchVoucherNumber();
@@ -574,7 +590,7 @@ export default function DebitNotePage() {
       setMessage({ type: 'error', text: 'No active company selected. Please select a company.' });
       return;
     }
-    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows });
+    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows, allocation: billAllocationData });
     if (blocked) {
       setMessage({ type: 'error', text: blocked });
       return;
@@ -637,6 +653,8 @@ export default function DebitNotePage() {
         branch: effectiveBranchId,
         voucherType: voucherTypeId,
         party: partyRow.ledgerId,
+        allocationMethod: billAllocationData?.allocationMethod || 'None',
+        billAllocations: billAllocationData?.billAllocations || [],
         voucherNumber: voucherNumber.trim(),
         isManualNumberOverride: Boolean(isManualNumberOverride),
         date: voucherDate,
@@ -1492,6 +1510,21 @@ export default function DebitNotePage() {
               </tbody>
             </table>
           </div>
+        </div>
+
+        <div style={{ padding: '0 1.25rem 1.25rem' }}>
+          {/* Bill Allocation */}
+          <BillAllocationSection
+            key={formKey}
+            initialData={loadedAllocation}
+            party={allocationParty}
+            ledgers={ledgers}
+            partyType="Vendor"
+            voucherAmount={partyAmount}
+            voucherDate={voucherDate}
+            onChange={setBillAllocationData}
+            readOnly={rights.locked}
+          />
         </div>
 
         {/* SECTION C: Bottom Summary Section */}

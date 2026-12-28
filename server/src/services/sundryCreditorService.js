@@ -13,6 +13,7 @@ import {
   CREDITOR_ACCOUNT_SUB_TYPES,
   CREDITOR_PROFILE_MAPPINGS,
 } from '../config/erpDropdowns.js';
+import { normalizeBillAllocationMethod } from '../config/billAllocation.js';
 import {
   MASTER_CODE_CONFIG,
   previewNextCode,
@@ -191,7 +192,7 @@ async function validateAndNormalize(companyId, payload, { isUpdate = false, exis
   let tdsSection = trimStr(pick('tdsSection'));
   const profileMapping = trimStr(pick('profileMapping'));
   const generalLedgerIdRaw = pick('generalLedgerId', null) || null;
-  const billAllocationMethod = trimStr(pick('billAllocationMethod'));
+  const billAllocationMethod = normalizeBillAllocationMethod(pick('billAllocationMethod'));
 
   // Step 1 validation
   if (!partyType || !CREDITOR_PARTY_TYPES.includes(partyType)) errors.partyType = 'Select a valid Party Type.';

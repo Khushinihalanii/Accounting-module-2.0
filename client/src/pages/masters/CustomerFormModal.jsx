@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import BillAllocationMethodSelect from '../../components/common/BillAllocationMethodSelect.jsx';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { customersApi } from '../../api/customers.js';
 import { getCountryOptions, getStateOptions, getDistrictOptions } from '../../utils/geoMaster.js';
@@ -37,7 +38,6 @@ const STEPS = [
 
 const ACCOUNT_SUB_TYPES = ['Regular', 'Main Buyer', 'Sub-Buyer', 'Wholesale', 'Retail', 'Distributor', 'Corporate'];
 const MAPPING_TYPES = ['Trader', 'FPO', 'Both', 'Independent'];
-const BILL_METHODS = ['New Ref', 'Agst Ref', 'Advance', 'On Account'];
 const CHEQUE_STATUSES = ['Held', 'Deposited', 'Cleared', 'Returned', 'Cancelled'];
 
 function toDateInput(val) {
@@ -1003,10 +1003,7 @@ export default function CustomerFormModal({
               <h4 style={{ margin: 0, fontSize: '0.92rem', color: '#0f172a' }}>L. Bill Allocation Method</h4>
               <div style={{ maxWidth: 320 }}>
                 <label className="form-label">Bill Allocation Method <span style={{ color: '#dc2626' }}>*</span></label>
-                <select className="form-input" value={form.billAllocationMethod} onChange={(e) => setField('billAllocationMethod', e.target.value)}>
-                  <option value="">Select Method</option>
-                  {BILL_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
+                <BillAllocationMethodSelect value={form.billAllocationMethod} onChange={(method) => setField('billAllocationMethod', method)} placeholder="Select Method" />
                 <ErrText msg={errors.billAllocationMethod} />
               </div>
 

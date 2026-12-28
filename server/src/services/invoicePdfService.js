@@ -2,6 +2,7 @@ import PDFDocument from 'pdfkit';
 import Company from '../models/Company.js';
 import Ledger from '../models/Ledger.js';
 import { getReceivableInvoiceById } from './receivableInvoiceService.js';
+import { BILL_ALLOCATION, normalizeBillAllocationMethod } from '../config/billAllocation.js';
 
 function formatMoney(amount, symbol = 'Rs.') {
   const num = Number(amount) || 0;
@@ -234,7 +235,7 @@ export async function generateReceivableInvoicePdf(companyId, invoiceId) {
         ['Invoice Date', formatDate(invoice.invoiceDate)],
         ['Due Date', formatDate(invoice.dueDate)],
         ['Ref / PO No.', invoice.referenceNumber || '-'],
-        ['Billing Type', invoice.billingType || 'Bill-to-Bill'],
+        ['Bill Allocation', normalizeBillAllocationMethod(invoice.billingType) || BILL_ALLOCATION.AGAINST_BILL],
         ['Status', String(invoice.paymentStatus || invoice.status || 'Posted').toUpperCase()],
       ];
       let metaY = metaBoxY;

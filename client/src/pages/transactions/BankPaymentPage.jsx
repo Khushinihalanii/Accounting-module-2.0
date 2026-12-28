@@ -598,7 +598,7 @@ export default function BankPaymentPage() {
       setMessage({ type: 'error', text: 'No active company selected. Please select a company.' });
       return;
     }
-    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows });
+    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows, allocation: billAllocationData });
     if (blocked) {
       setMessage({ type: 'error', text: blocked });
       return;
@@ -681,8 +681,8 @@ export default function BankPaymentPage() {
         payFavour: payFavour.trim(),
         bankAccount: bankAccId || null,
         party: partyLedgerId || null,
-        allocationMethod: advanceTdsMeta ? 'On Account (FIFO)' : (billAllocationData?.allocationMethod || 'None'),
-        billAllocations: advanceTdsMeta ? [] : (billAllocationData?.billAllocations || []),
+        allocationMethod: advanceTdsMeta ? 'Advance' : billAllocationData?.allocationMethod || 'None',
+        billAllocations: billAllocationData?.billAllocations || [],
         advanceAdjustments: billAllocationData?.advanceAdjustments || [],
         ...(advanceTdsMeta
           ? {
@@ -1642,6 +1642,7 @@ export default function BankPaymentPage() {
             voucherDate={voucherDate}
             onChange={setBillAllocationData}
             readOnly={rights.locked}
+            fixedMethod={advanceTdsMeta ? 'Advance' : ''}
           />
         </div>
 
