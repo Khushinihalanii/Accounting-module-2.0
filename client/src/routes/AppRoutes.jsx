@@ -63,6 +63,9 @@ import DepartmentsPage from '../pages/masters/DepartmentsPage.jsx';
 import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
 import OperationalBatchesPage from '../pages/masters/OperationalBatchesPage.jsx';
 import InventoryMastersPage from '../pages/inventory/InventoryMastersPage.jsx';
+import GoodsReceiptListPage from '../pages/inventory/goodsReceipts/GoodsReceiptListPage.jsx';
+import GoodsReceiptFormPage from '../pages/inventory/goodsReceipts/GoodsReceiptFormPage.jsx';
+import GoodsReceiptDetailPage from '../pages/inventory/goodsReceipts/GoodsReceiptDetailPage.jsx';
 import BreederEntryPage from '../pages/breeder/BreederEntryPage.jsx';
 import BreederBreedsPage from '../pages/breeder/BreederBreedsPage.jsx';
 import BreederShedsPage from '../pages/breeder/BreederShedsPage.jsx';
@@ -497,6 +500,38 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission={['inventory_management.read', 'vouchers.read', 'ledgers.read']}>
               <InventoryMastersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="inventory/goods-receipts"
+          element={
+            <ProtectedRoute permission="purchasing.read">
+              <GoodsReceiptListPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="inventory/goods-receipts/new"
+          element={
+            <ProtectedRoute permission="purchasing.create">
+              <GoodsReceiptFormPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="inventory/goods-receipts/:id"
+          element={
+            <ProtectedRoute permission="purchasing.read">
+              <GoodsReceiptDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="inventory/goods-receipts/:id/edit"
+          element={
+            <ProtectedRoute permission="purchasing.update">
+              <GoodsReceiptFormPage />
             </ProtectedRoute>
           }
         />

@@ -165,6 +165,12 @@ const auditLogSchema = new mongoose.Schema(
         'HATCHERY_VACCINATION_PACKING_CORRECTED',
         'HATCHERY_DOC_DISPATCH_CREATED',
         'HATCHERY_DOC_DISPATCH_UPDATED',
+        'GRN_CREATED',
+        'GRN_UPDATED',
+        'GRN_SUBMITTED',
+        'GRN_APPROVED',
+        'GRN_REJECTED',
+        'GRN_CANCELLED',
       ],
     },
     targetType: {

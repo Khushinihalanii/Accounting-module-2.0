@@ -68,7 +68,7 @@ router.get(
 router.get(
   '/:companyId/branches',
   requireOperationalUser,
-  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read', ...BREEDER_READ_PERMISSIONS, ...HATCHERY_READ_PERMISSIONS),
+  requirePermission('branches.manage', 'companies.read', 'branches.read', 'ledgers.read', 'vouchers.read', 'purchasing.read', ...BREEDER_READ_PERMISSIONS, ...HATCHERY_READ_PERMISSIONS),
   listBranches
 );
 router.post('/:companyId/branches', requireOperationalUser, requirePermission('branches.manage'), createBranch);

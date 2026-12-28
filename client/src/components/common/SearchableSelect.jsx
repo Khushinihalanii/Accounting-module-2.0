@@ -18,6 +18,7 @@ export default function SearchableSelect({
   maxRenderedOptions = 150,
   minMenuWidth = null,
   allowCustom = false,
+  onSearchChange,
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -302,6 +303,7 @@ export default function SearchableSelect({
               onChange={(e) => {
                 setSearchQuery(e.target.value);
                 setHighlightedIndex(-1);
+                onSearchChange?.(e.target.value);
               }}
               placeholder={searchPlaceholder}
               style={{

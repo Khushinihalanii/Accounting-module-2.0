@@ -168,7 +168,7 @@ export async function getActiveSupplierDropdown(companyId, search = '') {
     filter.$or = [{ vendorName: rx }, { accountingCode: rx }, { vendorCode: rx }];
   }
   const rows = await Vendor.find(filter)
-    .select('_id vendorCode accountingCode vendorName supplierCategory linkedLedgerId billAllocationMethod tdsApplicable tdsSection')
+    .select('_id vendorCode accountingCode vendorName supplierCategory gstin linkedLedgerId billAllocationMethod tdsApplicable tdsSection')
     .sort({ vendorName: 1 })
     .limit(100)
     .lean();
@@ -180,6 +180,7 @@ export async function getActiveSupplierDropdown(companyId, search = '') {
     accountingCode: r.accountingCode || r.vendorCode,
     vendorName: r.vendorName,
     supplierCategory: r.supplierCategory || '',
+    gstin: r.gstin || '',
     linkedLedgerId: r.linkedLedgerId ? String(r.linkedLedgerId) : null,
     billAllocationMethod: normalizeBillAllocationMethod(r.billAllocationMethod),
     tdsApplicable: Boolean(r.tdsApplicable),

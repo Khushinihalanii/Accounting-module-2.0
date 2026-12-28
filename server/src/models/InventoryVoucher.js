@@ -1,5 +1,8 @@
 import mongoose from 'mongoose';
 
+/** Goods received from a supplier. Has its own approval workflow in goodsReceiptService.js. */
+export const GOODS_RECEIPT_TYPE = 'Goods Receipt Note';
+
 const inventoryVoucherItemSchema = new mongoose.Schema(
   {
     stockItem: {
@@ -49,8 +52,57 @@ const inventoryVoucherItemSchema = new mongoose.Schema(
     gstAmount: { type: Number, default: 0, min: 0 },
     totalAmount: { type: Number, default: 0 },
     narration: { type: String, trim: true, default: '', maxlength: [1000, 'Item narration cannot exceed 1000 characters'] },
+    // Goods Receipt Note rows only; `quantity` above holds the accepted quantity
+    hsnCode: { type: String, trim: true },
+    orderedQuantity: { type: Number, min: 0 },
+    receivedQuantity: { type: Number, min: 0 },
+    rejectedQuantity: { type: Number, min: 0 },
+    rejectionReason: { type: String, trim: true, maxlength: [300, 'Rejection reason cannot exceed 300 characters'] },
   },
   { _id: true }
+);
+
+const userRef = { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null };
+
+/** Supplier, transport and approval details of a Goods Receipt Note. Names are kept as they were at the time. */
+const goodsReceiptSchema = new mongoose.Schema(
+  {
+    supplier: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor', default: null },
+    supplierCode: { type: String, trim: true, default: '' },
+    supplierName: { type: String, trim: true, default: '' },
+    supplierGstin: { type: String, trim: true, default: '' },
+    supplierAddress: { type: String, trim: true, default: '' },
+    supplierInvoiceNumber: { type: String, trim: true, default: '' },
+    supplierInvoiceDate: { type: Date, default: null },
+    challanNumber: { type: String, trim: true, default: '' },
+    challanDate: { type: Date, default: null },
+    transporter: { type: mongoose.Schema.Types.ObjectId, ref: 'Transporter', default: null },
+    transporterName: { type: String, trim: true, default: '' },
+    vehicleNumber: { type: String, trim: true, uppercase: true, default: '' },
+    lrNumber: { type: String, trim: true, default: '' },
+    submittedBy: userRef,
+    submittedAt: { type: Date, default: null },
+    approvedBy: userRef,
+    approvedAt: { type: Date, default: null },
+    rejectedBy: userRef,
+    rejectedAt: { type: Date, default: null },
+    rejectionReason: { type: String, trim: true, default: '' },
+    cancelledBy: userRef,
+    history: [
+      {
+        _id: false,
+        action: {
+          type: String,
+          enum: ['created', 'edited', 'submitted', 'approved', 'rejected', 'cancelled'],
+          required: true,
+        },
+        by: userRef,
+        at: { type: Date, default: Date.now },
+        reason: { type: String, trim: true, default: '' },
+      },
+    ],
+  },
+  { _id: false }
 );
 
 const inventoryVoucherSchema = new mongoose.Schema(
@@ -87,6 +139,7 @@ const inventoryVoucherSchema = new mongoose.Schema(
         'Stock Adjustment',
         'Physical Stock Verification',
         'Stock Reconciliation',
+        GOODS_RECEIPT_TYPE,
       ],
       required: [true, 'Voucher type is required'],
       index: true,
@@ -147,7 +200,8 @@ const inventoryVoucherSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['draft', 'posted', 'cancelled'],
+      // pending_approval and rejected are used by Goods Receipt Notes only
+      enum: ['draft', 'pending_approval', 'rejected', 'posted', 'cancelled'],
       default: 'posted',
       index: true,
     },
@@ -196,6 +250,10 @@ const inventoryVoucherSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
+    },
+    goodsReceipt: {
+      type: goodsReceiptSchema,
+      default: undefined,
     },
   },
   {

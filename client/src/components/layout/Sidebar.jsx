@@ -51,6 +51,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
 import EnterpriseModulesMenu from './EnterpriseModulesMenu.jsx';
+import InventoryTransactionsMenu from './InventoryTransactionsMenu.jsx';
 import BreederSidebarMenu from './BreederSidebarMenu.jsx';
 import HatcherySidebarMenu from './HatcherySidebarMenu.jsx';
 
@@ -1179,6 +1180,9 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
             )}
           </div>
         )}
+
+        {/* Inventory Transactions (Goods Receipt Notes) */}
+        <InventoryTransactionsMenu accordion={accordion} />
 
         {/* Breeder Module (Integrated Operational Module) */}
         <BreederSidebarMenu accordion={accordion} />

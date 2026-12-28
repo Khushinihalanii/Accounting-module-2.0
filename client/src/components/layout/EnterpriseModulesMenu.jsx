@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Boxes,
-  ShoppingCart,
   Store,
   Factory,
   UsersRound,
@@ -25,12 +24,6 @@ const PLANNED_ENTERPRISE_MODULES = [
     label: 'Inventory Management',
     icon: Boxes,
     description: 'Stock items, warehouses, batches, stock transfers, and real-time valuation.',
-  },
-  {
-    id: 'purchasing',
-    label: 'Purchasing',
-    icon: ShoppingCart,
-    description: 'Purchase requisitions, RFQs, purchase orders, GRN, and supplier procurement workflows.',
   },
   {
     id: 'sales_distribution',

@@ -171,6 +171,34 @@ export async function removeStockMovements(filter) {
 }
 
 /**
+ * Takes posted movements back out of the item balances but keeps the rows, marked cancelled, as stock history.
+ * Balances and valuation read posted movements only. Undoes its own work if any part fails.
+ */
+export async function cancelStockMovements(filter) {
+  const movements = await StockMovement.find({ ...filter, status: 'posted' }).lean();
+  const cancelled = [];
+  try {
+    for (const mov of movements) {
+      const claim = await StockMovement.updateOne({ _id: mov._id, status: 'posted' }, { $set: { status: 'cancelled' } });
+      if (claim.modifiedCount !== 1) continue;
+      const entry = { mov, delta: mov.movementType === 'in' ? -mov.quantity : mov.quantity, moved: false };
+      cancelled.push(entry);
+      await StockItem.updateOne({ _id: mov.stockItem, company: mov.company }, { $inc: { currentStock: entry.delta } });
+      entry.moved = true;
+    }
+  } catch (err) {
+    for (const { mov, delta, moved } of cancelled) {
+      if (moved) {
+        await StockItem.updateOne({ _id: mov.stockItem, company: mov.company }, { $inc: { currentStock: -delta } });
+      }
+      await StockMovement.updateOne({ _id: mov._id }, { $set: { status: 'posted' } });
+    }
+    throw err;
+  }
+  return cancelled.length;
+}
+
+/**
  * Value of the stock in hand, excluding GST:
  * Weighted Average = average cost of everything received; FIFO = cost of the latest receipts;
  * Standard Cost, or no cost recorded yet = standard purchase rate, then opening rate.

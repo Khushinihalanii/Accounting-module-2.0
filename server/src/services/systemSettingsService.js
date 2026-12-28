@@ -127,8 +127,8 @@ export async function getFullSystemSettingsPayload() {
       return {
         id,
         name: m?.name || id,
-        category: 'Planned Modules',
-        comingSoon: true,
+        category: m?.category || 'Planned Modules',
+        comingSoon: Boolean(m?.comingSoon ?? true),
         description: m?.description || '',
       };
     }),
