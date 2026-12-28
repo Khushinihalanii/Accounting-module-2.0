@@ -512,7 +512,9 @@ export async function getAgeingReport(companyId, query = {}) {
               b.pendingAmount > 0 &&
               (statesAllocation || !b.isPaymentHold) &&
               ((alloc.billVoucher && b.voucherId && alloc.billVoucher.toString() === b.voucherId.toString()) ||
-                (alloc.billReference && b.refNumber.toLowerCase() === alloc.billReference.toLowerCase()))
+                (alloc.billReference && b.refNumber.toLowerCase() === alloc.billReference.toLowerCase()) ||
+                // The opening balance is saved on vouchers under its document number
+                (!b.voucherId && alloc.billReference && alloc.billReference === b.docNumber))
           );
           if (match && unapplied > 0) {
             const allocAmt = Math.min(unapplied, Math.min(alloc.allocatedAmount || unapplied, match.pendingAmount));

@@ -69,8 +69,8 @@ describe('Bill Allocation on vouchers', () => {
   let purchase;
   let serial = 0;
 
-  const ledger = (name, group) =>
-    Ledger.create({ company: company._id, name, code: `L${++serial}`, group: groups[group], openingBalance: 0 });
+  const ledger = (name, group, extra = {}) =>
+    Ledger.create({ company: company._id, name, code: `L${++serial}`, group: groups[group], openingBalance: 0, ...extra });
   const api = (method, path, body) =>
     request(app)[method](`/api/companies/${company._id}${path}`).set('Authorization', `Bearer ${token}`).send(body);
   const voucher = (type, party, entries, extra = {}) =>
@@ -270,6 +270,23 @@ describe('Bill Allocation on vouchers', () => {
     const fifo = await receipt(customer, 100, { allocationMethod: 'Auto (FIFO)' });
     assert.equal(fifo.body.data.voucher.allocationMethod, 'Against Bill');
     assert.equal(remaining(await position(customer), bill), 800);
+  });
+
+  test('a payment set against the opening balance clears it in both reports', async () => {
+    const vendor = await ledger('Opening Vendor', 'Sundry Creditors', { openingBalance: 800, openingBalanceType: 'Cr' });
+    const opening = (await position(vendor)).openBills[0];
+    assert.equal(opening.remainingAmount, 800);
+    await posted('Payment', vendor, [['Dr', vendor, 500], ['Cr', bank, 500]], {
+      date: '2026-06-12',
+      allocationMethod: 'Against Bill',
+      billAllocations: [{ billVoucher: null, billReference: opening.billReference, allocatedAmount: 500 }],
+    });
+    const pos = await position(vendor);
+    assert.deepEqual([pos.totalOutstanding, pos.totalAdvances], [300, 0]);
+    const res = await api('get', `/reports/ageing?ageingType=payable&asOfDate=${AS_OF}&partyId=${vendor._id}`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const totals = res.body.data.grandTotals;
+    assert.deepEqual([totals.totalPending, totals.totalAdvances], [300, 0]);
   });
 
   test('the ageing report opens, agrees with the outstanding and names the kind of unadjusted money', async () => {
