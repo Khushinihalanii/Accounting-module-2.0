@@ -1,4 +1,16 @@
 import mongoose from 'mongoose';
+import { GODOWN_TYPES } from '../config/erpDropdowns.js';
+
+const rentAgreementSchema = new mongoose.Schema(
+  {
+    fileName: { type: String, trim: true, maxlength: 200, default: '' },
+    mimeType: { type: String, trim: true, maxlength: 100, default: '' },
+    size: { type: Number, default: 0, min: 0 },
+    dataUrl: { type: String, default: '' },
+    uploadedAt: { type: Date, default: null },
+  },
+  { _id: false }
+);
 
 const warehouseSchema = new mongoose.Schema(
   {
@@ -27,11 +39,77 @@ const warehouseSchema = new mongoose.Schema(
       uppercase: true,
       maxlength: [30, 'Warehouse code cannot exceed 30 characters'],
     },
+    godownType: {
+      type: String,
+      trim: true,
+      enum: {
+        values: ['', ...GODOWN_TYPES],
+        message: `Godown Type must be one of: ${GODOWN_TYPES.join(', ')}`,
+      },
+      default: '',
+    },
+    fpoId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Fpo',
+      default: null,
+      index: true,
+    },
+    fpoCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+      maxlength: [30, 'FPO code cannot exceed 30 characters'],
+    },
+    fpoName: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [200, 'FPO name cannot exceed 200 characters'],
+    },
     address: {
       type: String,
       trim: true,
       default: '',
       maxlength: [300, 'Address cannot exceed 300 characters'],
+    },
+    country: {
+      type: String,
+      trim: true,
+      default: 'India',
+      maxlength: [100, 'Country cannot exceed 100 characters'],
+    },
+    state: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [100, 'State cannot exceed 100 characters'],
+    },
+    district: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [100, 'District cannot exceed 100 characters'],
+    },
+    pinCode: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [12, 'Pin code cannot exceed 12 characters'],
+    },
+    migrationNote: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Migration note cannot exceed 500 characters'],
+    },
+    isRented: {
+      type: Boolean,
+      default: false,
+    },
+    rentAgreement: {
+      type: rentAgreementSchema,
+      default: null,
     },
     isDefault: {
       type: Boolean,

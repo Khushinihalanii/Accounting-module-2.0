@@ -35,6 +35,17 @@ export const inventoryMastersApi = {
     const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
     return apiRequest(`/companies/${companyId}/inventory/warehouses/next-code${qs}`);
   },
+  getWarehouseFpoOptions: (companyId, opts = null) => {
+    const query = new URLSearchParams();
+    if (typeof opts === 'string' && opts) {
+      query.set('branchId', opts);
+    } else if (opts && typeof opts === 'object') {
+      if (opts.branchId) query.set('branchId', opts.branchId);
+      if (opts.fpoId) query.set('fpoId', opts.fpoId);
+    }
+    const qs = query.toString();
+    return apiRequest(`/companies/${companyId}/inventory/warehouses/fpo-options${qs ? `?${qs}` : ''}`);
+  },
   listWarehouses: (companyId, params = {}) => {
     const qs = new URLSearchParams(params).toString();
     return apiRequest(`/companies/${companyId}/inventory/warehouses${qs ? `?${qs}` : ''}`);

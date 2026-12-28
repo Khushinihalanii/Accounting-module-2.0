@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Boxes,
   ShoppingCart,
   Store,
   Factory,
@@ -20,12 +19,6 @@ import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
 import './EnterpriseModulesMenu.css';
 
 const PLANNED_ENTERPRISE_MODULES = [
-  {
-    id: 'inventory_management',
-    label: 'Inventory Management',
-    icon: Boxes,
-    description: 'Stock items, warehouses, batches, stock transfers, and real-time valuation.',
-  },
   {
     id: 'purchasing',
     label: 'Purchasing',

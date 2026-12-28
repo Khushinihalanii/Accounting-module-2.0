@@ -69,3 +69,5 @@ export const NOMINEE_RELATIONSHIPS = [
   'Sister',
   'Other',
 ];
+
+export const GODOWN_TYPES = ['Main Godown', 'Sub Godown', 'Village Godown'];

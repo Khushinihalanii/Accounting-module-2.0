@@ -8,6 +8,8 @@ import Ledger from '../models/Ledger.js';
 import AccountingGroup from '../models/AccountingGroup.js';
 import Branch from '../models/Branch.js';
 import Company from '../models/Company.js';
+import Fpo from '../models/Fpo.js';
+import FpoBranchMapping from '../models/FpoBranchMapping.js';
 import InventoryVoucher from '../models/InventoryVoucher.js';
 import Voucher from '../models/Voucher.js';
 import BreederShedFeedDetail from '../models/BreederShedFeedDetail.js';
@@ -16,6 +18,14 @@ import BreederUnitConfig from '../models/BreederUnitConfig.js';
 import HatcheryConfig from '../models/HatcheryConfig.js';
 import OperationalBatch from '../models/OperationalBatch.js';
 import { escapeRegex } from '../utils/regex.js';
+import {
+  assertDocumentBranchAccess,
+  getUserBranchAuthContext,
+  validateAndAuthorizeBranch,
+  validateCompanyBranch,
+} from '../utils/branchAccess.js';
+import { PIN_CODE_REGEX } from '../utils/branchProfileUtils.js';
+import { GODOWN_TYPES } from '../config/erpDropdowns.js';
 import { seedCompanyGstLedgers } from './ledgerService.js';
 import {
   applyStockMovements,
@@ -34,11 +44,10 @@ import {
 
 /**
  * Seed standard Inventory Masters for a company:
- * - Categories (e.g. Footwear & Shoes, Accessories)
- * - Units of Measurement (PCS, PRS, BOX, NOS)
+ * - Units of Measurement (PCS, PRS, BOX, NOS, KGS)
  * - Default Warehouse (Main Godown)
  * - Purchase & Sales Trading Ledgers
- * - Initial Stock Items with opening stock for immediate testing
+ * - Optional Initial Stock Items (no legacy Footwear/Accessories/General demo categories)
  */
 export async function seedCompanyInventoryMasters(companyId, { seedDemoItems = true } = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
@@ -132,24 +141,8 @@ export async function seedCompanyInventoryMasters(companyId, { seedDemoItems = t
     uomMap.set(u.symbol, doc);
   }
 
-  // 5. Seed Standard Item Categories
-  const defaultCategories = [
-    { name: 'Footwear & Shoes', code: 'CAT-FOOTWEAR', description: 'Formal, Casual and Sports Footwear' },
-    { name: 'Accessories & Polish', code: 'CAT-ACC', description: 'Shoe Polish, Brushes, Laces & Socks' },
-    { name: 'General Merchandise', code: 'CAT-GEN', description: 'General retail items' },
-  ];
-
-  const catMap = new Map();
-  for (const c of defaultCategories) {
-    let doc = await ItemCategory.findOne({ company: compId, name: c.name });
-    if (!doc) {
-      doc = await ItemCategory.create({ company: compId, ...c });
-    }
-    catMap.set(c.name, doc);
-  }
-
-  // 6. Seed Default Warehouses / Godowns (attached to branches if branch exists)
-  const branch = await Branch.findOne({ company: compId, isActive: true });
+  // 5. Seed Default Warehouses / Godowns (attached to branches if branch exists)
+  const branch = await Branch.findOne({ company: compId, status: 'active' });
   let defaultWarehouse = await Warehouse.findOne({ company: compId, isDefault: true });
   if (!defaultWarehouse) {
     defaultWarehouse = await Warehouse.create({
@@ -163,15 +156,14 @@ export async function seedCompanyInventoryMasters(companyId, { seedDemoItems = t
     });
   }
 
-  // 7. Seed Initial Stock Items (e.g. for Aakash Boot House)
-  const footwearCat = catMap.get('Footwear & Shoes');
+  // 6. Seed Initial Stock Items (optional demo items; never recreate removed legacy categories)
   const pairsUom = uomMap.get('PRS') || uomMap.get('PCS');
 
   const defaultItems = [
     {
       name: 'Leather Formal Shoes (Black)',
       code: 'SKU-SHOE-001',
-      category: footwearCat?._id || null,
+      category: null,
       uom: pairsUom?._id || null,
       hsnCode: '6403',
       gstRate: 18,
@@ -187,7 +179,7 @@ export async function seedCompanyInventoryMasters(companyId, { seedDemoItems = t
     {
       name: 'Sports Running Shoes (Blue)',
       code: 'SKU-SHOE-002',
-      category: footwearCat?._id || null,
+      category: null,
       uom: pairsUom?._id || null,
       hsnCode: '6404',
       gstRate: 12,
@@ -203,7 +195,7 @@ export async function seedCompanyInventoryMasters(companyId, { seedDemoItems = t
     {
       name: 'Casual Canvas Sneakers',
       code: 'SKU-SHOE-003',
-      category: footwearCat?._id || null,
+      category: null,
       uom: pairsUom?._id || null,
       hsnCode: '6404',
       gstRate: 12,
@@ -254,7 +246,11 @@ export async function getInventoryMasters(companyId, branchId = null) {
       .lean(),
     ItemCategory.find({ company: compId, status: 'active' }).sort({ name: 1 }).lean(),
     UnitOfMeasurement.find({ company: compId, status: 'active' }).sort({ symbol: 1 }).lean(),
-    Warehouse.find({ company: compId, status: 'active' }).populate('branch', 'name code').sort({ isDefault: -1, name: 1 }).lean(),
+    Warehouse.find({ company: compId, status: 'active' })
+      .populate('branch', 'name code district state country pinCode fpoId fpoCode fpoName')
+      .populate('fpoId', 'fpoCode fpoName status')
+      .sort({ isDefault: -1, name: 1 })
+      .lean(),
     Ledger.find({
       company: compId,
       accountType: { $in: ['Customer', 'Vendor', 'Cash', 'Bank'] },
@@ -879,29 +875,595 @@ async function assertMasterUnused(label, checks) {
   }
 }
 
-// --- 1. WAREHOUSE / GODOWN (Unit-Wise: {UNITPREFIX}-WH-001 or WH-001) ---
-export async function getNextWarehouseCode(companyId, branchId = null) {
+// --- 1. WAREHOUSE / GODOWN (Org-Wide: GDN-0001) ---
+const WAREHOUSE_BRANCH_POPULATE = 'name code district state country pinCode officeAddress address fpoId fpoCode fpoName';
+const WAREHOUSE_FPO_POPULATE = 'fpoCode fpoName status';
+const MAX_RENT_AGREEMENT_BYTES = 1.5 * 1024 * 1024;
+const ALLOWED_AGREEMENT_DATA_URI = /^data:(application\/pdf|image\/png|image\/jpeg|image\/jpg);base64,([A-Za-z0-9+/=\s]+)$/i;
+
+function validationError(message, code = 'VALIDATION_ERROR', statusCode = 400) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  err.code = code;
+  return err;
+}
+
+function normalizeNullableId(val) {
+  if (val === undefined || val === null) return null;
+  if (typeof val === 'object' && val._id) return String(val._id).trim() || null;
+  const str = String(val).trim();
+  if (!str || str === 'null' || str === 'undefined') return null;
+  return str;
+}
+
+async function resolveVerifiedFpoById(companyId, fpoId, { allowInactiveId = null } = {}) {
+  if (!mongoose.Types.ObjectId.isValid(fpoId)) {
+    throw validationError('Invalid FPO reference format.');
+  }
+
+  const fpo = await Fpo.findById(fpoId).select('_id fpoCode fpoName status company').lean();
+  if (!fpo) {
+    const isCompanyId = await Company.exists({ _id: fpoId });
+    if (isCompanyId) {
+      throw validationError(
+        'A Company ID cannot be stored as fpoId. Select a verified FPO Master record.'
+      );
+    }
+    throw validationError('Selected FPO was not found in FPO Master.', 'NOT_FOUND', 404);
+  }
+
+  if (fpo.company && String(fpo.company) !== String(companyId)) {
+    throw validationError('Selected FPO belongs to a different company.', 'FORBIDDEN', 403);
+  }
+
+  const isSameExistingFpo = allowInactiveId && String(fpo._id) === String(allowInactiveId);
+  if (!isSameExistingFpo && fpo.status !== 'active') {
+    throw validationError(
+      `FPO "${fpo.fpoName}" (${fpo.fpoCode}) is inactive and cannot be selected.`,
+      'FPO_INACTIVE',
+      400
+    );
+  }
+
+  return fpo;
+}
+
+async function getActiveBranchMappedFpos(companyId, branchId) {
+  if (!branchId) return [];
+  const rows = await FpoBranchMapping.find({
+    company_id: companyId,
+    branch_id: branchId,
+    status: 'active',
+  })
+    .populate('fpo_id', '_id fpoCode fpoName status company')
+    .sort({ is_primary: -1, effective_from: 1 })
+    .lean();
+
+  const seen = new Set();
+  const mapped = [];
+  for (const row of rows) {
+    const fpo = row.fpo_id;
+    if (!fpo || fpo.status !== 'active') continue;
+    if (fpo.company && String(fpo.company) !== String(companyId)) continue;
+    const key = String(fpo._id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    mapped.push({
+      _id: fpo._id,
+      fpoCode: fpo.fpoCode,
+      fpoName: fpo.fpoName,
+      status: fpo.status,
+      isPrimary: Boolean(row.is_primary),
+      source: 'fpo_branch_mapping',
+    });
+  }
+  return mapped;
+}
+
+function serializeBranchSummary(branchDoc) {
+  return {
+    _id: branchDoc._id,
+    code: branchDoc.code,
+    name: branchDoc.name,
+    address: branchDoc.officeAddress || branchDoc.address || '',
+    country: branchDoc.country || 'India',
+    state: branchDoc.state || '',
+    district: branchDoc.district || branchDoc.city || '',
+    pinCode: branchDoc.pinCode || '',
+  };
+}
+
+async function getBranchesLinkedToFpo(companyId, fpoId, actorReq = null) {
+  const cleanFpoId = normalizeNullableId(fpoId);
+  if (!cleanFpoId || !mongoose.Types.ObjectId.isValid(cleanFpoId)) return [];
+
+  const branchQuery = { company: companyId, status: 'active' };
+  if (actorReq) {
+    const branchCtx = getUserBranchAuthContext(actorReq);
+    if (!branchCtx.canAccessAllBranches) {
+      branchQuery._id = { $in: branchCtx.allowedBranchIds };
+    }
+  }
+
+  const [mappingRows, allActiveBranches] = await Promise.all([
+    FpoBranchMapping.find({
+      company_id: companyId,
+      fpo_id: cleanFpoId,
+      status: 'active',
+    })
+      .select('branch_id')
+      .lean(),
+    Branch.find(branchQuery)
+      .select('_id code name officeAddress address country state district city pinCode fpoId')
+      .sort({ code: 1 })
+      .lean(),
+  ]);
+
+  const mappedBranchIds = new Set(mappingRows.map((m) => String(m.branch_id)));
+  return allActiveBranches
+    .filter((b) => mappedBranchIds.has(String(b._id)) || (b.fpoId && String(b.fpoId) === String(cleanFpoId)))
+    .map(serializeBranchSummary);
+}
+
+async function isBranchLinkedToFpo(companyId, branchDoc, fpoId) {
+  if (!branchDoc || !fpoId) return false;
+  if (branchDoc.fpoId && String(branchDoc.fpoId) === String(fpoId)) {
+    return true;
+  }
+  const mappingExists = await FpoBranchMapping.exists({
+    company_id: companyId,
+    fpo_id: fpoId,
+    branch_id: branchDoc._id,
+    status: 'active',
+  });
+  return Boolean(mappingExists);
+}
+
+function validateAndNormalizeRentAgreement(rawAgreement, isRented, strictGodownValidation) {
+  if (!isRented) {
+    return null;
+  }
+
+  if (!rawAgreement || typeof rawAgreement !== 'object') {
+    if (strictGodownValidation) {
+      throw validationError('Godown Rent Agreement is mandatory when the Godown is rented.');
+    }
+    return null;
+  }
+
+  const fileName = String(rawAgreement.fileName || '').trim();
+  const dataUrl = String(rawAgreement.dataUrl || '').trim();
+  const mimeType = String(rawAgreement.mimeType || '').trim().toLowerCase();
+
+  if (!fileName || !dataUrl) {
+    if (strictGodownValidation) {
+      throw validationError('Godown Rent Agreement is mandatory when the Godown is rented.');
+    }
+    return null;
+  }
+
+  const uriMatch = ALLOWED_AGREEMENT_DATA_URI.exec(dataUrl);
+  if (!uriMatch) {
+    throw validationError('Godown Rent Agreement must be a valid PDF, PNG, JPG, or JPEG file.');
+  }
+
+  const base64Body = uriMatch[2].replace(/\s+/g, '');
+  const decodedBytes = Math.floor((base64Body.length * 3) / 4);
+  if (decodedBytes > MAX_RENT_AGREEMENT_BYTES) {
+    throw validationError('Godown Rent Agreement file size must not exceed 1.5 MB.');
+  }
+
+  const resolvedMime = mimeType || uriMatch[1].toLowerCase();
+  const parsedDate = rawAgreement.uploadedAt ? new Date(rawAgreement.uploadedAt) : new Date();
+  const uploadedAt = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+
+  return {
+    fileName: fileName.slice(0, 200),
+    mimeType: resolvedMime,
+    size: Number(rawAgreement.size) > 0 ? Number(rawAgreement.size) : decodedBytes,
+    dataUrl,
+    uploadedAt,
+  };
+}
+
+export async function getWarehouseFpoOptions(companyId, opts = null) {
+  const isObj = opts && typeof opts === 'object' && !Array.isArray(opts);
+  const branchId = isObj ? opts.branchId : opts;
+  const fpoId = isObj ? opts.fpoId : null;
+  const actorReq = isObj ? opts.actorReq : null;
+
+  const cleanBranchId = normalizeNullableId(branchId);
+  const cleanFpoId = normalizeNullableId(fpoId);
+  let branchDoc = null;
+  let mappedFpos = [];
+  let branchMasterFpo = null;
+
+  if (cleanBranchId) {
+    branchDoc = await validateCompanyBranch(companyId, cleanBranchId);
+    mappedFpos = await getActiveBranchMappedFpos(companyId, branchDoc._id);
+
+    if (branchDoc.fpoId && mongoose.Types.ObjectId.isValid(branchDoc.fpoId)) {
+      const fpo = await Fpo.findById(branchDoc.fpoId)
+        .select('_id fpoCode fpoName status company')
+        .lean();
+      if (fpo && fpo.status === 'active' && (!fpo.company || String(fpo.company) === String(companyId))) {
+        branchMasterFpo = {
+          _id: fpo._id,
+          fpoCode: fpo.fpoCode,
+          fpoName: fpo.fpoName,
+          status: fpo.status,
+          isPrimary: false,
+          source: 'branch_fpo_master',
+        };
+      }
+    }
+  }
+
+  const branchQuery = { company: companyId, status: 'active' };
+  if (actorReq) {
+    const branchCtx = getUserBranchAuthContext(actorReq);
+    if (!branchCtx.canAccessAllBranches) {
+      branchQuery._id = { $in: branchCtx.allowedBranchIds };
+    }
+  }
+
+  const [companyFpos, activeBranches, activeMappings] = await Promise.all([
+    Fpo.find({
+      status: 'active',
+      $or: [{ company: null }, { company: companyId }],
+    })
+      .select('_id fpoCode fpoName status')
+      .sort({ fpoCode: 1 })
+      .lean(),
+    Branch.find(branchQuery)
+      .select('_id code name officeAddress address country state district city pinCode fpoId')
+      .sort({ code: 1 })
+      .lean(),
+    FpoBranchMapping.find({ company_id: companyId, status: 'active' })
+      .select('fpo_id branch_id')
+      .lean(),
+  ]);
+
+  const fpos = companyFpos.map((f) => ({
+    _id: f._id,
+    fpoCode: f.fpoCode,
+    fpoName: f.fpoName,
+    status: f.status,
+  }));
+
+  const fpoIdSet = new Set(fpos.map((f) => String(f._id)));
+  const branchById = new Map(activeBranches.map((b) => [String(b._id), serializeBranchSummary(b)]));
+  const branchesByFpo = {};
+  for (const f of fpos) {
+    branchesByFpo[String(f._id)] = [];
+  }
+
+  const seenPerFpo = new Map();
+  const addBranchToFpo = (targetFpoId, bId) => {
+    const fKey = String(targetFpoId);
+    const bKey = String(bId);
+    if (!fpoIdSet.has(fKey) || !branchById.has(bKey)) return;
+    if (!seenPerFpo.has(fKey)) seenPerFpo.set(fKey, new Set());
+    const set = seenPerFpo.get(fKey);
+    if (set.has(bKey)) return;
+    set.add(bKey);
+    branchesByFpo[fKey].push(branchById.get(bKey));
+  };
+
+  for (const m of activeMappings) {
+    addBranchToFpo(m.fpo_id, m.branch_id);
+  }
+  for (const b of activeBranches) {
+    if (b.fpoId && fpoIdSet.has(String(b.fpoId))) {
+      addBranchToFpo(b.fpoId, b._id);
+    }
+  }
+
+  let resolutionMode = 'no_fpo_master_link';
+  let options = [];
+  let defaultFpo = null;
+
+  if (mappedFpos.length === 1) {
+    resolutionMode = 'single_mapping';
+    options = mappedFpos;
+    defaultFpo = mappedFpos[0];
+  } else if (mappedFpos.length > 1) {
+    resolutionMode = 'multiple_mappings';
+    options = mappedFpos;
+    defaultFpo = null;
+  } else if (branchMasterFpo) {
+    resolutionMode = 'branch_fpo_master';
+    options = [branchMasterFpo];
+    defaultFpo = branchMasterFpo;
+  } else {
+    options = fpos.map((f) => ({
+      ...f,
+      isPrimary: false,
+      source: 'company_fpo_master',
+    }));
+  }
+
+  const branches = cleanFpoId
+    ? branchesByFpo[cleanFpoId] || (await getBranchesLinkedToFpo(companyId, cleanFpoId, actorReq))
+    : [];
+
+  return {
+    fpos,
+    branchesByFpo,
+    branches,
+    branch: branchDoc ? serializeBranchSummary(branchDoc) : null,
+    resolutionMode,
+    requiresSelection: resolutionMode === 'multiple_mappings',
+    options,
+    defaultFpo,
+  };
+}
+
+async function resolveWarehouseFpoFields({
+  companyId,
+  branchDoc,
+  incomingFpoId,
+  hasFpoIdKey,
+  strictGodownValidation,
+  existingWarehouse = null,
+  branchChanged = false,
+}) {
+  const existingFpoId = existingWarehouse?.fpoId ? String(existingWarehouse.fpoId) : null;
+  const requestedFpoId = normalizeNullableId(incomingFpoId);
+  const fpoChanged = hasFpoIdKey && requestedFpoId !== existingFpoId;
+  const mappedFpos = branchDoc ? await getActiveBranchMappedFpos(companyId, branchDoc._id) : [];
+
+  if (requestedFpoId) {
+    const fpo = await resolveVerifiedFpoById(companyId, requestedFpoId, {
+      allowInactiveId: existingFpoId,
+    });
+
+    if (mappedFpos.length > 0 && (!existingWarehouse || fpoChanged || branchChanged)) {
+      const isMapped = mappedFpos.some((m) => String(m._id) === String(fpo._id));
+      if (!isMapped) {
+        throw validationError(
+          'Selected FPO is not actively mapped to the selected Branch in FPO Branch Mapping.'
+        );
+      }
+    }
+
+    return {
+      fpoId: fpo._id,
+      fpoCode: (fpo.fpoCode || '').trim().toUpperCase(),
+      fpoName: (fpo.fpoName || '').trim(),
+    };
+  }
+
+  // Explicitly cleared or not supplied
+  if (!branchDoc) {
+    return { fpoId: null, fpoCode: '', fpoName: '' };
+  }
+
+  if (mappedFpos.length === 1) {
+    if (hasFpoIdKey && requestedFpoId === null && strictGodownValidation) {
+      throw validationError('FPO selection is required for the selected Branch.');
+    }
+    return {
+      fpoId: mappedFpos[0]._id,
+      fpoCode: mappedFpos[0].fpoCode,
+      fpoName: mappedFpos[0].fpoName,
+    };
+  }
+
+  if (mappedFpos.length > 1) {
+    if (strictGodownValidation) {
+      throw validationError(
+        'Selected Branch has multiple active FPO mappings. Please select an FPO.'
+      );
+    }
+    return { fpoId: null, fpoCode: '', fpoName: '' };
+  }
+
+  // Check if Branch has a verified FPO Master reference (ignore legacy Company IDs)
+  if (branchDoc.fpoId && mongoose.Types.ObjectId.isValid(branchDoc.fpoId)) {
+    const fpo = await Fpo.findById(branchDoc.fpoId).select('_id fpoCode fpoName status company').lean();
+    if (fpo && (!fpo.company || String(fpo.company) === String(companyId))) {
+      const sameExisting = existingFpoId && String(fpo._id) === existingFpoId;
+      if (fpo.status === 'active' || sameExisting) {
+        if (hasFpoIdKey && requestedFpoId === null && strictGodownValidation) {
+          throw validationError('FPO selection is required for the selected Branch.');
+        }
+        return {
+          fpoId: fpo._id,
+          fpoCode: (fpo.fpoCode || '').trim().toUpperCase(),
+          fpoName: (fpo.fpoName || '').trim(),
+        };
+      }
+    }
+  }
+
+  return { fpoId: null, fpoCode: '', fpoName: '' };
+}
+
+function validateAndNormalizeWarehouseFields({
+  isCreate,
+  strictGodownValidation,
+  data,
+  existing = null,
+  effectiveBranchId = null,
+  effectiveFpoId = null,
+}) {
+  const hasKey = (k) => Object.prototype.hasOwnProperty.call(data, k) && data[k] !== undefined;
+
+  const address = hasKey('address')
+    ? String(data.address || '').trim()
+    : isCreate
+      ? ''
+      : existing?.address || '';
+  const godownType = hasKey('godownType')
+    ? String(data.godownType || '').trim()
+    : isCreate
+      ? ''
+      : existing?.godownType || '';
+  const country = hasKey('country')
+    ? String(data.country || '').trim()
+    : isCreate
+      ? 'India'
+      : existing?.country || 'India';
+  const state = hasKey('state') || hasKey('stateName')
+    ? String(hasKey('state') ? data.state || '' : data.stateName || '').trim()
+    : isCreate
+      ? ''
+      : existing?.state || '';
+  const district = hasKey('district')
+    ? String(data.district || '').trim()
+    : isCreate
+      ? ''
+      : existing?.district || '';
+  const pinCode = hasKey('pinCode') || hasKey('pincode')
+    ? String(hasKey('pinCode') ? data.pinCode || '' : data.pincode || '').trim()
+    : isCreate
+      ? ''
+      : existing?.pinCode || '';
+  const migrationNote = hasKey('migrationNote')
+    ? String(data.migrationNote || '').trim()
+    : isCreate
+      ? ''
+      : existing?.migrationNote || '';
+  const isRented = hasKey('isRented')
+    ? Boolean(data.isRented)
+    : isCreate
+      ? false
+      : Boolean(existing?.isRented);
+  const rawAgreement = hasKey('rentAgreement')
+    ? data.rentAgreement
+    : isCreate
+      ? null
+      : existing?.rentAgreement || null;
+
+  if (godownType && !GODOWN_TYPES.includes(godownType)) {
+    throw validationError(`Godown Type must be one of: ${GODOWN_TYPES.join(', ')}.`);
+  }
+
+  if (pinCode && !PIN_CODE_REGEX.test(pinCode)) {
+    throw validationError('Pin Code must be exactly 6 numeric digits.');
+  }
+
+  const isLegacyUnassignedEdit =
+    !isCreate && !existing?.branch && !existing?.fpoId && !effectiveBranchId && !effectiveFpoId;
+
+  if (strictGodownValidation) {
+    if (!effectiveFpoId && !isLegacyUnassignedEdit) {
+      throw validationError('FPO Code is required.');
+    }
+    if (!effectiveBranchId && !isLegacyUnassignedEdit) {
+      throw validationError('Branch Code is required.');
+    }
+    if ((!isLegacyUnassignedEdit || hasKey('godownType')) && !godownType) {
+      throw validationError('Godown Type is required.');
+    }
+    if (!address) {
+      throw validationError('Address is required.');
+    }
+
+    const requireGeoFields =
+      isCreate ||
+      !isLegacyUnassignedEdit ||
+      hasKey('country') ||
+      hasKey('state') ||
+      hasKey('stateName') ||
+      hasKey('district') ||
+      hasKey('pinCode') ||
+      hasKey('pincode');
+
+    if (requireGeoFields) {
+      if (!country) throw validationError('Country is required.');
+      if (!state) throw validationError('State Name is required.');
+      if (!district) throw validationError('District is required.');
+      if (!pinCode || !PIN_CODE_REGEX.test(pinCode)) {
+        throw validationError('Pin Code is required and must be exactly 6 numeric digits.');
+      }
+    }
+  }
+
+  const rentAgreement = validateAndNormalizeRentAgreement(
+    rawAgreement,
+    isRented,
+    strictGodownValidation
+  );
+
+  return {
+    address,
+    godownType,
+    country: country || 'India',
+    state,
+    district,
+    pinCode,
+    migrationNote,
+    isRented,
+    rentAgreement,
+  };
+}
+
+export async function getNextWarehouseCode(companyId) {
   const result = await previewNextCode({
     companyId,
-    branchId: branchId || null,
+    branchId: null,
     ...MASTER_CODE_CONFIG.Warehouse,
     model: Warehouse,
   });
   return result.code;
 }
 
-export async function createWarehouse(companyId, data, userId = null) {
+export async function createWarehouse(companyId, data, userId = null, actorReq = null) {
   const name = (data.name || '').trim();
   if (!name) {
-    const err = new Error('Warehouse name is required.');
-    err.statusCode = 400;
-    err.code = 'VALIDATION_ERROR';
-    throw err;
+    throw validationError('Godown Name is required.');
   }
 
-  await assertUniqueMasterName(Warehouse, companyId, name, 'Warehouse');
+  await assertUniqueMasterName(Warehouse, companyId, name, 'Godown');
 
-  const branchId = data.branch || data.branchId || null;
+  const branchId = normalizeNullableId(data.branch !== undefined ? data.branch : data.branchId);
+  const strictGodownValidation = data.strictGodownValidation === true;
+
+  let branchDoc = null;
+  if (branchId) {
+    branchDoc = actorReq
+      ? await validateAndAuthorizeBranch(actorReq, companyId, branchId, {
+          requireActive: true,
+          actionLabel: 'create a godown for',
+        })
+      : await validateCompanyBranch(companyId, branchId, { requireActive: true });
+  } else if (actorReq) {
+    const branchCtx = getUserBranchAuthContext(actorReq);
+    if (!branchCtx.canAccessAllBranches) {
+      throw validationError(
+        'Access denied. Only administrators with all-branch access can create unassigned central godowns.',
+        'FORBIDDEN',
+        403
+      );
+    }
+  }
+
+  const hasFpoIdKey = Object.prototype.hasOwnProperty.call(data, 'fpoId');
+  const fpoFields = await resolveWarehouseFpoFields({
+    companyId,
+    branchDoc,
+    incomingFpoId: data.fpoId,
+    hasFpoIdKey,
+    strictGodownValidation,
+  });
+
+  if (strictGodownValidation && branchDoc && fpoFields.fpoId) {
+    const linked = await isBranchLinkedToFpo(companyId, branchDoc, fpoFields.fpoId);
+    if (!linked) {
+      throw validationError('Selected Branch does not belong to the selected FPO.');
+    }
+  }
+
+  const normalizedFields = validateAndNormalizeWarehouseFields({
+    isCreate: true,
+    strictGodownValidation,
+    data,
+    effectiveBranchId: branchId,
+    effectiveFpoId: fpoFields.fpoId,
+  });
+
   const saved = await saveWithCodeRetry(
     async (assignedCode) => {
       const doc = new Warehouse({
@@ -909,7 +1471,18 @@ export async function createWarehouse(companyId, data, userId = null) {
         branch: branchId || null,
         name,
         code: assignedCode,
-        address: (data.address || '').trim(),
+        godownType: normalizedFields.godownType,
+        fpoId: fpoFields.fpoId,
+        fpoCode: fpoFields.fpoCode,
+        fpoName: fpoFields.fpoName,
+        address: normalizedFields.address,
+        country: normalizedFields.country,
+        state: normalizedFields.state,
+        district: normalizedFields.district,
+        pinCode: normalizedFields.pinCode,
+        migrationNote: normalizedFields.migrationNote,
+        isRented: normalizedFields.isRented,
+        rentAgreement: normalizedFields.rentAgreement,
         isDefault: Boolean(data.isDefault),
         status: data.status === 'inactive' ? 'inactive' : 'active',
         createdBy: userId,
@@ -920,56 +1493,141 @@ export async function createWarehouse(companyId, data, userId = null) {
     () =>
       allocateNextCode({
         companyId,
-        branchId: branchId || null,
+        branchId: null,
         ...MASTER_CODE_CONFIG.Warehouse,
         model: Warehouse,
       })
   );
 
-  return Warehouse.findById(saved._id).populate('branch', 'name code').lean();
+  return Warehouse.findById(saved._id)
+    .populate('branch', WAREHOUSE_BRANCH_POPULATE)
+    .populate('fpoId', WAREHOUSE_FPO_POPULATE)
+    .lean();
 }
 
-export async function updateWarehouse(companyId, warehouseId, data, userId = null) {
+export async function updateWarehouse(companyId, warehouseId, data, userId = null, actorReq = null) {
   const existing = await Warehouse.findOne({ _id: warehouseId, company: companyId });
   if (!existing) {
-    const err = new Error('Warehouse not found.');
-    err.statusCode = 404;
-    err.code = 'NOT_FOUND';
-    throw err;
+    throw validationError('Godown not found.', 'NOT_FOUND', 404);
   }
 
-  assertCodeImmutable(existing.code, data.code, 'Warehouse');
+  if (actorReq) {
+    assertDocumentBranchAccess(actorReq, existing, 'update godowns for');
+  }
+
+  assertCodeImmutable(existing.code, data.code, 'Godown');
 
   if (data.name !== undefined) {
     const nm = (data.name || '').trim();
     if (!nm) {
-      const err = new Error('Warehouse name is required.');
-      err.statusCode = 400;
-      err.code = 'VALIDATION_ERROR';
-      throw err;
+      throw validationError('Godown Name is required.');
     }
-    if (nm !== existing.name) await assertUniqueMasterName(Warehouse, companyId, nm, 'Warehouse', existing._id);
+    if (nm !== existing.name) await assertUniqueMasterName(Warehouse, companyId, nm, 'Godown', existing._id);
     existing.name = nm;
   }
-  if (data.branch !== undefined || data.branchId !== undefined) {
-    existing.branch = data.branch || data.branchId || null;
+
+  const hasBranchKey = data.branch !== undefined || data.branchId !== undefined;
+  const existingBranchId = existing.branch ? String(existing.branch) : null;
+  const nextBranchId = hasBranchKey
+    ? normalizeNullableId(data.branch !== undefined ? data.branch : data.branchId)
+    : existingBranchId;
+  const branchChanged = nextBranchId !== existingBranchId;
+
+  let branchDoc = null;
+  if (nextBranchId) {
+    branchDoc = actorReq
+      ? await validateAndAuthorizeBranch(actorReq, companyId, nextBranchId, {
+          requireActive: branchChanged,
+          actionLabel: 'update a godown for',
+        })
+      : await validateCompanyBranch(companyId, nextBranchId, { requireActive: branchChanged });
+  } else if (branchChanged && actorReq) {
+    const branchCtx = getUserBranchAuthContext(actorReq);
+    if (!branchCtx.canAccessAllBranches) {
+      throw validationError(
+        'Access denied. Only administrators with all-branch access can unassign a godown branch.',
+        'FORBIDDEN',
+        403
+      );
+    }
   }
-  if (data.address !== undefined) existing.address = (data.address || '').trim();
+
+  const strictGodownValidation = data.strictGodownValidation === true;
+  const hasFpoIdKey = Object.prototype.hasOwnProperty.call(data, 'fpoId');
+  const requestedFpoId = hasFpoIdKey
+    ? normalizeNullableId(data.fpoId)
+    : existing.fpoId
+      ? String(existing.fpoId)
+      : null;
+  const fpoChanged = hasFpoIdKey && requestedFpoId !== (existing.fpoId ? String(existing.fpoId) : null);
+
+  let resolvedFpoFields = {
+    fpoId: existing.fpoId || null,
+    fpoCode: existing.fpoCode || '',
+    fpoName: existing.fpoName || '',
+  };
+
+  if (hasFpoIdKey || branchChanged || strictGodownValidation) {
+    resolvedFpoFields = await resolveWarehouseFpoFields({
+      companyId,
+      branchDoc,
+      incomingFpoId: hasFpoIdKey ? data.fpoId : branchChanged ? undefined : existing.fpoId,
+      hasFpoIdKey,
+      strictGodownValidation,
+      existingWarehouse: existing,
+      branchChanged,
+    });
+  }
+
+  if (strictGodownValidation && branchDoc && resolvedFpoFields.fpoId && (branchChanged || fpoChanged || !existing.fpoId)) {
+    const linked = await isBranchLinkedToFpo(companyId, branchDoc, resolvedFpoFields.fpoId);
+    if (!linked) {
+      throw validationError('Selected Branch does not belong to the selected FPO.');
+    }
+  }
+
+  const normalizedFields = validateAndNormalizeWarehouseFields({
+    isCreate: false,
+    strictGodownValidation,
+    data,
+    existing,
+    effectiveBranchId: nextBranchId,
+    effectiveFpoId: resolvedFpoFields.fpoId,
+  });
+
+  if (hasBranchKey) {
+    existing.branch = nextBranchId || null;
+  }
+  existing.fpoId = resolvedFpoFields.fpoId;
+  existing.fpoCode = resolvedFpoFields.fpoCode;
+  existing.fpoName = resolvedFpoFields.fpoName;
+  existing.godownType = normalizedFields.godownType;
+  existing.address = normalizedFields.address;
+  existing.country = normalizedFields.country;
+  existing.state = normalizedFields.state;
+  existing.district = normalizedFields.district;
+  existing.pinCode = normalizedFields.pinCode;
+  existing.migrationNote = normalizedFields.migrationNote;
+  existing.isRented = normalizedFields.isRented;
+  existing.rentAgreement = normalizedFields.rentAgreement;
   if (data.isDefault !== undefined) existing.isDefault = Boolean(data.isDefault);
   if (data.status && ['active', 'inactive'].includes(data.status)) existing.status = data.status;
   existing.updatedBy = userId;
 
   await existing.save();
-  return Warehouse.findById(existing._id).populate('branch', 'name code').lean();
+  return Warehouse.findById(existing._id)
+    .populate('branch', WAREHOUSE_BRANCH_POPULATE)
+    .populate('fpoId', WAREHOUSE_FPO_POPULATE)
+    .lean();
 }
 
-export async function deleteWarehouse(companyId, warehouseId) {
+export async function deleteWarehouse(companyId, warehouseId, actorReq = null) {
   const existing = await Warehouse.findOne({ _id: warehouseId, company: companyId });
   if (!existing) {
-    const err = new Error('Warehouse not found.');
-    err.statusCode = 404;
-    err.code = 'NOT_FOUND';
-    throw err;
+    throw validationError('Warehouse not found.', 'NOT_FOUND', 404);
+  }
+  if (actorReq) {
+    assertDocumentBranchAccess(actorReq, existing, 'delete godowns for');
   }
   const id = existing._id;
   await assertMasterUnused(`Warehouse "${existing.name}"`, [

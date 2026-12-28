@@ -4,6 +4,7 @@ import {
   generateAccountingEntriesFromInventory as serviceGenerateEntries,
   calculateInventoryRow,
   getNextWarehouseCode,
+  getWarehouseFpoOptions as serviceGetWarehouseFpoOptions,
   createWarehouse as serviceCreateWarehouse,
   updateWarehouse as serviceUpdateWarehouse,
   deleteWarehouse as serviceDeleteWarehouse,
@@ -26,6 +27,7 @@ import StockMovement from '../models/StockMovement.js';
 import Warehouse from '../models/Warehouse.js';
 import UnitOfMeasurement from '../models/UnitOfMeasurement.js';
 import ItemCategory from '../models/ItemCategory.js';
+import { getCompanyAuthorizedBranchObjectIds, getUserBranchAuthContext } from '../utils/branchAccess.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 export async function getInventoryMasters(req, res, next) {
@@ -102,13 +104,39 @@ export async function getWarehouseNextCode(req, res, next) {
   }
 }
 
+export async function getWarehouseFpoOptions(req, res, next) {
+  try {
+    const { companyId } = req.params;
+    const data = await serviceGetWarehouseFpoOptions(companyId, {
+      branchId: req.query.branchId || req.query.branch || null,
+      fpoId: req.query.fpoId || null,
+      actorReq: req,
+    });
+    return successResponse(res, data);
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function listWarehouses(req, res, next) {
   try {
     const { companyId } = req.params;
+    const branchCtx = getUserBranchAuthContext(req);
     const filter = { company: companyId };
-    if (req.query.branchId && req.query.branchId !== 'all') filter.branch = req.query.branchId;
+    if (req.isLegacyBranch) {
+      filter.branch = null;
+    } else if (req.query.branchId && req.query.branchId !== 'all') {
+      filter.branch = req.branchId || req.query.branchId;
+    } else if (!branchCtx.canAccessAllBranches) {
+      const allowedIds = await getCompanyAuthorizedBranchObjectIds(req, companyId);
+      filter.branch = branchCtx.canViewLegacyUnassigned ? { $in: [...allowedIds, null] } : { $in: allowedIds };
+    }
     if (req.query.status && req.query.status !== 'all') filter.status = req.query.status;
-    const warehouses = await Warehouse.find(filter).populate('branch', 'name code').sort({ createdAt: -1 }).lean();
+    const warehouses = await Warehouse.find(filter)
+      .populate('branch', 'name code district state country pinCode officeAddress address fpoId fpoCode fpoName')
+      .populate('fpoId', 'fpoCode fpoName status')
+      .sort({ createdAt: -1 })
+      .lean();
     return successResponse(res, { warehouses });
   } catch (err) {
     next(err);
@@ -117,7 +145,7 @@ export async function listWarehouses(req, res, next) {
 
 export async function createWarehouse(req, res, next) {
   try {
-    const warehouse = await serviceCreateWarehouse(req.params.companyId, req.body, req.user?._id);
+    const warehouse = await serviceCreateWarehouse(req.params.companyId, req.body, req.user?._id, req);
     return successResponse(res, { warehouse }, 'Warehouse created successfully.', 201);
   } catch (err) {
     next(err);
@@ -126,7 +154,7 @@ export async function createWarehouse(req, res, next) {
 
 export async function updateWarehouse(req, res, next) {
   try {
-    const warehouse = await serviceUpdateWarehouse(req.params.companyId, req.params.id, req.body, req.user?._id);
+    const warehouse = await serviceUpdateWarehouse(req.params.companyId, req.params.id, req.body, req.user?._id, req);
     return successResponse(res, { warehouse }, 'Warehouse updated successfully.');
   } catch (err) {
     next(err);
@@ -135,7 +163,7 @@ export async function updateWarehouse(req, res, next) {
 
 export async function deleteWarehouse(req, res, next) {
   try {
-    const result = await serviceDeleteWarehouse(req.params.companyId, req.params.id);
+    const result = await serviceDeleteWarehouse(req.params.companyId, req.params.id, req);
     return successResponse(res, result, result.message);
   } catch (err) {
     next(err);

@@ -62,7 +62,7 @@ import LocationsPage from '../pages/masters/LocationsPage.jsx';
 import DepartmentsPage from '../pages/masters/DepartmentsPage.jsx';
 import GstConfigurationsPage from '../pages/masters/GstConfigurationsPage.jsx';
 import OperationalBatchesPage from '../pages/masters/OperationalBatchesPage.jsx';
-import InventoryMastersPage from '../pages/inventory/InventoryMastersPage.jsx';
+import GodownMasterPage from '../pages/inventory/GodownMasterPage.jsx';
 import BreederEntryPage from '../pages/breeder/BreederEntryPage.jsx';
 import BreederBreedsPage from '../pages/breeder/BreederBreedsPage.jsx';
 import BreederShedsPage from '../pages/breeder/BreederShedsPage.jsx';
@@ -493,13 +493,14 @@ export default function AppRoutes() {
           }
         />
         <Route
-          path="inventory/masters"
+          path="inventory/godowns"
           element={
             <ProtectedRoute permission={['inventory_management.read', 'vouchers.read', 'ledgers.read']}>
-              <InventoryMastersPage />
+              <GodownMasterPage />
             </ProtectedRoute>
           }
         />
+        <Route path="inventory/masters" element={<Navigate to="/inventory/godowns" replace />} />
         <Route
           path="vouchers/inventory"
           element={

@@ -88,9 +88,9 @@ export const MASTER_CODE_CONFIG = {
   },
   Warehouse: {
     entityType: 'Warehouse',
-    entityPrefix: 'WH',
-    unitScoped: true,
-    padLength: 3,
+    entityPrefix: 'GDN',
+    unitScoped: false,
+    padLength: 4,
     companyField: 'company',
     codeField: 'code',
   },

@@ -4,6 +4,7 @@ import {
   calculateAccountingEntries,
   getStockSummaryReport,
   getWarehouseNextCode,
+  getWarehouseFpoOptions,
   listWarehouses,
   createWarehouse,
   updateWarehouse,
@@ -31,40 +32,41 @@ const router = Router({ mergeParams: true });
 router.use(authenticate);
 router.use(requireCompanyAccess('companyId'));
 
-router.get('/masters', requirePermission('ledgers.read', 'vouchers.read', 'companies.read'), getInventoryMasters);
+router.get('/masters', requirePermission('inventory_management.read', 'ledgers.read', 'vouchers.read', 'companies.read'), getInventoryMasters);
 router.post('/calculate-entries', requirePermission('vouchers.create', 'vouchers.read'), calculateAccountingEntries);
-router.get('/stock-summary', requirePermission('reports.read', 'ledgers.read'), getStockSummaryReport);
+router.get('/stock-summary', requirePermission('inventory_management.read', 'reports.read', 'ledgers.read'), getStockSummaryReport);
 
 // Warehouses (Unit-wise: UNITPREFIX-WH-001)
-router.get('/warehouses/next-code', requireBranchAccess({ required: false, allowConsolidated: true }), requirePermission('ledgers.read', 'companies.read'), getWarehouseNextCode);
-router.get('/warehouses', requireBranchAccess({ required: false, allowConsolidated: true }), requirePermission('ledgers.read', 'companies.read'), listWarehouses);
-router.post('/warehouses', requirePermission('ledgers.create', 'companies.create'), createWarehouse);
-router.put('/warehouses/:id', requirePermission('ledgers.update', 'companies.update'), updateWarehouse);
-router.patch('/warehouses/:id', requirePermission('ledgers.update', 'companies.update'), updateWarehouse);
-router.delete('/warehouses/:id', requirePermission('ledgers.delete', 'companies.update'), deleteWarehouse);
+router.get('/warehouses/next-code', requireBranchAccess({ required: false, allowConsolidated: true }), requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getWarehouseNextCode);
+router.get('/warehouses/fpo-options', requireBranchAccess({ required: false, allowConsolidated: true }), requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getWarehouseFpoOptions);
+router.get('/warehouses', requireBranchAccess({ required: false, allowConsolidated: true }), requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), listWarehouses);
+router.post('/warehouses', requirePermission('inventory_management.create', 'ledgers.create', 'companies.create'), createWarehouse);
+router.put('/warehouses/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateWarehouse);
+router.patch('/warehouses/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateWarehouse);
+router.delete('/warehouses/:id', requirePermission('inventory_management.delete', 'ledgers.delete', 'companies.update'), deleteWarehouse);
 
 // Stock Items (Common Org-level: ITM-001)
-router.get('/stock-items/next-code', requirePermission('ledgers.read', 'companies.read'), getStockItemNextCode);
-router.get('/stock-items', requirePermission('ledgers.read', 'companies.read'), listStockItems);
-router.post('/stock-items', requirePermission('ledgers.create', 'companies.create'), createStockItem);
-router.put('/stock-items/:id', requirePermission('ledgers.update', 'companies.update'), updateStockItem);
-router.patch('/stock-items/:id', requirePermission('ledgers.update', 'companies.update'), updateStockItem);
-router.delete('/stock-items/:id', requirePermission('ledgers.delete', 'companies.update'), deleteStockItem);
+router.get('/stock-items/next-code', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getStockItemNextCode);
+router.get('/stock-items', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), listStockItems);
+router.post('/stock-items', requirePermission('inventory_management.create', 'ledgers.create', 'companies.create'), createStockItem);
+router.put('/stock-items/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateStockItem);
+router.patch('/stock-items/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateStockItem);
+router.delete('/stock-items/:id', requirePermission('inventory_management.delete', 'ledgers.delete', 'companies.update'), deleteStockItem);
 
 // Units of Measurement (Common Org-level: UOM-001)
-router.get('/uoms/next-code', requirePermission('ledgers.read', 'companies.read'), getUomNextCode);
-router.get('/uoms', requirePermission('ledgers.read', 'companies.read'), listUoms);
-router.post('/uoms', requirePermission('ledgers.create', 'companies.create'), createUom);
-router.put('/uoms/:id', requirePermission('ledgers.update', 'companies.update'), updateUom);
-router.patch('/uoms/:id', requirePermission('ledgers.update', 'companies.update'), updateUom);
-router.delete('/uoms/:id', requirePermission('ledgers.delete', 'companies.update'), deleteUom);
+router.get('/uoms/next-code', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getUomNextCode);
+router.get('/uoms', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), listUoms);
+router.post('/uoms', requirePermission('inventory_management.create', 'ledgers.create', 'companies.create'), createUom);
+router.put('/uoms/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateUom);
+router.patch('/uoms/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateUom);
+router.delete('/uoms/:id', requirePermission('inventory_management.delete', 'ledgers.delete', 'companies.update'), deleteUom);
 
 // Item Categories (Common Org-level: ICAT-001)
-router.get('/categories/next-code', requirePermission('ledgers.read', 'companies.read'), getItemCategoryNextCode);
-router.get('/categories', requirePermission('ledgers.read', 'companies.read'), listItemCategories);
-router.post('/categories', requirePermission('ledgers.create', 'companies.create'), createItemCategory);
-router.put('/categories/:id', requirePermission('ledgers.update', 'companies.update'), updateItemCategory);
-router.patch('/categories/:id', requirePermission('ledgers.update', 'companies.update'), updateItemCategory);
-router.delete('/categories/:id', requirePermission('ledgers.delete', 'companies.update'), deleteItemCategory);
+router.get('/categories/next-code', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getItemCategoryNextCode);
+router.get('/categories', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), listItemCategories);
+router.post('/categories', requirePermission('inventory_management.create', 'ledgers.create', 'companies.create'), createItemCategory);
+router.put('/categories/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateItemCategory);
+router.patch('/categories/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateItemCategory);
+router.delete('/categories/:id', requirePermission('inventory_management.delete', 'ledgers.delete', 'companies.update'), deleteItemCategory);
 
 export default router;
