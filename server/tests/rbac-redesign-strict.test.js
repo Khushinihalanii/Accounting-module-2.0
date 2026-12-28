@@ -456,7 +456,8 @@ describe('RBAC Two-Role Architecture Redesign — Strict Security & Isolation Su
     const modIds = regRes.body.data.moduleTree.map((m) => m.id);
     assert.ok(modIds.includes('financial_accounting'));
     assert.ok(modIds.includes('company_management'));
-    assert.equal(modIds.some((id) => ['inventory_management', 'purchasing', 'crm', 'system_settings_admin'].includes(id)), false);
+    assert.equal(modIds.some((id) => ['inventory_management', 'crm', 'system_settings_admin'].includes(id)), false);
+    assert.ok(modIds.includes('purchasing'), 'Purchasing is open for Goods Receipt Notes');
 
     // 2. Edit Alpha Accountant role -> verify audit history logs granted/revoked permissions & actor
     const editRes = await request(app)

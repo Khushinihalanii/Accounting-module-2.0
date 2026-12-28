@@ -106,7 +106,7 @@ export async function listPaymentTerms(companyId, query = {}) {
   const [terms, totalCount] = await Promise.all([
     PaymentTerm.find(filter)
       .populate('branchId', 'name code')
-      .sort({ isDefault: -1, createdAt: -1 })
+      .sort({ isDefault: -1, createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .lean(),

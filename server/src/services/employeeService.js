@@ -9,6 +9,7 @@ import {
   assertCodeImmutable,
   saveWithCodeRetry,
 } from './codeGeneratorService.js';
+import { BILL_ALLOCATION_METHODS, normalizeBillAllocationMethod } from '../config/billAllocation.js';
 
 function sanitizeEmployeePhotoUrl(rawUrl) {
   if (rawUrl === undefined || rawUrl === null) return '';
@@ -39,7 +40,6 @@ const UAN_REGEX = /^\d{12}$/;
 const DIN_REGEX = /^\d{8}$/;
 const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 const INDIAN_PIN_REGEX = /^[1-9][0-9]{5}$/;
-const BILL_ALLOCATION_METHODS = ['New Ref', 'Agst Ref', 'Advance', 'On Account'];
 const MARITAL_STATUSES = ['Single', 'Married', 'Widowed', 'Divorced', 'Separated', ''];
 
 function createValidationError(message, fieldErrors = null, statusCode = 400, code = 'VALIDATION_ERROR') {
@@ -370,8 +370,8 @@ function normalizeIncomingPayload(data = {}, existing = null) {
     tdsSection: data.tdsSection !== undefined ? trimStr(data.tdsSection) : trimStr(existing?.tdsSection),
     billAllocationMethod:
       data.billAllocationMethod !== undefined
-        ? trimStr(data.billAllocationMethod)
-        : trimStr(existing?.billAllocationMethod),
+        ? normalizeBillAllocationMethod(data.billAllocationMethod)
+        : normalizeBillAllocationMethod(existing?.billAllocationMethod),
   };
 }
 
@@ -719,7 +719,7 @@ export async function listEmployees(companyId, query = {}) {
 
   const sortField = query.sortField || 'createdAt';
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
-  const sort = { [sortField]: sortOrder };
+  const sort = { [sortField]: sortOrder, _id: sortOrder };
 
   const [employees, total, statsAgg] = await Promise.all([
     Employee.find(filter)

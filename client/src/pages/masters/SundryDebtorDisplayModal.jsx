@@ -1,4 +1,5 @@
 import React from 'react';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
 import { X, Lock, Landmark, MapPin, Phone, User, Receipt } from 'lucide-react';
 
 function fmtDate(value) {
@@ -106,7 +107,7 @@ export default function SundryDebtorDisplayModal({ isOpen, onClose, data }) {
             <Row label="TDS Applicable" value={data.tdsApplicable ? 'Yes' : 'No'} />
             <Row label="TDS Under Section" value={data.tdsApplicable ? data.tdsSection : 'Not Applicable'} />
             <Row label="Profile Mapping – General Ledger" value={glLabel} />
-            <Row label="Bill Allocation Method" value={data.billAllocationMethod} />
+            <Row label="Bill Allocation Method" value={billAllocationLabel(data.billAllocationMethod)} />
           </Section>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.74rem', color: '#64748b' }}>

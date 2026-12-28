@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { BILL_ALLOCATION, STORED_BILL_ALLOCATION_VALUES } from '../config/billAllocation.js';
 
 const invoiceLineItemSchema = new mongoose.Schema(
   {
@@ -138,8 +139,8 @@ const receivableInvoiceSchema = new mongoose.Schema(
     },
     billingType: {
       type: String,
-      enum: ['Bill-to-Bill', 'On Account'],
-      default: 'Bill-to-Bill',
+      enum: [...STORED_BILL_ALLOCATION_VALUES],
+      default: BILL_ALLOCATION.AGAINST_BILL,
     },
     referenceNumber: {
       type: String,

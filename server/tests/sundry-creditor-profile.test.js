@@ -200,7 +200,7 @@ describe('Sundry Creditor Profile – Backend API, Conditional Logic & RBAC', ()
     assert.ok(d.accountSubTypes.includes('Trade Creditor'));
     assert.ok(d.gstTypes.includes('Regular'));
     assert.deepEqual(d.msmeStatuses, ['Micro', 'Small', 'Medium']);
-    assert.deepEqual(d.billAllocationMethods, ['New Ref', 'Agst Ref', 'Advance', 'On Account']);
+    assert.deepEqual(d.billAllocationMethods, ['Against Bill', 'Advance', 'On Account']);
     assert.equal(d.ledgers.length, 1);
     assert.equal(d.ledgers[0].name, 'Test Creditors GL');
     assert.equal(d.tdsSections.length, 1);

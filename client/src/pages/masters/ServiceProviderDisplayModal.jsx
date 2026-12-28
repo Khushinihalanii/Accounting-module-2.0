@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
+import { PARENT_NAME_LABEL, PROVIDER_NAME_LABEL, parentName, providerName, providerNameDetail } from '../../utils/serviceProviderNames.js';
 import { Eye, EyeOff } from 'lucide-react';
 
 function maskTail(val, n = 4) {
@@ -26,11 +28,11 @@ export default function ServiceProviderDisplayModal({ isOpen, onClose, data }) {
   const fmt = (v) => { try { return v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'; } catch { return String(v); } };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={`Service Provider Profile Details — ${data.serviceProviderName || ''}`} maxWidth="900px" style={{ display: 'flex', flexDirection: 'column', maxHeight: 'min(90vh, calc(100vh - 2rem))' }}>
+    <Modal isOpen={isOpen} onClose={onClose} title={`Service Provider Profile Details — ${providerName(data)}`} maxWidth="900px" style={{ display: 'flex', flexDirection: 'column', maxHeight: 'min(90vh, calc(100vh - 2rem))' }}>
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '1.2rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '0.9rem 1.1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
           <div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>{data.serviceProviderName}</div>
+            <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>{providerName(data)}</div>
             <div style={{ fontSize: '0.78rem', color: '#64748b', display: 'flex', gap: '0.8rem', flexWrap: 'wrap', marginTop: '0.2rem' }}>
               <span>Code: <strong style={{ fontFamily: 'monospace' }}>{data.accountCode}</strong></span>
               <span>SPO: <strong style={{ fontFamily: 'monospace' }}>{data.spoCode}</strong></span>
@@ -49,9 +51,8 @@ export default function ServiceProviderDisplayModal({ isOpen, onClose, data }) {
             <Row label="Account Type" value={data.accountType || 'Service Provider'} />
             <Row label="Account Sub-Type" value={data.accountSubType} />
             <Row label="Account Code" value={data.accountCode} mono />
-            <Row label="Account Name" value={data.accountName} />
-            <Row label="Father's Name" value={data.fatherName} />
-            <Row label="Husband's Name" value={data.husbandName} />
+            <Row label={PROVIDER_NAME_LABEL} value={providerNameDetail(data)} />
+            <Row label={PARENT_NAME_LABEL} value={parentName(data)} />
             <Row label="Date of Birth" value={fmt(data.dateOfBirth)} />
             <Row label="Date of Joining" value={fmt(data.dateOfJoining)} />
           </div>
@@ -90,7 +91,7 @@ export default function ServiceProviderDisplayModal({ isOpen, onClose, data }) {
             <Row label="Members Assigned" value={data.membersAssigned ?? 0} />
             <Row label="Placement Capacity" value={data.totalPlacementCapacity ?? 0} />
             <Row label="TDS Applicable" value={data.tdsApplicable ? `Yes (${data.tdsSection || '—'})` : 'No'} />
-            <Row label="Bill Allocation" value={data.billAllocationMethod} />
+            <Row label="Bill Allocation" value={billAllocationLabel(data.billAllocationMethod)} />
           </div>
         </div>
       </div>

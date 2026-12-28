@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { STORED_BILL_ALLOCATION_VALUES } from '../config/billAllocation.js';
 import {
   isValidBankAccountName,
   isValidBankAccountNumber,
@@ -343,7 +344,7 @@ const vendorSchema = new mongoose.Schema(
     ],
     billAllocationMethod: {
       type: String,
-      enum: ['New Ref', 'Agst Ref', 'Advance', 'On Account', ''],
+      enum: [...STORED_BILL_ALLOCATION_VALUES, ''],
       default: '',
     },
 

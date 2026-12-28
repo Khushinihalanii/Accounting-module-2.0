@@ -41,6 +41,7 @@ import {
   assertVoucherNumberFree,
   trailingNumber,
 } from './invoiceBillingHelper.js';
+import { resolveInvoiceAllocation } from '../config/billAllocation.js';
 
 const SOURCE_DOCUMENT = 'vendorBill';
 
@@ -895,7 +896,7 @@ async function createVendorBillLocked(companyId, data, userId) {
         referenceNumber: refNum,
         referenceDate: billDate,
         dueDate,
-        referenceType: data.billingType || 'Bill-to-Bill',
+        referenceType: resolveInvoiceAllocation(data.billingType),
         docValue: netPayableAmount,
         taxAmount: calc.gstTotal,
         rcmAmount: isRcm ? calc.gstTotal : 0,
@@ -945,7 +946,7 @@ async function createVendorBillLocked(companyId, data, userId) {
       vendorInvoiceNumber,
       billDate,
       dueDate,
-      billingType: data.billingType === 'On Account' ? 'On Account' : 'Bill-to-Bill',
+      billingType: resolveInvoiceAllocation(data.billingType),
       vendorLedger: vendorLedger._id,
       vendorMaster: vendorMaster?._id || null,
       vendorName: vendorLedger.name,
@@ -1217,7 +1218,7 @@ async function updateVendorBillLocked(companyId, billId, data, userId) {
         referenceNumber: refNum,
         referenceDate: billDate,
         dueDate,
-        referenceType: data.billingType || existing.billingType || 'Bill-to-Bill',
+        referenceType: resolveInvoiceAllocation(data.billingType, existing.billingType),
         docValue: netPayableAmount,
         taxAmount: calc.gstTotal,
         rcmAmount: isRcm ? calc.gstTotal : 0,
@@ -1266,7 +1267,7 @@ async function updateVendorBillLocked(companyId, billId, data, userId) {
     existing.vendorInvoiceNumber = vendorInvoiceNumber;
     existing.billDate = billDate;
     existing.dueDate = dueDate;
-    existing.billingType = (data.billingType || existing.billingType) === 'On Account' ? 'On Account' : 'Bill-to-Bill';
+    existing.billingType = resolveInvoiceAllocation(data.billingType, existing.billingType);
     existing.vendorLedger = vendorLedger._id;
     existing.vendorMaster = vendorMaster?._id || null;
     existing.vendorName = vendorLedger.name;

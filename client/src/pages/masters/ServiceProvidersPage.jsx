@@ -8,6 +8,10 @@ import Badge from '../../components/common/Badge.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
 import ServiceProviderFormModal from './ServiceProviderFormModal.jsx';
 import ServiceProviderDisplayModal from './ServiceProviderDisplayModal.jsx';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { SERVICE_PROVIDER_COLUMNS } from '../../config/masterExportColumns.js';
+import { PROVIDER_NAME_LABEL, providerName } from '../../utils/serviceProviderNames.js';
 
 export default function ServiceProvidersPage() {
   const { selectedCompany } = useCompany() || {};
@@ -88,11 +92,23 @@ export default function ServiceProvidersPage() {
             Manage Service Provider profiles linked to FPOs, SPOs, Villages, Bank details, and TDS configuration.
           </p>
         </div>
-        {canCreate && (
-          <button type="button" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }} onClick={() => { setEditTarget(null); setFormOpen(true); }}>
-            <Plus size={16} /> Add Service Provider
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <ExportCsvButton
+            filename="Service_Provider_Master_Export.csv"
+            columns={SERVICE_PROVIDER_COLUMNS}
+            recordLabel="service providers"
+            companyId={companyId}
+            load={() => fetchAllPages(
+              (paging) => serviceProvidersApi.list(companyId, { search: searchInput.trim(), status: statusFilter, ...paging }),
+              (res) => res?.serviceProviders
+            )}
+          />
+          {canCreate && (
+            <button type="button" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }} onClick={() => { setEditTarget(null); setFormOpen(true); }}>
+              <Plus size={16} /> Add Service Provider
+            </button>
+          )}
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem', marginBottom: '1rem' }}>
@@ -130,7 +146,7 @@ export default function ServiceProvidersPage() {
                   <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Account Code</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>SPO Code</th>
-                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Service Provider Name</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>{PROVIDER_NAME_LABEL}</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>FPO Name</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Village</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left' }}>Mobile</th>
@@ -144,7 +160,7 @@ export default function ServiceProvidersPage() {
                     <tr key={r._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                       <td style={{ padding: '0.65rem 0.75rem', fontFamily: 'monospace', fontWeight: 600 }}>{r.accountCode}</td>
                       <td style={{ padding: '0.65rem 0.75rem', fontFamily: 'monospace' }}>{r.spoCode}</td>
-                      <td style={{ padding: '0.65rem 0.75rem', fontWeight: 600, color: '#0f172a' }}>{r.serviceProviderName}</td>
+                      <td style={{ padding: '0.65rem 0.75rem', fontWeight: 600, color: '#0f172a' }}>{providerName(r)}</td>
                       <td style={{ padding: '0.65rem 0.75rem', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.fpoName || '—'}</td>
                       <td style={{ padding: '0.65rem 0.75rem' }}>{r.villageCode ? `${r.villageCode} (${r.villageName})` : '—'}</td>
                       <td style={{ padding: '0.65rem 0.75rem' }}>{r.mobile || '—'}</td>

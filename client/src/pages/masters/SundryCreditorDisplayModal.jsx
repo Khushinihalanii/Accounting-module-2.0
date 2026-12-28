@@ -1,4 +1,5 @@
 import React from 'react';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
 import { X, Lock, Landmark, MapPin, User, Receipt, FileCheck2 } from 'lucide-react';
 
 function fmtDate(value) {
@@ -114,7 +115,7 @@ export default function SundryCreditorDisplayModal({ isOpen, onClose, data }) {
             <Row label="TDS Under Section" value={data.tdsApplicable ? data.tdsSection : 'Not Applicable'} />
             <Row label="Profile Mapping" value={data.profileMapping} />
             <Row label="General Ledger" value={glLabel} />
-            <Row label="Bill Allocation Method" value={data.billAllocationMethod} />
+            <Row label="Bill Allocation Method" value={billAllocationLabel(data.billAllocationMethod)} />
           </Section>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.74rem', color: '#64748b' }}>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import BillAllocationMethodSelect from '../../components/common/BillAllocationMethodSelect.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import NarrationField from '../../components/common/NarrationField.jsx';
 import { vendorBillsApi } from '../../api/vendorBills.js';
@@ -31,6 +32,7 @@ import {
   Building2,
 } from 'lucide-react';
 import { todayInput } from '../../utils/localDate.js';
+import { BILL_ALLOCATION, billAllocationLabel } from '../../utils/billAllocation.js';
 
 const STEPS = [
   { id: 1, label: 'Vendor & Header', icon: Users, subtitle: 'Supplier, Bill # & Dates' },
@@ -91,7 +93,7 @@ export default function VendorBillModal({
     d.setDate(d.getDate() + 30);
     return d.toISOString().slice(0, 10);
   });
-  const [billingType, setBillingType] = useState('Bill-to-Bill');
+  const [billingType, setBillingType] = useState(BILL_ALLOCATION.AGAINST_BILL);
   const [vendorLedger, setVendorLedger] = useState('');
   const [supplyTypeOverride, setSupplyTypeOverride] = useState('');
 
@@ -386,7 +388,7 @@ export default function VendorBillModal({
           setVendorInvoiceNumber(editingBill.vendorInvoiceNumber || '');
           setBillDate(editingBill.billDate ? new Date(editingBill.billDate).toISOString().slice(0, 10) : todayInput());
           setDueDate(editingBill.dueDate ? new Date(editingBill.dueDate).toISOString().slice(0, 10) : todayInput());
-          setBillingType(editingBill.billingType || 'Bill-to-Bill');
+          setBillingType(billAllocationLabel(editingBill.billingType) || BILL_ALLOCATION.AGAINST_BILL);
           setVendorLedger(editingBill.vendorLedger?._id || editingBill.vendorLedger || '');
           setPurchaseLedger(editingBill.purchaseLedger?._id || editingBill.purchaseLedger || defaultPurchase?._id || '');
           setSupplyTypeOverride(editingBill.supplyType || '');
@@ -429,7 +431,7 @@ export default function VendorBillModal({
                   setVendorInvoiceNumber(parsed.vendorInvoiceNumber || '');
                   setBillDate(parsed.billDate || todayInput());
                   setDueDate(parsed.dueDate || todayInput());
-                  setBillingType(parsed.billingType || 'Bill-to-Bill');
+                  setBillingType(billAllocationLabel(parsed.billingType) || BILL_ALLOCATION.AGAINST_BILL);
                   setVendorLedger(parsed.vendorLedger || '');
                   setPurchaseLedger(parsed.purchaseLedger || defaultPurchase?._id || '');
                   setSupplyTypeOverride(parsed.supplyTypeOverride || '');
@@ -928,11 +930,13 @@ export default function VendorBillModal({
                     </select>
                   </div>
                   <div>
-                    <label style={labelStyle}>Billing Type</label>
-                    <select value={billingType} onChange={(e) => setBillingType(e.target.value)} style={inputStyle}>
-                      <option value="Bill-to-Bill">Bill-to-Bill (Ref Tracking)</option>
-                      <option value="On Account">On Account</option>
-                    </select>
+                    <label style={labelStyle}>Bill Allocation</label>
+                    <BillAllocationMethodSelect value={billingType} onChange={setBillingType} className="" style={inputStyle} />
+                    {billingType === BILL_ALLOCATION.ADVANCE && (
+                      <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem' }}>
+                        After posting, set the earlier advance against this bill in Manual Bill Allocation.
+                      </div>
+                    )}
                   </div>
                 </div>
 

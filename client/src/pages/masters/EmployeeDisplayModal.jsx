@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Modal from '../../components/common/Modal.jsx';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
 import { safeImageSrc } from '../../utils/urlSanitizer.js';
 import {
   Briefcase,
@@ -231,7 +232,7 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
             <Row label="Family Medical Policy" value={employee.familyMedicalInsurancePolicy} />
             <Row label="TDS Applicable" value={employee.tdsApplicable ? 'Yes' : 'No'} />
             <Row label="TDS Under Section" value={employee.tdsApplicable ? employee.tdsSection : 'N/A'} />
-            <Row label="Bill Allocation Method" value={employee.billAllocationMethod} />
+            <Row label="Bill Allocation Method" value={billAllocationLabel(employee.billAllocationMethod)} />
             <Row label="Salary Payable Ledger" value={employee.salaryPayableLedgerId?.name} />
             <Row label="Cost Centre" value={employee.costCentreId?.name} />
           </div>

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { STORED_BILL_ALLOCATION_VALUES } from '../config/billAllocation.js';
 
 const securityChequeSchema = new mongoose.Schema(
   {
@@ -434,7 +435,7 @@ const customerSchema = new mongoose.Schema(
     // Bill Allocation Method
     billAllocationMethod: {
       type: String,
-      enum: ['New Ref', 'Agst Ref', 'Advance', 'On Account', ''],
+      enum: [...STORED_BILL_ALLOCATION_VALUES, ''],
       default: '',
     },
 

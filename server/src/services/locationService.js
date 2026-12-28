@@ -102,7 +102,7 @@ export async function listLocations(companyId, query = {}) {
   const [locations, totalCount] = await Promise.all([
     Location.find(filter)
       .populate('branchId', 'name code')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .lean(),

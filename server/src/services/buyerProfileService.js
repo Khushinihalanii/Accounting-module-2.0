@@ -24,6 +24,7 @@ import {
 } from './partyLedgerService.js';
 import { lookupBankByIfsc } from './employeeService.js';
 import { BILL_ALLOCATION_METHODS } from '../config/erpDropdowns.js';
+import { normalizeBillAllocationMethod } from '../config/billAllocation.js';
 import { escapeRegex } from '../utils/regex.js';
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -320,8 +321,8 @@ function normalizeBuyerPayload(data = {}, existing = null) {
         : toIdStrings(existing?.mappedStockItemIds),
     billAllocationMethod:
       data.billAllocationMethod !== undefined
-        ? trimStr(data.billAllocationMethod)
-        : trimStr(existing?.billAllocationMethod),
+        ? normalizeBillAllocationMethod(data.billAllocationMethod)
+        : normalizeBillAllocationMethod(existing?.billAllocationMethod),
     remarks: data.remarks !== undefined ? trimStr(data.remarks) : trimStr(existing?.remarks),
   };
 }
@@ -660,7 +661,7 @@ export async function getBuyerProfiles(companyId, query = {}) {
 
   const [buyers, total, activeCount, inactiveCount] = await Promise.all([
     Customer.find(filter)
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .populate('mappedFpoIds', 'fpoCode fpoName')

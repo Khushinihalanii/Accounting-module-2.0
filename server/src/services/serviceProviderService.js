@@ -15,6 +15,7 @@ import {
   BILL_ALLOCATION_METHODS,
   NOMINEE_RELATIONSHIPS,
 } from '../config/erpDropdowns.js';
+import { normalizeBillAllocationMethod } from '../config/billAllocation.js';
 import { escapeRegex } from '../utils/regex.js';
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -121,6 +122,29 @@ export async function getActiveServiceProviderDropdown(companyId, search = '') {
   return rows.map((r) => ({ ...r, id: String(r._id), _id: String(r._id) }));
 }
 
+/**
+ * The form has one "Account Name / Service Provider Name" field; the record keeps it in both name
+ * columns so lists, dropdowns and older screens read the same value. An older record whose two
+ * names differ keeps both until somebody changes the name.
+ */
+function resolveProviderNames(data, existing) {
+  const saved = {
+    accountName: trimStr(existing?.accountName),
+    serviceProviderName: trimStr(existing?.serviceProviderName),
+  };
+  const sent = Object.keys(saved).filter((key) => data[key] !== undefined);
+  const changed = sent.filter((key) => !existing || trimStr(data[key]) !== saved[key]);
+  if (changed.length === 0) return saved;
+
+  const values = [...new Set(changed.map((key) => trimStr(data[key])).filter(Boolean))];
+  const name = values[0] || '';
+  if (values.length > 1) {
+    const message = 'Account Name and Service Provider Name must be the same.';
+    throw errWithCode(message, 'VALIDATION_ERROR', 400, { fieldErrors: { accountName: message } });
+  }
+  return { accountName: name, serviceProviderName: name };
+}
+
 function normalizePayload(data = {}, existing = null) {
   const nom = data.nomineeDetails || {};
   const existingNom = existing?.nomineeDetails || {};
@@ -130,9 +154,7 @@ function normalizePayload(data = {}, existing = null) {
   return {
     accountType: 'Service Provider',
     accountSubType: data.accountSubType !== undefined ? trimStr(data.accountSubType) : trimStr(existing?.accountSubType),
-    accountName: data.accountName !== undefined ? trimStr(data.accountName) : trimStr(existing?.accountName),
-    serviceProviderName:
-      data.serviceProviderName !== undefined ? trimStr(data.serviceProviderName) : trimStr(existing?.serviceProviderName),
+    ...resolveProviderNames(data, existing),
     fatherName: data.fatherName !== undefined ? trimStr(data.fatherName) : trimStr(existing?.fatherName),
     husbandName: data.husbandName !== undefined ? trimStr(data.husbandName) : trimStr(existing?.husbandName),
     dateOfBirth: data.dateOfBirth !== undefined ? parseDateOrNull(data.dateOfBirth) : existing?.dateOfBirth || null,
@@ -173,7 +195,7 @@ function normalizePayload(data = {}, existing = null) {
     tdsApplicable,
     tdsSection: tdsApplicable ? (data.tdsSection !== undefined ? trimStr(data.tdsSection) : trimStr(existing?.tdsSection)) : '',
     billAllocationMethod:
-      data.billAllocationMethod !== undefined ? trimStr(data.billAllocationMethod) : trimStr(existing?.billAllocationMethod),
+      normalizeBillAllocationMethod(data.billAllocationMethod !== undefined ? data.billAllocationMethod : existing?.billAllocationMethod),
   };
 }
 
@@ -183,10 +205,8 @@ async function resolveAndValidateRelationships(companyId, fields) {
 
   // Step 1
   if (!fields.accountSubType) errors.accountSubType = 'Account Sub-Type is required.';
-  if (!fields.accountName) errors.accountName = 'Account Name is required.';
-  if (!fields.serviceProviderName) errors.serviceProviderName = 'Service Provider Name is required.';
-  if (!fields.fatherName) errors.fatherName = "Father's Name is required.";
-  if (!fields.husbandName) errors.husbandName = "Husband's Name is required.";
+  if (!fields.accountName) errors.accountName = 'Account Name / Service Provider Name is required.';
+  if (!fields.fatherName && !fields.husbandName) errors.fatherName = "Father's / Husband's Name is required.";
   if (!fields.dateOfBirth) errors.dateOfBirth = 'Date of Birth is required.';
   if (!fields.dateOfJoining) errors.dateOfJoining = 'Date of Joining is required.';
   if (!fields.spoCode) errors.spoCode = 'SPO Code is required.';
@@ -344,7 +364,7 @@ export async function listServiceProviders(companyId, query = {}) {
 
   const [serviceProviders, total, activeCount, inactiveCount] = await Promise.all([
     ServiceProviderProfile.find(filter)
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .then((docs) => docs.map((d) => d.toJSON())),

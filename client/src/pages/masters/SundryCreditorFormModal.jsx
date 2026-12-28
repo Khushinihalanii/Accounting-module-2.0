@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { X, Lock, ChevronLeft, ChevronRight, Check, Search, Loader2 } from 'lucide-react';
 import sundryCreditorsApi from '../../api/sundryCreditors.js';
 import { getCountryOptions, getStateOptions, getDistrictOptions } from '../../utils/geoMaster.js';
+import BillAllocationMethodSelect from '../../components/common/BillAllocationMethodSelect.jsx';
 
 const STEPS = [
   { id: 1, title: 'Account & Statutory', subtitle: 'Type, Code & PAN' },
@@ -74,7 +75,6 @@ export default function SundryCreditorFormModal({ isOpen, onClose, companyId, in
     gstRequiredTypes: ['Regular', 'Composition'],
     msmeStatuses: [],
     profileMappings: [],
-    billAllocationMethods: [],
     ledgers: [],
     tdsSections: [],
   });
@@ -108,7 +108,6 @@ export default function SundryCreditorFormModal({ isOpen, onClose, companyId, in
           gstRequiredTypes: Array.isArray(p.gstRequiredTypes) ? p.gstRequiredTypes : ['Regular', 'Composition'],
           msmeStatuses: Array.isArray(p.msmeStatuses) ? p.msmeStatuses : [],
           profileMappings: Array.isArray(p.profileMappings) ? p.profileMappings : [],
-          billAllocationMethods: Array.isArray(p.billAllocationMethods) ? p.billAllocationMethods : [],
           ledgers: Array.isArray(p.ledgers) ? p.ledgers : [],
           tdsSections: Array.isArray(p.tdsSections) ? p.tdsSections : [],
         });
@@ -654,10 +653,7 @@ export default function SundryCreditorFormModal({ isOpen, onClose, companyId, in
 
                 <div>
                   <label className="form-label">Bill Allocation Method *</label>
-                  <select className="form-input" value={form.billAllocationMethod} onChange={(e) => setField('billAllocationMethod', e.target.value)}>
-                    <option value="">Select Method</option>
-                    {options.billAllocationMethods.map((m) => <option key={m} value={m}>{m}</option>)}
-                  </select>
+                  <BillAllocationMethodSelect value={form.billAllocationMethod} onChange={(method) => setField('billAllocationMethod', method)} placeholder="Select Method" />
                   {errTxt('billAllocationMethod')}
                 </div>
               </div>

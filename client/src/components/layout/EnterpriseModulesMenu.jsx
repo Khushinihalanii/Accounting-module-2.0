@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  ShoppingCart,
   Store,
   Factory,
   UsersRound,
@@ -19,12 +18,6 @@ import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
 import './EnterpriseModulesMenu.css';
 
 const PLANNED_ENTERPRISE_MODULES = [
-  {
-    id: 'purchasing',
-    label: 'Purchasing',
-    icon: ShoppingCart,
-    description: 'Purchase requisitions, RFQs, purchase orders, GRN, and supplier procurement workflows.',
-  },
   {
     id: 'sales_distribution',
     label: 'Sales And Distribution',

@@ -7,6 +7,7 @@ import CreditLimitOverride from '../models/CreditLimitOverride.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
 import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
 import { escapeRegex } from '../utils/regex.js';
+import { isStandardBillAllocation, unadjustedAmountType } from '../config/billAllocation.js';
 
 const DEBTOR_GROUP_PATTERN = /debtor|customer|buyer|(trade|accounts?|bills?)\s+receivable/i;
 const CREDITOR_GROUP_PATTERN = /creditor|vendor|supplier|(trade|accounts?|bills?)\s+payable/i;
@@ -223,6 +224,9 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
 
   for (const p of payments) {
     let unapplied = p.amount;
+    // A voucher saved with Against Bill / Advance / On Account settles only the bills chosen on it.
+    // Older vouchers keep the reference-number and oldest-first matching they were posted with.
+    const statesAllocation = isStandardBillAllocation(p.allocationMethod);
 
     // A0. Explicit bill allocations attached to the voucher
     if (Array.isArray(p.billAllocations) && p.billAllocations.length > 0) {
@@ -230,7 +234,7 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
         const match = openBills.find(
           (b) =>
             b.remainingAmount > 0 &&
-            !b.isPaymentHold &&
+            (statesAllocation || !b.isPaymentHold) &&
             ((alloc.billVoucher && b.voucherId && alloc.billVoucher.toString() === b.voucherId.toString()) ||
               (alloc.billReference && b.billReference.toLowerCase() === alloc.billReference.toLowerCase()))
         );
@@ -252,7 +256,7 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
     }
 
     // A. Specific reference match
-    if (p.reference) {
+    if (p.reference && !statesAllocation) {
       const match = openBills.find(
         (b) => b.billReference.toLowerCase() === p.reference.toLowerCase() && b.remainingAmount > 0
       );
@@ -273,7 +277,7 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
     }
 
     // B. Chronological FIFO settlement for remaining amount (Skipping held bills & explicit unlinked advances)
-    const skipAutoFifo = p.isAdvance || p.referenceType === 'ADVANCE TO SUPPLIER';
+    const skipAutoFifo = statesAllocation || p.isAdvance || p.referenceType === 'ADVANCE TO SUPPLIER';
     if (unapplied > 0 && !skipAutoFifo) {
       for (const bill of openBills) {
         if (bill.isPaymentHold) continue; // Skip bills on Payment Hold
@@ -306,7 +310,8 @@ export async function getPartyOutstanding(companyId, partyLedgerId, asOfDatePara
         voucherId: p.voucherId || null,
         voucherType: p.voucherType || '',
         entryType: p.entryType || '',
-        reference: p.reference || 'On Account',
+        reference: p.reference || unadjustedAmountType(p),
+        allocationType: unadjustedAmountType(p),
       });
     }
   }

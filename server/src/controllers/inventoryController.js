@@ -9,6 +9,8 @@ import {
   updateWarehouse as serviceUpdateWarehouse,
   deleteWarehouse as serviceDeleteWarehouse,
   getNextStockItemCode,
+  listStockItems as serviceListStockItems,
+  getStockItem as serviceGetStockItem,
   createStockItem as serviceCreateStockItem,
   updateStockItem as serviceUpdateStockItem,
   deleteStockItem as serviceDeleteStockItem,
@@ -22,6 +24,7 @@ import {
   deleteItemCategory as serviceDeleteItemCategory,
 } from '../services/inventoryService.js';
 import { getStockValues } from '../services/stockBalanceService.js';
+import { STOCK_ITEM_OPTIONS } from '../config/stockItemOptions.js';
 import StockItem from '../models/StockItem.js';
 import StockMovement from '../models/StockMovement.js';
 import Warehouse from '../models/Warehouse.js';
@@ -182,15 +185,19 @@ export async function getStockItemNextCode(req, res, next) {
 
 export async function listStockItems(req, res, next) {
   try {
-    const filter = { company: req.params.companyId };
-    if (req.query.status && req.query.status !== 'all') filter.status = req.query.status;
-    const items = await StockItem.find(filter)
-      .populate('category', 'name code')
-      .populate('uom', 'name symbol code')
-      .populate('defaultWarehouse', 'name code')
-      .sort({ createdAt: -1 })
-      .lean();
-    return successResponse(res, { items });
+    return successResponse(res, await serviceListStockItems(req.params.companyId, req.query));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export function getStockItemOptions(req, res) {
+  return successResponse(res, STOCK_ITEM_OPTIONS);
+}
+
+export async function getStockItem(req, res, next) {
+  try {
+    return successResponse(res, await serviceGetStockItem(req.params.companyId, req.params.id));
   } catch (err) {
     next(err);
   }

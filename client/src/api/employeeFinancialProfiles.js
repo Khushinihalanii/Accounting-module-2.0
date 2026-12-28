@@ -10,6 +10,7 @@ export const employeeFinancialProfilesApi = {
     if (params.status) query.append('status', params.status);
     if (params.branchId) query.append('branchId', params.branchId);
     if (params.employeeId) query.append('employeeId', params.employeeId);
+    if (params.salaryType) query.append('salaryType', params.salaryType);
     if (params.page) query.append('page', params.page);
     if (params.limit) query.append('limit', params.limit);
     if (params.sortField) query.append('sortField', params.sortField);

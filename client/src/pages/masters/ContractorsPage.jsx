@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Briefcase,
   Plus,
@@ -26,7 +25,6 @@ import {
   Check,
   Power,
   ShieldCheck,
-  Download,
 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -35,6 +33,9 @@ import ContractorFormModal from './ContractorFormModal.jsx';
 import ContractorDisplayModal from './ContractorDisplayModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { CONTRACTOR_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function ContractorsPage() {
   const { selectedCompany } = useCompany();
@@ -79,23 +80,26 @@ export default function ContractorsPage() {
   }, [successToast]);
 
   // Load Contractors
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (statusFilter !== 'All') params.status = statusFilter;
+    if (typeFilter !== 'All') params.contractorType = typeFilter;
+    if (tdsFilter === 'TDS') params.tdsApplicable = true;
+    if (tdsFilter === 'NoTDS') params.tdsApplicable = false;
+    params.sortField = sortField;
+    params.sortOrder = sortOrder;
+    return params;
+  }, [search, statusFilter, typeFilter, tdsFilter, sortField, sortOrder]);
+
   const fetchContractors = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (statusFilter !== 'All') params.status = statusFilter;
-      if (typeFilter !== 'All') params.contractorType = typeFilter;
-      if (tdsFilter === 'TDS') params.tdsApplicable = true;
-      if (tdsFilter === 'NoTDS') params.tdsApplicable = false;
-      params.sortField = sortField;
-      params.sortOrder = sortOrder;
-      params.limit = 100;
-
-      const res = await contractorsApi.list(companyId, params);
+      const res = await contractorsApi.list(companyId, { ...listParams(), limit: 100 });
       const data = res.data || res;
       setContractors(data.contractors || []);
       if (data.stats) {
@@ -106,7 +110,7 @@ export default function ContractorsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, typeFilter, tdsFilter, sortField, sortOrder]);
+  }, [companyId, listParams]);
 
   useEffect(() => {
     fetchContractors();
@@ -142,49 +146,6 @@ export default function ContractorsPage() {
     } finally {
       setDeleting(false);
     }
-  };
-
-  // Export to CSV
-  const handleExportCSV = () => {
-    if (!contractors.length) return;
-    const headers = [
-      'Contractor Code',
-      'Contractor Name',
-      'Entity Type',
-      'Contact Person',
-      'Mobile',
-      'Email',
-      'GSTIN',
-      'PAN',
-      'TDS Applicable',
-      'TDS Section',
-      'TDS Rate (%)',
-      'Opening Balance',
-      'Opening Balance Type',
-      'Status',
-    ];
-
-    const rows = contractors.map((c) => [
-      c.contractorCode || '',
-      c.contractorName || '',
-      c.contractorType || '',
-      c.contactPerson || '',
-      c.mobile || '',
-      c.email || '',
-      c.gstin || '',
-      c.pan || '',
-      c.tdsApplicable ? 'Yes' : 'No',
-      c.tdsSection || '',
-      c.tdsRate || 0,
-      c.openingBalance || 0,
-      c.openingBalanceType || 'Cr',
-      c.status || 'Active',
-    ]);
-
-    downloadCsvBlob(
-      `Contractors_${selectedCompany?.code || 'Export'}_${new Date().toISOString().slice(0, 10)}.csv`,
-      buildCsvText(headers, rows)
-    );
   };
 
   return (
@@ -253,20 +214,15 @@ export default function ContractorsPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            disabled={!contractors.length}
-            className="btn btn-secondary"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              fontSize: '0.85rem',
-            }}
-          >
-            <Download size={15} /> Export CSV
-          </button>
+          <ExportCsvButton
+            filename="Contractor_Master_Export.csv"
+            columns={CONTRACTOR_COLUMNS}
+            recordLabel="contractors"
+            companyId={companyId || ''}
+            load={() => fetchAllPages((paging) => contractorsApi.list(companyId, { ...listParams(), ...paging }), (res) => res?.contractors)}
+            style={{ fontSize: '0.85rem' }}
+            iconSize={15}
+          />
 
           {canCreate && (
             <button

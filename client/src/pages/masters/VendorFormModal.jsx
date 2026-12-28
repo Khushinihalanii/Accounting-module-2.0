@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import BillAllocationMethodSelect from '../../components/common/BillAllocationMethodSelect.jsx';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { vendorsApi } from '../../api/vendors.js';
 import { getCountryOptions, getStateOptions, getDistrictOptions } from '../../utils/geoMaster.js';
@@ -118,7 +119,6 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
     supplierCategories: ['Feed Supplier', 'Medicine & Vaccine Supplier', 'Chicks / Birds Supplier', 'Equipment Supplier', 'Packaging Supplier', 'Transport / Logistics', 'Service Provider', 'Raw Material Supplier', 'Other'],
     gstTypes: ['Regular', 'Composition', 'Consumer', 'Unregistered', 'Overseas', 'Unknown'],
     msmeStatuses: ['Micro', 'Small', 'Medium'],
-    billAllocationMethods: ['New Ref', 'Agst Ref', 'Advance', 'On Account'],
   });
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
@@ -155,7 +155,6 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
         supplierCategories: d.supplierCategories || prev.supplierCategories,
         gstTypes: d.gstTypes || prev.gstTypes,
         msmeStatuses: d.msmeStatuses || prev.msmeStatuses,
-        billAllocationMethods: d.billAllocationMethods || prev.billAllocationMethods,
       }));
     }
     if (!isEditing && codeRes.status === 'fulfilled' && codeRes.value) {
@@ -545,10 +544,7 @@ export default function VendorFormModal({ isOpen, onClose, companyId, initialVen
                 )}
                 <div>
                   <label className="form-label">Bill Allocation Method <span style={{ color: '#dc2626' }}>*</span></label>
-                  <select className="form-input" value={form.billAllocationMethod} onChange={(e) => setField('billAllocationMethod', e.target.value)}>
-                    <option value="">Select Method</option>
-                    {options.billAllocationMethods.map((m) => <option key={m} value={m}>{m}</option>)}
-                  </select>
+                  <BillAllocationMethodSelect value={form.billAllocationMethod} onChange={(method) => setField('billAllocationMethod', method)} placeholder="Select Method" />
                   <Err msg={errors.billAllocationMethod} />
                 </div>
                 <PartyLedgerField ownLedger={ownLedger} ledgers={options.partyLedgers} groupName="Sundry Creditors" value={form.linkedLedgerId} onChange={(id) => setField('linkedLedgerId', id)} error={errors.linkedLedgerId} />

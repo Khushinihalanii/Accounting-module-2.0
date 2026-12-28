@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import InventoryVoucher from '../models/InventoryVoucher.js';
+import InventoryVoucher, { GOODS_RECEIPT_TYPE } from '../models/InventoryVoucher.js';
 import Ledger from '../models/Ledger.js';
 import Company from '../models/Company.js';
 import { resolveVoucherDate } from './voucherService.js';
@@ -30,7 +30,19 @@ const TYPE_PREFIX_MAP = {
   'Stock Adjustment': 'ADJ',
   'Physical Stock Verification': 'VER',
   'Stock Reconciliation': 'REC-VAR',
+  [GOODS_RECEIPT_TYPE]: 'GRN',
 };
+
+/** A Goods Receipt Note may only move stock through its approval, never through these voucher functions. */
+function assertNotGoodsReceipt(voucherType) {
+  if (voucherType === GOODS_RECEIPT_TYPE) {
+    throw inventoryError(
+      'Goods Receipt Notes are created, approved and cancelled from the GRN page only.',
+      409,
+      'USE_GOODS_RECEIPT_WORKFLOW'
+    );
+  }
+}
 
 /**
  * Get next sequential voucher number for an inventory voucher type
@@ -214,7 +226,8 @@ export async function listInventoryVouchers(companyId, query = {}) {
   const compId = new mongoose.Types.ObjectId(companyId);
   const filter = { company: compId };
 
-  if (voucherType) filter.voucherType = voucherType;
+  // Goods Receipt Notes have their own list and permissions
+  filter.voucherType = voucherType ? { $eq: String(voucherType), $ne: GOODS_RECEIPT_TYPE } : { $ne: GOODS_RECEIPT_TYPE };
   if (status) filter.status = status;
   if (linkingStatus) filter.linkingStatus = linkingStatus;
   if (branchScope?.isFiltered) filter.branch = branchScope.mongoFilter;
@@ -272,7 +285,13 @@ export async function listInventoryVouchers(companyId, query = {}) {
       .lean(),
     InventoryVoucher.countDocuments(filter),
     InventoryVoucher.aggregate([
-      { $match: filter.branch !== undefined ? { company: compId, branch: filter.branch } : { company: compId } },
+      {
+        $match: {
+          company: compId,
+          voucherType: { $ne: GOODS_RECEIPT_TYPE },
+          ...(filter.branch !== undefined ? { branch: filter.branch } : {}),
+        },
+      },
       {
         $group: {
           _id: '$status',
@@ -308,6 +327,7 @@ export async function getInventoryVoucherById(companyId, id) {
   const voucher = await InventoryVoucher.findOne({
     _id: id,
     company: companyId,
+    voucherType: { $ne: GOODS_RECEIPT_TYPE },
   })
     .populate('party', 'name code alias accountType gstin')
     .populate('branch', 'name code')
@@ -356,6 +376,7 @@ async function createInventoryVoucherLocked(companyId, data, userId) {
   if (!TYPE_PREFIX_MAP[voucherType]) {
     throw inventoryError('A valid inventory voucher type is required.');
   }
+  assertNotGoodsReceipt(voucherType);
   if (!['draft', 'posted'].includes(status)) {
     throw inventoryError('Inventory voucher status must be draft or posted.');
   }
@@ -498,6 +519,7 @@ export async function postInventoryVoucher(companyId, id, userId = null) {
 async function postInventoryVoucherLocked(companyId, id, userId) {
   const voucher = await InventoryVoucher.findOne({ _id: id, company: companyId });
   if (!voucher) throw inventoryError('Inventory voucher not found.', 404, 'NOT_FOUND');
+  assertNotGoodsReceipt(voucher.voucherType);
   if (voucher.status === 'posted') throw inventoryError('Inventory voucher is already posted.');
   if (voucher.status === 'cancelled') throw inventoryError('Cancelled inventory vouchers cannot be posted.');
   if (!Array.isArray(voucher.items) || voucher.items.length === 0) {
@@ -534,6 +556,7 @@ export async function cancelInventoryVoucher(companyId, id, reason = '', userId 
 async function cancelInventoryVoucherLocked(companyId, id, reason, userId) {
   const voucher = await InventoryVoucher.findOne({ _id: id, company: companyId });
   if (!voucher) throw inventoryError('Inventory voucher not found.', 404, 'NOT_FOUND');
+  assertNotGoodsReceipt(voucher.voucherType);
   if (voucher.status === 'cancelled') throw inventoryError('Inventory voucher is already cancelled.');
 
   if (voucher.status === 'posted') {

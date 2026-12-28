@@ -98,7 +98,7 @@ export async function listDepartments(companyId, query = {}) {
       .populate('branchId', 'name code')
       .populate('parentDepartmentId', 'departmentName departmentCode')
       .populate('costCentreId', 'name code')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .lean(),

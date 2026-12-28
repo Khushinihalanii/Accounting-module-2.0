@@ -494,7 +494,7 @@ export default function CashReceiptPage() {
       if (hasActiveBillAllocations) {
         setMessage({
           type: 'error',
-          text: 'This posted voucher has active bill-to-bill allocations or advance adjustments. Revert allocations before correcting.',
+          text: 'This posted voucher has active bill allocations or advance adjustments. Revert allocations before correcting.',
         });
         return;
       }
@@ -516,6 +516,7 @@ export default function CashReceiptPage() {
       post: status === 'posted',
       needsBranch,
       rows,
+      allocation: billAllocationData,
     });
     if (blocked) {
       setMessage({ type: 'error', text: blocked });
@@ -602,6 +603,7 @@ export default function CashReceiptPage() {
           docValue: payload.docValue,
           party: payload.party,
           allocationMethod: payload.allocationMethod,
+          billAllocations: payload.billAllocations,
           narration: payload.narration,
           entries: payload.entries,
           correctionReason: correctionReason.trim(),
@@ -1109,7 +1111,7 @@ export default function CashReceiptPage() {
                   </>
                 ) : hasActiveBillAllocations ? (
                   <>
-                    Posted Cash Receipt <strong>#{voucherNumber}</strong> has active bill-to-bill allocations or advance adjustments. Revert allocations before correcting.
+                    Posted Cash Receipt <strong>#{voucherNumber}</strong> has active bill allocations or advance adjustments. Revert allocations before correcting.
                   </>
                 ) : (
                   <>

@@ -36,12 +36,13 @@ export const hasInvalidAmount = () =>
   Boolean(document.querySelector('[data-amount-input][aria-invalid="true"]:not(:disabled)'));
 
 /** Why the form cannot be saved right now, or '' when it can. */
-export function saveBlockReason({ rights, post, needsBranch, rows }) {
+export function saveBlockReason({ rights, post, needsBranch, rows, allocation }) {
   if (!rights.canDraft) return rights.lockReason;
   if (post && !rights.canPost) return 'You do not have permission to post vouchers. Save it as a draft instead.';
   if (needsBranch) return SELECT_BRANCH_MESSAGE;
   if (hasInvalidAmount()) return INVALID_AMOUNT_MESSAGE;
-  return findIncompleteRow(rows) || '';
+  // A draft may still be waiting for its bills to be chosen
+  return findIncompleteRow(rows) || (post && allocation?.blockReason) || '';
 }
 
 /** Credit limit, budget and negative cash warnings that came back with a saved voucher, as one text. */

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { X, Lock, ChevronLeft, ChevronRight, Check, Search, Loader2 } from 'lucide-react';
 import sundryDebtorsApi from '../../api/sundryDebtors.js';
 import { getCountryOptions, getStateOptions, getDistrictOptions } from '../../utils/geoMaster.js';
+import BillAllocationMethodSelect from '../../components/common/BillAllocationMethodSelect.jsx';
+import { BILL_ALLOCATION } from '../../utils/billAllocation.js';
 
 const STEPS = [
   { id: 1, title: 'Account & Personal', subtitle: 'Identity & IDs' },
@@ -45,7 +47,7 @@ const EMPTY_FORM = {
   tdsConfigurationId: '',
   tdsSection: '',
   generalLedgerId: '',
-  billAllocationMethod: 'New Ref',
+  billAllocationMethod: BILL_ALLOCATION.AGAINST_BILL,
 };
 
 function toDateInput(v) {
@@ -59,7 +61,7 @@ export default function SundryDebtorFormModal({ isOpen, onClose, companyId, init
   const isEdit = Boolean(initialData?._id);
   const [step, setStep] = useState(1);
   const [form, setForm] = useState(EMPTY_FORM);
-  const [options, setOptions] = useState({ ledgers: [], tdsSections: [], billAllocationMethods: ['New Ref', 'Agst Ref', 'Advance', 'On Account'] });
+  const [options, setOptions] = useState({ ledgers: [], tdsSections: [] });
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -85,9 +87,6 @@ export default function SundryDebtorFormModal({ isOpen, onClose, companyId, init
         setOptions({
           ledgers: Array.isArray(payload.ledgers) ? payload.ledgers : [],
           tdsSections: Array.isArray(payload.tdsSections) ? payload.tdsSections : [],
-          billAllocationMethods: Array.isArray(payload.billAllocationMethods) && payload.billAllocationMethods.length
-            ? payload.billAllocationMethods
-            : ['New Ref', 'Agst Ref', 'Advance', 'On Account'],
         });
       })
       .catch(() => {});
@@ -123,7 +122,7 @@ export default function SundryDebtorFormModal({ isOpen, onClose, companyId, init
         generalLedgerId: (initialData.generalLedgerId && typeof initialData.generalLedgerId === 'object'
           ? initialData.generalLedgerId._id
           : initialData.generalLedgerId) || '',
-        billAllocationMethod: initialData.billAllocationMethod || 'New Ref',
+        billAllocationMethod: initialData.billAllocationMethod || BILL_ALLOCATION.AGAINST_BILL,
       });
     } else {
       setForm(EMPTY_FORM);
@@ -516,12 +515,7 @@ export default function SundryDebtorFormModal({ isOpen, onClose, companyId, init
 
                 <div>
                   <label className="form-label">Bill Allocation Method *</label>
-                  <select className="form-input" value={form.billAllocationMethod} onChange={(e) => setField('billAllocationMethod', e.target.value)}>
-                    <option value="">Select Method</option>
-                    {options.billAllocationMethods.map((m) => (
-                      <option key={m} value={m}>{m}</option>
-                    ))}
-                  </select>
+                  <BillAllocationMethodSelect value={form.billAllocationMethod} onChange={(method) => setField('billAllocationMethod', method)} placeholder="Select Method" />
                   {errTxt('billAllocationMethod')}
                 </div>
               </div>

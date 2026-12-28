@@ -21,6 +21,9 @@ import Modal from '../../components/common/Modal.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
 import CustomerFormModal from './CustomerFormModal.jsx';
 import CustomerDisplayModal from './CustomerDisplayModal.jsx';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { BUYER_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function CustomersPage() {
   const { selectedCompany } = useCompany() || {};
@@ -155,19 +158,31 @@ export default function CustomersPage() {
           </p>
         </div>
 
-        {canCreate && (
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-            onClick={() => {
-              setEditTarget(null);
-              setFormOpen(true);
-            }}
-          >
-            <Plus size={16} /> Add Buyer Profile
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <ExportCsvButton
+            filename="Buyer_Master_Export.csv"
+            columns={BUYER_COLUMNS}
+            recordLabel="buyers"
+            companyId={companyId}
+            load={() => fetchAllPages(
+              (paging) => customersApi.listBuyerProfiles(companyId, { search: searchInput.trim(), mappingType: mappingFilter, status: statusFilter, ...paging }),
+              (res) => res?.buyers
+            )}
+          />
+          {canCreate && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+              onClick={() => {
+                setEditTarget(null);
+                setFormOpen(true);
+              }}
+            >
+              <Plus size={16} /> Add Buyer Profile
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Real DB Summary Cards */}

@@ -25,6 +25,7 @@ import {
   GST_REQUIRED_TYPES,
   MSME_STATUSES,
 } from '../config/erpDropdowns.js';
+import { normalizeBillAllocationMethod } from '../config/billAllocation.js';
 import {
   validateBankAccountName,
   validateBankAccountNumber,
@@ -167,7 +168,7 @@ export async function getActiveSupplierDropdown(companyId, search = '') {
     filter.$or = [{ vendorName: rx }, { accountingCode: rx }, { vendorCode: rx }];
   }
   const rows = await Vendor.find(filter)
-    .select('_id vendorCode accountingCode vendorName supplierCategory linkedLedgerId billAllocationMethod tdsApplicable tdsSection')
+    .select('_id vendorCode accountingCode vendorName supplierCategory gstin linkedLedgerId billAllocationMethod tdsApplicable tdsSection')
     .sort({ vendorName: 1 })
     .limit(100)
     .lean();
@@ -179,8 +180,9 @@ export async function getActiveSupplierDropdown(companyId, search = '') {
     accountingCode: r.accountingCode || r.vendorCode,
     vendorName: r.vendorName,
     supplierCategory: r.supplierCategory || '',
+    gstin: r.gstin || '',
     linkedLedgerId: r.linkedLedgerId ? String(r.linkedLedgerId) : null,
-    billAllocationMethod: r.billAllocationMethod || '',
+    billAllocationMethod: normalizeBillAllocationMethod(r.billAllocationMethod),
     tdsApplicable: Boolean(r.tdsApplicable),
     tdsSection: r.tdsSection || '',
   }));
@@ -276,8 +278,8 @@ function normalizeSupplierPayload(data = {}, existing = null) {
         : toIdList(existing?.mappedStockItemIds),
     billAllocationMethod:
       data.billAllocationMethod !== undefined
-        ? trimStr(data.billAllocationMethod)
-        : trimStr(existing?.billAllocationMethod),
+        ? normalizeBillAllocationMethod(data.billAllocationMethod)
+        : normalizeBillAllocationMethod(existing?.billAllocationMethod),
   };
 }
 
@@ -503,7 +505,7 @@ export async function listSupplierProfiles(companyId, query = {}) {
 
   const [suppliers, total, activeCount, inactiveCount] = await Promise.all([
     Vendor.find(filter)
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .populate('linkedLedgerId', 'name code')

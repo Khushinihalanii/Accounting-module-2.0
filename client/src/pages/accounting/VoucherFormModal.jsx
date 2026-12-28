@@ -30,6 +30,7 @@ import { getVoucherDisplayLabel } from '../../utils/voucherUtils.js';
 import { numberToWords } from '../../utils/numberToWords.js';
 import NarrationField from '../../components/common/NarrationField.jsx';
 import AmountInput from '../../components/common/AmountInput.jsx';
+import BillAllocationSection from '../../components/common/BillAllocationSection.jsx';
 import { todayInput } from '../../utils/localDate.js';
 import {
   hasInvalidAmount,
@@ -72,6 +73,7 @@ import {
 } from 'lucide-react';
 import { applySmartAutoBalance, getBalancingRowDefaults, parseAmount, calculateVoucherTotals } from '../../utils/voucherBalancing.js';
 import { getInventoryMasters, calculateInventoryAccountingEntries } from '../../api/inventory.js';
+import { BILL_ALLOCATION, NO_ALLOCATION, billAllocationLabel } from '../../utils/billAllocation.js';
 
 // Inventory integration inside accounting vouchers is temporarily on hold; set true to re-enable Section A.
 const INVENTORY_MODULE_ENABLED = false;
@@ -89,6 +91,19 @@ function formatDateInputValue(val) {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+/** Voucher categories that can settle, or be kept against, a party's bills. Purchases and sales create the bills. */
+const BILL_ALLOCATION_CATEGORIES = ['payment', 'receipt', 'journal', 'credit note', 'debit note'];
+
+const refId = (ref) => String((ref && typeof ref === 'object' ? ref._id : ref) || '');
+
+/** 'Vendor', 'Customer' or '' for a ledger that is not a trade party. */
+function tradePartyType(ledger) {
+  const groupName = (ledger?.group?.name || '').toLowerCase();
+  if (ledger?.accountType === 'Vendor' || groupName.includes('creditor')) return 'Vendor';
+  if (ledger?.accountType === 'Customer' || groupName.includes('debtor')) return 'Customer';
+  return '';
 }
 
 const VOUCHER_SHORTCUTS = [
@@ -182,6 +197,7 @@ export default function VoucherFormModal({
     defaultPurchaseLedgerId: null,
   });
   const [partyLedgerId, setPartyLedgerId] = useState('');
+  const [billAllocationData, setBillAllocationData] = useState(null);
   const [inventoryItems, setInventoryItems] = useState([]);
   const [showInventorySection, setShowInventorySection] = useState(false);
   const [isAccountingManuallyEdited, setIsAccountingManuallyEdited] = useState(false);
@@ -1288,6 +1304,48 @@ export default function VoucherFormModal({
     return matchedRow ? ledgers.find((l) => String(l._id) === String(matchedRow.ledger)) || null : null;
   }, [entries, isPurchase, ledgers, isCashOrBankLedger, isTaxLedger]);
 
+  // Party saved with the voucher, else the first trade party among the rows
+  const isPartyRowRemoved =
+    Boolean(partyLedgerId) &&
+    (initialVoucher?.entries || []).some((e) => refId(e.ledger) === String(partyLedgerId)) &&
+    !entries.some((r) => String(r.ledger) === String(partyLedgerId));
+  const inferredPartyId = useMemo(
+    () =>
+      entries.find((r) => {
+        const doc = r.ledger && ledgers.find((l) => String(l._id) === String(r.ledger));
+        return doc && !isCashOrBankLedger(doc) && !isTaxLedger(doc) && tradePartyType(doc);
+      })?.ledger || '',
+    [entries, ledgers, isCashOrBankLedger, isTaxLedger]
+  );
+  const voucherPartyId =
+    (isPartyRowRemoved ? '' : partyLedgerId) ||
+    (isGstApplicableVoucher ? partyLedgerDoc?._id : null) ||
+    inferredPartyId ||
+    null;
+
+  // Bill allocation applies when the voucher reduces what the party owes or is owed
+  const supportsAllocation = BILL_ALLOCATION_CATEGORIES.includes(currentVoucherType?.category?.toLowerCase());
+  const allocationParty = ledgers.find((l) => String(l._id) === String(voucherPartyId)) || null;
+  const allocationPartyType = tradePartyType(allocationParty);
+  const partyRows = entries.filter((r) => String(r.ledger) === String(voucherPartyId));
+  const allocationAmount =
+    partyRows.length > 0
+      ? partyRows
+          .filter((r) => r.type === (allocationPartyType === 'Vendor' ? 'Dr' : 'Cr'))
+          .reduce((sum, r) => sum + parseAmount(r.type === 'Dr' ? r.debit : r.credit), 0)
+      : totalDebit;
+  const showAllocation = supportsAllocation && Boolean(allocationPartyType) && allocationAmount > 0;
+  const savedAllocation = useMemo(() => {
+    if (!initialVoucher) return null;
+    const billAllocations = initialVoucher.billAllocations || [];
+    let allocationMethod = billAllocationLabel(initialVoucher.allocationMethod, billAllocations.length > 0);
+    // Only a posted voucher without bills can be corrected; its money stands on account
+    if (initialVoucher.status === 'posted' && billAllocations.length === 0 && allocationMethod !== BILL_ALLOCATION.ADVANCE) {
+      allocationMethod = BILL_ALLOCATION.ON_ACCOUNT;
+    }
+    return { allocationMethod, billAllocations };
+  }, [initialVoucher]);
+
   const selectedBranchDoc = useMemo(
     () => branches.find((b) => String(b._id) === String(branchId)) || null,
     [branches, branchId]
@@ -2095,6 +2153,11 @@ export default function VoucherFormModal({
         setError('Voucher amount must be greater than zero.');
         return;
       }
+
+      if (showAllocation && billAllocationData?.blockReason) {
+        setError(billAllocationData.blockReason);
+        return;
+      }
     } else {
       const hasAnyLedger = cleanedEntries.some((e) => e.ledger);
       if (!hasAnyLedger) {
@@ -2106,19 +2169,6 @@ export default function VoucherFormModal({
     submitLockRef.current = true;
     setSubmitting(true);
     try {
-      const inferredPartyEntry = entries.find((r) => {
-        if (!r.ledger) return false;
-        const doc = ledgers.find((l) => String(l._id) === String(r.ledger));
-        if (!doc || isCashOrBankLedger(doc) || isTaxLedger(doc)) return false;
-        const grpName = (doc.group?.name || '').toLowerCase();
-        return (
-          doc.accountType === 'Vendor' ||
-          doc.accountType === 'Customer' ||
-          grpName.includes('creditor') ||
-          grpName.includes('debtor')
-        );
-      });
-
       const payload = {
         voucherType: voucherTypeId,
         voucherNumber: voucherNumber.trim(),
@@ -2129,11 +2179,13 @@ export default function VoucherFormModal({
         branch: branchId || null,
         narration: narration.trim(),
         status: targetStatus,
-        party:
-          partyLedgerId ||
-          (isGstApplicableVoucher ? partyLedgerDoc?._id : null) ||
-          inferredPartyEntry?.ledger ||
-          null,
+        party: voucherPartyId,
+        ...(supportsAllocation
+          ? {
+              allocationMethod: (showAllocation && billAllocationData?.allocationMethod) || NO_ALLOCATION,
+              billAllocations: (showAllocation && billAllocationData?.billAllocations) || [],
+            }
+          : {}),
         isInterstate: effectiveSupplyType === 'inter',
         gstSupplyType,
         ...(INVENTORY_MODULE_ENABLED
@@ -4504,6 +4556,21 @@ export default function VoucherFormModal({
             </div>
           )}
         </div>
+
+        {/* Bill Allocation of the party row */}
+        {showAllocation && (
+          <BillAllocationSection
+            key={initialVoucher?._id || 'new'}
+            initialData={savedAllocation}
+            party={allocationParty}
+            ledgers={ledgers}
+            partyType={allocationPartyType}
+            voucherAmount={allocationAmount}
+            voucherDate={date}
+            onChange={setBillAllocationData}
+            readOnly={isPostedEdit && savedAllocation?.billAllocations.length > 0}
+          />
+        )}
 
         {/* Section 4: Narration */}
         <div className="voucher-card-section">

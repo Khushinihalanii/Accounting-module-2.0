@@ -24,6 +24,7 @@ import { recordCreditLimitOverride } from './outstandingService.js';
 import { enforceCreditLimits } from './creditLimitService.js';
 import { validateNarration } from '../utils/narrationValidator.js';
 import {
+  getSettlementAmount,
   validateAndProcessAllocation,
   applyAdvanceAdjustmentsOnPost,
   revertAdvanceAdjustments,
@@ -31,7 +32,8 @@ import {
 } from './billAllocationService.js';
 import { releaseVoucherLinks } from './voucherLinkService.js';
 import { withCompanyBooksLock } from '../utils/keyedLock.js';
-import { requireMoney } from '../utils/money.js';
+import { requireMoney, roundMoney } from '../utils/money.js';
+import { BILL_ALLOCATION, isStandardBillAllocation, normalizeBillAllocationMethod } from '../config/billAllocation.js';
 import { withTextFields } from '../utils/textInput.js';
 import { hasCompanyBankNumber } from '../utils/bankLedger.js';
 
@@ -99,6 +101,15 @@ async function generateDraftNumber(companyId, voucherTypeId, branchId) {
 
 /** Advance fields of a payment/receipt, worked out the same way however the voucher gets posted. */
 function resolveAdvance(source, allocation, amount) {
+  if (isStandardBillAllocation(allocation.allocationMethod)) {
+    const tdsGross =
+      parseFloat(source.tdsDeductedOnAdvance) > 0 ? parseFloat(source.grossAdvanceAmount) || 0 : 0;
+    return {
+      isAdvance: allocation.isAdvance,
+      grossAdvanceAmount: tdsGross || (allocation.isAdvance ? allocation.settlementAmount : 0),
+      advanceRemaining: allocation.advanceRemaining,
+    };
+  }
   const isAdvance = Boolean(source.isAdvance || allocation.isAdvance);
   const grossAdvanceAmount =
     typeof source.grossAdvanceAmount === 'number' && source.grossAdvanceAmount > 0
@@ -1167,7 +1178,7 @@ async function createVoucherLocked(companyId, rawData, userId = null) {
         },
       });
 
-  // Process Bill Allocation (Bill-to-Bill, On Account FIFO, Auto FIFO)
+  // Process Bill Allocation (Against Bill, Advance, On Account)
   const primaryPartyId = party || null;
   const effectiveVoucherAmt = typeof docValue === 'number' && docValue > 0 ? docValue : (totalDebit || totalCredit || 0);
   const allocationProcessing = await validateAndProcessAllocation(
@@ -1178,7 +1189,8 @@ async function createVoucherLocked(companyId, rawData, userId = null) {
       billAllocations: data.billAllocations,
       advanceAdjustments: data.advanceAdjustments,
     },
-    effectiveVoucherAmt
+    effectiveVoucherAmt,
+    { entries: processedEntries, isDraft }
   );
 
   // Prevent duplicate submission via idempotencyKey
@@ -1593,6 +1605,20 @@ async function updateVoucherLocked(companyId, voucherId, rawUpdateData, userId =
     updatedSnapshot,
   });
 
+  // On a posted voucher the part already set against bills stays; only the unadjusted rest follows the new amount
+  const adjustsPosted = !isDraft && isStandardBillAllocation(voucher.allocationMethod);
+  const partyBefore = String(voucher.party || '');
+  const usedBefore = adjustsPosted
+    ? roundMoney(
+        (await getSettlementAmount(
+          companyId,
+          voucher.party,
+          voucher.entries,
+          voucher.docValue > 0 ? voucher.docValue : voucher.totalDebit
+        )) - (voucher.advanceRemaining || 0)
+      )
+    : 0;
+
   // Update fields
   voucher.voucherType = voucherType._id;
   voucher.voucherNumber = newVoucherNumber;
@@ -1645,14 +1671,32 @@ async function updateVoucherLocked(companyId, voucherId, rawUpdateData, userId =
         billAllocations: updateData.billAllocations ?? voucher.billAllocations,
         advanceAdjustments: updateData.advanceAdjustments ?? voucher.advanceAdjustments,
       },
-      voucher.docValue > 0 ? voucher.docValue : totalDebit || totalCredit || 0
+      voucher.docValue > 0 ? voucher.docValue : totalDebit || totalCredit || 0,
+      { entries: processedEntries, isDraft: true }
     );
     voucher.allocationMethod = allocation.allocationMethod;
     voucher.billAllocations = allocation.billAllocations;
     voucher.totalAllocated = allocation.totalAllocated;
     voucher.unallocatedAmount = allocation.unallocatedAmount;
     voucher.advanceAdjustments = allocation.advanceAdjustments;
-    if (updateData.isAdvance === undefined) voucher.isAdvance = allocation.isAdvance;
+    if (updateData.isAdvance === undefined || isStandardBillAllocation(allocation.allocationMethod)) {
+      voucher.isAdvance = allocation.isAdvance;
+    }
+  } else if (adjustsPosted) {
+    const settled = await getSettlementAmount(
+      companyId,
+      voucher.party,
+      processedEntries,
+      voucher.docValue > 0 ? voucher.docValue : totalDebit
+    );
+    if (usedBefore > 0.005 && (partyBefore !== String(voucher.party || '') || usedBefore > settled + 0.005)) {
+      throw voucherError(
+        `₹${usedBefore} of this voucher is already set against bills. Revert that allocation before reducing the amount or changing the party.`,
+        'ALLOCATION_EXCEEDS_VOUCHER'
+      );
+    }
+    voucher.advanceRemaining = Math.max(0, roundMoney(settled - Math.max(0, usedBefore)));
+    voucher.isAdvance = voucher.advanceRemaining > 0;
   }
   if (updateData.tdsDeductedOnAdvance !== undefined) voucher.tdsDeductedOnAdvance = parseFloat(updateData.tdsDeductedOnAdvance) || 0;
   if (updateData.tdsSection !== undefined) voucher.tdsSection = (updateData.tdsSection || '').trim();
@@ -1933,7 +1977,8 @@ async function postVoucherLocked(companyId, voucherId, userId = null, overrideDa
       billAllocations: voucher.billAllocations,
       advanceAdjustments: voucher.advanceAdjustments,
     },
-    voucherAmount
+    voucherAmount,
+    { entries: processedEntries }
   );
   const advance = resolveAdvance(voucher, allocation, voucherAmount);
   voucher.allocationMethod = allocation.allocationMethod;
@@ -2293,7 +2338,7 @@ async function correctPostedVoucherLocked(companyId, voucherId, correctionData, 
       })))
   ) {
     const err = new Error(
-      'This posted voucher has active bill-to-bill allocations or advance adjustments. Revert allocations before correcting.'
+      'This posted voucher has active bill allocations or advance adjustments. Revert allocations before correcting.'
     );
     err.code = 'BILL_ALLOCATION_EXISTS';
     err.statusCode = 400;
@@ -2387,7 +2432,12 @@ async function correctPostedVoucherLocked(companyId, voucherId, correctionData, 
     allocationMethod:
       correctionData.allocationMethod !== undefined
         ? correctionData.allocationMethod
-        : existing.allocationMethod,
+        : // Only a voucher without bills can be corrected, so its money stands on account.
+          normalizeBillAllocationMethod(existing.allocationMethod) === BILL_ALLOCATION.AGAINST_BILL
+          ? BILL_ALLOCATION.ON_ACCOUNT
+          : existing.allocationMethod,
+    billAllocations: correctionData.billAllocations,
+    advanceAdjustments: correctionData.advanceAdjustments,
     isAdvance:
       correctionData.isAdvance !== undefined ? correctionData.isAdvance : existing.isAdvance,
     narration: `${narrationValidation.value}${

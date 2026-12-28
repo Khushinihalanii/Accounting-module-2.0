@@ -1,9 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import BillAllocationMethodSelect from '../../components/common/BillAllocationMethodSelect.jsx';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { serviceProvidersApi } from '../../api/serviceProviders.js';
 import { getCountryOptions, getStateOptions, getDistrictOptions } from '../../utils/geoMaster.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import {
+  PARENT_NAME_LABEL,
+  PROVIDER_NAME_LABEL,
+  parentName,
+  providerName,
+  providerNameDetail,
+  providerNamePayload,
+} from '../../utils/serviceProviderNames.js';
 import { AlertCircle, Check, Eye, EyeOff, Lock, Search } from 'lucide-react';
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -26,10 +35,9 @@ const EMPTY = {
   accountType: 'Service Provider',
   accountSubType: 'Individual Service Provider',
   accountCode: '',
+  // One field each; providerNamePayload() fills the two columns the record has for them
   accountName: '',
-  serviceProviderName: '',
   fatherName: '',
-  husbandName: '',
   dateOfBirth: '',
   dateOfJoining: '',
   spoCode: '',
@@ -90,7 +98,6 @@ export default function ServiceProviderFormModal({ isOpen, onClose, companyId, i
     tdsSections: [],
     accountSubTypes: ['Individual Service Provider', 'Cluster Coordinator', 'Field Supervisor', 'Community Resource Person', 'Other'],
     nomineeRelationships: ['Spouse', 'Father', 'Mother', 'Son', 'Daughter', 'Brother', 'Sister', 'Other'],
-    billAllocationMethods: ['New Ref', 'Agst Ref', 'Advance', 'On Account'],
   });
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
@@ -128,7 +135,6 @@ export default function ServiceProviderFormModal({ isOpen, onClose, companyId, i
         tdsSections: d.tdsSections || [],
         accountSubTypes: d.accountSubTypes || prev.accountSubTypes,
         nomineeRelationships: d.nomineeRelationships || prev.nomineeRelationships,
-        billAllocationMethods: d.billAllocationMethods || prev.billAllocationMethods,
       }));
     }
     if (!isEditing && cRes.status === 'fulfilled' && cRes.value) {
@@ -149,6 +155,8 @@ export default function ServiceProviderFormModal({ isOpen, onClose, companyId, i
         ...EMPTY,
         ...initialData,
         accountType: 'Service Provider',
+        accountName: providerName(initialData),
+        fatherName: parentName(initialData),
         dateOfBirth: fmtDate(initialData.dateOfBirth),
         dateOfJoining: fmtDate(initialData.dateOfJoining),
         fpoId: initialData.fpoId ? String(initialData.fpoId?._id || initialData.fpoId) : '',
@@ -247,10 +255,8 @@ export default function ServiceProviderFormModal({ isOpen, onClose, companyId, i
     const e = {};
     if (s === 1) {
       if (!form.accountSubType) e.accountSubType = 'Account Sub-Type is required.';
-      if (!form.accountName.trim()) e.accountName = 'Account Name is required.';
-      if (!form.serviceProviderName.trim()) e.serviceProviderName = 'Service Provider Name is required.';
-      if (!form.fatherName.trim()) e.fatherName = "Father's Name is required.";
-      if (!form.husbandName.trim()) e.husbandName = "Husband's Name is required.";
+      if (!form.accountName.trim()) e.accountName = `${PROVIDER_NAME_LABEL} is required.`;
+      if (!form.fatherName.trim()) e.fatherName = `${PARENT_NAME_LABEL} is required.`;
       if (!form.dateOfBirth) e.dateOfBirth = 'Date of Birth is required.';
       if (!form.dateOfJoining) e.dateOfJoining = 'Date of Joining is required.';
       if (!form.spoCode.trim()) e.spoCode = 'SPO Code is required.';
@@ -306,8 +312,11 @@ export default function ServiceProviderFormModal({ isOpen, onClose, companyId, i
     setSubmitting(true);
     setSubmitError('');
     try {
+      const values = { ...form };
+      ['accountName', 'serviceProviderName', 'fatherName', 'husbandName'].forEach((key) => delete values[key]);
       const payload = {
-        ...form,
+        ...values,
+        ...providerNamePayload({ name: form.accountName, parent: form.fatherName }, isEditing ? initialData : null),
         tdsApplicable: form.tdsApplicable === 'Yes',
         tdsSection: form.tdsApplicable === 'Yes' ? form.tdsSection : '',
         pan: form.pan.trim().toUpperCase(),
@@ -330,7 +339,7 @@ export default function ServiceProviderFormModal({ isOpen, onClose, companyId, i
   if (!isOpen) return null;
 
   return (
-    <Modal isOpen={isOpen} onClose={() => !submitting && onClose()} title={isEditing ? `Edit Service Provider — ${initialData?.serviceProviderName || ''}` : 'Add Service Provider Profile'} maxWidth="960px" style={{ display: 'flex', flexDirection: 'column', maxHeight: 'min(92vh, calc(100vh - 2rem))' }}>
+    <Modal isOpen={isOpen} onClose={() => !submitting && onClose()} title={isEditing ? `Edit Service Provider — ${providerName(initialData)}` : 'Add Service Provider Profile'} maxWidth="960px" style={{ display: 'flex', flexDirection: 'column', maxHeight: 'min(92vh, calc(100vh - 2rem))' }}>
       <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.75rem 1.25rem', borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc', overflowX: 'auto', flexShrink: 0 }}>
           {STEPS.map((st, idx) => {
@@ -367,10 +376,19 @@ export default function ServiceProviderFormModal({ isOpen, onClose, companyId, i
                 <Err msg={errors.accountSubType} />
               </div>
               <div><label className="form-label">Account Code <Lock size={11} /></label><input className="form-input" value={form.accountCode || 'Auto-generated'} readOnly disabled style={{ backgroundColor: '#f1f5f9', fontFamily: 'monospace', fontWeight: 600 }} /></div>
-              <div><label className="form-label">Account Name <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" value={form.accountName} onChange={(e) => setField('accountName', e.target.value)} /><Err msg={errors.accountName} /></div>
-              <div><label className="form-label">Service Provider Name <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" value={form.serviceProviderName} onChange={(e) => setField('serviceProviderName', e.target.value)} /><Err msg={errors.serviceProviderName} /></div>
-              <div><label className="form-label">Father&apos;s Name <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" value={form.fatherName} onChange={(e) => setField('fatherName', e.target.value)} /><Err msg={errors.fatherName} /></div>
-              <div><label className="form-label">Husband&apos;s Name <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" value={form.husbandName} onChange={(e) => setField('husbandName', e.target.value)} /><Err msg={errors.husbandName} /></div>
+              <div>
+                <label className="form-label" htmlFor="sp-name">{PROVIDER_NAME_LABEL} <span style={{ color: '#dc2626' }}>*</span></label>
+                <input id="sp-name" className="form-input" maxLength={150} value={form.accountName} onChange={(e) => setField('accountName', e.target.value)} />
+                {isEditing && providerNameDetail(initialData) !== providerName(initialData) && (
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem' }}>Saved earlier with two names: {providerNameDetail(initialData)}. Both stay unless you change this field.</div>
+                )}
+                <Err msg={errors.accountName} />
+              </div>
+              <div>
+                <label className="form-label" htmlFor="sp-parent-name">{PARENT_NAME_LABEL} <span style={{ color: '#dc2626' }}>*</span></label>
+                <input id="sp-parent-name" className="form-input" maxLength={150} value={form.fatherName} onChange={(e) => setField('fatherName', e.target.value)} />
+                <Err msg={errors.fatherName} />
+              </div>
               <div><label className="form-label">Date of Birth <span style={{ color: '#dc2626' }}>*</span></label><input type="date" className="form-input" value={form.dateOfBirth} onChange={(e) => setField('dateOfBirth', e.target.value)} /><Err msg={errors.dateOfBirth} /></div>
               <div><label className="form-label">Date of Joining <span style={{ color: '#dc2626' }}>*</span></label><input type="date" className="form-input" value={form.dateOfJoining} onChange={(e) => setField('dateOfJoining', e.target.value)} /><Err msg={errors.dateOfJoining} /></div>
               <div><label className="form-label">SPO Code <span style={{ color: '#dc2626' }}>*</span></label><input className="form-input" value={form.spoCode} onChange={(e) => setField('spoCode', e.target.value.toUpperCase())} placeholder="e.g. SPO-001" style={{ fontFamily: 'monospace' }} /><Err msg={errors.spoCode} /></div>
@@ -490,15 +508,12 @@ export default function ServiceProviderFormModal({ isOpen, onClose, companyId, i
                 )}
                 <div>
                   <label className="form-label">Bill Allocation Method <span style={{ color: '#dc2626' }}>*</span></label>
-                  <select className="form-input" value={form.billAllocationMethod} onChange={(e) => setField('billAllocationMethod', e.target.value)}>
-                    <option value="">Select Method</option>
-                    {opts.billAllocationMethods.map((m) => <option key={m} value={m}>{m}</option>)}
-                  </select>
+                  <BillAllocationMethodSelect value={form.billAllocationMethod} onChange={(method) => setField('billAllocationMethod', method)} placeholder="Select Method" />
                   <Err msg={errors.billAllocationMethod} />
                 </div>
               </div>
               <div style={{ padding: '0.75rem 0.9rem', borderRadius: 8, backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '0.78rem', color: '#334155' }}>
-                <strong>Review Summary:</strong> {form.serviceProviderName || '—'} (SPO: {form.spoCode || '—'}) · FPO: {form.fpoName || '—'} · Village: {form.villageCode ? `${form.villageCode} (${form.villageName})` : '—'} · Mobile: {form.mobile || '—'} · Bank: {form.bankIfscCode || '—'} · Nominee: {form.nomineeDetails.name || '—'}
+                <strong>Review Summary:</strong> {form.accountName || '—'} (SPO: {form.spoCode || '—'}) · FPO: {form.fpoName || '—'} · Village: {form.villageCode ? `${form.villageCode} (${form.villageName})` : '—'} · Mobile: {form.mobile || '—'} · Bank: {form.bankIfscCode || '—'} · Nominee: {form.nomineeDetails.name || '—'}
               </div>
             </>
           )}

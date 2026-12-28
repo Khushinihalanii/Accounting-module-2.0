@@ -11,6 +11,8 @@ import {
   deleteWarehouse,
   getStockItemNextCode,
   listStockItems,
+  getStockItemOptions,
+  getStockItem,
   createStockItem,
   updateStockItem,
   deleteStockItem,
@@ -48,6 +50,8 @@ router.delete('/warehouses/:id', requirePermission('inventory_management.delete'
 // Stock Items (Common Org-level: ITM-001)
 router.get('/stock-items/next-code', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getStockItemNextCode);
 router.get('/stock-items', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), listStockItems);
+router.get('/stock-items/options', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getStockItemOptions);
+router.get('/stock-items/:id', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getStockItem);
 router.post('/stock-items', requirePermission('inventory_management.create', 'ledgers.create', 'companies.create'), createStockItem);
 router.put('/stock-items/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateStockItem);
 router.patch('/stock-items/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateStockItem);

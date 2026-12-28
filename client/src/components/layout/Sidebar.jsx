@@ -51,9 +51,9 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useSystemSettings } from '../../context/SystemSettingsContext.jsx';
 import { useSidebarAccordion } from '../../hooks/useSidebarAccordion.js';
 import EnterpriseModulesMenu from './EnterpriseModulesMenu.jsx';
+import InventoryManagementMenu from './InventoryManagementMenu.jsx';
 import BreederSidebarMenu from './BreederSidebarMenu.jsx';
 import HatcherySidebarMenu from './HatcherySidebarMenu.jsx';
-import InventorySidebarMenu from './InventorySidebarMenu.jsx';
 
 export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   const {
@@ -184,9 +184,6 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
       ) {
         keysToExpand.push('hatchery_masters');
       }
-    }
-    if (location.pathname.startsWith('/inventory')) {
-      keysToExpand.push('inventory_module', 'inventory_masters');
     }
     if (isAdminActive) keysToExpand.push('administration');
 
@@ -1183,14 +1180,14 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
           </div>
         )}
 
+        {/* Inventory Management (Masters Record, Inventory Transactions) */}
+        <InventoryManagementMenu accordion={accordion} />
+
         {/* Breeder Module (Integrated Operational Module) */}
         <BreederSidebarMenu accordion={accordion} />
 
         {/* Hatchery Module (Integrated Operational Module) */}
         <HatcherySidebarMenu accordion={accordion} />
-
-        {/* Inventory Management Module */}
-        <InventorySidebarMenu accordion={accordion} onNavigate={onCloseMobile} />
 
         {/* Planned ERP Modules */}
         <EnterpriseModulesMenu accordion={accordion} />

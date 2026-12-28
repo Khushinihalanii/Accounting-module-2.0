@@ -443,7 +443,8 @@ export default function BankReceiptPage() {
   // Direct Account Code input handler
   const handleAccountCodeInput = (index, codeVal) => {
     const copy = [...rows];
-    copy[index].accountCode = codeVal;
+    // A new row object, so everything that depends on the row sees the party change
+    copy[index] = { ...copy[index], accountCode: codeVal };
     const matched = ledgers.find((l) => (l.code || '').toLowerCase() === codeVal.trim().toLowerCase());
     if (matched) {
       copy[index].ledgerId = matched._id;
@@ -599,7 +600,7 @@ export default function BankReceiptPage() {
       alert('Please select an active company.');
       return;
     }
-    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows });
+    const blocked = saveBlockReason({ rights, post: !isDraft, needsBranch, rows, allocation: billAllocationData });
     if (blocked) {
       alert(blocked);
       return;

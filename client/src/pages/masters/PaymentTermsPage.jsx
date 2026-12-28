@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Clock,
   Plus,
@@ -12,7 +11,6 @@ import {
   XCircle,
   AlertCircle,
   ChevronRight,
-  Download,
   Percent,
   Calendar,
   Building,
@@ -25,6 +23,9 @@ import { listBranches } from '../../api/branches.js';
 import PaymentTermModal from './PaymentTermModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { PAYMENT_TERM_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function PaymentTermsPage() {
   const { selectedCompany } = useCompany();
@@ -73,20 +74,23 @@ export default function PaymentTermsPage() {
       .catch((err) => console.warn('Could not load branches:', err));
   }, [companyId]);
 
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (statusFilter !== 'All') params.status = statusFilter;
+    if (applicableFilter !== 'All') params.applicableFor = applicableFilter;
+    if (branchFilter !== 'All') params.branchId = branchFilter;
+    return params;
+  }, [search, statusFilter, applicableFilter, branchFilter]);
+
   const fetchTerms = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (statusFilter !== 'All') params.status = statusFilter;
-      if (applicableFilter !== 'All') params.applicableFor = applicableFilter;
-      if (branchFilter !== 'All') params.branchId = branchFilter;
-      params.limit = 100;
-
-      const res = await paymentTermsApi.list(companyId, params);
+      const res = await paymentTermsApi.list(companyId, { ...listParams(), limit: 100 });
       setPaymentTerms(res?.data || []);
       if (res?.stats) setStats(res.stats);
     } catch (err) {
@@ -94,7 +98,7 @@ export default function PaymentTermsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, applicableFilter, branchFilter]);
+  }, [companyId, listParams]);
 
   useEffect(() => {
     fetchTerms();
@@ -125,43 +129,6 @@ export default function PaymentTermsPage() {
     } finally {
       setDeleting(false);
     }
-  };
-
-  const handleExportCSV = () => {
-    if (!paymentTerms.length) return;
-    const headers = [
-      'Term Code',
-      'Term Name',
-      'Credit Days',
-      'Payment Due Days',
-      'Grace Days',
-      'Cash Discount %',
-      'Discount Days',
-      'Overdue Interest %',
-      'Interest Type',
-      'Applicable For',
-      'Is Default',
-      'Branch',
-      'Status',
-    ];
-
-    const rows = paymentTerms.map((t) => [
-      t.termCode || '',
-      t.termName || '',
-      t.creditPeriodDays ?? 0,
-      t.paymentDueDays ?? 0,
-      t.gracePeriodDays ?? 0,
-      t.cashDiscountPercentage ?? 0,
-      t.discountEligibilityDays ?? 0,
-      t.overdueInterestPercentage ?? 0,
-      t.overdueInterestType || 'None',
-      t.applicableFor || 'Both',
-      t.isDefault ? 'Yes' : 'No',
-      t.branchId?.name || 'All Branches',
-      t.status || 'Active',
-    ]);
-
-    downloadCsvBlob(`Payment_Terms_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   const defaultTerm = paymentTerms.find((t) => t.isDefault);
@@ -238,9 +205,13 @@ export default function PaymentTermsPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.75rem' }}>
-          <button
-            onClick={handleExportCSV}
-            disabled={!paymentTerms.length}
+          <ExportCsvButton
+            filename="Payment_Term_Master_Export.csv"
+            columns={PAYMENT_TERM_COLUMNS}
+            recordLabel="payment terms"
+            companyId={companyId || ''}
+            load={() => fetchAllPages((paging) => paymentTermsApi.list(companyId, { ...listParams(), ...paging }), (res) => res?.data)}
+            className=""
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -255,10 +226,7 @@ export default function PaymentTermsPage() {
               cursor: paymentTerms.length ? 'pointer' : 'not-allowed',
               opacity: paymentTerms.length ? 1 : 0.6,
             }}
-          >
-            <Download size={16} />
-            Export CSV
-          </button>
+          />
 
           {canCreate && (
             <button

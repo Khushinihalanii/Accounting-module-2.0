@@ -23,6 +23,7 @@ import {
 import { cancelVoucher } from '../../api/vouchers.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
 import { describeVoucher, isProvisionalVoucherType, postDraftVoucher, saveWarnings } from '../../utils/voucherEntry.js';
 
 function formatVoucherDate(val) {
@@ -122,6 +123,8 @@ export default function VoucherDisplayModal({
           );
         })?.ledger || null;
   const resolvedPartyName = resolvedPartyObj?.name || null;
+  const allocatedBills = voucher.billAllocations || [];
+  const allocationLabel = billAllocationLabel(voucher.allocationMethod, allocatedBills.length > 0);
 
   const branchDisplay =
     voucher.branch && typeof voucher.branch === 'object' && voucher.branch.name
@@ -371,6 +374,7 @@ export default function VoucherDisplayModal({
                 border: '1px solid #99f6e4',
                 borderRadius: '8px',
                 overflow: 'hidden',
+                flexShrink: 0,
                 background: '#ffffff',
                 marginBottom: '1rem',
               }}
@@ -458,6 +462,7 @@ export default function VoucherDisplayModal({
               border: '1px solid #e2e8f0',
               borderRadius: '8px',
               overflow: 'hidden',
+              flexShrink: 0,
               background: '#ffffff',
             }}
           >
@@ -626,6 +631,23 @@ export default function VoucherDisplayModal({
               </table>
             </div>
           </div>
+
+          {/* Bill Allocation */}
+          {allocationLabel && (
+            <div
+              data-testid="voucher-bill-allocation"
+              style={{ padding: '0.75rem 1rem', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.85rem', color: '#1e293b' }}
+            >
+              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Bill Allocation</div>
+              <div style={{ fontWeight: 700, marginTop: '2px' }}>{allocationLabel}</div>
+              {allocatedBills.map((bill, idx) => (
+                <div key={`${bill.billVoucher || bill.billReference}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', marginTop: '0.3rem' }}>
+                  <span>{bill.billReference}</span>
+                  <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>₹{formatINRValue(bill.allocatedAmount || 0)}</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Common Narration */}
           <div

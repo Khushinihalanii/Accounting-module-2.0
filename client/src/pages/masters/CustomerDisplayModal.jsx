@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import { billAllocationLabel } from '../../utils/billAllocation.js';
 import { formatLedger, getOwnPartyLedger } from '../../utils/partyLedger.js';
 import { Eye, EyeOff, CheckCircle2, XCircle } from 'lucide-react';
 
@@ -129,7 +130,7 @@ export default function CustomerDisplayModal({
             <Row label="Period (Months)" value={customer.agreementPeriodMonths} />
             <Row label="TDS Applicable" value={customer.tdsApplicable ? `Yes (${customer.tdsSection || '—'})` : 'No'} />
             <Row label="TCS Applicable" value={customer.tcsApplicable ? `Yes (${customer.tcsSection || '—'})` : 'No'} />
-            <Row label="Bill Allocation" value={customer.billAllocationMethod} />
+            <Row label="Bill Allocation" value={billAllocationLabel(customer.billAllocationMethod)} />
           </div>
         </div>
 

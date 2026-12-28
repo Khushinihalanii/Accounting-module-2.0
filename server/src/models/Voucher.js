@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { NO_ALLOCATION, STORED_BILL_ALLOCATION_VALUES } from '../config/billAllocation.js';
 
 const costCentreAllocationSchema = new mongoose.Schema(
   {
@@ -514,8 +515,8 @@ const voucherSchema = new mongoose.Schema(
     },
     allocationMethod: {
       type: String,
-      enum: ['Bill-to-Bill', 'On Account (FIFO)', 'Auto (FIFO)', 'None'],
-      default: 'None',
+      enum: [...STORED_BILL_ALLOCATION_VALUES, NO_ALLOCATION],
+      default: NO_ALLOCATION,
       index: true,
     },
     billAllocations: {

@@ -843,18 +843,18 @@ export const PLANNED_AND_ADMIN_MODULES = [
   },
   {
     id: 'purchasing',
-    name: 'Purchasing',
-    description: 'Purchase requisitions, RFQs, purchase orders, GRN, and supplier procurement workflows (Coming Soon)',
-    category: 'Planned Modules',
-    comingSoon: true,
+    name: 'Purchasing (GRN)',
+    description: 'Goods Receipt Notes: receipt of material from suppliers, approval, and stock posting',
+    category: 'Inventory Transactions',
+    comingSoon: false,
     actions: [
-      { key: 'read', name: 'View Purchasing', description: 'View Purchasing module and procurement records', actionType: 'view' },
-      { key: 'create', name: 'Create Purchase Orders', description: 'Create requisitions, POs, and GRNs', actionType: 'create' },
-      { key: 'update', name: 'Edit Purchase Orders', description: 'Modify draft purchase documents', actionType: 'edit' },
-      { key: 'delete', name: 'Delete Purchase Orders', description: 'Remove cancelled or draft purchase entries', actionType: 'delete' },
-      { key: 'approve', name: 'Approve / Reject PO', description: 'Approve or reject purchase requisitions and POs', actionType: 'approve' },
-      { key: 'export', name: 'Export Purchasing', description: 'Export procurement schedules and PO logs', actionType: 'export' },
-      { key: 'print', name: 'Print Purchase Docs', description: 'Print purchase orders and GRN slips', actionType: 'print' },
+      { key: 'read', name: 'View GRN', description: 'View Goods Receipt Notes', actionType: 'view' },
+      { key: 'create', name: 'Create GRN', description: 'Create Goods Receipt Notes and submit them for approval', actionType: 'create' },
+      { key: 'update', name: 'Edit GRN', description: 'Edit draft and rejected Goods Receipt Notes', actionType: 'edit' },
+      { key: 'delete', name: 'Cancel GRN', description: 'Cancel Goods Receipt Notes (an approved GRN also needs the approve permission)', actionType: 'delete' },
+      { key: 'approve', name: 'Approve / Reject GRN', description: 'Approve GRNs created by others, which posts stock, or reject them', actionType: 'approve' },
+      { key: 'export', name: 'Export GRN', description: 'Export the GRN list', actionType: 'export' },
+      { key: 'print', name: 'Print GRN', description: 'Print GRN slips', actionType: 'print' },
     ],
   },
   {
@@ -984,6 +984,11 @@ export function getCompanyAdminDefaultPermissions() {
   return Array.from(new Set(perms));
 }
 
+/** A planned module stays locked until its own `comingSoon` flag is switched off. */
+export function isComingSoonModule(moduleId) {
+  return PLANNED_MODULE_IDS.includes(moduleId) && ERP_MODULES.find((m) => m.id === moduleId)?.comingSoon !== false;
+}
+
 /**
  * Check if a module is enabled globally and at the company level.
  */
@@ -994,7 +999,7 @@ export function isModuleEnabledForCompany(moduleId, company = null, systemSettin
     if (val === false) return false;
   }
 
-  if (PLANNED_MODULE_IDS.includes(moduleId) && systemSettings?.modules?.showComingSoonModules === false) {
+  if (isComingSoonModule(moduleId) && systemSettings?.modules?.showComingSoonModules === false) {
     return false;
   }
 
@@ -1276,10 +1281,10 @@ export const HIGH_LEVEL_ERP_MODULES = [
   },
   {
     id: 'purchasing',
-    name: 'Purchasing',
-    description: 'Purchase requisitions, RFQs, purchase orders, GRN & supplier procurement',
-    category: 'Planned Modules',
-    comingSoon: true,
+    name: 'Purchasing (GRN)',
+    description: 'Goods Receipt Notes: receipt of material from suppliers, approval & stock posting',
+    category: 'Inventory Transactions',
+    comingSoon: false,
     actionBuckets: {
       view: ['purchasing.read'],
       create: ['purchasing.create'],
@@ -1599,7 +1604,7 @@ export function getPermissionsRegistryPayload(context = null) {
 export function isComingSoonExecutablePermission(permissionKey = '') {
   if (!permissionKey || typeof permissionKey !== 'string') return false;
   const [modId, action] = permissionKey.split('.');
-  if (!PLANNED_MODULE_IDS.includes(modId)) return false;
+  if (!isComingSoonModule(modId)) return false;
   // Allow only passive read/view preview flag for sidebar Coming Soon visibility
   return action !== 'read';
 }
@@ -2381,10 +2386,37 @@ export const ERP_MODULE_TREE = [
       },
     ],
   },
+  {
+    id: 'purchasing',
+    name: 'Purchasing (GRN)',
+    description: 'Goods Receipt Notes: receipt of material from suppliers, approval, and stock posting',
+    category: 'Operational Modules',
+    comingSoon: false,
+    submodules: [
+      {
+        id: 'goods_receipts',
+        name: 'Goods Receipt Note (GRN)',
+        features: [
+          {
+            id: 'goods_receipts_feature',
+            name: 'GRN Entry, Approval & Stock Posting',
+            operations: [
+              op('view', 'purchasing.read', 'View GRN'),
+              op('create', 'purchasing.create', 'Create & Submit GRN'),
+              op('edit', 'purchasing.update', 'Edit Draft / Rejected GRN'),
+              op('delete', 'purchasing.delete', 'Cancel GRN'),
+              op('approve', 'purchasing.approve', 'Approve / Reject GRN (posts stock)'),
+              op('export', 'purchasing.export', 'Export GRN List'),
+              op('print', 'purchasing.print', 'Print GRN'),
+            ],
+          },
+        ],
+      },
+    ],
+  },
   // Upcoming ERP Modules (Registered as Coming Soon - Non-Executable)
   ...[
     { id: 'inventory_management', name: 'Inventory Management', subId: 'inventory_ops', subName: 'Stock, Warehouses & Transfers', featName: 'Inventory Workspace (Coming Soon)' },
-    { id: 'purchasing', name: 'Purchasing', subId: 'procurement_ops', subName: 'Requisitions, PO & GRN', featName: 'Procurement Workspace (Coming Soon)' },
     { id: 'sales_distribution', name: 'Sales & Distribution', subId: 'sales_ops', subName: 'Quotes, Sales Orders & Dispatch', featName: 'Sales & Distribution Workspace (Coming Soon)' },
     { id: 'production_management', name: 'Production Management', subId: 'production_ops', subName: 'BOM, Work Orders & Shop Floor', featName: 'Production Workspace (Coming Soon)' },
     { id: 'hr_payroll', name: 'HR & Payroll', subId: 'hr_ops', subName: 'Attendance, Leave & Payroll Runs', featName: 'HR & Payroll Workspace (Coming Soon)' },

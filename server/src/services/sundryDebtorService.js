@@ -7,6 +7,7 @@ import {
   YES_NO_OPTIONS,
   ACCOUNT_TYPES,
 } from '../config/erpDropdowns.js';
+import { normalizeBillAllocationMethod } from '../config/billAllocation.js';
 import {
   MASTER_CODE_CONFIG,
   previewNextCode,
@@ -157,7 +158,7 @@ async function validateAndNormalize(companyId, payload, { isUpdate = false, exis
   let tdsConfigurationId = pick('tdsConfigurationId', null) || null;
   let tdsSection = trimStr(pick('tdsSection'));
   const generalLedgerIdRaw = pick('generalLedgerId', null) || null;
-  const billAllocationMethod = trimStr(pick('billAllocationMethod'));
+  const billAllocationMethod = normalizeBillAllocationMethod(pick('billAllocationMethod'));
 
   // Step 1 validations
   if (!accountName) errors.accountName = 'AC Name is required.';
@@ -362,7 +363,7 @@ export async function listSundryDebtors(companyId, query = {}) {
   const [items, total, activeCount, inactiveCount] = await Promise.all([
     SundryDebtorProfile.find(filter)
       .populate('generalLedgerId', 'name code')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit),
     SundryDebtorProfile.countDocuments(filter),

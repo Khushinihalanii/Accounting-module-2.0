@@ -34,7 +34,7 @@ export async function assertStockMasters(companyId, { itemIds = [], warehouseIds
     throw stockError('Select a valid stock item and warehouse on every row.');
   }
   const [itemDocs, warehouseDocs] = await Promise.all([
-    StockItem.find({ _id: { $in: items }, company: companyId }).select('name code status').lean(),
+    StockItem.find({ _id: { $in: items }, company: companyId }).select('name code status isInventoryItem').lean(),
     Warehouse.find({ _id: { $in: warehouses }, company: companyId }).select('name code status').lean(),
   ]);
   if (itemDocs.length !== items.length) {
@@ -46,6 +46,8 @@ export async function assertStockMasters(companyId, { itemIds = [], warehouseIds
   if (requireActive) {
     const inactiveItem = itemDocs.find((i) => i.status === 'inactive');
     if (inactiveItem) throw stockError(`Stock item "${inactiveItem.name}" is inactive.`, 'STOCK_ITEM_INACTIVE');
+    const noStockItem = itemDocs.find((i) => i.isInventoryItem === false);
+    if (noStockItem) throw stockError(`"${noStockItem.name}" is not an Inventory Item in the Item Master, so it has no stock.`, 'NOT_INVENTORY_ITEM');
     const inactiveWarehouse = warehouseDocs.find((w) => w.status === 'inactive');
     if (inactiveWarehouse) throw stockError(`Warehouse "${inactiveWarehouse.name}" is inactive.`, 'WAREHOUSE_INACTIVE');
   }
@@ -168,6 +170,34 @@ export async function removeStockMovements(filter) {
     }
     await StockMovement.deleteOne({ _id: mov._id });
   }
+}
+
+/**
+ * Takes posted movements back out of the item balances but keeps the rows, marked cancelled, as stock history.
+ * Balances and valuation read posted movements only. Undoes its own work if any part fails.
+ */
+export async function cancelStockMovements(filter) {
+  const movements = await StockMovement.find({ ...filter, status: 'posted' }).lean();
+  const cancelled = [];
+  try {
+    for (const mov of movements) {
+      const claim = await StockMovement.updateOne({ _id: mov._id, status: 'posted' }, { $set: { status: 'cancelled' } });
+      if (claim.modifiedCount !== 1) continue;
+      const entry = { mov, delta: mov.movementType === 'in' ? -mov.quantity : mov.quantity, moved: false };
+      cancelled.push(entry);
+      await StockItem.updateOne({ _id: mov.stockItem, company: mov.company }, { $inc: { currentStock: entry.delta } });
+      entry.moved = true;
+    }
+  } catch (err) {
+    for (const { mov, delta, moved } of cancelled) {
+      if (moved) {
+        await StockItem.updateOne({ _id: mov.stockItem, company: mov.company }, { $inc: { currentStock: -delta } });
+      }
+      await StockMovement.updateOne({ _id: mov._id }, { $set: { status: 'posted' } });
+    }
+    throw err;
+  }
+  return cancelled.length;
 }
 
 /**

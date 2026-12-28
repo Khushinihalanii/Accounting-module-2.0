@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   UserCheck,
   Plus,
@@ -13,7 +12,6 @@ import {
   XCircle,
   AlertCircle,
   ChevronRight,
-  Download,
   Building,
   MapPin,
   Briefcase,
@@ -30,6 +28,9 @@ import EmployeeFormModal from './EmployeeFormModal.jsx';
 import EmployeeDisplayModal from './EmployeeDisplayModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { EMPLOYEE_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function EmployeesPage() {
   const { selectedCompany } = useCompany();
@@ -88,23 +89,26 @@ export default function EmployeesPage() {
   }, [companyId]);
 
   // Fetch Employees
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (statusFilter !== 'All') params.status = statusFilter;
+    if (departmentFilter !== 'All') params.department = departmentFilter;
+    if (branchFilter !== 'All') params.branchId = branchFilter;
+    if (typeFilter !== 'All') params.employmentType = typeFilter;
+    params.sortField = sortField;
+    params.sortOrder = sortOrder;
+    return params;
+  }, [search, statusFilter, departmentFilter, branchFilter, typeFilter, sortField, sortOrder]);
+
   const fetchEmployees = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (statusFilter !== 'All') params.status = statusFilter;
-      if (departmentFilter !== 'All') params.department = departmentFilter;
-      if (branchFilter !== 'All') params.branchId = branchFilter;
-      if (typeFilter !== 'All') params.employmentType = typeFilter;
-      params.sortField = sortField;
-      params.sortOrder = sortOrder;
-      params.limit = 100;
-
-      const res = await employeesApi.list(companyId, params);
+      const res = await employeesApi.list(companyId, { ...listParams(), limit: 100 });
       const list = Array.isArray(res) ? res : res?.employees || res?.data?.employees || res?.data || [];
       setEmployees(Array.isArray(list) ? list : []);
       if (res?.stats) {
@@ -127,7 +131,7 @@ export default function EmployeesPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, departmentFilter, branchFilter, typeFilter, sortField, sortOrder]);
+  }, [companyId, listParams]);
 
   useEffect(() => {
     fetchEmployees();
@@ -160,48 +164,6 @@ export default function EmployeesPage() {
     } finally {
       setDeleting(false);
     }
-  };
-
-  // Export to CSV
-  const handleExportCSV = () => {
-    if (!employees.length) return;
-    const headers = [
-      'Employee Code',
-      'Full Name',
-      'Department',
-      'Designation',
-      'Employment Type',
-      'Employment Status',
-      'Joining Date',
-      'Official Email',
-      'Mobile',
-      'Branch',
-      'Work Location',
-      'City',
-      'State',
-      'PAN (Masked)',
-      'Financial Profile Status',
-    ];
-
-    const rows = employees.map((e) => [
-      e.employeeCode || '',
-      e.fullName || '',
-      e.department || '',
-      e.designation || '',
-      e.employmentType || '',
-      e.employmentStatus || '',
-      e.joiningDate ? new Date(e.joiningDate).toISOString().slice(0, 10) : '',
-      e.officialEmail || '',
-      e.mobile || '',
-      e.branchId?.name || 'All Branches',
-      e.workLocation || '',
-      e.city || '',
-      typeof e.state === 'object' ? e.state?.name || e.state?.code || '' : e.state || '',
-      e.maskedPan || (e.pan ? `${e.pan.slice(0, 2)}••••••${e.pan.slice(8)}` : ''),
-      e.financialProfileStatus || 'Pending',
-    ]);
-
-    downloadCsvBlob(`Employees_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   const getStatusBadge = (status) => {
@@ -268,15 +230,14 @@ export default function EmployeesPage() {
           </div>
 
           <div style={{ display: 'flex', gap: '0.75rem' }}>
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              disabled={!employees.length}
-              className="btn btn-secondary"
+            <ExportCsvButton
+              filename="Employee_Master_Export.csv"
+              columns={EMPLOYEE_COLUMNS}
+              recordLabel="employees"
+              companyId={companyId || ''}
+              load={() => fetchAllPages((paging) => employeesApi.list(companyId, { ...listParams(), ...paging }), (res) => res?.employees)}
               style={{ fontSize: '0.85rem' }}
-            >
-              <Download size={16} /> Export CSV
-            </button>
+            />
 
             {canCreate && (
               <button

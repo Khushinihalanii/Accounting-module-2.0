@@ -21,6 +21,9 @@ import Modal from '../../components/common/Modal.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
 import VillageMasterFormModal from './VillageMasterFormModal.jsx';
 import VillageMasterDetailsModal from './VillageMasterDetailsModal.jsx';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { VILLAGE_MASTER_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function VillageMasterPage() {
   const { hasPermission } = useAuth();
@@ -162,12 +165,23 @@ export default function VillageMasterPage() {
           </p>
         </div>
 
-        {canCreate && (
-          <button type="button" className="btn btn-primary" onClick={handleOpenCreate} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Plus size={16} />
-            <span>Add Village</span>
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <ExportCsvButton
+            filename="Village_Master_Export.csv"
+            columns={VILLAGE_MASTER_COLUMNS}
+            recordLabel="villages"
+            load={() => fetchAllPages(
+              (paging) => getVillageMasters({ search: searchInput.trim(), fpoId: fpoFilter, stateName: stateFilter, status: statusFilter, ...paging }),
+              (res) => res?.villages
+            )}
+          />
+          {canCreate && (
+            <button type="button" className="btn btn-primary" onClick={handleOpenCreate} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+              <Plus size={16} />
+              <span>Add Village</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Summary Cards */}

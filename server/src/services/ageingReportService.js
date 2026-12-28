@@ -10,6 +10,7 @@ import Customer from '../models/Customer.js';
 import { resolveReportBranchFilter } from './branchFilterResolver.js';
 import { getTradePartyNature } from './outstandingService.js';
 import { getLedgerOpeningForScope } from '../utils/ledgerOpening.js';
+import { isStandardBillAllocation, unadjustedAmountType } from '../config/billAllocation.js';
 
 /**
  * Determine a ledger's sub-ledger category:
@@ -490,6 +491,8 @@ export async function getAgeingReport(companyId, query = {}) {
           advanceAdjustments: v.advanceAdjustments || [],
           // Same rule as the outstanding report: an advance waits until someone allocates it.
           standsAsAdvance: Boolean(v.isAdvance) || v.referenceType === 'ADVANCE TO SUPPLIER',
+          allocationMethod: v.allocationMethod || '',
+          referenceType: v.referenceType || '',
         });
       }
     }
@@ -499,6 +502,7 @@ export async function getAgeingReport(companyId, query = {}) {
 
     for (const p of payments) {
       let unapplied = p.amount;
+      const statesAllocation = isStandardBillAllocation(p.allocationMethod);
 
       // 1. Explicit bill allocations attached to the voucher (posted on/before asOfDate)
       if (Array.isArray(p.billAllocations) && p.billAllocations.length > 0) {
@@ -506,9 +510,11 @@ export async function getAgeingReport(companyId, query = {}) {
           const match = openBills.find(
             (b) =>
               b.pendingAmount > 0 &&
-              !b.isPaymentHold &&
+              (statesAllocation || !b.isPaymentHold) &&
               ((alloc.billVoucher && b.voucherId && alloc.billVoucher.toString() === b.voucherId.toString()) ||
-                (alloc.billReference && b.refNumber.toLowerCase() === alloc.billReference.toLowerCase()))
+                (alloc.billReference && b.refNumber.toLowerCase() === alloc.billReference.toLowerCase()) ||
+                // The opening balance is saved on vouchers under its document number
+                (!b.voucherId && alloc.billReference && alloc.billReference === b.docNumber))
           );
           if (match && unapplied > 0) {
             const allocAmt = Math.min(unapplied, Math.min(alloc.allocatedAmount || unapplied, match.pendingAmount));
@@ -520,7 +526,7 @@ export async function getAgeingReport(companyId, query = {}) {
       }
 
       // 2. Specific reference string match
-      if (unapplied > 0 && p.reference) {
+      if (unapplied > 0 && p.reference && !statesAllocation) {
         const match = openBills.find(
           (b) => b.refNumber.toLowerCase() === p.reference.toLowerCase() && b.pendingAmount > 0
         );
@@ -533,7 +539,7 @@ export async function getAgeingReport(companyId, query = {}) {
       }
 
       // 3. Chronological FIFO settlement for remaining unallocated amount (oldest bills/opening first)
-      if (unapplied > 0 && !p.standsAsAdvance) {
+      if (unapplied > 0 && !p.standsAsAdvance && !statesAllocation) {
         for (const bill of openBills) {
           if (bill.isPaymentHold) continue; // Skip bills on Payment Hold
           if (bill.pendingAmount > 0 && unapplied > 0) {
@@ -556,7 +562,8 @@ export async function getAgeingReport(companyId, query = {}) {
           amount: Math.round(unapplied * 100) / 100,
           voucherNumber: p.voucherNumber,
           voucherId: p.voucherId || null,
-          reference: p.reference || 'On Account',
+          reference: p.reference || unadjustedAmountType(p),
+          allocationType: unadjustedAmountType(p),
         };
         partyAdvances.push(advObj);
         allAdvances.push(advObj);

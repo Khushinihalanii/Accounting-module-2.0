@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Truck,
   Plus,
@@ -13,7 +12,6 @@ import {
   XCircle,
   AlertCircle,
   ChevronRight,
-  Download,
   Building,
   MapPin,
   FileText,
@@ -26,6 +24,9 @@ import TransporterFormModal from './TransporterFormModal.jsx';
 import TransporterDisplayModal from './TransporterDisplayModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { TRANSPORTER_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function TransportersPage() {
   const { selectedCompany } = useCompany();
@@ -70,22 +71,25 @@ export default function TransportersPage() {
   }, [successToast]);
 
   // Load Transporters
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (statusFilter !== 'All') params.status = statusFilter;
+    if (typeFilter !== 'All') params.transporterType = typeFilter;
+    if (modeFilter !== 'All') params.transportMode = modeFilter;
+    params.sortField = sortField;
+    params.sortOrder = sortOrder;
+    return params;
+  }, [search, statusFilter, typeFilter, modeFilter, sortField, sortOrder]);
+
   const fetchTransporters = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (statusFilter !== 'All') params.status = statusFilter;
-      if (typeFilter !== 'All') params.transporterType = typeFilter;
-      if (modeFilter !== 'All') params.transportMode = modeFilter;
-      params.sortField = sortField;
-      params.sortOrder = sortOrder;
-      params.limit = 100;
-
-      const res = await transportersApi.list(companyId, params);
+      const res = await transportersApi.list(companyId, { ...listParams(), limit: 100 });
       const data = res.data || res;
       setTransporters(data.transporters || []);
       if (data.stats) {
@@ -96,7 +100,7 @@ export default function TransportersPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, typeFilter, modeFilter, sortField, sortOrder]);
+  }, [companyId, listParams]);
 
   useEffect(() => {
     fetchTransporters();
@@ -132,49 +136,6 @@ export default function TransportersPage() {
     } finally {
       setDeleting(false);
     }
-  };
-
-  // Export to CSV
-  const handleExportCSV = () => {
-    if (!transporters.length) return;
-    const headers = [
-      'Transporter Code',
-      'Transporter Name',
-      'Entity Type',
-      'Contact Person',
-      'Mobile',
-      'Email',
-      'GSTIN',
-      'PAN',
-      'Transporter ID (TRANSIN)',
-      'Transport Mode',
-      'Default Vehicle',
-      'City',
-      'State',
-      'Status',
-    ];
-
-    const rows = transporters.map((t) => [
-      t.transporterCode || '',
-      t.transporterName || '',
-      t.transporterType || '',
-      t.contactPerson || '',
-      t.mobile || '',
-      t.email || '',
-      t.gstin || '',
-      t.pan || '',
-      t.transporterId || '',
-      t.transportMode || 'Road',
-      t.defaultVehicleNumber || '',
-      t.city || '',
-      t.state || '',
-      t.status || 'Active',
-    ]);
-
-    downloadCsvBlob(
-      `Transporters_${selectedCompany?.code || 'Export'}_${new Date().toISOString().slice(0, 10)}.csv`,
-      buildCsvText(headers, rows)
-    );
   };
 
   return (
@@ -243,15 +204,15 @@ export default function TransportersPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            disabled={!transporters.length}
-            className="btn btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.85rem' }}
-          >
-            <Download size={15} /> Export CSV
-          </button>
+          <ExportCsvButton
+            filename="Transporter_Master_Export.csv"
+            columns={TRANSPORTER_COLUMNS}
+            recordLabel="transporters"
+            companyId={companyId || ''}
+            load={() => fetchAllPages((paging) => transportersApi.list(companyId, { ...listParams(), ...paging }), (res) => res?.transporters)}
+            style={{ fontSize: '0.85rem' }}
+            iconSize={15}
+          />
 
           {canCreate && (
             <button

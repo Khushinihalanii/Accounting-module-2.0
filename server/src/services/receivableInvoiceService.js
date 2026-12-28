@@ -35,6 +35,7 @@ import {
   assertVoucherNumberFree,
   trailingNumber,
 } from './invoiceBillingHelper.js';
+import { resolveInvoiceAllocation } from '../config/billAllocation.js';
 
 const SOURCE_DOCUMENT = 'receivableInvoice';
 
@@ -483,7 +484,7 @@ async function createReceivableInvoiceLocked(companyId, data, userId) {
             referenceNumber: refNum,
             referenceDate: invoiceDate,
             dueDate,
-            referenceType: data.billingType || 'Bill-to-Bill',
+            referenceType: resolveInvoiceAllocation(data.billingType),
             docValue: calc.totalAmount,
             taxAmount: calc.gstTotal,
             status: 'posted',
@@ -529,7 +530,7 @@ async function createReceivableInvoiceLocked(companyId, data, userId) {
           invoiceDate,
           financialYear: getFinancialYearLabel(invoiceDate, company.financialYearFrom),
           dueDate,
-          billingType: data.billingType === 'On Account' ? 'On Account' : 'Bill-to-Bill',
+          billingType: resolveInvoiceAllocation(data.billingType),
           referenceNumber: String(data.referenceNumber || '').trim(),
           customerLedger: customerLedger._id,
           customerMaster: customerMaster?._id || null,
@@ -787,7 +788,7 @@ async function updateReceivableInvoiceLocked(companyId, invoiceId, data, userId)
         referenceNumber: refNum,
         referenceDate: invoiceDate,
         dueDate,
-        referenceType: data.billingType || existing.billingType || 'Bill-to-Bill',
+        referenceType: resolveInvoiceAllocation(data.billingType, existing.billingType),
         docValue: calc.totalAmount,
         taxAmount: calc.gstTotal,
         status: 'posted',
@@ -835,7 +836,7 @@ async function updateReceivableInvoiceLocked(companyId, invoiceId, data, userId)
     existing.invoiceDate = invoiceDate;
     existing.financialYear = getFinancialYearLabel(invoiceDate, company.financialYearFrom);
     existing.dueDate = dueDate;
-    existing.billingType = (data.billingType || existing.billingType) === 'On Account' ? 'On Account' : 'Bill-to-Bill';
+    existing.billingType = resolveInvoiceAllocation(data.billingType, existing.billingType);
     existing.referenceNumber = String(data.referenceNumber !== undefined ? data.referenceNumber : existing.referenceNumber).trim();
     existing.customerLedger = customerLedger._id;
     existing.customerMaster = customerMaster?._id || null;

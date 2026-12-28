@@ -11,6 +11,16 @@ import {
 } from './codeGeneratorService.js';
 import { withCompanyBooksLock } from '../utils/keyedLock.js';
 import { requireMoney } from '../utils/money.js';
+import {
+  AUTO_FIFO,
+  BILL_ALLOCATION,
+  BILL_ALLOCATION_METHODS,
+  LEGACY_BILL_ALLOCATION,
+  NO_ALLOCATION,
+  isStandardBillAllocation,
+  normalizeBillAllocationMethod,
+  unadjustedAmountType,
+} from '../config/billAllocation.js';
 
 const ALL_DATES = new Date('9999-12-31');
 
@@ -80,7 +90,7 @@ async function postAdvanceTransfer({ companyId, partyId, partyNature, advVoucher
       status: 'posted',
       docValue: amount,
       referenceType: 'ADVANCE ADJUSTMENT',
-      allocationMethod: 'Bill-to-Bill',
+      allocationMethod: BILL_ALLOCATION.AGAINST_BILL,
       billAllocations: bills,
       entries: [
         { ledger: partyId, type: partySide, amount },
@@ -188,7 +198,7 @@ export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam
     advFilter.branch = branchScope.mongoFilter;
   }
   const registeredAdvances = await Voucher.find(advFilter)
-    .select('voucherNumber date referenceNumber referenceDate referenceType docValue totalDebit totalCredit advanceRemaining totalAllocated tdsDeductedOnAdvance tdsSection tdsRate tdsCalculationMode grossAdvanceAmount netDisbursedAmount tdsAct tdsFinancialYear tdsVendorPan postedAt createdBy postedBy billAllocations entries.ledger')
+    .select('voucherNumber date referenceNumber referenceDate referenceType allocationMethod docValue totalDebit totalCredit advanceRemaining totalAllocated tdsDeductedOnAdvance tdsSection tdsRate tdsCalculationMode grossAdvanceAmount netDisbursedAmount tdsAct tdsFinancialYear tdsVendorPan postedAt createdBy postedBy billAllocations entries.ledger')
     .populate('createdBy', 'name email')
     .populate('postedBy', 'name email')
     .sort({ date: 1 })
@@ -227,6 +237,7 @@ export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam
       netDisbursedAmount: adv.netDisbursedAmount || Math.max(0, Math.round((grossAmt - (adv.tdsDeductedOnAdvance || 0)) * 100) / 100),
       availableAdvance: availAmt,
       reference: adv.referenceNumber || adv.referenceType || 'Advance',
+      allocationType: unadjustedAmountType(adv),
       tdsDeductedOnAdvance: adv.tdsDeductedOnAdvance || 0,
       tdsSection: adv.tdsSection || '',
       tdsRate: adv.tdsRate || 0,
@@ -256,7 +267,8 @@ export async function getPartyBillsAndAdvances(companyId, partyId, asOfDateParam
       originalAmount: origAmt,
       previouslyAllocatedAmount: Math.max(0, Math.round((origAmt - availAmt) * 100) / 100),
       availableAdvance: availAmt,
-      reference: uAdv.reference || 'On Account',
+      reference: uAdv.reference || uAdv.allocationType || 'On Account',
+      allocationType: uAdv.allocationType,
     });
   }
 
@@ -330,27 +342,87 @@ export function computeFifoAllocation(openBills = [], voucherAmount = 0) {
 }
 
 /**
+ * The amount a voucher can settle for its party: the party's own rows on the settling side
+ * (Cr for a customer, Dr for a vendor). When the party has no row of its own, such as an advance
+ * booked to a separate ledger, the voucher amount counts.
+ */
+export async function getSettlementAmount(companyId, partyId, entries, voucherAmount = 0) {
+  const total = Math.round((parseFloat(voucherAmount) || 0) * 100) / 100;
+  const ownRows = (entries || []).filter((entry) => entry.ledger && ledgerIdOf(entry) === String(partyId));
+  if (!partyId || ownRows.length === 0) return total;
+
+  const party = await Ledger.findOne({ _id: partyId, company: companyId }).lean();
+  if (!party) throw allocationError('Party ledger not found.', 'PARTY_NOT_FOUND', 404);
+  const settlingSide = (await determinePartyNature(companyId, party)) === 'receivable' ? 'Cr' : 'Dr';
+  const sum = ownRows
+    .filter((entry) => entry.type === settlingSide)
+    .reduce((acc, entry) => acc + (Number(entry.amount) || 0), 0);
+  return Math.round(sum * 100) / 100;
+}
+
+/**
  * Validate and prepare allocation data payload for voucher creation or update.
  * @param {string|ObjectId} companyId
  * @param {string|ObjectId} partyId
- * @param {Object} allocationData
+ * @param {Object} allocationData - allocationMethod, billAllocations, advanceAdjustments
  * @param {number} voucherAmount
+ * @param {Object} [options]
+ * @param {Array} [options.entries] - voucher rows; limit the allocation to the party's own amount
+ * @param {boolean} [options.isDraft] - a draft may still be waiting for its bills to be chosen
  */
-export async function validateAndProcessAllocation(companyId, partyId, allocationData = {}, voucherAmount = 0) {
-  const method = allocationData.allocationMethod || 'None';
-  const vAmt = Math.round((parseFloat(voucherAmount) || 0) * 100) / 100;
+export async function validateAndProcessAllocation(
+  companyId,
+  partyId,
+  allocationData = {},
+  voucherAmount = 0,
+  { entries = null, isDraft = false } = {}
+) {
+  const requested = String(allocationData.allocationMethod || NO_ALLOCATION).trim();
+  const method = normalizeBillAllocationMethod(requested);
+  if (method !== NO_ALLOCATION && method !== AUTO_FIFO && !isStandardBillAllocation(method)) {
+    throw allocationError(
+      `Bill Allocation must be one of: ${BILL_ALLOCATION_METHODS.join(', ')}.`,
+      'INVALID_ALLOCATION_METHOD'
+    );
+  }
+  const hasBills =
+    Array.isArray(allocationData.billAllocations) &&
+    allocationData.billAllocations.some((item) => Number(item?.allocatedAmount) !== 0);
 
-  if (method === 'None' || !partyId) {
+  if (method === NO_ALLOCATION || !partyId) {
+    if (method === BILL_ALLOCATION.AGAINST_BILL && hasBills) {
+      throw allocationError('Select the party before allocating bills.', 'PARTY_REQUIRED');
+    }
+    const amount = Math.round((parseFloat(voucherAmount) || 0) * 100) / 100;
     return {
-      allocationMethod: 'None',
+      allocationMethod: NO_ALLOCATION,
       billAllocations: [],
       totalAllocated: 0,
-      unallocatedAmount: vAmt,
+      unallocatedAmount: amount,
       isAdvance: false,
       advanceRemaining: 0,
       advanceAdjustments: [],
     };
   }
+
+  const vAmt = await getSettlementAmount(companyId, partyId, entries, voucherAmount);
+  if (vAmt <= 0 && hasBills && method === BILL_ALLOCATION.AGAINST_BILL) {
+    throw allocationError(
+      'This voucher does not pay or receive any amount for the selected party, so it cannot be set against a bill.',
+      'NOTHING_TO_ALLOCATE'
+    );
+  }
+  /** Money kept on the party without a bill: an advance, or an on-account balance. */
+  const keepUnadjusted = (allocationMethod, advanceAdjustments) => ({
+    allocationMethod,
+    billAllocations: [],
+    totalAllocated: 0,
+    unallocatedAmount: vAmt,
+    isAdvance: vAmt > 0,
+    advanceRemaining: vAmt,
+    advanceAdjustments,
+    settlementAmount: vAmt,
+  });
 
   const advanceAdjustments = await validateAdvanceAdjustments(
     companyId,
@@ -359,42 +431,38 @@ export async function validateAndProcessAllocation(companyId, partyId, allocatio
     vAmt
   );
 
-  // 1. Method: On Account (FIFO)
-  // Full voucher amount stands as unearmarked advance on party ledger
-  if (method === 'On Account (FIFO)') {
-    return {
-      allocationMethod: 'On Account (FIFO)',
-      billAllocations: [],
-      totalAllocated: 0,
-      unallocatedAmount: vAmt,
-      isAdvance: true,
-      advanceRemaining: vAmt,
-      advanceAdjustments,
-    };
+  // 1. Advance and On Account: nothing is set against a bill now; Manual Bill Allocation can do it later
+  if (method === BILL_ALLOCATION.ADVANCE || method === BILL_ALLOCATION.ON_ACCOUNT) {
+    return keepUnadjusted(method, advanceAdjustments);
   }
 
-  // 2. Method: Auto (FIFO)
-  if (method === 'Auto (FIFO)') {
+  // 2. Automatic oldest-first allocation, still accepted from older API callers.
+  // A draft keeps the name because its bills are worked out again on posting.
+  if (method === AUTO_FIFO) {
     const context = await getPartyBillsAndAdvances(companyId, partyId);
     const fifoResult = computeFifoAllocation(context.openBills || [], vAmt);
+    if (!isDraft && fifoResult.billAllocations.length === 0) {
+      return keepUnadjusted(BILL_ALLOCATION.ON_ACCOUNT, advanceAdjustments);
+    }
     return {
-      allocationMethod: 'Auto (FIFO)',
+      allocationMethod: isDraft ? AUTO_FIFO : BILL_ALLOCATION.AGAINST_BILL,
       billAllocations: fifoResult.billAllocations,
       totalAllocated: fifoResult.totalAllocated,
       unallocatedAmount: fifoResult.unallocatedAmount,
       isAdvance: fifoResult.isAdvance,
       advanceRemaining: fifoResult.advanceRemaining,
       advanceAdjustments,
+      settlementAmount: vAmt,
     };
   }
 
-  // 3. Method: Bill-to-Bill (Manual multi-bill selection & partial allocation)
-  if (method === 'Bill-to-Bill') {
+  // 3. Against Bill: one or more open bills, each settled in part or in full
+  {
     const rawAllocations = Array.isArray(allocationData.billAllocations) ? allocationData.billAllocations : [];
     // Bills are looked up without a date limit: a future-dated bill may be chosen, and later payments count.
     const context = await getPartyBillsAndAdvances(companyId, partyId, ALL_DATES);
     const openBills = context.openBills || [];
-    const usedByBill = new Map();
+    const usedBills = new Set();
     const processedAllocations = [];
     let totalAllocated = 0;
 
@@ -412,8 +480,14 @@ export async function validateAndProcessAllocation(companyId, partyId, allocatio
       }
       assertBillNotOnHold(matchedBill);
 
-      const alreadyUsed = usedByBill.get(matchedBill.id) || 0;
-      const prevOut = Math.round((matchedBill.remainingAmount - alreadyUsed) * 100) / 100;
+      if (usedBills.has(matchedBill.id)) {
+        throw allocationError(
+          `Bill "${matchedBill.billReference}" is selected more than once. Combine the amounts into a single line.`,
+          'DUPLICATE_BILL_IN_BATCH'
+        );
+      }
+      usedBills.add(matchedBill.id);
+      const prevOut = Math.round(matchedBill.remainingAmount * 100) / 100;
 
       if (allocAmt > prevOut + 0.005) {
         throw allocationError(
@@ -421,7 +495,6 @@ export async function validateAndProcessAllocation(companyId, partyId, allocatio
           'ALLOCATION_EXCEEDS_BALANCE'
         );
       }
-      usedByBill.set(matchedBill.id, Math.round((alreadyUsed + allocAmt) * 100) / 100);
 
       const remainingOut = Math.max(0, Math.round((prevOut - allocAmt) * 100) / 100);
 
@@ -442,33 +515,35 @@ export async function validateAndProcessAllocation(companyId, partyId, allocatio
 
     if (totalAllocated > vAmt + 0.005) {
       throw allocationError(
-        `Total allocated amount (₹${totalAllocated}) cannot exceed the voucher document amount (₹${vAmt}).`,
+        `Total allocated amount (₹${totalAllocated}) cannot exceed the voucher amount for this party (₹${vAmt}).`,
         'ALLOCATION_EXCEEDS_VOUCHER'
+      );
+    }
+
+    if (processedAllocations.length === 0 && !isDraft) {
+      // Older callers named this option without choosing bills; the money stays on account.
+      if (Object.hasOwn(LEGACY_BILL_ALLOCATION, requested)) {
+        return keepUnadjusted(BILL_ALLOCATION.ON_ACCOUNT, advanceAdjustments);
+      }
+      throw allocationError(
+        'Select at least one outstanding bill for "Against Bill", or choose "Advance" or "On Account".',
+        'BILL_SELECTION_REQUIRED'
       );
     }
 
     const unallocated = Math.max(0, Math.round((vAmt - totalAllocated) * 100) / 100);
 
     return {
-      allocationMethod: 'Bill-to-Bill',
+      allocationMethod: BILL_ALLOCATION.AGAINST_BILL,
       billAllocations: processedAllocations,
       totalAllocated,
       unallocatedAmount: unallocated,
       isAdvance: unallocated > 0,
       advanceRemaining: unallocated,
       advanceAdjustments,
+      settlementAmount: vAmt,
     };
   }
-
-  return {
-    allocationMethod: 'None',
-    billAllocations: [],
-    totalAllocated: 0,
-    unallocatedAmount: vAmt,
-    isAdvance: false,
-    advanceRemaining: 0,
-    advanceAdjustments: [],
-  };
 }
 
 /**

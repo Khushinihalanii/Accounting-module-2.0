@@ -9,6 +9,9 @@ import Modal from '../../components/common/Modal.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
 import VendorFormModal from './VendorFormModal.jsx';
 import VendorDisplayModal from './VendorDisplayModal.jsx';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { SUPPLIER_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function VendorsPage() {
   const { selectedCompany } = useCompany() || {};
@@ -106,11 +109,23 @@ export default function VendorsPage() {
             Centralized Supplier Profiles with GST/MSME compliance, bank IFSC lookup, TDS, and GL/Stock mapping.
           </p>
         </div>
-        {canCreate && (
-          <button type="button" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }} onClick={() => { setEditTarget(null); setFormOpen(true); }}>
-            <Plus size={16} /> Add Supplier Profile
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <ExportCsvButton
+            filename="Supplier_Master_Export.csv"
+            columns={SUPPLIER_COLUMNS}
+            recordLabel="suppliers"
+            companyId={companyId}
+            load={() => fetchAllPages(
+              (paging) => vendorsApi.listSupplierProfiles(companyId, { search: searchInput.trim(), supplierCategory: categoryFilter, status: statusFilter, ...paging }),
+              (res) => res?.suppliers
+            )}
+          />
+          {canCreate && (
+            <button type="button" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }} onClick={() => { setEditTarget(null); setFormOpen(true); }}>
+              <Plus size={16} /> Add Supplier Profile
+            </button>
+          )}
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem', marginBottom: '1rem' }}>

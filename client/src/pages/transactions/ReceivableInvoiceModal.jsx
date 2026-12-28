@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Modal from '../../components/common/Modal.jsx';
+import BillAllocationMethodSelect from '../../components/common/BillAllocationMethodSelect.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import NarrationField from '../../components/common/NarrationField.jsx';
 import { receivableInvoicesApi } from '../../api/receivableInvoices.js';
@@ -35,6 +36,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { todayInput } from '../../utils/localDate.js';
+import { BILL_ALLOCATION, billAllocationLabel } from '../../utils/billAllocation.js';
 
 const STEPS = [
   { id: 1, label: 'Customer & Header', icon: Users, subtitle: 'Party, Dates & Supply' },
@@ -118,7 +120,7 @@ export default function ReceivableInvoiceModal({
     d.setDate(d.getDate() + 30);
     return d.toISOString().slice(0, 10);
   });
-  const [billingType, setBillingType] = useState('Bill-to-Bill');
+  const [billingType, setBillingType] = useState(BILL_ALLOCATION.AGAINST_BILL);
   const [referenceNumber, setReferenceNumber] = useState('');
   const [customerLedger, setCustomerLedger] = useState('');
   const [supplyTypeOverride, setSupplyTypeOverride] = useState(''); // '' = auto
@@ -374,7 +376,7 @@ export default function ReceivableInvoiceModal({
           setInvoiceNumber(editingInvoice.invoiceNumber || '');
           setInvoiceDate(editingInvoice.invoiceDate ? new Date(editingInvoice.invoiceDate).toISOString().slice(0, 10) : todayInput());
           setDueDate(editingInvoice.dueDate ? new Date(editingInvoice.dueDate).toISOString().slice(0, 10) : todayInput());
-          setBillingType(editingInvoice.billingType || 'Bill-to-Bill');
+          setBillingType(billAllocationLabel(editingInvoice.billingType) || BILL_ALLOCATION.AGAINST_BILL);
           setReferenceNumber(editingInvoice.referenceNumber || '');
           setCustomerLedger(editingInvoice.customerLedger?._id || editingInvoice.customerLedger || '');
           setBillingAddress(editingInvoice.billingAddress || '');
@@ -419,7 +421,7 @@ export default function ReceivableInvoiceModal({
                   setBranch(parsed.branch ?? (selectedBranchId || ''));
                   setInvoiceDate(parsed.invoiceDate || todayInput());
                   setDueDate(parsed.dueDate || todayInput());
-                  setBillingType(parsed.billingType || 'Bill-to-Bill');
+                  setBillingType(billAllocationLabel(parsed.billingType) || BILL_ALLOCATION.AGAINST_BILL);
                   setReferenceNumber(parsed.referenceNumber || '');
                   setCustomerLedger(parsed.customerLedger || '');
                   setBillingAddress(parsed.billingAddress || '');
@@ -998,11 +1000,13 @@ export default function ReceivableInvoiceModal({
                     </select>
                   </div>
                   <div>
-                    <label style={labelStyle}>Billing Type</label>
-                    <select value={billingType} onChange={(e) => setBillingType(e.target.value)} style={inputStyle}>
-                      <option value="Bill-to-Bill">Bill-to-Bill (Ref Tracking)</option>
-                      <option value="On Account">On Account</option>
-                    </select>
+                    <label style={labelStyle}>Bill Allocation</label>
+                    <BillAllocationMethodSelect value={billingType} onChange={setBillingType} className="" style={inputStyle} />
+                    {billingType === BILL_ALLOCATION.ADVANCE && (
+                      <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem' }}>
+                        After posting, set the earlier advance against this invoice in Manual Bill Allocation.
+                      </div>
+                    )}
                   </div>
                 </div>
 
