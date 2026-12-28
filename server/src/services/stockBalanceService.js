@@ -34,7 +34,7 @@ export async function assertStockMasters(companyId, { itemIds = [], warehouseIds
     throw stockError('Select a valid stock item and warehouse on every row.');
   }
   const [itemDocs, warehouseDocs] = await Promise.all([
-    StockItem.find({ _id: { $in: items }, company: companyId }).select('name code status').lean(),
+    StockItem.find({ _id: { $in: items }, company: companyId }).select('name code status isInventoryItem').lean(),
     Warehouse.find({ _id: { $in: warehouses }, company: companyId }).select('name code status').lean(),
   ]);
   if (itemDocs.length !== items.length) {
@@ -46,6 +46,8 @@ export async function assertStockMasters(companyId, { itemIds = [], warehouseIds
   if (requireActive) {
     const inactiveItem = itemDocs.find((i) => i.status === 'inactive');
     if (inactiveItem) throw stockError(`Stock item "${inactiveItem.name}" is inactive.`, 'STOCK_ITEM_INACTIVE');
+    const noStockItem = itemDocs.find((i) => i.isInventoryItem === false);
+    if (noStockItem) throw stockError(`"${noStockItem.name}" is not an Inventory Item in the Item Master, so it has no stock.`, 'NOT_INVENTORY_ITEM');
     const inactiveWarehouse = warehouseDocs.find((w) => w.status === 'inactive');
     if (inactiveWarehouse) throw stockError(`Warehouse "${inactiveWarehouse.name}" is inactive.`, 'WAREHOUSE_INACTIVE');
   }

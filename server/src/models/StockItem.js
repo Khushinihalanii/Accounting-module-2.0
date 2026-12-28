@@ -27,11 +27,79 @@ const stockItemSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    partNo: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [60, 'Part No. cannot exceed 60 characters'],
+    },
+    specification: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Item Specification cannot exceed 500 characters'],
+    },
+    // Allowed values: config/stockItemOptions.js
+    itemType: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [60, 'Item Type cannot exceed 60 characters'],
+    },
+    itemClass: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [60, 'Class cannot exceed 60 characters'],
+    },
+    itemGroup: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [60, 'Item Group cannot exceed 60 characters'],
+    },
+    parentItem: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'StockItem',
+      default: null,
+    },
+    // UOM Stock: every stock quantity of the item is kept in this unit
     uom: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'UnitOfMeasurement',
       default: null,
     },
+    uomLargest: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'UnitOfMeasurement',
+      default: null,
+    },
+    uomSmallest: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'UnitOfMeasurement',
+      default: null,
+    },
+    uomPurchase: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'UnitOfMeasurement',
+      default: null,
+    },
+    // Smallest units in one largest unit
+    uomRelation: {
+      type: Number,
+      default: null,
+    },
+    // Items saved before these fields existed count as inventory, purchase and sales items
+    isInventoryItem: { type: Boolean, default: true },
+    isPurchaseItem: { type: Boolean, default: true },
+    isSalesItem: { type: Boolean, default: true },
+    expiryRequired: { type: Boolean, default: false },
+    lotRequired: { type: Boolean, default: false },
+    nature: { type: Boolean, default: false },
+    visualInspection: { type: Boolean, default: false },
+    qualityInspection: { type: Boolean, default: false },
+    weighment: { type: Boolean, default: false },
+    cashPurchase: { type: Boolean, default: false },
     hsnCode: {
       type: String,
       trim: true,

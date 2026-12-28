@@ -53,6 +53,11 @@ export const inventoryMastersApi = {
     const qs = new URLSearchParams(params).toString();
     return apiRequest(`/companies/${companyId}/inventory/stock-items${qs ? `?${qs}` : ''}`);
   },
+  getStockItem: (companyId, id) =>
+    apiRequest(`/companies/${companyId}/inventory/stock-items/${id}`),
+  /** Allowed values of Item Type, Class and Item Group. */
+  getStockItemOptions: (companyId) =>
+    apiRequest(`/companies/${companyId}/inventory/stock-items/options`),
   createStockItem: (companyId, data) =>
     apiRequest(`/companies/${companyId}/inventory/stock-items`, { method: 'POST', body: data }),
   updateStockItem: (companyId, id, data) =>

@@ -1,14 +1,19 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Boxes, Warehouse as WarehouseIcon, Tag, Scale, Plus, Edit2, Trash2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { inventoryMastersApi } from '../../api/inventory.js';
 import { branchesApi } from '../../api/branches.js';
+import { AlertBanner } from '../../components/common/Feedback.jsx';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import StockItemForm from './stockItems/StockItemForm.jsx';
+import StockItemList from './stockItems/StockItemList.jsx';
+import { NEW_LIST_VIEW } from './stockItems/stockItemView.js';
 
 export default function InventoryMastersPage() {
   const { selectedCompany } = useCompany();
@@ -20,7 +25,10 @@ export default function InventoryMastersPage() {
   const canDelete = hasPermission('inventory_management.delete') || hasPermission('ledgers.delete') || hasPermission('vouchers.delete');
 
   const [activeTab, setActiveTab] = useState('items'); // items | warehouses | uoms | categories
-  const [items, setItems] = useState([]);
+  // The Item Master opens an item through the address: ?item=new, ?item=<id> or ?item=<id>&edit=1
+  const [searchParams] = useSearchParams();
+  const openItemId = searchParams.get('item') || '';
+  const [itemListView, setItemListView] = useState(NEW_LIST_VIEW);
   const [warehouses, setWarehouses] = useState([]);
   const [uoms, setUoms] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -46,13 +54,6 @@ export default function InventoryMastersPage() {
   const [address, setAddress] = useState('');
   const [symbol, setSymbol] = useState('');
   const [decimalPlaces, setDecimalPlaces] = useState('0');
-  const [categoryId, setCategoryId] = useState('');
-  const [uomId, setUomId] = useState('');
-  const [defaultWarehouseId, setDefaultWarehouseId] = useState('');
-  const [hsnCode, setHsnCode] = useState('');
-  const [gstRate, setGstRate] = useState('18');
-  const [purchaseRate, setPurchaseRate] = useState('0');
-  const [sellingRate, setSellingRate] = useState('0');
   const [description, setDescription] = useState('');
 
   const loadAll = useCallback(async () => {
@@ -60,14 +61,12 @@ export default function InventoryMastersPage() {
     setLoading(true);
     setError('');
     try {
-      const [itemRes, whRes, uomRes, catRes, brRes] = await Promise.all([
-        inventoryMastersApi.listStockItems(companyId),
+      const [whRes, uomRes, catRes, brRes] = await Promise.all([
         inventoryMastersApi.listWarehouses(companyId),
         inventoryMastersApi.listUoms(companyId),
         inventoryMastersApi.listCategories(companyId),
         branchesApi.listByCompany(companyId).catch(() => ({ branches: [] })),
       ]);
-      setItems((itemRes.data || itemRes).items || []);
       setWarehouses((whRes.data || whRes).warehouses || []);
       setUoms((uomRes.data || uomRes).uoms || []);
       setCategories((catRes.data || catRes).categories || []);
@@ -84,6 +83,10 @@ export default function InventoryMastersPage() {
   }, [loadAll]);
 
   useEffect(() => {
+    setItemListView(NEW_LIST_VIEW);
+  }, [companyId]);
+
+  useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(''), 3000);
     return () => clearTimeout(t);
@@ -97,13 +100,6 @@ export default function InventoryMastersPage() {
     setAddress('');
     setSymbol('');
     setDecimalPlaces('0');
-    setCategoryId('');
-    setUomId('');
-    setDefaultWarehouseId('');
-    setHsnCode('');
-    setGstRate('18');
-    setPurchaseRate('0');
-    setSellingRate('0');
     setDescription('');
     setModalOpen(true);
   };
@@ -116,13 +112,6 @@ export default function InventoryMastersPage() {
     setAddress(rec.address || '');
     setSymbol(rec.symbol || '');
     setDecimalPlaces(String(rec.decimalPlaces ?? 0));
-    setCategoryId(rec.category?._id || rec.category || '');
-    setUomId(rec.uom?._id || rec.uom || '');
-    setDefaultWarehouseId(rec.defaultWarehouse?._id || rec.defaultWarehouse || '');
-    setHsnCode(rec.hsnCode || '');
-    setGstRate(String(rec.gstRate ?? 18));
-    setPurchaseRate(String(rec.standardPurchaseRate ?? 0));
-    setSellingRate(String(rec.standardSellingRate ?? 0));
     setDescription(rec.description || '');
     setModalOpen(true);
   };
@@ -136,8 +125,6 @@ export default function InventoryMastersPage() {
     let promise;
     if (activeTab === 'warehouses') {
       promise = inventoryMastersApi.getNextWarehouseCode(companyId, branchId || null);
-    } else if (activeTab === 'items') {
-      promise = inventoryMastersApi.getNextStockItemCode(companyId);
     } else if (activeTab === 'uoms') {
       promise = inventoryMastersApi.getNextUomCode(companyId);
     } else {
@@ -169,19 +156,6 @@ export default function InventoryMastersPage() {
         const payload = { name: name.trim(), branch: branchId || null, address: address.trim() };
         if (editingRecord) await inventoryMastersApi.updateWarehouse(companyId, editingRecord._id, payload);
         else await inventoryMastersApi.createWarehouse(companyId, payload);
-      } else if (activeTab === 'items') {
-        const payload = {
-          name: name.trim(),
-          category: categoryId || null,
-          uom: uomId || null,
-          defaultWarehouse: defaultWarehouseId || null,
-          hsnCode: hsnCode.trim(),
-          gstRate: Number(gstRate) || 0,
-          standardPurchaseRate: Number(purchaseRate) || 0,
-          standardSellingRate: Number(sellingRate) || 0,
-        };
-        if (editingRecord) await inventoryMastersApi.updateStockItem(companyId, editingRecord._id, payload);
-        else await inventoryMastersApi.createStockItem(companyId, payload);
       } else if (activeTab === 'uoms') {
         const payload = { name: name.trim(), symbol: symbol.trim().toUpperCase(), decimalPlaces: Number(decimalPlaces) || 0 };
         if (editingRecord) await inventoryMastersApi.updateUom(companyId, editingRecord._id, payload);
@@ -206,7 +180,6 @@ export default function InventoryMastersPage() {
     if (!window.confirm(`Delete "${rec.name}" (${rec.code || rec.symbol})? Code will not be reused.`)) return;
     try {
       if (activeTab === 'warehouses') await inventoryMastersApi.deleteWarehouse(companyId, rec._id);
-      else if (activeTab === 'items') await inventoryMastersApi.deleteStockItem(companyId, rec._id);
       else if (activeTab === 'uoms') await inventoryMastersApi.deleteUom(companyId, rec._id);
       else await inventoryMastersApi.deleteCategory(companyId, rec._id);
       setToast('Deleted.');
@@ -217,11 +190,28 @@ export default function InventoryMastersPage() {
   };
 
   const tabMeta = {
-    items: { label: 'Stock Items (Shared ITM)', icon: Boxes, addLabel: 'Add Stock Item', scopeNote: 'Common organization-level code shared across all units (e.g. ITM-001).' },
+    items: { label: 'Stock Items (Shared ITM)', icon: Boxes, scopeNote: 'Common organization-level code shared across all units (e.g. ITM-001).' },
     warehouses: { label: 'Warehouses / Godowns (Unit WH)', icon: WarehouseIcon, addLabel: 'Add Warehouse', scopeNote: 'Unit-wise code per plant/branch/outlet (e.g. JAM-WH-001, ITS-WH-001).' },
     uoms: { label: 'Units of Measurement (UOM)', icon: Scale, addLabel: 'Add UOM', scopeNote: 'Common organization-level code (e.g. UOM-001).' },
     categories: { label: 'Item Categories (ICAT)', icon: Tag, addLabel: 'Add Category', scopeNote: 'Common organization-level code (e.g. ICAT-001).' },
   };
+
+  if (openItemId && companyId) {
+    return (
+      <div style={{ maxWidth: 1400, margin: '0 auto' }}>
+        <AlertBanner error={error} showToast={false} />
+        <StockItemForm
+          key={`${companyId}-${openItemId}`}
+          companyId={companyId}
+          itemId={openItemId}
+          isEditing={searchParams.get('edit') === '1'}
+          categories={categories}
+          uoms={uoms}
+          warehouses={warehouses}
+        />
+      </div>
+    );
+  }
 
   return (
     <div style={{ maxWidth: 1400, margin: '0 auto' }}>
@@ -240,7 +230,7 @@ export default function InventoryMastersPage() {
           </p>
         </div>
 
-        {canCreate && (
+        {canCreate && activeTab !== 'items' && (
           <button type="button" className="btn btn-primary" onClick={openCreateModal} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Plus size={16} />
             <span>{tabMeta[activeTab].addLabel}</span>
@@ -275,42 +265,13 @@ export default function InventoryMastersPage() {
         })}
       </div>
 
-      {/* Data Table */}
-      <div className="card" style={{ overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto' }}>
-          {activeTab === 'items' && (
-            <table className="table" style={{ width: '100%' }}>
-              <thead>
-                <tr>
-                  <th>Item Code</th>
-                  <th>Item Name</th>
-                  <th>Category</th>
-                  <th>UOM</th>
-                  <th>HSN</th>
-                  <th>GST %</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? <tr><td colSpan={7} style={{ textAlign: 'center', padding: '1.5rem' }}>Loading...</td></tr> :
-                  items.map((it) => (
-                    <tr key={it._id}>
-                      <td><span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#eff6ff', color: '#1e40af', padding: '2px 8px', borderRadius: 4 }}>{it.code}</span></td>
-                      <td style={{ fontWeight: 600 }}>{it.name}</td>
-                      <td>{it.category?.name || '—'}</td>
-                      <td>{it.uom?.symbol || '—'}</td>
-                      <td>{it.hsnCode || '—'}</td>
-                      <td>{it.gstRate ?? 0}%</td>
-                      <td style={{ textAlign: 'right' }}>
-                        {canEdit && <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(it)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>}
-                        {canDelete && <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(it)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          )}
+      {activeTab === 'items' && companyId && (
+        <StockItemList key={companyId} companyId={companyId} categories={categories} view={itemListView} onViewChange={setItemListView} />
+      )}
 
+      {/* Data Table */}
+      {activeTab !== 'items' && <div className="card" style={{ overflow: 'hidden' }}>
+        <div style={{ overflowX: 'auto' }}>
           {activeTab === 'warehouses' && (
             <table className="table" style={{ width: '100%' }}>
               <thead>
@@ -396,7 +357,7 @@ export default function InventoryMastersPage() {
             </table>
           )}
         </div>
-      </div>
+      </div>}
 
       {/* Create / Edit Modal */}
       <Modal
@@ -449,44 +410,6 @@ export default function InventoryMastersPage() {
                   <input type="number" min="0" max="4" className="form-input" value={decimalPlaces} onChange={(e) => setDecimalPlaces(e.target.value)} />
                 </div>
               </div>
-            )}
-
-            {activeTab === 'items' && (
-              <>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontWeight: 600 }}>Category</label>
-                    <select className="form-select" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-                      <option value="">-- Optional --</option>
-                      {categories.map((c) => <option key={c._id} value={c._id}>{c.name} ({c.code})</option>)}
-                    </select>
-                  </div>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontWeight: 600 }}>Unit of Measurement</label>
-                    <select className="form-select" value={uomId} onChange={(e) => setUomId(e.target.value)}>
-                      <option value="">-- Optional --</option>
-                      {uoms.map((u) => <option key={u._id} value={u._id}>{u.name} ({u.symbol})</option>)}
-                    </select>
-                  </div>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontWeight: 600 }}>HSN Code</label>
-                    <input type="text" className="form-input" value={hsnCode} onChange={(e) => setHsnCode(e.target.value)} />
-                  </div>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontWeight: 600 }}>GST %</label>
-                    <input type="number" min="0" max="100" className="form-input" value={gstRate} onChange={(e) => setGstRate(e.target.value)} />
-                  </div>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontWeight: 600 }}>Default Godown</label>
-                    <select className="form-select" value={defaultWarehouseId} onChange={(e) => setDefaultWarehouseId(e.target.value)}>
-                      <option value="">-- None --</option>
-                      {warehouses.map((w) => <option key={w._id} value={w._id}>{w.name} ({w.code})</option>)}
-                    </select>
-                  </div>
-                </div>
-              </>
             )}
 
             {activeTab === 'categories' && (

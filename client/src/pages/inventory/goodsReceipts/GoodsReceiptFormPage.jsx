@@ -22,6 +22,7 @@ import {
 import { todayInput } from '../../../utils/localDate.js';
 import { fetchAllPages } from '../../../utils/masterExport.js';
 import { notify } from '../../../utils/notificationStore.js';
+import { canReceiveItem } from '../../../utils/stockItem.js';
 import './goodsReceipts.css';
 
 let rowKey = 0;
@@ -147,6 +148,9 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
         } else {
           setNumber(existing.nextNumber);
         }
+        // Only items bought into stock can be received; an item already on this GRN is still shown by name
+        const onReceipt = new Set((existing.receipt?.items || []).map((row) => row.stockItem));
+        loaded.items = loaded.items.filter((item) => canReceiveItem(item) || onReceipt.has(item._id));
         setMasters(loaded);
         setFailedMasters(failed);
       } catch (err) {

@@ -15,7 +15,11 @@ import BreederVaccinationLog from '../models/BreederVaccinationLog.js';
 import BreederUnitConfig from '../models/BreederUnitConfig.js';
 import HatcheryConfig from '../models/HatcheryConfig.js';
 import OperationalBatch from '../models/OperationalBatch.js';
+import Customer from '../models/Customer.js';
+import Vendor from '../models/Vendor.js';
+import { withCompanyBooksLock } from '../utils/keyedLock.js';
 import { escapeRegex } from '../utils/regex.js';
+import { cleanName } from '../utils/textInput.js';
 import { seedCompanyGstLedgers } from './ledgerService.js';
 import {
   applyStockMovements,
@@ -31,6 +35,7 @@ import {
   assertCodeImmutable,
   saveWithCodeRetry,
 } from './codeGeneratorService.js';
+import { itemError, readStockItemForm } from './stockItemForm.js';
 
 /**
  * Seed standard Inventory Masters for a company:
@@ -1017,41 +1022,101 @@ export async function getNextStockItemCode(companyId) {
   return result.code;
 }
 
-export async function createStockItem(companyId, data, userId = null) {
-  const name = (data.name || '').trim();
-  if (!name) {
-    const err = new Error('Stock item name is required.');
-    err.statusCode = 400;
-    err.code = 'VALIDATION_ERROR';
-    throw err;
+const populateStockItem = (query) =>
+  query
+    .populate('category', 'name code')
+    .populate('uom', 'name symbol code decimalPlaces')
+    .populate('uomLargest', 'name symbol code')
+    .populate('uomSmallest', 'name symbol code')
+    .populate('uomPurchase', 'name symbol code')
+    .populate('parentItem', 'name code')
+    .populate('defaultWarehouse', 'name code');
+
+async function loadStockItem(companyId, itemId) {
+  const item = mongoose.Types.ObjectId.isValid(itemId)
+    ? await StockItem.findOne({ _id: itemId, company: companyId })
+    : null;
+  if (!item) throw itemError('Stock item not found.', 404, 'NOT_FOUND');
+  return item;
+}
+
+/** Transactions that already refer to an item. Such an item keeps its stock unit and cannot be deleted. */
+const itemTransactionChecks = (id) => [
+  [StockMovement, { stockItem: id }, 'stock movements'],
+  [InventoryVoucher, { 'items.stockItem': id }, 'inventory vouchers'],
+  [Voucher, { 'inventoryItems.stockItem': id }, 'accounting vouchers'],
+  [BreederShedFeedDetail, { feedItem: id }, 'breeder feed entries'],
+  [BreederVaccinationLog, { medicineItem: id }, 'breeder vaccination entries'],
+];
+
+async function isStockItemUsed(item) {
+  if (item.currentStock || item.openingStock) return true;
+  for (const [Model, filter] of itemTransactionChecks(item._id)) {
+    if (await Model.exists(filter)) return true;
   }
-  await assertUniqueMasterName(StockItem, companyId, name, 'Stock item');
+  return false;
+}
+
+/**
+ * Without `page` every matching item is returned, as the transaction screens need;
+ * with `page` one page and the totals are returned for the Item Master list.
+ */
+export async function listStockItems(companyId, query = {}) {
+  const text = (value) => (typeof value === 'string' ? value.trim() : '');
+  const filter = { company: companyId };
+  if (text(query.status) && query.status !== 'all') filter.status = text(query.status);
+  if (text(query.itemGroup)) filter.itemGroup = text(query.itemGroup);
+  if (text(query.category)) {
+    if (!mongoose.Types.ObjectId.isValid(query.category)) throw itemError('The category filter is not valid.');
+    filter.category = query.category;
+  }
+  const search = escapeRegex(query.search);
+  if (search) filter.$or = ['code', 'name', 'partNo'].map((field) => ({ [field]: { $regex: search, $options: 'i' } }));
+
+  const find = () => populateStockItem(StockItem.find(filter)).sort({ createdAt: -1, _id: -1 });
+  if (query.page === undefined) return { items: await find().lean() };
+
+  const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 20));
+  const total = await StockItem.countDocuments(filter);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(totalPages, Math.max(1, parseInt(query.page, 10) || 1));
+  const items = await find().skip((page - 1) * limit).limit(limit).lean();
+  return { items, pagination: { page, limit, total, totalPages } };
+}
+
+export async function getStockItem(companyId, itemId) {
+  const { _id } = await loadStockItem(companyId, itemId);
+  const item = await populateStockItem(StockItem.findById(_id)).lean();
+  return { item, isUsed: await isStockItemUsed(item) };
+}
+
+export async function createStockItem(companyId, data, userId = null) {
+  const fields = await readStockItemForm(companyId, data);
+  const code = cleanName(data.code, 'Item Code').toUpperCase();
+  if (code && (await StockItem.exists({ company: companyId, code }))) {
+    throw itemError(`Item Code "${code}" already exists in this company.`, 409, 'DUPLICATE_CODE');
+  }
+  await assertUniqueMasterName(StockItem, companyId, fields.name, 'Stock item');
   const openingStock = requireMasterNumber(data.openingStock, 'Opening stock');
+  if (fields.isInventoryItem === false && openingStock > 0) {
+    throw itemError('An item that is not an Inventory Item cannot have opening stock.');
+  }
 
   const saved = await saveWithCodeRetry(
     async (assignedCode) => {
       const doc = new StockItem({
+        ...fields,
         company: companyId,
-        name,
         code: assignedCode,
-        category: data.category && mongoose.Types.ObjectId.isValid(data.category) ? data.category : null,
-        uom: data.uom && mongoose.Types.ObjectId.isValid(data.uom) ? data.uom : null,
-        hsnCode: (data.hsnCode || '').trim(),
-        gstRate: requireMasterNumber(data.gstRate ?? 18, 'GST rate'),
-        defaultWarehouse:
-          data.defaultWarehouse && mongoose.Types.ObjectId.isValid(data.defaultWarehouse) ? data.defaultWarehouse : null,
         purchaseAccount:
           data.purchaseAccount && mongoose.Types.ObjectId.isValid(data.purchaseAccount) ? data.purchaseAccount : null,
         salesAccount: data.salesAccount && mongoose.Types.ObjectId.isValid(data.salesAccount) ? data.salesAccount : null,
-        standardPurchaseRate: requireMasterNumber(data.standardPurchaseRate, 'Purchase rate'),
-        standardSellingRate: requireMasterNumber(data.standardSellingRate, 'Selling rate'),
         costingMethod: ['FIFO', 'Weighted Average', 'Standard Cost'].includes(data.costingMethod)
           ? data.costingMethod
           : 'FIFO',
         openingStock,
         openingRate: requireMasterNumber(data.openingRate, 'Opening rate'),
         currentStock: openingStock,
-        status: data.status === 'inactive' ? 'inactive' : 'active',
         createdBy: userId,
         updatedBy: userId,
       });
@@ -1066,90 +1131,56 @@ export async function createStockItem(companyId, data, userId = null) {
       })
   );
 
-  return StockItem.findById(saved._id)
-    .populate('category', 'name code')
-    .populate('uom', 'name symbol code')
-    .populate('defaultWarehouse', 'name code')
-    .lean();
+  return populateStockItem(StockItem.findById(saved._id)).lean();
 }
 
 export async function updateStockItem(companyId, itemId, data, userId = null) {
-  const existing = await StockItem.findOne({ _id: itemId, company: companyId });
-  if (!existing) {
-    const err = new Error('Stock item not found.');
-    err.statusCode = 404;
-    err.code = 'NOT_FOUND';
-    throw err;
-  }
+  // The lock keeps stock from being posted between the checks below and the save
+  return withCompanyBooksLock(companyId, async () => {
+    const existing = await loadStockItem(companyId, itemId);
+    assertCodeImmutable(existing.code, data.code, 'Stock Item');
+    const fields = await readStockItemForm(companyId, data, existing);
 
-  assertCodeImmutable(existing.code, data.code, 'Stock Item');
-
-  if (data.name !== undefined) {
-    const nm = (data.name || '').trim();
-    if (!nm) {
-      const err = new Error('Stock item name is required.');
-      err.statusCode = 400;
-      err.code = 'VALIDATION_ERROR';
-      throw err;
+    if (fields.name !== undefined && fields.name !== existing.name) {
+      await assertUniqueMasterName(StockItem, companyId, fields.name, 'Stock item', existing._id);
     }
-    if (nm !== existing.name) await assertUniqueMasterName(StockItem, companyId, nm, 'Stock item', existing._id);
-    existing.name = nm;
-  }
-  if (data.category !== undefined) {
-    existing.category = data.category && mongoose.Types.ObjectId.isValid(data.category) ? data.category : null;
-  }
-  if (data.uom !== undefined) {
-    existing.uom = data.uom && mongoose.Types.ObjectId.isValid(data.uom) ? data.uom : null;
-  }
-  if (data.hsnCode !== undefined) existing.hsnCode = (data.hsnCode || '').trim();
-  if (data.gstRate !== undefined) existing.gstRate = requireMasterNumber(data.gstRate, 'GST rate');
-  if (data.defaultWarehouse !== undefined) {
-    existing.defaultWarehouse =
-      data.defaultWarehouse && mongoose.Types.ObjectId.isValid(data.defaultWarehouse) ? data.defaultWarehouse : null;
-  }
-  if (data.standardPurchaseRate !== undefined) {
-    existing.standardPurchaseRate = requireMasterNumber(data.standardPurchaseRate, 'Purchase rate');
-  }
-  if (data.standardSellingRate !== undefined) {
-    existing.standardSellingRate = requireMasterNumber(data.standardSellingRate, 'Selling rate');
-  }
-  if (data.status && ['active', 'inactive'].includes(data.status)) existing.status = data.status;
-  existing.updatedBy = userId;
+    if (fields.uom && existing.uom && String(fields.uom) !== String(existing.uom) && (await isStockItemUsed(existing))) {
+      throw itemError(
+        `UOM Stock of "${existing.name}" cannot be changed because the item is already used: its quantities are in the old unit.`,
+        409,
+        'STOCK_UOM_LOCKED'
+      );
+    }
+    if (fields.isInventoryItem === false && existing.isInventoryItem !== false && existing.currentStock !== 0) {
+      throw itemError(`"${existing.name}" still has ${existing.currentStock} in stock and must stay an Inventory Item.`, 409, 'ITEM_HAS_STOCK');
+    }
 
-  await existing.save();
-  return StockItem.findById(existing._id)
-    .populate('category', 'name code')
-    .populate('uom', 'name symbol code')
-    .populate('defaultWarehouse', 'name code')
-    .lean();
+    existing.set({ ...fields, updatedBy: userId });
+    await existing.save();
+    return populateStockItem(StockItem.findById(existing._id)).lean();
+  });
 }
 
 export async function deleteStockItem(companyId, itemId) {
-  const existing = await StockItem.findOne({ _id: itemId, company: companyId });
-  if (!existing) {
-    const err = new Error('Stock item not found.');
-    err.statusCode = 404;
-    err.code = 'NOT_FOUND';
-    throw err;
-  }
-  const id = existing._id;
-  if (existing.currentStock !== 0) {
-    const err = new Error(
-      `Stock item "${existing.name}" still has ${existing.currentStock} in stock and cannot be deleted. Mark it inactive instead.`
-    );
-    err.statusCode = 409;
-    err.code = 'MASTER_IN_USE';
-    throw err;
-  }
-  await assertMasterUnused(`Stock item "${existing.name}"`, [
-    [StockMovement, { stockItem: id }, 'stock movements'],
-    [InventoryVoucher, { 'items.stockItem': id }, 'inventory vouchers'],
-    [Voucher, { 'inventoryItems.stockItem': id }, 'accounting vouchers'],
-    [BreederShedFeedDetail, { feedItem: id }, 'breeder feed entries'],
-    [BreederVaccinationLog, { medicineItem: id }, 'breeder vaccination entries'],
-  ]);
-  await StockItem.deleteOne({ _id: itemId, company: companyId });
-  return { deleted: true, itemId, message: `Stock item "${existing.name}" (${existing.code}) deleted.` };
+  return withCompanyBooksLock(companyId, async () => {
+    const existing = await loadStockItem(companyId, itemId);
+    const id = existing._id;
+    if (existing.currentStock !== 0) {
+      throw itemError(
+        `Stock item "${existing.name}" still has ${existing.currentStock} in stock and cannot be deleted. Mark it inactive instead.`,
+        409,
+        'MASTER_IN_USE'
+      );
+    }
+    await assertMasterUnused(`Stock item "${existing.name}"`, [
+      ...itemTransactionChecks(id),
+      [StockItem, { parentItem: id }, 'other items as their parent item'],
+      [Vendor, { mappedStockItemIds: id }, 'supplier profiles'],
+      [Customer, { mappedStockItemIds: id }, 'buyer profiles'],
+    ]);
+    await StockItem.deleteOne({ _id: id, company: companyId });
+    return { deleted: true, itemId, message: `Stock item "${existing.name}" (${existing.code}) deleted.` };
+  });
 }
 
 // --- 3. UNIT OF MEASUREMENT (Common Organization-Level: UOM-001) ---
@@ -1229,7 +1260,9 @@ export async function deleteUom(companyId, uomId) {
     err.code = 'NOT_FOUND';
     throw err;
   }
-  await assertMasterUnused(`Unit "${existing.name}"`, [[StockItem, { uom: existing._id }, 'stock items']]);
+  await assertMasterUnused(`Unit "${existing.name}"`, [
+    [StockItem, { $or: ['uom', 'uomLargest', 'uomSmallest', 'uomPurchase'].map((field) => ({ [field]: existing._id })) }, 'stock items'],
+  ]);
   await UnitOfMeasurement.deleteOne({ _id: uomId, company: companyId });
   return { deleted: true, uomId, message: `UOM "${existing.name}" (${existing.code || existing.symbol}) deleted.` };
 }

@@ -178,6 +178,9 @@ async function buildRows(companyId, rows, godown) {
     const item = itemById.get(String(row.stockItem));
     if (!item) throw grnError(`${label}: The item was not found in this company.`, 404, 'STOCK_ITEM_NOT_FOUND');
     if (item.status === 'inactive') throw grnError(`${label}: "${item.name}" is inactive.`, 400, 'STOCK_ITEM_INACTIVE');
+    if (item.isInventoryItem === false || item.isPurchaseItem === false) {
+      throw grnError(`${label}: "${item.name}" is not marked as Inventory Item and Purchase Item in the Item Master.`, 400, 'ITEM_NOT_PURCHASABLE');
+    }
 
     const quantityOf = (field, name) => {
       const quantity = requireQuantity(row[field], `${label}: ${name}`, { allowZero: true });
