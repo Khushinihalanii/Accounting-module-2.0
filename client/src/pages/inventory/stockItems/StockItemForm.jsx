@@ -6,6 +6,7 @@ import AutoCodeField from '../../../components/common/AutoCodeField.jsx';
 import Badge from '../../../components/common/Badge.jsx';
 import { AlertBanner, LoadingState } from '../../../components/common/Feedback.jsx';
 import SearchableSelect from '../../../components/common/SearchableSelect.jsx';
+import { STOCK_ITEMS_PATH } from '../../../config/inventoryMasters.js';
 import { notify } from '../../../utils/notificationStore.js';
 import {
   CHECKBOX_FIELDS,
@@ -190,7 +191,7 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
   };
 
   const exitButton = (
-    <button type="button" className="btn btn-secondary" onClick={() => leave('/inventory/masters')}>
+    <button type="button" className="btn btn-secondary" onClick={() => leave(STOCK_ITEMS_PATH)}>
       <ArrowLeft size={16} /> Exit
     </button>
   );
@@ -208,7 +209,7 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
   const title = (
     <div>
       <h1 className="page-title">{isNew ? 'Add New Item' : isView ? item.name : `Edit ${item.code}`}</h1>
-      <p className="page-subtitle">Inventory Management / Masters Record / Stock Items</p>
+      <p className="page-subtitle">Inventory Management / Masters Record / Stock Item Master</p>
     </div>
   );
 

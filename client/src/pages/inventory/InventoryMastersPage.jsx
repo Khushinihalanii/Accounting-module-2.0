@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Boxes, Warehouse as WarehouseIcon, Tag, Scale, Plus, Edit2, Trash2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Plus, Edit2, Trash2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useBranch } from '../../context/BranchContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -9,13 +9,24 @@ import { branchesApi } from '../../api/branches.js';
 import { AlertBanner } from '../../components/common/Feedback.jsx';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
+import { STOCK_ITEMS_PATH, findInventoryMaster } from '../../config/inventoryMasters.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
 import StockItemForm from './stockItems/StockItemForm.jsx';
 import StockItemList from './stockItems/StockItemList.jsx';
 import { NEW_LIST_VIEW } from './stockItems/stockItemView.js';
 
+/** Each master has its own address and is opened from the sidebar; the old address opens the Stock Item Master. */
 export default function InventoryMastersPage() {
+  const { master: slug } = useParams();
+  const { search } = useLocation();
+  const master = findInventoryMaster(slug);
+  if (!master) return <Navigate to={`${STOCK_ITEMS_PATH}${search}`} replace />;
+  return <InventoryMaster key={master.key} activeTab={master.key} title={master.label} />;
+}
+
+/** `activeTab`: items | warehouses | uoms | categories */
+function InventoryMaster({ activeTab, title }) {
   const { selectedCompany } = useCompany();
   const { selectedBranch } = useBranch();
   const { hasPermission } = useAuth();
@@ -24,7 +35,6 @@ export default function InventoryMastersPage() {
   const canEdit = hasPermission('inventory_management.update') || hasPermission('ledgers.update') || hasPermission('vouchers.update');
   const canDelete = hasPermission('inventory_management.delete') || hasPermission('ledgers.delete') || hasPermission('vouchers.delete');
 
-  const [activeTab, setActiveTab] = useState('items'); // items | warehouses | uoms | categories
   // The Item Master opens an item through the address: ?item=new, ?item=<id> or ?item=<id>&edit=1
   const [searchParams] = useSearchParams();
   const openItemId = searchParams.get('item') || '';
@@ -190,13 +200,13 @@ export default function InventoryMastersPage() {
   };
 
   const tabMeta = {
-    items: { label: 'Stock Items (Shared ITM)', icon: Boxes, scopeNote: 'Common organization-level code shared across all units (e.g. ITM-001).' },
-    warehouses: { label: 'Warehouses / Godowns (Unit WH)', icon: WarehouseIcon, addLabel: 'Add Warehouse', scopeNote: 'Unit-wise code per plant/branch/outlet (e.g. JAM-WH-001, ITS-WH-001).' },
-    uoms: { label: 'Units of Measurement (UOM)', icon: Scale, addLabel: 'Add UOM', scopeNote: 'Common organization-level code (e.g. UOM-001).' },
-    categories: { label: 'Item Categories (ICAT)', icon: Tag, addLabel: 'Add Category', scopeNote: 'Common organization-level code (e.g. ICAT-001).' },
+    items: { scopeNote: 'Common organization-level code shared across all units (e.g. ITM-001).' },
+    warehouses: { addLabel: 'Add Warehouse', scopeNote: 'Unit-wise code per plant/branch/outlet (e.g. JAM-WH-001, ITS-WH-001).' },
+    uoms: { addLabel: 'Add UOM', scopeNote: 'Common organization-level code (e.g. UOM-001).' },
+    categories: { addLabel: 'Add Category', scopeNote: 'Common organization-level code (e.g. ICAT-001).' },
   };
 
-  if (openItemId && companyId) {
+  if (activeTab === 'items' && openItemId && companyId) {
     return (
       <div style={{ maxWidth: 1400, margin: '0 auto' }}>
         <AlertBanner error={error} showToast={false} />
@@ -224,7 +234,7 @@ export default function InventoryMastersPage() {
 
       <div className="page-header" style={{ marginBottom: '1.25rem' }}>
         <div>
-          <h1 className="page-title" style={{ margin: 0, fontSize: '1.35rem' }}>Inventory Masters</h1>
+          <h1 className="page-title" style={{ margin: 0, fontSize: '1.35rem' }}>{title}</h1>
           <p className="page-subtitle" style={{ margin: '0.2rem 0 0', fontSize: '0.82rem', color: '#64748b' }}>
             {tabMeta[activeTab].scopeNote}
           </p>
@@ -244,26 +254,6 @@ export default function InventoryMastersPage() {
           <span>{error}</span>
         </div>
       )}
-
-      {/* Tabs */}
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-        {Object.entries(tabMeta).map(([key, cfg]) => {
-          const Icon = cfg.icon;
-          const isActive = activeTab === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setActiveTab(key)}
-              className={`btn ${isActive ? 'btn-primary' : 'btn-secondary'}`}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <Icon size={15} />
-              <span>{cfg.label}</span>
-            </button>
-          );
-        })}
-      </div>
 
       {activeTab === 'items' && companyId && (
         <StockItemList key={companyId} companyId={companyId} categories={categories} view={itemListView} onViewChange={setItemListView} />
@@ -363,7 +353,7 @@ export default function InventoryMastersPage() {
       <Modal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editingRecord ? `Edit ${tabMeta[activeTab].label}` : tabMeta[activeTab].addLabel}
+        title={editingRecord ? `Edit ${title}` : tabMeta[activeTab].addLabel}
         maxWidth="560px"
       >
         <form onSubmit={handleSave}>

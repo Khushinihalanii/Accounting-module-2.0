@@ -496,7 +496,7 @@ export default function AppRoutes() {
           }
         />
         <Route
-          path="inventory/masters"
+          path="inventory/masters/:master?"
           element={
             <ProtectedRoute permission={['inventory_management.read', 'vouchers.read', 'ledgers.read']}>
               <InventoryMastersPage />
