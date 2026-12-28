@@ -8,6 +8,9 @@ import Badge from '../../components/common/Badge.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
 import ServiceProviderFormModal from './ServiceProviderFormModal.jsx';
 import ServiceProviderDisplayModal from './ServiceProviderDisplayModal.jsx';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { SERVICE_PROVIDER_COLUMNS } from '../../config/masterExportColumns.js';
 import { PROVIDER_NAME_LABEL, providerName } from '../../utils/serviceProviderNames.js';
 
 export default function ServiceProvidersPage() {
@@ -89,11 +92,23 @@ export default function ServiceProvidersPage() {
             Manage Service Provider profiles linked to FPOs, SPOs, Villages, Bank details, and TDS configuration.
           </p>
         </div>
-        {canCreate && (
-          <button type="button" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }} onClick={() => { setEditTarget(null); setFormOpen(true); }}>
-            <Plus size={16} /> Add Service Provider
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <ExportCsvButton
+            filename="Service_Provider_Master_Export.csv"
+            columns={SERVICE_PROVIDER_COLUMNS}
+            recordLabel="service providers"
+            companyId={companyId}
+            load={() => fetchAllPages(
+              (paging) => serviceProvidersApi.list(companyId, { search: searchInput.trim(), status: statusFilter, ...paging }),
+              (res) => res?.serviceProviders
+            )}
+          />
+          {canCreate && (
+            <button type="button" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }} onClick={() => { setEditTarget(null); setFormOpen(true); }}>
+              <Plus size={16} /> Add Service Provider
+            </button>
+          )}
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.85rem', marginBottom: '1rem' }}>

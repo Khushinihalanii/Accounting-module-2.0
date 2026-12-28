@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   MapPin,
   Plus,
@@ -12,7 +11,6 @@ import {
   XCircle,
   AlertCircle,
   ChevronRight,
-  Download,
   Building,
   Phone,
   User,
@@ -24,6 +22,9 @@ import { listBranches } from '../../api/branches.js';
 import LocationModal from './LocationModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { LOCATION_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function LocationsPage() {
   const { selectedCompany } = useCompany();
@@ -72,20 +73,23 @@ export default function LocationsPage() {
       .catch((err) => console.warn('Could not load branches:', err));
   }, [companyId]);
 
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (statusFilter !== 'All') params.status = statusFilter;
+    if (typeFilter !== 'All') params.locationType = typeFilter;
+    if (branchFilter !== 'All') params.branchId = branchFilter;
+    return params;
+  }, [search, statusFilter, typeFilter, branchFilter]);
+
   const fetchLocations = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (statusFilter !== 'All') params.status = statusFilter;
-      if (typeFilter !== 'All') params.locationType = typeFilter;
-      if (branchFilter !== 'All') params.branchId = branchFilter;
-      params.limit = 100;
-
-      const res = await locationsApi.list(companyId, params);
+      const res = await locationsApi.list(companyId, { ...listParams(), limit: 100 });
       setLocations(res?.data || []);
       if (res?.stats) setStats(res.stats);
     } catch (err) {
@@ -93,7 +97,7 @@ export default function LocationsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, typeFilter, branchFilter]);
+  }, [companyId, listParams]);
 
   useEffect(() => {
     fetchLocations();
@@ -124,45 +128,6 @@ export default function LocationsPage() {
     } finally {
       setDeleting(false);
     }
-  };
-
-  const handleExportCSV = () => {
-    if (!locations.length) return;
-    const headers = [
-      'Location Code',
-      'Location Name',
-      'Location Type',
-      'Address',
-      'City',
-      'District',
-      'State',
-      'PIN Code',
-      'Branch',
-      'Contact Person',
-      'Mobile',
-      'Email',
-      'GSTIN',
-      'Status',
-    ];
-
-    const rows = locations.map((l) => [
-      l.locationCode || '',
-      l.locationName || '',
-      l.locationType || 'Warehouse',
-      l.address || '',
-      l.city || '',
-      l.district || '',
-      l.state || '',
-      l.pincode || '',
-      l.branchId?.name || 'All Branches',
-      l.contactPerson || '',
-      l.mobile || '',
-      l.email || '',
-      l.gstin || '',
-      l.status || 'Active',
-    ]);
-
-    downloadCsvBlob(`Locations_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   return (
@@ -237,9 +202,13 @@ export default function LocationsPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.75rem' }}>
-          <button
-            onClick={handleExportCSV}
-            disabled={!locations.length}
+          <ExportCsvButton
+            filename="Location_Master_Export.csv"
+            columns={LOCATION_COLUMNS}
+            recordLabel="locations"
+            companyId={companyId || ''}
+            load={() => fetchAllPages((paging) => locationsApi.list(companyId, { ...listParams(), ...paging }), (res) => res?.data)}
+            className=""
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -254,10 +223,7 @@ export default function LocationsPage() {
               cursor: locations.length ? 'pointer' : 'not-allowed',
               opacity: locations.length ? 1 : 0.6,
             }}
-          >
-            <Download size={16} />
-            Export CSV
-          </button>
+          />
 
           {canCreate && (
             <button

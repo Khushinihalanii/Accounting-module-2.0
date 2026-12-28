@@ -20,6 +20,9 @@ import { LoadingState, EmptyState, AlertBanner } from '../../components/common/F
 import FpoFormModal from './FpoFormModal.jsx';
 import FpoDetailsModal from './FpoDetailsModal.jsx';
 import FpoLogoPreview from './FpoLogoPreview.jsx';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { FPO_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function FpoMasterPage() {
   const { hasPermission } = useAuth();
@@ -143,16 +146,27 @@ export default function FpoMasterPage() {
           </p>
         </div>
 
-        {canCreate && (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={handleOpenCreate}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
-          >
-            <Plus size={16} /> New FPO
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <ExportCsvButton
+            filename="FPO_Master_Export.csv"
+            columns={FPO_COLUMNS}
+            recordLabel="FPOs"
+            load={() => fetchAllPages(
+              (paging) => getFpos({ search: searchInput.trim(), status: statusFilter, ...paging }),
+              (res) => res?.fpos
+            )}
+          />
+          {canCreate && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleOpenCreate}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
+            >
+              <Plus size={16} /> New FPO
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Summary Cards */}

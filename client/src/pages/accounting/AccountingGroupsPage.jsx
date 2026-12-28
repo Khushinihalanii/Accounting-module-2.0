@@ -11,6 +11,8 @@ import CopyMultipleGroupsModal from './CopyMultipleGroupsModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { ACCOUNT_GROUP_COLUMNS } from '../../config/masterExportColumns.js';
 import {
   FolderTree,
   List,
@@ -39,6 +41,79 @@ const NATURE_COLORS = {
   Income: { bg: '#ecfdf5', text: '#047857', border: '#a7f3d0' },
   Expenses: { bg: '#fffbeb', text: '#b45309', border: '#fde68a' },
 };
+
+function filterGroups(groups, { searchTerm = '', selectedNature = 'ALL', selectedParentFilter = 'ALL', selectedStatus = 'ALL' }) {
+  return groups.filter((g) => {
+    // Search filter
+    if (searchTerm) {
+      const term = searchTerm.toLowerCase();
+      const matchesName = g.name.toLowerCase().includes(term);
+      const matchesAlias = g.alias && g.alias.toLowerCase().includes(term);
+      const matchesCode = g.code && g.code.toLowerCase().includes(term);
+      const pName = g.parent && (typeof g.parent === 'object' ? g.parent.name : '');
+      const matchesParent = pName && pName.toLowerCase().includes(term);
+      if (!matchesName && !matchesAlias && !matchesCode && !matchesParent) return false;
+    }
+
+    // Nature filter
+    if (selectedNature !== 'ALL') {
+      if (selectedNature === 'Direct Expenses') {
+        if (g.nature !== 'Expenses' || !g.affectsGrossProfit) return false;
+      } else if (selectedNature === 'Indirect Expenses') {
+        if (g.nature !== 'Expenses' || g.affectsGrossProfit) return false;
+      } else if (selectedNature === 'Direct Income') {
+        if (g.nature !== 'Income' || !g.affectsGrossProfit) return false;
+      } else if (selectedNature === 'Indirect Income') {
+        if (g.nature !== 'Income' || g.affectsGrossProfit) return false;
+      } else if (g.nature !== selectedNature) {
+        return false;
+      }
+    }
+
+    // Parent filter
+    if (selectedParentFilter === 'PRIMARY') {
+      if (g.parent) return false;
+    } else if (selectedParentFilter !== 'ALL') {
+      const pId = g.parent ? (typeof g.parent === 'object' ? g.parent._id : g.parent) : null;
+      if (pId !== selectedParentFilter) return false;
+    }
+
+    // Status filter
+    if (selectedStatus !== 'ALL') {
+      const itemStatus = g.status || 'active';
+      if (itemStatus !== selectedStatus) return false;
+    }
+
+    return true;
+  });
+}
+
+function sortGroups(groups, sortField, sortOrder) {
+  return [...groups].sort((a, b) => {
+    let valA = '';
+    let valB = '';
+
+    if (sortField === 'code') {
+      valA = a.code || '';
+      valB = b.code || '';
+    } else if (sortField === 'name') {
+      valA = a.name || '';
+      valB = b.name || '';
+    } else if (sortField === 'parent') {
+      valA = a.parent ? (typeof a.parent === 'object' ? a.parent.name : a.parent) : 'Primary';
+      valB = b.parent ? (typeof b.parent === 'object' ? b.parent.name : b.parent) : 'Primary';
+    } else if (sortField === 'nature') {
+      valA = a.nature || '';
+      valB = b.nature || '';
+    } else if (sortField === 'status') {
+      valA = a.status || 'active';
+      valB = b.status || 'active';
+    }
+
+    const cmp = valA.localeCompare(valB, undefined, { numeric: true, sensitivity: 'base' });
+    return sortOrder === 'asc' ? cmp : -cmp;
+  });
+}
 
 export default function AccountingGroupsPage() {
   const { selectedCompany, companies } = useCompany();
@@ -216,79 +291,20 @@ export default function AccountingGroupsPage() {
   }, [groups]);
 
   // Filtered groups
-  const filteredGroups = useMemo(() => {
-    return groups.filter((g) => {
-      // Search filter
-      if (searchTerm) {
-        const term = searchTerm.toLowerCase();
-        const matchesName = g.name.toLowerCase().includes(term);
-        const matchesAlias = g.alias && g.alias.toLowerCase().includes(term);
-        const matchesCode = g.code && g.code.toLowerCase().includes(term);
-        const pName = g.parent && (typeof g.parent === 'object' ? g.parent.name : '');
-        const matchesParent = pName && pName.toLowerCase().includes(term);
-        if (!matchesName && !matchesAlias && !matchesCode && !matchesParent) return false;
-      }
-
-      // Nature filter
-      if (selectedNature !== 'ALL') {
-        if (selectedNature === 'Direct Expenses') {
-          if (g.nature !== 'Expenses' || !g.affectsGrossProfit) return false;
-        } else if (selectedNature === 'Indirect Expenses') {
-          if (g.nature !== 'Expenses' || g.affectsGrossProfit) return false;
-        } else if (selectedNature === 'Direct Income') {
-          if (g.nature !== 'Income' || !g.affectsGrossProfit) return false;
-        } else if (selectedNature === 'Indirect Income') {
-          if (g.nature !== 'Income' || g.affectsGrossProfit) return false;
-        } else if (g.nature !== selectedNature) {
-          return false;
-        }
-      }
-
-      // Parent filter
-      if (selectedParentFilter === 'PRIMARY') {
-        if (g.parent) return false;
-      } else if (selectedParentFilter !== 'ALL') {
-        const pId = g.parent ? (typeof g.parent === 'object' ? g.parent._id : g.parent) : null;
-        if (pId !== selectedParentFilter) return false;
-      }
-
-      // Status filter
-      if (selectedStatus !== 'ALL') {
-        const itemStatus = g.status || 'active';
-        if (itemStatus !== selectedStatus) return false;
-      }
-
-      return true;
-    });
-  }, [groups, searchTerm, selectedNature, selectedParentFilter, selectedStatus]);
+  const filteredGroups = useMemo(
+    () => filterGroups(groups, { searchTerm, selectedNature, selectedParentFilter, selectedStatus }),
+    [groups, searchTerm, selectedNature, selectedParentFilter, selectedStatus]
+  );
 
   // Sorted groups
-  const sortedGroups = useMemo(() => {
-    return [...filteredGroups].sort((a, b) => {
-      let valA = '';
-      let valB = '';
+  const sortedGroups = useMemo(() => sortGroups(filteredGroups, sortField, sortOrder), [filteredGroups, sortField, sortOrder]);
 
-      if (sortField === 'code') {
-        valA = a.code || '';
-        valB = b.code || '';
-      } else if (sortField === 'name') {
-        valA = a.name || '';
-        valB = b.name || '';
-      } else if (sortField === 'parent') {
-        valA = a.parent ? (typeof a.parent === 'object' ? a.parent.name : a.parent) : 'Primary';
-        valB = b.parent ? (typeof b.parent === 'object' ? b.parent.name : b.parent) : 'Primary';
-      } else if (sortField === 'nature') {
-        valA = a.nature || '';
-        valB = b.nature || '';
-      } else if (sortField === 'status') {
-        valA = a.status || 'active';
-        valB = b.status || 'active';
-      }
-
-      const cmp = valA.localeCompare(valB, undefined, { numeric: true, sensitivity: 'base' });
-      return sortOrder === 'asc' ? cmp : -cmp;
-    });
-  }, [filteredGroups, sortField, sortOrder]);
+  // Export CSV: fresh records with the filters visible in the current view (the tree has only the nature filter)
+  const loadGroupsForExport = async () => {
+    const res = await accountingGroupsApi.list(selectedCompany._id);
+    const filters = viewMode === 'tree' ? { selectedNature } : { searchTerm, selectedNature, selectedParentFilter, selectedStatus };
+    return sortGroups(filterGroups(res.groups || [], filters), sortField, sortOrder);
+  };
 
   // Paginated groups
   const paginatedGroups = useMemo(() => {
@@ -471,6 +487,16 @@ export default function AccountingGroupsPage() {
               <List size={14} /> Table View
             </button>
           </div>
+
+          <ExportCsvButton
+            filename="Account_Group_Master_Export.csv"
+            columns={ACCOUNT_GROUP_COLUMNS}
+            recordLabel="account groups"
+            companyId={selectedCompany?._id || ''}
+            load={loadGroupsForExport}
+            style={{ padding: '0.45rem 0.75rem', fontSize: '0.825rem' }}
+            iconSize={14}
+          />
 
           {canCreate && (
             <>

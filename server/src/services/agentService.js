@@ -471,7 +471,7 @@ export async function listAgents(companyId, query = {}) {
 
   const sortField = safeSortField(query.sortField, AGENT_SORT_FIELDS, 'createdAt');
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
-  const sort = { [sortField]: sortOrder };
+  const sort = { [sortField]: sortOrder, _id: sortOrder };
 
   const [agents, totalCount, statsAgg] = await Promise.all([
     Agent.find(filter)

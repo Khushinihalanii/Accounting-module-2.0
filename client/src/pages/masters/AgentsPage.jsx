@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Users,
   Plus,
@@ -13,7 +12,6 @@ import {
   XCircle,
   AlertCircle,
   ChevronRight,
-  Download,
   Building,
   MapPin,
   TrendingUp,
@@ -28,6 +26,9 @@ import AgentFormModal from './AgentFormModal.jsx';
 import AgentDisplayModal from './AgentDisplayModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { AGENT_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function AgentsPage() {
   const { selectedCompany } = useCompany();
@@ -72,22 +73,25 @@ export default function AgentsPage() {
   }, [successToast]);
 
   // Load Agents
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (statusFilter !== 'All') params.status = statusFilter;
+    if (typeFilter !== 'All') params.agentType = typeFilter;
+    if (commissionTypeFilter !== 'All') params.commissionType = commissionTypeFilter;
+    params.sortField = sortField;
+    params.sortOrder = sortOrder;
+    return params;
+  }, [search, statusFilter, typeFilter, commissionTypeFilter, sortField, sortOrder]);
+
   const fetchAgents = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (statusFilter !== 'All') params.status = statusFilter;
-      if (typeFilter !== 'All') params.agentType = typeFilter;
-      if (commissionTypeFilter !== 'All') params.commissionType = commissionTypeFilter;
-      params.sortField = sortField;
-      params.sortOrder = sortOrder;
-      params.limit = 100;
-
-      const res = await agentsApi.list(companyId, params);
+      const res = await agentsApi.list(companyId, { ...listParams(), limit: 100 });
       setAgents(res?.agents || []);
       if (res?.stats) setStats(res.stats);
     } catch (err) {
@@ -95,7 +99,7 @@ export default function AgentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, typeFilter, commissionTypeFilter, sortField, sortOrder]);
+  }, [companyId, listParams]);
 
   useEffect(() => {
     fetchAgents();
@@ -128,64 +132,6 @@ export default function AgentsPage() {
     } finally {
       setDeleting(false);
     }
-  };
-
-  // Export to CSV
-  const handleExportCSV = () => {
-    if (!agents.length) return;
-    const headers = [
-      'Agent Code',
-      'Agent Name',
-      'Agent Type',
-      'Contact Person',
-      'Mobile',
-      'Alternate Mobile',
-      'Email',
-      'Address',
-      'City',
-      'State',
-      'PIN Code',
-      'PAN',
-      'GSTIN',
-      'Commission Type',
-      'Commission Rate',
-      'Fixed Commission Amount',
-      'Commission Basis',
-      'TDS Applicable',
-      'TDS Section',
-      'TDS Rate',
-      'TDS Threshold',
-      'Payment Terms',
-      'Status',
-    ];
-
-    const rows = agents.map((a) => [
-      a.agentCode || '',
-      a.agentName || '',
-      a.agentType || '',
-      a.contactPerson || '',
-      a.mobile || '',
-      a.alternateMobile || '',
-      a.email || '',
-      a.address || '',
-      a.city || '',
-      a.state || '',
-      a.pincode || '',
-      a.pan || '',
-      a.gstin || '',
-      a.commissionType || '',
-      a.commissionRate || 0,
-      a.fixedCommissionAmount || 0,
-      a.commissionBasis || '',
-      a.tdsApplicable ? 'Yes' : 'No',
-      a.tdsSection || '',
-      a.tdsRate || '',
-      a.tdsThreshold || '',
-      a.paymentTerms || '',
-      a.status || '',
-    ]);
-
-    downloadCsvBlob(`Agents_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   return (
@@ -236,15 +182,14 @@ export default function AgentsPage() {
           </div>
 
           <div style={{ display: 'flex', gap: '0.75rem' }}>
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              disabled={!agents.length}
-              className="btn btn-secondary"
+            <ExportCsvButton
+              filename="Agent_Broker_Master_Export.csv"
+              columns={AGENT_COLUMNS}
+              recordLabel="agents / brokers"
+              companyId={companyId || ''}
+              load={() => fetchAllPages((paging) => agentsApi.list(companyId, { ...listParams(), ...paging }), (res) => res?.agents)}
               style={{ fontSize: '0.85rem' }}
-            >
-              <Download size={16} /> Export CSV
-            </button>
+            />
 
             {canCreate && (
               <button

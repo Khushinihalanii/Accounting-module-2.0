@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   Building,
   Plus,
@@ -12,7 +11,6 @@ import {
   XCircle,
   AlertCircle,
   ChevronRight,
-  Download,
   Target,
   UserCheck,
 } from 'lucide-react';
@@ -23,6 +21,9 @@ import { listBranches } from '../../api/branches.js';
 import DepartmentModal from './DepartmentModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { DEPARTMENT_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function DepartmentsPage() {
   const { selectedCompany } = useCompany();
@@ -70,19 +71,22 @@ export default function DepartmentsPage() {
       .catch((err) => console.warn('Could not load branches:', err));
   }, [companyId]);
 
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (statusFilter !== 'All') params.status = statusFilter;
+    if (branchFilter !== 'All') params.branchId = branchFilter;
+    return params;
+  }, [search, statusFilter, branchFilter]);
+
   const fetchDepartments = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (statusFilter !== 'All') params.status = statusFilter;
-      if (branchFilter !== 'All') params.branchId = branchFilter;
-      params.limit = 100;
-
-      const res = await departmentsApi.list(companyId, params);
+      const res = await departmentsApi.list(companyId, { ...listParams(), limit: 100 });
       setDepartments(res?.data || []);
       if (res?.stats) setStats(res.stats);
     } catch (err) {
@@ -90,7 +94,7 @@ export default function DepartmentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, branchFilter]);
+  }, [companyId, listParams]);
 
   useEffect(() => {
     fetchDepartments();
@@ -121,33 +125,6 @@ export default function DepartmentsPage() {
     } finally {
       setDeleting(false);
     }
-  };
-
-  const handleExportCSV = () => {
-    if (!departments.length) return;
-    const headers = [
-      'Department Code',
-      'Department Name',
-      'Department Head (HOD)',
-      'Parent Department',
-      'Cost Centre',
-      'Branch',
-      'Status',
-      'Description',
-    ];
-
-    const rows = departments.map((d) => [
-      d.departmentCode || '',
-      d.departmentName || '',
-      d.departmentHead || '',
-      d.parentDepartmentId?.departmentName || '',
-      d.costCentreId?.name || '',
-      d.branchId?.name || 'All Branches',
-      d.status || 'Active',
-      d.description || '',
-    ]);
-
-    downloadCsvBlob(`Departments_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   return (
@@ -222,9 +199,13 @@ export default function DepartmentsPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.75rem' }}>
-          <button
-            onClick={handleExportCSV}
-            disabled={!departments.length}
+          <ExportCsvButton
+            filename="Department_Master_Export.csv"
+            columns={DEPARTMENT_COLUMNS}
+            recordLabel="departments"
+            companyId={companyId || ''}
+            load={() => fetchAllPages((paging) => departmentsApi.list(companyId, { ...listParams(), ...paging }), (res) => res?.data)}
+            className=""
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -239,10 +220,7 @@ export default function DepartmentsPage() {
               cursor: departments.length ? 'pointer' : 'not-allowed',
               opacity: departments.length ? 1 : 0.6,
             }}
-          >
-            <Download size={16} />
-            Export CSV
-          </button>
+          />
 
           {canCreate && (
             <button

@@ -431,7 +431,7 @@ export async function listSundryCreditors(companyId, query = {}) {
   const [items, total, activeCount, inactiveCount] = await Promise.all([
     SundryCreditorProfile.find(filter)
       .populate('generalLedgerId', 'name code')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit),
     SundryCreditorProfile.countDocuments(filter),

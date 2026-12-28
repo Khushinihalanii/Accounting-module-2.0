@@ -5,6 +5,9 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import sundryCreditorsApi from '../../api/sundryCreditors.js';
 import SundryCreditorFormModal from './SundryCreditorFormModal.jsx';
 import SundryCreditorDisplayModal from './SundryCreditorDisplayModal.jsx';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { SUNDRY_CREDITOR_COLUMNS } from '../../config/masterExportColumns.js';
 import { billAllocationLabel } from '../../utils/billAllocation.js';
 
 export default function SundryCreditorsPage() {
@@ -74,11 +77,23 @@ export default function SundryCreditorsPage() {
             Manage Sundry Creditor accounts with GST/MSME, Bank IFSC, TDS Configuration, General Ledger mapping, and Bill Allocation.
           </p>
         </div>
-        {canCreate && (
-          <button type="button" className="btn btn-primary" onClick={() => { setEditing(null); setFormOpen(true); }}>
-            <Plus size={16} /> New Sundry Creditor
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <ExportCsvButton
+            filename="Sundry_Creditor_Master_Export.csv"
+            columns={SUNDRY_CREDITOR_COLUMNS}
+            recordLabel="sundry creditors"
+            companyId={companyId || ''}
+            load={() => fetchAllPages(
+              (paging) => sundryCreditorsApi.list(companyId, { search: search.trim(), status: statusFilter, ...paging }),
+              (res) => res?.items
+            )}
+          />
+          {canCreate && (
+            <button type="button" className="btn btn-primary" onClick={() => { setEditing(null); setFormOpen(true); }}>
+              <Plus size={16} /> New Sundry Creditor
+            </button>
+          )}
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>

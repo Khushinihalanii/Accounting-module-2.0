@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   BadgePercent,
   Plus,
@@ -12,7 +11,6 @@ import {
   XCircle,
   AlertCircle,
   ChevronRight,
-  Download,
   Percent,
   Layers,
   ShieldCheck,
@@ -23,6 +21,9 @@ import { gstConfigurationsApi } from '../../api/gstConfigurations.js';
 import GstConfigurationModal from './GstConfigurationModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { GST_CONFIGURATION_COLUMNS } from '../../config/masterExportColumns.js';
 import { extractGstConfigsFromResponse } from '../../utils/gstLedgerMapping.js';
 
 export default function GstConfigurationsPage() {
@@ -62,20 +63,23 @@ export default function GstConfigurationsPage() {
     return () => clearTimeout(timer);
   }, [successToast]);
 
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (statusFilter !== 'All') params.status = statusFilter;
+    if (typeFilter !== 'All') params.taxType = typeFilter;
+    if (applicableFilter !== 'All') params.applicableFor = applicableFilter;
+    return params;
+  }, [search, statusFilter, typeFilter, applicableFilter]);
+
   const fetchConfigs = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (statusFilter !== 'All') params.status = statusFilter;
-      if (typeFilter !== 'All') params.taxType = typeFilter;
-      if (applicableFilter !== 'All') params.applicableFor = applicableFilter;
-      params.limit = 100;
-
-      const res = await gstConfigurationsApi.list(companyId, params);
+      const res = await gstConfigurationsApi.list(companyId, { ...listParams(), limit: 100 });
       if (res?.success === false) {
         setError(res?.error?.message || 'Failed to load GST configurations.');
       } else {
@@ -96,7 +100,7 @@ export default function GstConfigurationsPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, typeFilter, applicableFilter]);
+  }, [companyId, listParams]);
 
   useEffect(() => {
     fetchConfigs();
@@ -136,45 +140,6 @@ export default function GstConfigurationsPage() {
     } finally {
       setDeleting(false);
     }
-  };
-
-  const handleExportCSV = () => {
-    if (!configs.length) return;
-    const headers = [
-      'Tax Code',
-      'Tax Name',
-      'GST Rate %',
-      'CGST %',
-      'SGST %',
-      'IGST %',
-      'Cess %',
-      'Applicable Territory',
-      'HSN / SAC',
-      'RCM Applicable',
-      'Output CGST Ledger',
-      'Output SGST Ledger',
-      'Output IGST Ledger',
-      'Status',
-    ];
-
-    const rows = configs.map((c) => [
-      c.taxCode || '',
-      c.taxName || '',
-      c.gstRate ?? 0,
-      c.cgstRate ?? 0,
-      c.sgstRate ?? 0,
-      c.igstRate ?? 0,
-      c.cessRate ?? 0,
-      c.applicableFor || 'Both',
-      c.hsnSacCode || '',
-      c.isRcmApplicable ? 'Yes' : 'No',
-      c.outputCgstLedgerId?.name || '',
-      c.outputSgstLedgerId?.name || '',
-      c.outputIgstLedgerId?.name || '',
-      c.status || 'Active',
-    ]);
-
-    downloadCsvBlob(`GST_Tax_Configurations_${new Date().toISOString().slice(0, 10)}.csv`, buildCsvText(headers, rows));
   };
 
   return (
@@ -256,15 +221,14 @@ export default function GstConfigurationsPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            disabled={!configs.length}
+          <ExportCsvButton
+            filename="GST_Tax_Configuration_Export.csv"
+            columns={GST_CONFIGURATION_COLUMNS}
+            recordLabel="tax configurations"
+            companyId={companyId || ''}
+            load={() => fetchAllPages((paging) => gstConfigurationsApi.list(companyId, { ...listParams(), ...paging }), extractGstConfigsFromResponse)}
             className="gst-btn gst-btn-secondary"
-          >
-            <Download size={16} />
-            <span>Export CSV</span>
-          </button>
+          />
 
           {canCreate && (
             <button

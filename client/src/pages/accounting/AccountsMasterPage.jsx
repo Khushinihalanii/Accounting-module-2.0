@@ -8,6 +8,8 @@ import AccountMasterModal from './AccountMasterModal.jsx';
 import AccountDisplayModal from './AccountDisplayModal.jsx';
 import LedgerFormModal from './LedgerFormModal.jsx';
 import { formatCompanyCurrency } from '../../utils/currency.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { LEDGER_COLUMNS } from '../../config/masterExportColumns.js';
 import {
   BookOpen,
   Plus,
@@ -42,6 +44,34 @@ const ACCOUNT_TYPES = [
   'Employee',
   'Other',
 ];
+
+function sortLedgers(ledgers, sortField, sortOrder) {
+  const list = [...ledgers];
+  list.sort((a, b) => {
+    let valA = a[sortField];
+    let valB = b[sortField];
+
+    if (sortField === 'group') {
+      valA = a.group?.name || '';
+      valB = b.group?.name || '';
+    } else if (sortField === 'branch') {
+      valA = a.branch?.name || '';
+      valB = b.branch?.name || '';
+    }
+
+    if (typeof valA === 'string') {
+      const cmp = valA.localeCompare(valB || '');
+      return sortOrder === 'asc' ? cmp : -cmp;
+    }
+
+    if (typeof valA === 'number') {
+      return sortOrder === 'asc' ? (valA || 0) - (valB || 0) : (valB || 0) - (valA || 0);
+    }
+
+    return 0;
+  });
+  return list;
+}
 
 export default function AccountsMasterPage() {
   const { selectedCompany } = useCompany();
@@ -102,6 +132,18 @@ export default function AccountsMasterPage() {
       .catch((err) => console.warn('Failed to load branches:', err.message));
   }, [companyId]);
 
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (accountTypeFilter !== 'All') params.accountType = accountTypeFilter;
+    if (groupFilter) params.groupId = groupFilter;
+    if (branchFilter) params.branch = branchFilter;
+    if (statusFilter === 'Active') params.status = 'active';
+    if (statusFilter === 'Inactive') params.status = 'inactive';
+    return params;
+  }, [search, accountTypeFilter, groupFilter, branchFilter, statusFilter]);
+
   // Load ledgers and stats
   const fetchAccounts = useCallback(async () => {
     if (!companyId) return;
@@ -109,15 +151,7 @@ export default function AccountsMasterPage() {
     setError('');
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (accountTypeFilter !== 'All') params.accountType = accountTypeFilter;
-      if (groupFilter) params.groupId = groupFilter;
-      if (branchFilter) params.branch = branchFilter;
-      if (statusFilter === 'Active') params.status = 'active';
-      if (statusFilter === 'Inactive') params.status = 'inactive';
-
-      const res = await listLedgers(companyId, params);
+      const res = await listLedgers(companyId, listParams());
       setLedgers(res.ledgers || []);
       setStats(res.stats || null);
     } catch (err) {
@@ -125,7 +159,7 @@ export default function AccountsMasterPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, accountTypeFilter, groupFilter, branchFilter, statusFilter]);
+  }, [companyId, listParams]);
 
   useEffect(() => {
     fetchAccounts();
@@ -142,33 +176,7 @@ export default function AccountsMasterPage() {
   };
 
   // Sorting
-  const sortedLedgers = useMemo(() => {
-    const list = [...ledgers];
-    list.sort((a, b) => {
-      let valA = a[sortField];
-      let valB = b[sortField];
-
-      if (sortField === 'group') {
-        valA = a.group?.name || '';
-        valB = b.group?.name || '';
-      } else if (sortField === 'branch') {
-        valA = a.branch?.name || '';
-        valB = b.branch?.name || '';
-      }
-
-      if (typeof valA === 'string') {
-        const cmp = valA.localeCompare(valB || '');
-        return sortOrder === 'asc' ? cmp : -cmp;
-      }
-
-      if (typeof valA === 'number') {
-        return sortOrder === 'asc' ? (valA || 0) - (valB || 0) : (valB || 0) - (valA || 0);
-      }
-
-      return 0;
-    });
-    return list;
-  }, [ledgers, sortField, sortOrder]);
+  const sortedLedgers = useMemo(() => sortLedgers(ledgers, sortField, sortOrder), [ledgers, sortField, sortOrder]);
 
   // Pagination slice
   const paginatedLedgers = useMemo(() => {
@@ -277,6 +285,15 @@ export default function AccountsMasterPage() {
             <RotateCcw size={15} />
             Refresh
           </button>
+
+          <ExportCsvButton
+            filename="Account_Ledger_Master_Export.csv"
+            columns={LEDGER_COLUMNS}
+            recordLabel="accounts"
+            companyId={companyId || ''}
+            load={async () => sortLedgers((await listLedgers(companyId, listParams())).ledgers || [], sortField, sortOrder)}
+            iconSize={15}
+          />
 
           {canCreate && (
             <>

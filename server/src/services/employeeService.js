@@ -719,7 +719,7 @@ export async function listEmployees(companyId, query = {}) {
 
   const sortField = query.sortField || 'createdAt';
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
-  const sort = { [sortField]: sortOrder };
+  const sort = { [sortField]: sortOrder, _id: sortOrder };
 
   const [employees, total, statsAgg] = await Promise.all([
     Employee.find(filter)

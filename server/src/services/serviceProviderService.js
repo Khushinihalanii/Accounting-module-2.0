@@ -364,7 +364,7 @@ export async function listServiceProviders(companyId, query = {}) {
 
   const [serviceProviders, total, activeCount, inactiveCount] = await Promise.all([
     ServiceProviderProfile.find(filter)
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .then((docs) => docs.map((d) => d.toJSON())),

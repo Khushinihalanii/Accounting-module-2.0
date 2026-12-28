@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { buildCsvText, downloadCsvBlob } from '../../utils/urlSanitizer.js';
 import {
   CreditCard,
   Plus,
@@ -13,7 +12,6 @@ import {
   XCircle,
   AlertCircle,
   ChevronRight,
-  Download,
   Building,
   Landmark,
   DollarSign,
@@ -30,6 +28,9 @@ import EmployeeFinancialProfileFormModal from './EmployeeFinancialProfileFormMod
 import EmployeeFinancialProfileDisplayModal from './EmployeeFinancialProfileDisplayModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { EMPLOYEE_FINANCIAL_PROFILE_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function EmployeeFinancialProfilesPage() {
   const { selectedCompany } = useCompany();
@@ -87,21 +88,24 @@ export default function EmployeeFinancialProfilesPage() {
   }, [companyId]);
 
   // Fetch Profiles
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (statusFilter !== 'All') params.status = statusFilter;
+    if (branchFilter !== 'All') params.branchId = branchFilter;
+    if (salaryTypeFilter !== 'All') params.salaryType = salaryTypeFilter;
+    if (paramEmployeeId) params.employeeId = paramEmployeeId;
+    return params;
+  }, [search, statusFilter, branchFilter, salaryTypeFilter, paramEmployeeId]);
+
   const fetchProfiles = useCallback(async () => {
     if (!companyId) return;
     setLoading(true);
     setError(null);
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (statusFilter !== 'All') params.status = statusFilter;
-      if (branchFilter !== 'All') params.branchId = branchFilter;
-      if (salaryTypeFilter !== 'All') params.salaryType = salaryTypeFilter;
-      if (paramEmployeeId) params.employeeId = paramEmployeeId;
-      params.limit = 100;
-
-      const res = await employeeFinancialProfilesApi.list(companyId, params);
+      const res = await employeeFinancialProfilesApi.list(companyId, { ...listParams(), limit: 100 });
       const list = Array.isArray(res) ? res : res?.profiles || res?.data?.profiles || res?.data || [];
       setProfiles(Array.isArray(list) ? list : []);
       if (res?.stats) {
@@ -121,7 +125,7 @@ export default function EmployeeFinancialProfilesPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, search, statusFilter, branchFilter, salaryTypeFilter, paramEmployeeId]);
+  }, [companyId, listParams]);
 
   useEffect(() => {
     fetchProfiles();
@@ -154,60 +158,6 @@ export default function EmployeeFinancialProfilesPage() {
     } finally {
       setDeleting(false);
     }
-  };
-
-  // Export to CSV
-  const handleExportCSV = () => {
-    if (!profiles.length) return;
-    const headers = [
-      'Profile Code',
-      'Employee Code',
-      'Employee Name',
-      'Department',
-      'Designation',
-      'Salary Type',
-      'Basic Salary',
-      'HRA',
-      'DA',
-      'Gross Salary',
-      'Total Deductions',
-      'Net Salary',
-      'CTC',
-      'Bank Name',
-      'Account Number (Masked)',
-      'IFSC Code',
-      'Payment Mode',
-      'Status',
-    ];
-
-    const rows = profiles.map((p) => {
-      const emp = p.employeeId || {};
-      return [
-        p.profileCode || '',
-        emp.employeeCode || '',
-        emp.fullName || '',
-        emp.department || '',
-        emp.designation || '',
-        p.salaryType || '',
-        p.basicSalary || 0,
-        p.hra || 0,
-        p.da || 0,
-        p.grossSalary || 0,
-        p.totalDeductions || 0,
-        p.netSalary || 0,
-        p.ctc || 0,
-        p.bankName || '',
-        p.maskedAccountNumber || (p.accountNumber ? `•••• ${p.accountNumber.slice(-4)}` : ''),
-        p.ifscCode || '',
-        p.paymentMode || '',
-        p.status || 'Active',
-      ];
-    });
-
-    downloadCsvBlob(
-      `Employee_Financial_Profiles_${new Date().toISOString().slice(0, 10)}.csv`,
-      buildCsvText(headers, rows)
-    );
   };
 
   const formatCurrency = (amt) => {
@@ -331,9 +281,13 @@ export default function EmployeeFinancialProfilesPage() {
         </div>
 
         <div style={{ display: 'flex', gap: '0.75rem' }}>
-          <button
-            onClick={handleExportCSV}
-            disabled={!profiles.length}
+          <ExportCsvButton
+            filename="Employee_Financial_Profile_Export.csv"
+            columns={EMPLOYEE_FINANCIAL_PROFILE_COLUMNS}
+            recordLabel="financial profiles"
+            companyId={companyId || ''}
+            load={() => fetchAllPages((paging) => employeeFinancialProfilesApi.list(companyId, { ...listParams(), ...paging }), (res) => res?.profiles)}
+            className=""
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -348,10 +302,7 @@ export default function EmployeeFinancialProfilesPage() {
               cursor: profiles.length ? 'pointer' : 'not-allowed',
               opacity: profiles.length ? 1 : 0.6,
             }}
-          >
-            <Download size={16} />
-            Export CSV
-          </button>
+          />
 
           {canCreate && (
             <button

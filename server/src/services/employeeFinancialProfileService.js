@@ -221,9 +221,13 @@ export async function listFinancialProfiles(companyId, query = {}) {
     filter.employeeId = new mongoose.Types.ObjectId(query.employeeId);
   }
 
+  if (typeof query.salaryType === 'string' && query.salaryType && query.salaryType !== 'All') {
+    filter.salaryType = query.salaryType;
+  }
+
   // Search by profileCode, bankName, or employee fullName/code
   if (query.search && query.search.trim()) {
-    const term = query.search.trim();
+    const term = query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(term, 'i');
 
     const matchingEmployees = await Employee.find(
@@ -250,7 +254,7 @@ export async function listFinancialProfiles(companyId, query = {}) {
 
   const sortField = query.sortField || 'createdAt';
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
-  const sort = { [sortField]: sortOrder };
+  const sort = { [sortField]: sortOrder, _id: sortOrder };
 
   const [profiles, total, statsAgg] = await Promise.all([
     EmployeeFinancialProfile.find(filter)

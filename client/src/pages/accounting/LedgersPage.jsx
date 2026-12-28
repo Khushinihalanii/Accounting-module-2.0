@@ -8,6 +8,8 @@ import LedgerDisplayModal from './LedgerDisplayModal.jsx';
 import MultipleLedgerModal from './MultipleLedgerModal.jsx';
 import { LoadingState } from '../../components/common/Feedback.jsx';
 import { formatCompanyCurrency } from '../../utils/currency.js';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { LEDGER_COLUMNS } from '../../config/masterExportColumns.js';
 import {
   BookOpen,
   Plus,
@@ -29,6 +31,37 @@ const NATURE_COLORS = {
   Income: { bg: '#ecfdf5', text: '#047857', border: '#a7f3d0' },
   Expenses: { bg: '#fffbeb', text: '#b45309', border: '#fde68a' },
 };
+
+function filterLedgers(ledgers, { searchTerm, selectedNature, selectedStatus }) {
+  return ledgers.filter((l) => {
+    // Search term
+    if (searchTerm.trim()) {
+      const term = searchTerm.toLowerCase();
+      const nameMatch = l.name?.toLowerCase().includes(term);
+      const aliasMatch = l.alias?.toLowerCase().includes(term);
+      const codeMatch = l.code?.toLowerCase().includes(term);
+      const groupMatch = l.group?.name?.toLowerCase().includes(term);
+      const panMatch = l.taxDetails?.panNumber?.toLowerCase().includes(term);
+      const gstinMatch = l.taxDetails?.gstin?.toLowerCase().includes(term);
+      if (!nameMatch && !aliasMatch && !codeMatch && !groupMatch && !panMatch && !gstinMatch) {
+        return false;
+      }
+    }
+
+    // Nature filter
+    if (selectedNature !== 'ALL') {
+      if (l.group?.nature !== selectedNature) {
+        return false;
+      }
+    }
+
+    // Status filter
+    if (selectedStatus === 'ACTIVE' && !l.isActive) return false;
+    if (selectedStatus === 'INACTIVE' && l.isActive) return false;
+
+    return true;
+  });
+}
 
 export default function LedgersPage() {
   const { selectedCompany } = useCompany();
@@ -116,36 +149,10 @@ export default function LedgersPage() {
   const formatCurrency = (amount) => formatCompanyCurrency(amount, selectedCompany);
 
   // Client-side filtering
-  const filteredLedgers = useMemo(() => {
-    return ledgers.filter((l) => {
-      // Search term
-      if (searchTerm.trim()) {
-        const term = searchTerm.toLowerCase();
-        const nameMatch = l.name?.toLowerCase().includes(term);
-        const aliasMatch = l.alias?.toLowerCase().includes(term);
-        const codeMatch = l.code?.toLowerCase().includes(term);
-        const groupMatch = l.group?.name?.toLowerCase().includes(term);
-        const panMatch = l.taxDetails?.panNumber?.toLowerCase().includes(term);
-        const gstinMatch = l.taxDetails?.gstin?.toLowerCase().includes(term);
-        if (!nameMatch && !aliasMatch && !codeMatch && !groupMatch && !panMatch && !gstinMatch) {
-          return false;
-        }
-      }
-
-      // Nature filter
-      if (selectedNature !== 'ALL') {
-        if (l.group?.nature !== selectedNature) {
-          return false;
-        }
-      }
-
-      // Status filter
-      if (selectedStatus === 'ACTIVE' && !l.isActive) return false;
-      if (selectedStatus === 'INACTIVE' && l.isActive) return false;
-
-      return true;
-    });
-  }, [ledgers, searchTerm, selectedNature, selectedStatus]);
+  const filteredLedgers = useMemo(
+    () => filterLedgers(ledgers, { searchTerm, selectedNature, selectedStatus }),
+    [ledgers, searchTerm, selectedNature, selectedStatus]
+  );
 
   if (!selectedCompany) {
     return (
@@ -209,6 +216,14 @@ export default function LedgersPage() {
           >
             <FileSpreadsheet size={14} /> Ledger Reports
           </Link>
+          <ExportCsvButton
+            filename="Ledger_Master_Export.csv"
+            columns={LEDGER_COLUMNS}
+            recordLabel="ledgers"
+            load={async () => filterLedgers((await listLedgers(selectedCompany._id)).ledgers || [], { searchTerm, selectedNature, selectedStatus })}
+            style={{ padding: '0.45rem 0.8rem', fontSize: '0.825rem' }}
+            iconSize={14}
+          />
           {canManage && (
             <>
               <button

@@ -467,7 +467,7 @@ export async function listContractors(companyId, query = {}) {
 
   const sortField = safeSortField(query.sortField, CONTRACTOR_SORT_FIELDS, 'createdAt');
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
-  const sort = { [sortField]: sortOrder };
+  const sort = { [sortField]: sortOrder, _id: sortOrder };
 
   const [contractors, totalCount, statsAgg] = await Promise.all([
     Contractor.find(filter)

@@ -145,7 +145,7 @@ export async function listGstConfigurations(companyId, query = {}) {
 
   const [configs, totalCount] = await Promise.all([
     applyGstLedgerPopulate(GstConfiguration.find(filter))
-      .sort({ gstRate: 1, createdAt: -1 })
+      .sort({ gstRate: 1, createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .lean(),

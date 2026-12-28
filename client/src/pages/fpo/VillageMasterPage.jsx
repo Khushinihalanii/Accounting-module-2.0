@@ -22,6 +22,9 @@ import VillageFormModal from './VillageFormModal.jsx';
 import VillageDetailsModal from './VillageDetailsModal.jsx';
 import VillageHistoryModal from './VillageHistoryModal.jsx';
 import VillageImportModal from './VillageImportModal.jsx';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { fetchAllPages } from '../../utils/masterExport.js';
+import { VILLAGE_MAPPING_COLUMNS } from '../../config/masterExportColumns.js';
 
 export default function VillageMasterPage() {
   const { hasPermission } = useAuth();
@@ -136,24 +139,35 @@ export default function VillageMasterPage() {
           </p>
         </div>
 
-        {canCreate && (
-          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setImportOpen(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Upload size={15} /> Import Excel / CSV
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setEditingVillage(null);
-                setFormOpen(true);
-              }}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-            >
-              <Plus size={16} /> Add Village
-            </button>
-          </div>
-        )}
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <ExportCsvButton
+            filename="Village_Mapping_Export.csv"
+            columns={VILLAGE_MAPPING_COLUMNS}
+            recordLabel="villages"
+            load={() => fetchAllPages(
+              (paging) => getVillages({ search: searchInput.trim(), fpoId: fpoFilter, state: stateFilter, status: statusFilter, ...paging }),
+              (res) => res?.villages
+            )}
+          />
+          {canCreate && (
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setImportOpen(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Upload size={15} /> Import Excel / CSV
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setEditingVillage(null);
+                  setFormOpen(true);
+                }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+              >
+                <Plus size={16} /> Add Village
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '1rem' }}>

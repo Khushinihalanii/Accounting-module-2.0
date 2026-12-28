@@ -504,7 +504,7 @@ export async function listSupplierProfiles(companyId, query = {}) {
 
   const [suppliers, total, activeCount, inactiveCount] = await Promise.all([
     Vendor.find(filter)
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit)
       .populate('linkedLedgerId', 'name code')

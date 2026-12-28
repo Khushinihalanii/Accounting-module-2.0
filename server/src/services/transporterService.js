@@ -418,7 +418,7 @@ export async function listTransporters(companyId, query = {}) {
 
   const sortField = safeSortField(query.sortField, TRANSPORTER_SORT_FIELDS, 'createdAt');
   const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
-  const sort = { [sortField]: sortOrder };
+  const sort = { [sortField]: sortOrder, _id: sortOrder };
 
   const [transporters, totalCount, statsAgg] = await Promise.all([
     Transporter.find(filter)

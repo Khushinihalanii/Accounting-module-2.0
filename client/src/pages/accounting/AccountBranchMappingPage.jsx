@@ -5,6 +5,8 @@ import { accountBranchMappingsApi } from '../../api/accountBranchMappings.js';
 import { companiesApi } from '../../api/companies.js';
 import AccountBranchMappingModal from './AccountBranchMappingModal.jsx';
 import AccountBranchMappingDisplayModal from './AccountBranchMappingDisplayModal.jsx';
+import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import { ACCOUNT_BRANCH_MAPPING_COLUMNS } from '../../config/masterExportColumns.js';
 import {
   GitFork,
   Plus,
@@ -23,6 +25,44 @@ import {
   ArrowUpDown,
   Layers,
 } from 'lucide-react';
+
+function sortMappings(mappings, sortField, sortOrder) {
+  const list = [...mappings];
+  list.sort((a, b) => {
+    let valA = a[sortField];
+    let valB = b[sortField];
+
+    if (sortField === 'accountCode') {
+      valA = a.account?.code || '';
+      valB = b.account?.code || '';
+    } else if (sortField === 'accountName') {
+      valA = a.account?.name || '';
+      valB = b.account?.name || '';
+    } else if (sortField === 'company') {
+      valA = a.company?.name || '';
+      valB = b.company?.name || '';
+    } else if (sortField === 'division') {
+      valA = a.division?.name || '';
+      valB = b.division?.name || '';
+    } else if (sortField === 'zone') {
+      valA = a.zone?.name || '';
+      valB = b.zone?.name || '';
+    } else if (sortField === 'branch') {
+      valA = a.branch?.name || '';
+      valB = b.branch?.name || '';
+    }
+
+    if (typeof valA === 'string') {
+      const cmp = valA.localeCompare(valB || '');
+      return sortOrder === 'asc' ? cmp : -cmp;
+    }
+    if (typeof valA === 'number') {
+      return sortOrder === 'asc' ? (valA || 0) - (valB || 0) : (valB || 0) - (valA || 0);
+    }
+    return 0;
+  });
+  return list;
+}
 
 export default function AccountBranchMappingPage() {
   const { selectedCompany, companies } = useCompany();
@@ -82,6 +122,17 @@ export default function AccountBranchMappingPage() {
       .catch((err) => console.warn('Failed to load zones:', err.message));
   }, [companyId, companyFilter, divisionFilter]);
 
+  // Search and filters of this page, used by the list and by Export CSV
+  const listParams = useCallback(() => {
+    const params = {};
+    if (search.trim()) params.search = search.trim();
+    if (divisionFilter) params.divisionId = divisionFilter;
+    if (zoneFilter) params.zoneId = zoneFilter;
+    if (statusFilter === 'Active') params.status = 'active';
+    if (statusFilter === 'Inactive') params.status = 'inactive';
+    return params;
+  }, [search, divisionFilter, zoneFilter, statusFilter]);
+
   // Load mappings
   const fetchMappings = useCallback(async () => {
     const targetCompId = companyFilter || companyId;
@@ -91,14 +142,7 @@ export default function AccountBranchMappingPage() {
     setError('');
 
     try {
-      const params = {};
-      if (search.trim()) params.search = search.trim();
-      if (divisionFilter) params.divisionId = divisionFilter;
-      if (zoneFilter) params.zoneId = zoneFilter;
-      if (statusFilter === 'Active') params.status = 'active';
-      if (statusFilter === 'Inactive') params.status = 'inactive';
-
-      const res = await accountBranchMappingsApi.list(targetCompId, params);
+      const res = await accountBranchMappingsApi.list(targetCompId, listParams());
       setMappings(res.mappings || []);
       setStats(res.stats || null);
     } catch (err) {
@@ -106,7 +150,7 @@ export default function AccountBranchMappingPage() {
     } finally {
       setLoading(false);
     }
-  }, [companyId, companyFilter, search, divisionFilter, zoneFilter, statusFilter]);
+  }, [companyId, companyFilter, listParams]);
 
   useEffect(() => {
     fetchMappings();
@@ -122,43 +166,7 @@ export default function AccountBranchMappingPage() {
     }
   };
 
-  const sortedMappings = useMemo(() => {
-    const list = [...mappings];
-    list.sort((a, b) => {
-      let valA = a[sortField];
-      let valB = b[sortField];
-
-      if (sortField === 'accountCode') {
-        valA = a.account?.code || '';
-        valB = b.account?.code || '';
-      } else if (sortField === 'accountName') {
-        valA = a.account?.name || '';
-        valB = b.account?.name || '';
-      } else if (sortField === 'company') {
-        valA = a.company?.name || '';
-        valB = b.company?.name || '';
-      } else if (sortField === 'division') {
-        valA = a.division?.name || '';
-        valB = b.division?.name || '';
-      } else if (sortField === 'zone') {
-        valA = a.zone?.name || '';
-        valB = b.zone?.name || '';
-      } else if (sortField === 'branch') {
-        valA = a.branch?.name || '';
-        valB = b.branch?.name || '';
-      }
-
-      if (typeof valA === 'string') {
-        const cmp = valA.localeCompare(valB || '');
-        return sortOrder === 'asc' ? cmp : -cmp;
-      }
-      if (typeof valA === 'number') {
-        return sortOrder === 'asc' ? (valA || 0) - (valB || 0) : (valB || 0) - (valA || 0);
-      }
-      return 0;
-    });
-    return list;
-  }, [mappings, sortField, sortOrder]);
+  const sortedMappings = useMemo(() => sortMappings(mappings, sortField, sortOrder), [mappings, sortField, sortOrder]);
 
   const paginatedMappings = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -257,6 +265,18 @@ export default function AccountBranchMappingPage() {
             <RotateCcw size={15} />
             Refresh
           </button>
+
+          <ExportCsvButton
+            filename="Account_Branch_Mapping_Export.csv"
+            columns={ACCOUNT_BRANCH_MAPPING_COLUMNS}
+            recordLabel="account branch mappings"
+            companyId={companyFilter || companyId || ''}
+            load={async () => {
+              const res = await accountBranchMappingsApi.list(companyFilter || companyId, listParams());
+              return sortMappings(res.mappings || [], sortField, sortOrder);
+            }}
+            iconSize={15}
+          />
 
           {canManage && (
             <button

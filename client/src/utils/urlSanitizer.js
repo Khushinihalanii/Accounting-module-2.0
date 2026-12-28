@@ -42,19 +42,22 @@ export function safeImageSrc(rawSrc) {
   return '';
 }
 
+const PLAIN_NEGATIVE_NUMBER_RE = /^-\d+(?:\.\d+)?$/;
+
 /**
  * Neutralizes leading spreadsheet formula triggers (=, +, -, @, tab, CR) and quotes RFC 4180 CSV cells.
+ * A plain negative number is not a formula and stays a number.
  */
 export function safeCsvCell(value) {
   if (value === null || value === undefined) return '""';
   let str = String(value);
-  if (/^[=+\-@\t\r]/.test(str)) {
+  if (/^[=+\-@\t\r]/.test(str) && !PLAIN_NEGATIVE_NUMBER_RE.test(str)) {
     str = `'${str}`;
   }
   return `"${str.replace(/"/g, '""')}"`;
 }
 
-export function buildCsvText(headers, rows, commentLines = []) {
+export function buildCsvText(headers, rows, commentLines = [], formatCell = safeCsvCell) {
   const lines = [];
   for (const comment of commentLines || []) {
     lines.push(safeCsvCell(comment));
@@ -63,13 +66,14 @@ export function buildCsvText(headers, rows, commentLines = []) {
     lines.push(headers.map(safeCsvCell).join(','));
   }
   for (const row of rows || []) {
-    lines.push((row || []).map(safeCsvCell).join(','));
+    lines.push((row || []).map((value) => formatCell(value)).join(','));
   }
   return lines.join('\r\n');
 }
 
+/** The leading byte order mark makes Excel read the file as UTF-8 (Hindi names, ₹, •). */
 export function downloadCsvBlob(filename, csvText) {
-  const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+  const blob = new Blob(['\uFEFF', csvText], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -77,5 +81,6 @@ export function downloadCsvBlob(filename, csvText) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // Some browsers start the download after this call returns
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
