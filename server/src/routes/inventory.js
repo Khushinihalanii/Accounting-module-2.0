@@ -18,6 +18,8 @@ import {
   deleteStockItem,
   getUomNextCode,
   listUoms,
+  getUomOptions,
+  getUom,
   createUom,
   updateUom,
   deleteUom,
@@ -61,6 +63,8 @@ router.delete('/stock-items/:id', requirePermission('inventory_management.delete
 // Units of Measurement (Common Org-level: UOM-001)
 router.get('/uoms/next-code', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getUomNextCode);
 router.get('/uoms', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), listUoms);
+router.get('/uoms/options', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getUomOptions);
+router.get('/uoms/:id', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getUom);
 router.post('/uoms', requirePermission('inventory_management.create', 'ledgers.create', 'companies.create'), createUom);
 router.put('/uoms/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateUom);
 router.patch('/uoms/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateUom);

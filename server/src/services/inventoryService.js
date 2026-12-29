@@ -47,6 +47,7 @@ import {
 } from './codeGeneratorService.js';
 import { readItemCategoryForm } from './itemCategoryForm.js';
 import { itemError, readStockItemForm } from './stockItemForm.js';
+import { readUomForm } from './uomForm.js';
 
 /**
  * Seed standard Inventory Masters for a company:
@@ -131,18 +132,22 @@ export async function seedCompanyInventoryMasters(companyId, { seedDemoItems = t
 
   // 4. Seed Standard Units of Measurement (UOM)
   const defaultUoms = [
-    { name: 'Pairs', symbol: 'PRS', code: 'UOM-001', decimalPlaces: 0 },
-    { name: 'Pieces', symbol: 'PCS', code: 'UOM-002', decimalPlaces: 0 },
-    { name: 'Boxes', symbol: 'BOX', code: 'UOM-003', decimalPlaces: 0 },
-    { name: 'Numbers', symbol: 'NOS', code: 'UOM-004', decimalPlaces: 0 },
-    { name: 'Kilograms', symbol: 'KGS', code: 'UOM-005', decimalPlaces: 2 },
+    { name: 'Pairs', symbol: 'PRS', code: 'UOM-001', uomType: 'Quantity', decimalPlaces: 0 },
+    { name: 'Pieces', symbol: 'PCS', code: 'UOM-002', uomType: 'Quantity', decimalPlaces: 0 },
+    { name: 'Boxes', symbol: 'BOX', code: 'UOM-003', uomType: 'Packaging', decimalPlaces: 0 },
+    { name: 'Numbers', symbol: 'NOS', code: 'UOM-004', uomType: 'Quantity', decimalPlaces: 0 },
+    { name: 'Kilograms', symbol: 'KGS', code: 'UOM-005', uomType: 'Weight', decimalPlaces: 2 },
   ];
 
   const uomMap = new Map();
   for (const u of defaultUoms) {
     let doc = await UnitOfMeasurement.findOne({ company: compId, symbol: u.symbol });
     if (!doc) {
-      doc = await UnitOfMeasurement.create({ company: compId, ...u });
+      // A unit made in the UOM Master may already have this code
+      const code = (await UnitOfMeasurement.exists({ company: compId, code: u.code }))
+        ? (await allocateNextCode({ companyId, branchId: null, ...MASTER_CODE_CONFIG.UnitOfMeasurement, model: UnitOfMeasurement })).code
+        : u.code;
+      doc = await UnitOfMeasurement.create({ company: compId, ...u, code });
     }
     uomMap.set(u.symbol, doc);
   }
@@ -1853,77 +1858,106 @@ export async function getNextUomCode(companyId) {
   return result.code;
 }
 
-export async function createUom(companyId, data, userId = null) {
-  const name = (data.name || '').trim();
-  const symbol = (data.symbol || '').trim().toUpperCase();
-  if (!name || !symbol) {
-    const err = new Error('UOM name and symbol are required.');
-    err.statusCode = 400;
-    err.code = 'VALIDATION_ERROR';
-    throw err;
+const populateUom = (query) => query.populate('baseUom', 'name symbol code status');
+
+async function loadUom(companyId, uomId) {
+  const uom = mongoose.Types.ObjectId.isValid(uomId)
+    ? await UnitOfMeasurement.findOne({ _id: uomId, company: companyId })
+    : null;
+  if (!uom) throw itemError('Unit of Measurement not found.', 404, 'NOT_FOUND');
+  return uom;
+}
+
+async function assertUniqueUom(companyId, { name, symbol }, existing = null) {
+  if (symbol !== undefined && symbol !== existing?.symbol) {
+    const same = await UnitOfMeasurement.findOne({
+      company: companyId,
+      symbol: new RegExp(`^${escapeRegex(symbol)}$`, 'i'),
+      _id: { $ne: existing?._id },
+    }).select('name').lean();
+    if (same) throw itemError(`UOM symbol "${symbol}" already exists in this company (${same.name}).`, 409, 'DUPLICATE_SYMBOL');
   }
+  if (name !== undefined && name !== existing?.name) {
+    await assertUniqueMasterName(UnitOfMeasurement, companyId, name, 'UOM', existing?._id);
+  }
+}
 
-  const saved = await saveWithCodeRetry(
-    async (assignedCode) => {
-      const doc = new UnitOfMeasurement({
-        company: companyId,
-        name,
-        symbol,
-        code: assignedCode,
-        decimalPlaces: Math.min(4, Math.max(0, parseInt(data.decimalPlaces, 10) || 0)),
-        status: data.status === 'inactive' ? 'inactive' : 'active',
-        createdBy: userId,
-        updatedBy: userId,
-      });
-      return doc.save();
-    },
-    () =>
-      allocateNextCode({
-        companyId,
-        branchId: null,
-        ...MASTER_CODE_CONFIG.UnitOfMeasurement,
-        model: UnitOfMeasurement,
-      })
-  );
+/**
+ * Without `page` all matching units are returned, as the dropdowns need; with `page` one page and the totals are
+ * returned for the UOM Master list. `uomType=none` finds the units without a type.
+ */
+export async function listUoms(companyId, query = {}) {
+  const filter = { company: companyId };
+  if (['active', 'inactive'].includes(query.status)) filter.status = query.status;
+  if (query.uomType === 'none') filter.uomType = { $in: ['', null] };
+  else if (typeof query.uomType === 'string' && query.uomType) filter.uomType = query.uomType;
+  const search = escapeRegex(query.search);
+  if (search) filter.$or = ['code', 'name', 'symbol'].map((field) => ({ [field]: { $regex: search, $options: 'i' } }));
 
-  return saved.toObject();
+  const find = () => populateUom(UnitOfMeasurement.find(filter)).sort({ createdAt: -1, _id: -1 });
+  if (query.page === undefined) return { uoms: await find().lean() };
+
+  const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 20));
+  const total = await UnitOfMeasurement.countDocuments(filter);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(totalPages, Math.max(1, parseInt(query.page, 10) || 1));
+  const uoms = await find().skip((page - 1) * limit).limit(limit).lean();
+  return { uoms, pagination: { page, limit, total, totalPages } };
+}
+
+export async function getUom(companyId, uomId) {
+  const { _id } = await loadUom(companyId, uomId);
+  return populateUom(UnitOfMeasurement.findById(_id)).lean();
+}
+
+export async function createUom(companyId, data, userId = null) {
+  // The lock keeps two requests from saving the same symbol or a circular conversion at the same moment
+  return withCompanyBooksLock(companyId, async () => {
+    const fields = await readUomForm(companyId, data);
+    const code = cleanName(data.code, 'UOM Code').toUpperCase();
+    if (code && (await UnitOfMeasurement.exists({ company: companyId, code }))) {
+      throw itemError(`UOM Code "${code}" already exists in this company.`, 409, 'DUPLICATE_CODE');
+    }
+    await assertUniqueUom(companyId, fields);
+
+    const saved = await saveWithCodeRetry(
+      (assignedCode) =>
+        new UnitOfMeasurement({ ...fields, company: companyId, code: assignedCode, createdBy: userId, updatedBy: userId }).save(),
+      () =>
+        allocateNextCode({
+          companyId,
+          branchId: null,
+          ...MASTER_CODE_CONFIG.UnitOfMeasurement,
+          model: UnitOfMeasurement,
+        })
+    );
+    return getUom(companyId, saved._id);
+  });
 }
 
 export async function updateUom(companyId, uomId, data, userId = null) {
-  const existing = await UnitOfMeasurement.findOne({ _id: uomId, company: companyId });
-  if (!existing) {
-    const err = new Error('Unit of Measurement not found.');
-    err.statusCode = 404;
-    err.code = 'NOT_FOUND';
-    throw err;
-  }
-
-  assertCodeImmutable(existing.code, data.code, 'Unit of Measurement');
-  if (data.name !== undefined && data.name.trim()) existing.name = data.name.trim();
-  if (data.symbol !== undefined && data.symbol.trim()) existing.symbol = data.symbol.trim().toUpperCase();
-  if (data.decimalPlaces !== undefined) {
-    existing.decimalPlaces = Math.min(4, Math.max(0, parseInt(data.decimalPlaces, 10) || 0));
-  }
-  if (data.status && ['active', 'inactive'].includes(data.status)) existing.status = data.status;
-  existing.updatedBy = userId;
-
-  await existing.save();
-  return existing.toObject();
+  return withCompanyBooksLock(companyId, async () => {
+    const existing = await loadUom(companyId, uomId);
+    assertCodeImmutable(existing.code, data.code, 'Unit of Measurement');
+    const fields = await readUomForm(companyId, data, existing);
+    await assertUniqueUom(companyId, fields, existing);
+    existing.set({ ...fields, updatedBy: userId });
+    await existing.save();
+    return getUom(companyId, existing._id);
+  });
 }
 
 export async function deleteUom(companyId, uomId) {
-  const existing = await UnitOfMeasurement.findOne({ _id: uomId, company: companyId });
-  if (!existing) {
-    const err = new Error('Unit of Measurement not found.');
-    err.statusCode = 404;
-    err.code = 'NOT_FOUND';
-    throw err;
-  }
-  await assertMasterUnused(`Unit "${existing.name}"`, [
-    [StockItem, { $or: ['uom', 'uomLargest', 'uomSmallest', 'uomPurchase'].map((field) => ({ [field]: existing._id })) }, 'stock items'],
-  ]);
-  await UnitOfMeasurement.deleteOne({ _id: uomId, company: companyId });
-  return { deleted: true, uomId, message: `UOM "${existing.name}" (${existing.code || existing.symbol}) deleted.` };
+  return withCompanyBooksLock(companyId, async () => {
+    const existing = await loadUom(companyId, uomId);
+    const id = existing._id;
+    await assertMasterUnused(`Unit "${existing.name}"`, [
+      [StockItem, { $or: ['uom', 'uomLargest', 'uomSmallest', 'uomPurchase'].map((field) => ({ [field]: id })) }, 'stock items'],
+      [UnitOfMeasurement, { baseUom: id }, 'other units as their base UOM'],
+    ]);
+    await UnitOfMeasurement.deleteOne({ _id: id, company: companyId });
+    return { deleted: true, uomId, message: `UOM "${existing.name}" (${existing.code || existing.symbol}) deleted.` };
+  });
 }
 
 // --- 4. ITEM CATEGORY (Common Organization-Level: ICAT-001) ---

@@ -5,6 +5,7 @@ import StockItem from '../models/StockItem.js';
 import UnitOfMeasurement from '../models/UnitOfMeasurement.js';
 import Warehouse from '../models/Warehouse.js';
 import { cleanName } from '../utils/textInput.js';
+import { relationProblem, unitMap } from '../utils/uomConversion.js';
 
 /** Reads and checks the Item Master form. Only the fields that were sent are returned, so a partial update stays partial. */
 
@@ -121,6 +122,18 @@ function readUnits(data, changes, existing) {
   return { uomPurchase: purchase, uomRelation: relation };
 }
 
+/** The item's own relation must agree with the UOM Master. Units and relation that did not change are left alone. */
+async function assertRelationFits(companyId, changes, existing) {
+  const [largest, smallest, relation] = ['uomLargest', 'uomSmallest', 'uomRelation'].map((field) =>
+    changes[field] !== undefined ? changes[field] : existing?.[field]
+  );
+  if (!largest || !smallest) return;
+  if (sameId(largest, existing?.uomLargest) && sameId(smallest, existing?.uomSmallest) && relation === existing?.uomRelation) return;
+  const units = await UnitOfMeasurement.find({ company: companyId }).select('symbol uomType baseUom conversionFactor').lean();
+  const problem = relationProblem(unitMap(units), largest, smallest, relation);
+  if (problem) throw itemError(problem, 400, 'UOM_RELATION_MISMATCH');
+}
+
 export async function readStockItemForm(companyId, data, existing = null) {
   const changes = {};
   const isNew = !existing;
@@ -187,6 +200,7 @@ export async function readStockItemForm(companyId, data, existing = null) {
     }
     if ((isNew || data.uom !== undefined) && !changes.uom) throw itemError('UOM Stock is required.');
     Object.assign(changes, readUnits(data, changes, existing));
+    await assertRelationFits(companyId, changes, existing);
   }
 
   return changes;

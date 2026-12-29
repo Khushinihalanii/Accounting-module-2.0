@@ -79,8 +79,16 @@ export const inventoryMastersApi = {
   // Units of Measurement (Common Org-level: UOM-001)
   getNextUomCode: (companyId) =>
     apiRequest(`/companies/${companyId}/inventory/uoms/next-code`),
-  listUoms: (companyId) =>
-    apiRequest(`/companies/${companyId}/inventory/uoms`),
+  /** Without `page` all units are returned; with it one page and the totals. */
+  listUoms: (companyId, params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return apiRequest(`/companies/${companyId}/inventory/uoms${qs ? `?${qs}` : ''}`);
+  },
+  /** Allowed UOM types, and which of them can have a standard conversion. */
+  getUomOptions: (companyId) =>
+    apiRequest(`/companies/${companyId}/inventory/uoms/options`),
+  getUom: (companyId, id) =>
+    apiRequest(`/companies/${companyId}/inventory/uoms/${id}`),
   createUom: (companyId, data) =>
     apiRequest(`/companies/${companyId}/inventory/uoms`, { method: 'POST', body: data }),
   updateUom: (companyId, id, data) =>

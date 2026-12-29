@@ -2,13 +2,12 @@ export const INVENTORY_MASTERS_PATH = '/inventory/masters';
 
 /**
  * The masters under Inventory Management > Masters Record, in menu order. `slug` is the last part of the address.
- * `hidden` masters are only left out of the sidebar for now: their pages and APIs still work and are used by the Stock Item
- * Master and GRN. Remove `hidden` to show one again.
+ * A master with `hidden: true` is only left out of the sidebar; its page and API still work.
  */
 export const INVENTORY_MASTERS = [
   { key: 'items', slug: 'stock-items', label: 'Stock Item Master' },
   { key: 'warehouses', slug: 'godowns', label: 'Godown Master' },
-  { key: 'uoms', slug: 'uoms', label: 'UOM Master', hidden: true },
+  { key: 'uoms', slug: 'uoms', label: 'UOM Master' },
   { key: 'categories', slug: 'item-categories', label: 'Item Category Master' },
 ].map((master) => ({ ...master, path: `${INVENTORY_MASTERS_PATH}/${master.slug}` }));
 

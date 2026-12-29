@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { UOM_TYPES } from '../config/uomTypes.js';
 
 const unitOfMeasurementSchema = new mongoose.Schema(
   {
@@ -28,6 +29,29 @@ const unitOfMeasurementSchema = new mongoose.Schema(
       maxlength: [30, 'UOM code cannot exceed 30 characters'],
       default: '',
     },
+    // Empty for units saved before this field existed
+    uomType: {
+      type: String,
+      enum: ['', ...UOM_TYPES],
+      default: '',
+    },
+    description: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [300, 'Description cannot exceed 300 characters'],
+    },
+    // Standard conversion: 1 of this unit = conversionFactor of the base unit
+    baseUom: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'UnitOfMeasurement',
+      default: null,
+    },
+    conversionFactor: {
+      type: Number,
+      default: null,
+    },
+    // Decimal precision of quantities; 0 = whole numbers only
     decimalPlaces: {
       type: Number,
       default: 0,

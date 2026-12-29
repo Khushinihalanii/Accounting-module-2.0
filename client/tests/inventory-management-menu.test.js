@@ -10,12 +10,13 @@ test('Inventory Management is one sidebar module and no longer a "Soon" entry', 
   assert.ok(!read('components/layout/EnterpriseModulesMenu.jsx').includes('Inventory Management'));
 });
 
-test('Masters Record comes first and shows Stock Item, Godown and Item Category Master, then Inventory Transactions with GRN', () => {
+test('Masters Record comes first and shows Stock Item, Godown, UOM and Item Category Master, then Inventory Transactions with GRN', () => {
   assert.deepEqual(
     INVENTORY_MASTERS.filter((m) => !m.hidden).map((m) => [m.label, m.path]),
     [
       ['Stock Item Master', '/inventory/masters/stock-items'],
       ['Godown Master', '/inventory/masters/godowns'],
+      ['UOM Master', '/inventory/masters/uoms'],
       ['Item Category Master', '/inventory/masters/item-categories'],
     ]
   );
@@ -28,7 +29,7 @@ test('Masters Record comes first and shows Stock Item, Godown and Item Category 
   assert.match(menu, /permission: 'purchasing\.read'/);
 });
 
-test('the hidden masters keep their address; an unknown one falls back to the stock items', () => {
+test('every master has its address; an unknown one falls back to the stock items', () => {
   assert.deepEqual(
     ['godowns', 'uoms', 'item-categories'].map((slug) => findInventoryMaster(slug).key),
     ['warehouses', 'uoms', 'categories']
@@ -37,8 +38,10 @@ test('the hidden masters keep their address; an unknown one falls back to the st
   assert.equal(STOCK_ITEMS_PATH, '/inventory/masters/stock-items');
 });
 
-test('the Item Category Master has its own page', () => {
-  assert.match(read('pages/inventory/InventoryMastersPage.jsx'), /master\.key === 'categories'\) return <ItemCategoryMasterPage \/>/);
+test('the Item Category and UOM Master have their own pages', () => {
+  const page = read('pages/inventory/InventoryMastersPage.jsx');
+  assert.match(page, /master\.key === 'categories'\) return <ItemCategoryMasterPage \/>/);
+  assert.match(page, /master\.key === 'uoms'\) return <UomMasterPage \/>/);
 });
 
 test('the links open pages that have a route', () => {

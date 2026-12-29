@@ -15,6 +15,8 @@ import {
   updateStockItem as serviceUpdateStockItem,
   deleteStockItem as serviceDeleteStockItem,
   getNextUomCode,
+  listUoms as serviceListUoms,
+  getUom as serviceGetUom,
   createUom as serviceCreateUom,
   updateUom as serviceUpdateUom,
   deleteUom as serviceDeleteUom,
@@ -27,10 +29,10 @@ import {
 } from '../services/inventoryService.js';
 import { getStockValues } from '../services/stockBalanceService.js';
 import { STOCK_ITEM_OPTIONS } from '../config/stockItemOptions.js';
+import { CONVERTIBLE_UOM_TYPES, UOM_TYPES } from '../config/uomTypes.js';
 import StockItem from '../models/StockItem.js';
 import StockMovement from '../models/StockMovement.js';
 import Warehouse from '../models/Warehouse.js';
-import UnitOfMeasurement from '../models/UnitOfMeasurement.js';
 import { getCompanyAuthorizedBranchObjectIds, getUserBranchAuthContext } from '../utils/branchAccess.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
@@ -243,8 +245,19 @@ export async function getUomNextCode(req, res, next) {
 
 export async function listUoms(req, res, next) {
   try {
-    const uoms = await UnitOfMeasurement.find({ company: req.params.companyId }).sort({ createdAt: -1 }).lean();
-    return successResponse(res, { uoms });
+    return successResponse(res, await serviceListUoms(req.params.companyId, req.query));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export function getUomOptions(req, res) {
+  return successResponse(res, { uomTypes: UOM_TYPES, convertibleTypes: CONVERTIBLE_UOM_TYPES });
+}
+
+export async function getUom(req, res, next) {
+  try {
+    return successResponse(res, { uom: await serviceGetUom(req.params.companyId, req.params.id) });
   } catch (err) {
     next(err);
   }

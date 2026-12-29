@@ -41,16 +41,21 @@ export function itemToForm(item = null) {
 const isEmpty = (value) => String(value ?? '').trim() === '';
 const isAmount = (value) => Number.isFinite(Number(value)) && Number(value) >= 0;
 
-/** Changing the largest or smallest unit: the purchase and stock units must stay one of the two. */
-export function withUnits(form, changes, { keepStockUnit = false } = {}) {
+/**
+ * Changing the largest or smallest unit: the purchase and stock units must stay one of the two. `standardOf(a, b)` gives
+ * the conversion of the UOM Master, or null; it fills the relation and is taken out again with the units.
+ */
+export function withUnits(form, changes, { keepStockUnit = false, standardOf = () => null } = {}) {
   const next = { ...form, ...changes };
   const { uomLargest: largest, uomSmallest: smallest } = next;
   if (largest && smallest) {
     const fits = (unit) => !unit || unit === largest || unit === smallest;
     if (!fits(next.uomPurchase)) next.uomPurchase = '';
     if (!fits(next.uom) && !keepStockUnit) next.uom = '';
+    const standard = standardOf(largest, smallest);
     if (largest === smallest) next.uomRelation = '1';
-    else if (form.uomLargest === form.uomSmallest) next.uomRelation = '';
+    else if (standard !== null) next.uomRelation = String(standard);
+    else if (form.uomLargest === form.uomSmallest || standardOf(form.uomLargest, form.uomSmallest) !== null) next.uomRelation = '';
   } else if (!largest && !smallest) {
     next.uomRelation = '';
     next.uomPurchase = '';

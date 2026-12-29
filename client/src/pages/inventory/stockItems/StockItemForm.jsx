@@ -18,11 +18,11 @@ import {
   validateItemForm,
   withUnits,
 } from '../../../utils/stockItem.js';
+import { standardFactor, uomLabel } from '../../../utils/uom.js';
 import { Facts, Field } from '../MasterFields.jsx';
 import { useStockItemRights } from './stockItemView.js';
 import './stockItems.css';
 
-const uomLabel = (u) => `${u.name} (${u.symbol})`;
 const codeLabel = (r) => `${r.name} (${r.code})`;
 
 function StockItemDetails({ item }) {
@@ -135,9 +135,10 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
   };
   const set = (field) => (e) => change({ [field]: e.target.value });
   const stockUnitLocked = isUsed && Boolean(item?.uom);
+  const standardOf = (from, to) => standardFactor(uoms, from, to);
   const setUnit = (field) => (e) => {
     const { value } = e.target;
-    setForm((prev) => withUnits(prev, { [field]: value }, { keepStockUnit: stockUnitLocked }));
+    setForm((prev) => withUnits(prev, { [field]: value }, { keepStockUnit: stockUnitLocked, standardOf }));
     setErrors((prev) => ({ ...prev, uomLargest: '', uomSmallest: '', uomRelation: '', uom: '' }));
   };
 
@@ -244,6 +245,13 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
   const units = (field) => selectableRecords(uoms, item?.[field]);
   const hasConversion = Boolean(form.uomLargest && form.uomSmallest);
   const symbolOf = (id) => uoms.find((u) => u._id === id)?.symbol || '';
+  const relationText = (relation) => `1 ${symbolOf(form.uomLargest)} = ${relation} ${symbolOf(form.uomSmallest)}`;
+  const standard = hasConversion && form.uomLargest !== form.uomSmallest ? standardOf(form.uomLargest, form.uomSmallest) : null;
+  const isStandard = standard !== null && Number(form.uomRelation) === standard;
+  let relationHint = 'Select the largest and smallest unit first.';
+  if (standard !== null) relationHint = `${isStandard ? 'From' : 'Must agree with'} the UOM Master: ${relationText(standard)}`;
+  else if (hasConversion) relationHint = relationText(form.uomRelation || '?');
+  const wrongOrder = standard !== null && standard < 1 ? `${symbolOf(form.uomLargest)} is smaller than ${symbolOf(form.uomSmallest)}: select them the other way round.` : '';
   const ofItem = (field) => (hasConversion ? units(field).filter((u) => [form.uomLargest, form.uomSmallest].includes(u._id)) : units(field));
 
   return (
@@ -293,10 +301,10 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
             {select('uomSmallest', units('uomSmallest'), uomLabel, { onChange: setUnit('uomSmallest'), placeholder: 'No conversion' })}
           </Field>
           <Field
-            label="UOM Relation" id="im-uomRelation" required={hasConversion} error={errors.uomRelation}
-            hint={hasConversion ? `1 ${symbolOf(form.uomLargest)} = ${form.uomRelation || '?'} ${symbolOf(form.uomSmallest)}` : 'Select the largest and smallest unit first.'}
+            label="UOM Relation" id="im-uomRelation" required={hasConversion} error={errors.uomRelation || wrongOrder}
+            hint={relationHint}
           >
-            {number('uomRelation', { disabled: !hasConversion || form.uomLargest === form.uomSmallest })}
+            {number('uomRelation', { disabled: !hasConversion || form.uomLargest === form.uomSmallest || isStandard })}
           </Field>
           <Field label="UOM Purchase" id="im-uomPurchase" hint={hasConversion ? '' : 'Same as the stock unit when there is no conversion.'}>
             {select('uomPurchase', ofItem('uomPurchase'), uomLabel, { placeholder: 'Same as stock unit', disabled: !hasConversion })}
