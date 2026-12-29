@@ -39,7 +39,7 @@ const MENU_GROUPS = [
 /**
  * Inventory Management module menu for the unified ERP Sidebar.
  * Structure:
- *  - Masters Record (Stock Item Master; the other masters are hidden for now, see inventoryMasters.js)
+ *  - Masters Record (the masters that are not hidden in inventoryMasters.js)
  *  - Inventory Transactions (Goods Receipt Note)
  */
 export default function InventoryManagementMenu({ accordion }) {

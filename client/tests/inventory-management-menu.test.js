@@ -10,12 +10,13 @@ test('Inventory Management is one sidebar module and no longer a "Soon" entry', 
   assert.ok(!read('components/layout/EnterpriseModulesMenu.jsx').includes('Inventory Management'));
 });
 
-test('Masters Record comes first and shows Stock Item and Godown Master, then Inventory Transactions with GRN', () => {
+test('Masters Record comes first and shows Stock Item, Godown and Item Category Master, then Inventory Transactions with GRN', () => {
   assert.deepEqual(
     INVENTORY_MASTERS.filter((m) => !m.hidden).map((m) => [m.label, m.path]),
     [
       ['Stock Item Master', '/inventory/masters/stock-items'],
       ['Godown Master', '/inventory/masters/godowns'],
+      ['Item Category Master', '/inventory/masters/item-categories'],
     ]
   );
   const menu = read('components/layout/InventoryManagementMenu.jsx');
@@ -36,7 +37,7 @@ test('the hidden masters keep their address; an unknown one falls back to the st
   assert.equal(STOCK_ITEMS_PATH, '/inventory/masters/stock-items');
 });
 
-test('the Item Category Master has its own page, also while it is not in the sidebar', () => {
+test('the Item Category Master has its own page', () => {
   assert.match(read('pages/inventory/InventoryMastersPage.jsx'), /master\.key === 'categories'\) return <ItemCategoryMasterPage \/>/);
 });
 
