@@ -253,30 +253,32 @@ function InventoryMaster({ activeTab, title }) {
       )}
 
       {/* Data Table */}
-      {activeTab !== 'items' && <div className="card" style={{ overflow: 'hidden' }}>
+      {activeTab !== 'items' && <div className="table-container">
         <div style={{ overflowX: 'auto' }}>
           {activeTab === 'warehouses' && (
-            <table className="table" style={{ width: '100%' }}>
+            <table className="data-table">
               <thead>
                 <tr>
-                  <th>Warehouse Code</th>
-                  <th>Name</th>
-                  <th>Unit / Branch</th>
-                  <th>Address</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Warehouse Code</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Name</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Unit / Branch</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Address</th>
+                  <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? <tr><td colSpan={5} style={{ textAlign: 'center', padding: '1.5rem' }}>Loading...</td></tr> :
                   warehouses.map((w) => (
                     <tr key={w._id}>
-                      <td><span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#eff6ff', color: '#1e40af', padding: '2px 8px', borderRadius: 4 }}>{w.code}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}><span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#eff6ff', color: '#1e40af', padding: '2px 8px', borderRadius: 4 }}>{w.code}</span></td>
                       <td style={{ fontWeight: 600 }}>{w.name}</td>
                       <td>{w.branch ? `${w.branch.name} (${w.branch.code})` : 'Central / All Units'}</td>
                       <td>{w.address || '—'}</td>
-                      <td style={{ textAlign: 'right' }}>
-                        {canEdit && <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(w)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>}
-                        {canDelete && <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(w)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>}
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.4rem' }}>
+                          {canEdit && <button type="button" className="btn-icon" onClick={() => openEditModal(w)} title="Edit"><Edit2 size={15} /></button>}
+                          {canDelete && <button type="button" className="btn-icon" onClick={() => handleDelete(w)} style={{ color: '#dc2626' }} title="Delete"><Trash2 size={15} /></button>}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -285,27 +287,29 @@ function InventoryMaster({ activeTab, title }) {
           )}
 
           {activeTab === 'uoms' && (
-            <table className="table" style={{ width: '100%' }}>
+            <table className="data-table">
               <thead>
                 <tr>
-                  <th>UOM Code</th>
-                  <th>Name</th>
-                  <th>Symbol</th>
-                  <th>Decimals</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>UOM Code</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Name</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Symbol</th>
+                  <th style={{ whiteSpace: 'nowrap' }}>Decimals</th>
+                  <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? <tr><td colSpan={5} style={{ textAlign: 'center', padding: '1.5rem' }}>Loading...</td></tr> :
                   uoms.map((u) => (
                     <tr key={u._id}>
-                      <td><span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#eff6ff', color: '#1e40af', padding: '2px 8px', borderRadius: 4 }}>{u.code || '—'}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}><span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#eff6ff', color: '#1e40af', padding: '2px 8px', borderRadius: 4 }}>{u.code || '—'}</span></td>
                       <td style={{ fontWeight: 600 }}>{u.name}</td>
                       <td>{u.symbol}</td>
                       <td>{u.decimalPlaces}</td>
-                      <td style={{ textAlign: 'right' }}>
-                        {canEdit && <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(u)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>}
-                        {canDelete && <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(u)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>}
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.4rem' }}>
+                          {canEdit && <button type="button" className="btn-icon" onClick={() => openEditModal(u)} title="Edit"><Edit2 size={15} /></button>}
+                          {canDelete && <button type="button" className="btn-icon" onClick={() => handleDelete(u)} style={{ color: '#dc2626' }} title="Delete"><Trash2 size={15} /></button>}
+                        </div>
                       </td>
                     </tr>
                   ))}

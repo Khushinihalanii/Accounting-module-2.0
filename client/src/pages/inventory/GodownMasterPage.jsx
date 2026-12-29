@@ -157,31 +157,31 @@ export default function GodownMasterPage() {
         </div>
       )}
 
-      <div className="card" style={{ overflow: 'hidden' }}>
+      <div className="table-container">
         <div style={{ overflowX: 'auto' }}>
-          <table className="table" style={{ width: '100%' }}>
+          <table className="data-table">
             <thead>
               <tr>
-                <th>Godown Code</th>
-                <th>Godown Name</th>
-                <th>Godown Type</th>
-                <th>FPO (Code / Name)</th>
-                <th>Branch (Code / Name)</th>
-                <th>Location</th>
-                <th>Rent Agreement</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
+                <th style={{ whiteSpace: 'nowrap' }}>Godown Code</th>
+                <th style={{ whiteSpace: 'nowrap' }}>Godown Name</th>
+                <th style={{ whiteSpace: 'nowrap' }}>Godown Type</th>
+                <th style={{ whiteSpace: 'nowrap' }}>FPO (Code / Name)</th>
+                <th style={{ whiteSpace: 'nowrap' }}>Branch (Code / Name)</th>
+                <th style={{ whiteSpace: 'nowrap' }}>Location</th>
+                <th style={{ whiteSpace: 'nowrap' }}>Rent Agreement</th>
+                <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} style={{ textAlign: 'center', padding: '1.5rem' }}>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                     Loading...
                   </td>
                 </tr>
               ) : godowns.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ textAlign: 'center', padding: '1.5rem', color: '#64748b' }}>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
                     No godowns found. Click &quot;Add Godown&quot; to create one.
                   </td>
                 </tr>
@@ -192,11 +192,13 @@ export default function GodownMasterPage() {
                   const locationParts = [g.district, g.state, g.pinCode].filter(Boolean).join(', ');
                   return (
                     <tr key={g._id}>
-                      <td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
                         <span
                           style={{
+                            display: 'inline-block',
                             fontFamily: 'monospace',
                             fontWeight: 700,
+                            fontSize: '0.8rem',
                             backgroundColor: '#eff6ff',
                             color: '#1e40af',
                             padding: '2px 8px',
@@ -206,11 +208,13 @@ export default function GodownMasterPage() {
                           {g.code}
                         </span>
                       </td>
-                      <td style={{ fontWeight: 600 }}>
+                      <td style={{ fontWeight: 600, minWidth: 140 }}>
                         <div>{g.name}</div>
                         {g.isDefault && (
                           <span
                             style={{
+                              display: 'inline-block',
+                              marginTop: 2,
                               fontSize: '0.68rem',
                               fontWeight: 700,
                               color: '#0369a1',
@@ -223,8 +227,10 @@ export default function GodownMasterPage() {
                           </span>
                         )}
                       </td>
-                      <td>{g.godownType || <span style={{ color: '#94a3b8' }}>—</span>}</td>
-                      <td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {g.godownType || <span style={{ color: '#94a3b8' }}>—</span>}
+                      </td>
+                      <td style={{ minWidth: 150 }}>
                         {fpoCode || fpoName ? (
                           <div>
                             <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{fpoCode || '—'}</span>
@@ -234,7 +240,7 @@ export default function GodownMasterPage() {
                           <span style={{ color: '#94a3b8' }}>—</span>
                         )}
                       </td>
-                      <td>
+                      <td style={{ minWidth: 150 }}>
                         {g.branch ? (
                           <div>
                             <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{g.branch.code}</span>
@@ -244,7 +250,7 @@ export default function GodownMasterPage() {
                           <span style={{ color: '#64748b' }}>Central / Unassigned (Legacy)</span>
                         )}
                       </td>
-                      <td>
+                      <td style={{ minWidth: 160 }}>
                         <div style={{ maxWidth: 260, whiteSpace: 'normal', fontSize: '0.82rem' }}>
                           <div>{g.address || '—'}</div>
                           {locationParts && (
@@ -252,38 +258,41 @@ export default function GodownMasterPage() {
                           )}
                         </div>
                       </td>
-                      <td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
                         {g.isRented ? (
-                          <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#047857' }}>
+                          <span className="badge badge-active">
                             Rented{g.rentAgreement?.fileName ? ` (${g.rentAgreement.fileName})` : ''}
                           </span>
                         ) : (
-                          <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Not Rented</span>
+                          <span className="badge badge-neutral">Not Rented</span>
                         )}
                       </td>
-                      <td style={{ textAlign: 'right' }}>
-                        {canEdit && (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-secondary"
-                            onClick={() => handleOpenEdit(g)}
-                            style={{ marginRight: 6 }}
-                            title="Edit Godown"
-                          >
-                            <Edit2 size={14} />
-                          </button>
-                        )}
-                        {canDelete && (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-secondary"
-                            onClick={() => handleDelete(g)}
-                            style={{ color: '#dc2626' }}
-                            title="Delete Godown"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        )}
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.4rem' }}>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="btn-icon"
+                              onClick={() => handleOpenEdit(g)}
+                              title="Edit Godown"
+                              aria-label={`Edit ${g.code}`}
+                            >
+                              <Edit2 size={15} />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              className="btn-icon"
+                              onClick={() => handleDelete(g)}
+                              style={{ color: '#dc2626' }}
+                              title="Delete Godown"
+                              aria-label={`Delete ${g.code}`}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
