@@ -7,6 +7,7 @@ import {
   godownsOfBranch,
   grnStatusLabel,
   isEditableGrn,
+  noGodownMessage,
   sumGrnRows,
 } from '../src/utils/goodsReceipt.js';
 
@@ -40,6 +41,12 @@ test('a branch may use its own godowns and the shared ones', () => {
   const godowns = [{ _id: 'a', branch: { _id: 'b1' } }, { _id: 'b', branch: 'b2' }, { _id: 'c', branch: null }];
   assert.deepEqual(godownsOfBranch(godowns, 'b1').map((g) => g._id), ['a', 'c']);
   assert.deepEqual(godownsOfBranch(godowns, 'b2').map((g) => g._id), ['b', 'c']);
+});
+
+test('an empty godown list says why and what to do', () => {
+  const other = [{ _id: 'b', branch: 'b2' }];
+  assert.match(noGodownMessage({ godowns: [], branchName: 'North', canAdd: true }), /^No active godown found for North\. Add one in the Godown Master, then press Refresh/);
+  assert.match(noGodownMessage({ godowns: other, branchName: 'North', canAdd: false }), /^No active godown found for North; .* other branches\. Ask the Company Admin/);
 });
 
 test('status names, editing rule and calendar dates', () => {

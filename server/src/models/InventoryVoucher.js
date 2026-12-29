@@ -20,7 +20,15 @@ const inventoryVoucherItemSchema = new mongoose.Schema(
     warehouse: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Warehouse',
-      required: [true, 'Warehouse / Godown is required'],
+      // A Goods Receipt Note gets its godown before it is submitted; until then its rows may have none
+      required: [
+        function () {
+          const voucher = this.ownerDocument?.();
+          return voucher?.voucherType !== GOODS_RECEIPT_TYPE || voucher.status === 'posted';
+        },
+        'Warehouse / Godown is required',
+      ],
+      default: null,
     },
     sourceWarehouse: {
       type: mongoose.Schema.Types.ObjectId,

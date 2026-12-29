@@ -290,6 +290,35 @@ describe('Goods Receipt Notes', () => {
     ok(await call('post', `/${empty._id}/submit`, maker));
   });
 
+  it('a draft with material can be saved without a godown; submitting needs one and then every row gets it', async () => {
+    const draft = await create({ godown: '' });
+    assert.deepEqual([draft.status, draft.destinationWarehouse, draft.items.length, draft.grandTotal], ['draft', null, 2, 7330.4]);
+    assert.ok(draft.items.every((row) => row.warehouse === null));
+    ok(await call('put', `/${draft._id}`, maker, form({ godown: '', remarks: 'still waiting' })));
+    refused(await call('post', `/${draft._id}/submit`, maker), 400, /Select the godown before submitting/);
+    assert.equal((await InventoryVoucher.findById(draft._id)).status, 'draft');
+    assert.equal(ok(await call('get', '', maker)).receipts.length, 1);
+
+    const ready = ok(await call('put', `/${draft._id}`, maker, form())).receipt;
+    assert.ok(ready.items.every((row) => row.warehouse === String(godown._id)));
+    ok(await call('post', `/${draft._id}/submit`, maker));
+    ok(await call('post', `/${draft._id}/approve`, checker));
+    assert.ok((await movements(draft)).every((m) => String(m.warehouse) === String(godown._id)));
+    assert.equal(await stock(feed), 96);
+
+    const unused = await create({ godown: '' });
+    assert.equal(ok(await call('post', `/${unused._id}/cancel`, maker, { reason: 'Not needed' })).receipt.status, 'cancelled');
+  });
+
+  it('other stock vouchers, and an approved GRN, still need a godown on every row', async () => {
+    const row = { stockItem: feed._id, quantity: 1 };
+    const doc = (extra) => new InventoryVoucher({ company: company._id, voucherNumber: 'X-1', items: [row], ...extra });
+    for (const extra of [{ voucherType: 'Stock Receipt', status: 'draft' }, { voucherType: 'Goods Receipt Note', status: 'posted' }]) {
+      await assert.rejects(doc(extra).validate(), /Godown is required/);
+    }
+    await doc({ voucherType: 'Goods Receipt Note', status: 'draft' }).validate();
+  });
+
   it('wrong values are refused with a clear message', async () => {
     const row = (extra) => ({ items: [{ ...form().items[0], ...extra }] });
     const inactive = await Vendor.create({ companyId: company._id, vendorCode: `PTY-X${n}`, accountingCode: `ACC-X${n}`, vendorName: 'Old Supplier', status: 'Inactive' });
@@ -301,7 +330,6 @@ describe('Goods Receipt Notes', () => {
       [{ date: '' }, /date is required/],
       [{ godown: String(otherGodown._id) }, /belongs to another branch/],
       [{ godown: String(foreign._id) }, /was not found/],
-      [{ godown: '' }, /Select the godown/],
       [{ supplier: String(inactive._id) }, /is inactive/],
       [{ supplier: 'abc' }, /supplier was not found/],
       [row({ stockItem: '' }), /select an item/],
@@ -336,6 +364,53 @@ describe('Goods Receipt Notes', () => {
     assert.deepEqual([after.status, after.goodsReceipt.approvedBy, after.goodsReceipt.history.length], ['pending_approval', null, 2]);
     assert.equal((await movements(receipt)).length, 0);
     assert.equal(await stock(feed), 0);
+    ok(await call('post', `/${receipt._id}/approve`, checker));
+    assert.equal(await stock(feed), 96);
+  });
+
+  it('approval and stock are one transaction: nothing is visible halfway and nothing is left when the server stops', async () => {
+    const receipt = await submitted();
+    const real = StockItem.updateOne.bind(StockItem);
+    const seen = [];
+    let calls = 0;
+    // The second item fails, and so does everything the server could still try to repair by hand
+    mock.method(StockItem, 'updateOne', async (...args) => {
+      if (++calls === 1) return real(...args);
+      const doc = await InventoryVoucher.findById(receipt._id).lean();
+      seen.push([doc.status, await StockMovement.countDocuments({ inventoryVoucher: receipt._id }), await stock(feed)]);
+      throw new Error('server stopped');
+    });
+    const repairs = [
+      mock.method(InventoryVoucher, 'updateOne', async () => { throw new Error('server stopped'); }),
+      mock.method(StockMovement, 'deleteMany', async () => { throw new Error('server stopped'); }),
+    ];
+    assert.equal((await call('post', `/${receipt._id}/approve`, checker)).status, 500);
+    assert.deepEqual(repairs.map((m) => m.mock.callCount()), [0, 0]);
+    mock.restoreAll();
+
+    assert.deepEqual(seen, [['pending_approval', 0, 0]]);
+    const after = await InventoryVoucher.findById(receipt._id).lean();
+    assert.deepEqual([after.status, after.postedAt, after.goodsReceipt.history.length], ['pending_approval', null, 2]);
+    assert.equal((await movements(receipt)).length, 0);
+    assert.deepEqual([await stock(feed), await stock(vaccine)], [0, 0]);
+    assert.equal(await AuditLog.countDocuments({ targetId: receipt._id, action: 'GRN_APPROVED' }), 0);
+
+    ok(await call('post', `/${receipt._id}/approve`, checker));
+    assert.deepEqual([await stock(feed), await stock(vaccine)], [96, 10]);
+  });
+
+  it('a database without transactions still approves, and takes a failed approval back by hand', async () => {
+    const noTransactions = () => mock.method(mongoose, 'startSession', async () => ({
+      withTransaction: async () => { throw new Error('Transaction numbers are only allowed on a replica set member or mongos'); },
+      endSession: async () => {},
+    }));
+    const receipt = await submitted();
+    noTransactions();
+    mock.method(StockItem, 'updateOne', async () => { throw new Error('database went away'); }, { times: 1 });
+    assert.equal((await call('post', `/${receipt._id}/approve`, checker)).status, 500);
+    const after = await InventoryVoucher.findById(receipt._id).lean();
+    assert.deepEqual([after.status, after.goodsReceipt.approvedBy, after.goodsReceipt.history.length], ['pending_approval', null, 2]);
+    assert.equal((await movements(receipt)).length, 0);
     ok(await call('post', `/${receipt._id}/approve`, checker));
     assert.equal(await stock(feed), 96);
   });

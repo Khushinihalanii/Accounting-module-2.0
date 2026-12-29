@@ -69,3 +69,15 @@ export const godownsOfBranch = (godowns, branchId) =>
     const owner = godown.branch?._id || godown.branch;
     return !owner || String(owner) === String(branchId);
   });
+
+/**
+ * Why the godown list of a branch is empty and what the user can do about it. `godowns` holds only what this user may
+ * see, so an empty list does not prove that the company has none.
+ */
+export function noGodownMessage({ godowns, branchName, canAdd }) {
+  const reason = `No active godown found for ${branchName}${godowns.length ? '; the active godowns belong to other branches' : ''}.`;
+  const action = canAdd
+    ? 'Add one in the Godown Master, then press Refresh.'
+    : 'Ask the Company Admin to add one in the Godown Master, then press Refresh.';
+  return `${reason} ${action}`;
+}

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Plus, Save, Send, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, RefreshCw, Save, Send, Trash2 } from 'lucide-react';
 import { goodsReceiptsApi } from '../../../api/goodsReceipts.js';
 import { inventoryMastersApi } from '../../../api/inventory.js';
 import { transportersApi } from '../../../api/transporters.js';
@@ -10,6 +10,7 @@ import SearchableSelect from '../../../components/common/SearchableSelect.jsx';
 import { useAuth } from '../../../context/AuthContext.jsx';
 import { useBranch } from '../../../context/BranchContext.jsx';
 import { useCompany } from '../../../context/CompanyContext.jsx';
+import { findInventoryMaster } from '../../../config/inventoryMasters.js';
 import {
   calculateGrnRow,
   dayInput,
@@ -17,6 +18,7 @@ import {
   formatQuantity,
   godownsOfBranch,
   isEditableGrn,
+  noGodownMessage,
   sumGrnRows,
 } from '../../../utils/goodsReceipt.js';
 import { todayInput } from '../../../utils/localDate.js';
@@ -74,13 +76,17 @@ function Field({ label, id, required, hint, error, children, wide }) {
   );
 }
 
+const GODOWN_MASTER = 'Godown Master';
+const readGodowns = (companyId) => inventoryMastersApi.listWarehouses(companyId, { status: 'active' }).then((r) => r.warehouses);
+const failedLabel = (label, err) => (err.status === 403 ? `${label} (no permission)` : label);
+
 /** Masters are read through their own existing APIs. One that cannot be read is named instead of failing the page. */
 async function loadMasters(companyId) {
   const sources = {
     items: ['Item Master', () => inventoryMastersApi.listStockItems(companyId, { status: 'active' }).then((r) => r.items)],
     categories: ['Item Category', () => inventoryMastersApi.listCategories(companyId).then((r) => r.categories)],
     uoms: ['Unit Master', () => inventoryMastersApi.listUoms(companyId).then((r) => r.uoms)],
-    godowns: ['Godown Master', () => inventoryMastersApi.listWarehouses(companyId, { status: 'active' }).then((r) => r.warehouses)],
+    godowns: [GODOWN_MASTER, () => readGodowns(companyId)],
     suppliers: ['Supplier Master', () => vendorsApi.getActiveSupplierDropdown(companyId).then((r) => r.suppliers || r)],
     transporters: [
       'Transporter Master',
@@ -96,7 +102,7 @@ async function loadMasters(companyId) {
         masters[key] = Array.isArray(rows) ? rows : [];
       } catch (err) {
         masters[key] = [];
-        failed.push(err.status === 403 ? `${label} (no permission)` : label);
+        failed.push(failedLabel(label, err));
       }
     })
   );
@@ -117,6 +123,7 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState('');
+  const [refreshingGodowns, setRefreshingGodowns] = useState(false);
   const busy = useRef(false);
   // Set after the first save, so pressing a button again updates that GRN instead of creating another one
   const savedId = useRef(receiptId || '');
@@ -166,6 +173,7 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
 
   const branches = useMemo(() => authorizedBranches.filter((b) => !b.status || b.status === 'active'), [authorizedBranches]);
   const godowns = useMemo(() => godownsOfBranch(masters.godowns, form.branch), [masters.godowns, form.branch]);
+  const godownsFailed = failedMasters.some((m) => m.startsWith(GODOWN_MASTER));
 
   // A new GRN starts on the branch chosen in the header, or on the only branch the user has
   useEffect(() => {
@@ -176,11 +184,11 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
 
   // The godown must fit the branch; when only one fits it is chosen
   useEffect(() => {
-    if (loading || !form.branch || failedMasters.some((m) => m.startsWith('Godown'))) return;
+    if (loading || !form.branch || godownsFailed) return;
     if (form.godown && godowns.some((g) => g._id === form.godown)) return;
     const next = godowns.length === 1 ? godowns[0]._id : '';
     if (next !== form.godown) setForm((prev) => ({ ...prev, godown: next }));
-  }, [loading, form.branch, form.godown, godowns, failedMasters]);
+  }, [loading, form.branch, form.godown, godowns, godownsFailed]);
 
   const set = (field) => (eventOrValue) => {
     const value = eventOrValue?.target ? eventOrValue.target.value : eventOrValue;
@@ -236,6 +244,22 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
     [companyId]
   );
 
+  // Reads only the godowns again, so a godown added meanwhile appears and everything already typed stays
+  const refreshGodowns = async () => {
+    setRefreshingGodowns(true);
+    const otherFailures = (prev) => prev.filter((m) => !m.startsWith(GODOWN_MASTER));
+    try {
+      const rows = await readGodowns(companyId);
+      setMasters((prev) => ({ ...prev, godowns: Array.isArray(rows) ? rows : [] }));
+      setFailedMasters(otherFailures);
+    } catch (err) {
+      setFailedMasters((prev) => [...otherFailures(prev), failedLabel(GODOWN_MASTER, err)]);
+      notify.error(err.message || 'The godown list could not be read.');
+    } finally {
+      setRefreshingGodowns(false);
+    }
+  };
+
   const supplier = masters.suppliers.find((s) => s._id === form.supplier);
   const rows = form.items.map((row) => ({ ...row, gstRate: itemById.get(row.stockItem)?.gstRate || 0 }));
   const totals = sumGrnRows(rows);
@@ -286,6 +310,11 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
 
   const today = todayInput();
   const canSubmit = hasPermission('purchasing.create') || hasPermission('purchasing.update');
+  const canAddGodown =
+    ['inventory_management.create', 'ledgers.create'].some(hasPermission) &&
+    ['inventory_management.read', 'vouchers.read', 'ledgers.read'].some(hasPermission);
+  const noGodown = Boolean(form.branch) && godowns.length === 0 && !godownsFailed;
+  const branchName = branches.find((b) => b._id === form.branch)?.name || 'this branch';
 
   return (
     <form
@@ -337,13 +366,26 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
             label="Godown"
             id="grn-godown"
             required
-            error={form.branch && godowns.length === 0 && !failedMasters.length ? 'No active godown for this branch in the Godown Master.' : ''}
+            hint={form.branch && !form.godown && !noGodown ? 'Needed to submit. A draft can be saved without it.' : ''}
           >
-            <select id="grn-godown" className="form-input" value={form.godown} onChange={set('godown')} disabled={!form.branch}>
-              <option value="">{form.branch ? 'Select godown' : 'Select branch first'}</option>
-              {godowns.map((g) => <option key={g._id} value={g._id}>{g.name} ({g.code}){g.branch ? '' : ' - shared'}</option>)}
-            </select>
+            <div className="grn-select-row">
+              <select id="grn-godown" className="form-input" value={form.godown} onChange={set('godown')} disabled={!form.branch} aria-describedby={noGodown ? 'grn-no-godown' : undefined}>
+                <option value="">{form.branch ? 'Select godown' : 'Select branch first'}</option>
+                {godowns.map((g) => <option key={g._id} value={g._id}>{g.name} ({g.code}){g.branch ? '' : ' - shared'}</option>)}
+              </select>
+              <button type="button" className="btn-icon" onClick={refreshGodowns} disabled={refreshingGodowns} title="Refresh godown list" aria-label="Refresh godown list">
+                <RefreshCw size={16} className={refreshingGodowns ? 'spin' : undefined} />
+              </button>
+            </div>
           </Field>
+          {noGodown && (
+            <div id="grn-no-godown" className="grn-wide grn-notice" role="status">
+              {noGodownMessage({ godowns: masters.godowns, branchName, canAdd: canAddGodown })} You can still save this GRN as a draft.
+              {canAddGodown && (
+                <a href={findInventoryMaster('godowns').path} target="_blank" rel="noreferrer">Open Godown Master (new tab)</a>
+              )}
+            </div>
+          )}
         </div>
       </section>
 

@@ -139,18 +139,23 @@ export async function assertStockSufficient(companyId, changes, { excludeMovemen
   }
 }
 
-/** Saves movements and item balances together; undoes its own work if any part fails. */
-export async function applyStockMovements(companyId, movements) {
+/**
+ * Saves movements and item balances together. With a `session` they belong to the caller's transaction, which takes
+ * everything back when it is aborted; without one this function undoes its own work if any part fails.
+ */
+export async function applyStockMovements(companyId, movements, { session = null } = {}) {
+  const options = session ? { session } : {};
   const applied = [];
   let saved = [];
   try {
-    saved = await StockMovement.insertMany(movements);
+    saved = await StockMovement.insertMany(movements, options);
     for (const mov of saved) {
       const delta = mov.movementType === 'in' ? mov.quantity : -mov.quantity;
-      await StockItem.updateOne({ _id: mov.stockItem, company: companyId }, { $inc: { currentStock: delta } });
+      await StockItem.updateOne({ _id: mov.stockItem, company: companyId }, { $inc: { currentStock: delta } }, options);
       applied.push({ stockItem: mov.stockItem, delta });
     }
   } catch (err) {
+    if (session) throw err;
     for (const { stockItem, delta } of applied) {
       await StockItem.updateOne({ _id: stockItem, company: companyId }, { $inc: { currentStock: -delta } });
     }

@@ -13,6 +13,7 @@ import { requireMoney, roundMoney } from '../utils/money.js';
 import { escapeRegex } from '../utils/regex.js';
 import { cleanName } from '../utils/textInput.js';
 import { calculateInventoryRow, getNextInventoryVoucherNumber } from './inventoryVoucherService.js';
+import { runAtomicTransaction } from './invoiceBillingHelper.js';
 import {
   applyStockMovements,
   assertStockMasters,
@@ -163,7 +164,6 @@ async function buildRows(companyId, rows, godown) {
   if (!Array.isArray(rows)) throw grnError('Material rows are not valid.');
   if (rows.length > MAX_ROWS) throw grnError(`A GRN can have at most ${MAX_ROWS} material rows.`);
   if (rows.length === 0) return [];
-  if (!godown) throw grnError('Select the godown before adding material.');
 
   rows.forEach((row, index) => {
     if (!isId(row?.stockItem)) throw grnError(`Row ${index + 1}: Please select an item.`);
@@ -206,7 +206,7 @@ async function buildRows(companyId, rows, godown) {
       itemCategory: item.category || null,
       hsnCode: item.hsnCode || '',
       uom: item.uom?.symbol || '',
-      warehouse: godown._id,
+      warehouse: godown?._id || null,
       orderedQuantity: ordered,
       receivedQuantity: received,
       rejectedQuantity: rejected,
@@ -466,11 +466,11 @@ export async function updateGoodsReceipt(companyId, id, branch, data, userId = n
  * Moves the GRN to its next status only if it is still in the status the caller saw, so two users pressing a button
  * together cannot both succeed.
  */
-async function moveStatus(receipt, from, set, entry) {
+async function moveStatus(receipt, from, set, entry, session = null) {
   const updated = await InventoryVoucher.findOneAndUpdate(
     { _id: receipt._id, company: receipt.company, status: from },
     { $set: set, $push: { 'goodsReceipt.history': entry } },
-    { new: true, runValidators: true }
+    { new: true, runValidators: true, ...(session ? { session } : {}) }
   );
   if (!updated) {
     throw grnError('This GRN was just changed by someone else. Please reload it.', 409, 'CONCURRENT_WORKFLOW_CONFLICT');
@@ -517,6 +517,22 @@ function assertPendingAndNotMaker(receipt, userId, verb) {
   }
 }
 
+/** Only for a database without transactions, where a failed approval must be taken back by hand. */
+async function undoApproval(id) {
+  await InventoryVoucher.updateOne(
+    { _id: id, status: 'posted' },
+    {
+      $set: {
+        status: 'pending_approval',
+        postedAt: null,
+        'goodsReceipt.approvedBy': null,
+        'goodsReceipt.approvedAt': null,
+      },
+      $pop: { 'goodsReceipt.history': 1 },
+    }
+  );
+}
+
 export async function approveGoodsReceipt(companyId, id, userId = null) {
   return withCompanyBooksLock(companyId, async () => {
     const receipt = await loadReceipt(companyId, id);
@@ -526,29 +542,15 @@ export async function approveGoodsReceipt(companyId, id, userId = null) {
       throw grnError('Stock is already posted for this GRN.', 409, 'STOCK_ALREADY_POSTED');
     }
 
-    const now = new Date();
-    const updated = await moveStatus(
-      receipt,
-      'pending_approval',
-      {
-        status: 'posted',
-        postedAt: now,
-        updatedBy: userId,
-        'goodsReceipt.approvedBy': userId,
-        'goodsReceipt.approvedAt': now,
-      },
-      historyEntry('approved', userId)
-    );
-
     // Rejected material never enters stock; a fully rejected row moves nothing
-    const movements = updated.items
+    const movements = receipt.items
       .filter((row) => row.quantity > 0)
       .map((row) => ({
-        company: updated.company,
-        branch: updated.branch,
-        inventoryVoucher: updated._id,
-        voucherNumber: updated.voucherNumber,
-        date: updated.date,
+        company: receipt.company,
+        branch: receipt.branch,
+        inventoryVoucher: receipt._id,
+        voucherNumber: receipt.voucherNumber,
+        date: receipt.date,
         stockItem: row.stockItem,
         warehouse: row.warehouse,
         movementType: 'in',
@@ -556,26 +558,34 @@ export async function approveGoodsReceipt(companyId, id, userId = null) {
         rate: row.rate,
         amount: row.taxableAmount,
         status: 'posted',
-        narration: `Goods Receipt Note (${updated.voucherNumber})`,
+        narration: `Goods Receipt Note (${receipt.voucherNumber})`,
         createdBy: userId,
       }));
-    try {
-      if (movements.length) await applyStockMovements(companyId, movements);
-    } catch (err) {
-      await InventoryVoucher.updateOne(
-        { _id: updated._id, status: 'posted' },
+
+    // The approval and its stock are one transaction: both are saved, or neither, even if the server stops halfway
+    const updated = await runAtomicTransaction(async (session) => {
+      const now = new Date();
+      const approved = await moveStatus(
+        receipt,
+        'pending_approval',
         {
-          $set: {
-            status: 'pending_approval',
-            postedAt: null,
-            'goodsReceipt.approvedBy': null,
-            'goodsReceipt.approvedAt': null,
-          },
-          $pop: { 'goodsReceipt.history': 1 },
-        }
+          status: 'posted',
+          postedAt: now,
+          updatedBy: userId,
+          'goodsReceipt.approvedBy': userId,
+          'goodsReceipt.approvedAt': now,
+        },
+        historyEntry('approved', userId),
+        session
       );
-      throw err;
-    }
+      try {
+        if (movements.length) await applyStockMovements(companyId, movements, { session });
+      } catch (err) {
+        if (!session) await undoApproval(receipt._id);
+        throw err;
+      }
+      return approved;
+    });
 
     await writeAudit('GRN_APPROVED', updated, userId, { from: 'pending_approval' });
     return getGoodsReceipt(companyId, receipt._id, userId);
