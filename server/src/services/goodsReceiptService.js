@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import AuditLog from '../models/AuditLog.js';
 import Company from '../models/Company.js';
 import InventoryVoucher, { GOODS_RECEIPT_TYPE } from '../models/InventoryVoucher.js';
+import StockBatchLot from '../models/StockBatchLot.js';
 import StockItem from '../models/StockItem.js';
 import StockMovement from '../models/StockMovement.js';
 import Transporter from '../models/Transporter.js';
@@ -19,6 +20,7 @@ import {
   assertStockMasters,
   assertStockSufficient,
   cancelStockMovements,
+  removeStockMovements,
   requireQuantity,
 } from './stockBalanceService.js';
 import { releaseInventoryVoucherLinks } from './voucherLinkService.js';
@@ -73,6 +75,20 @@ function readDay(value, label) {
   }
   const today = new Date(Date.now() + INDIA_OFFSET_MS).toISOString().slice(0, 10);
   if (key > today) throw grnError(`${label} cannot be in the future.`);
+  return date;
+}
+
+/** Reads an optional calendar date without restricting future dates (e.g. expiry dates). */
+function readOptionalDate(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value === 'object' && !(value instanceof Date)) {
+    throw grnError(`${label} is not a valid date.`);
+  }
+  const key = String(value instanceof Date ? value.toISOString() : value).slice(0, 10);
+  const date = new Date(`${key}T00:00:00.000Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== key) {
+    throw grnError(`${label} is not a valid date.`);
+  }
   return date;
 }
 
@@ -194,6 +210,13 @@ async function buildRows(companyId, rows, godown) {
       throw grnError(`${label}: Rejected quantity (${rejected}) cannot be more than received quantity (${received}).`);
     }
 
+    const lotNumber = readText(row.lotNumber, `${label}: Lot number`, 64);
+    const manufactureDate = readOptionalDate(row.manufactureDate, `${label}: Manufacture date`);
+    const expiryDate = readOptionalDate(row.expiryDate, `${label}: Expiry date`);
+    if (manufactureDate && expiryDate && expiryDate < manufactureDate) {
+      throw grnError(`${label}: Expiry date cannot be earlier than manufacture date.`);
+    }
+
     const calc = calculateInventoryRow({
       quantity: roundQty(received - rejected),
       rate: requireMoney(row.rate, `${label}: Rate`),
@@ -211,6 +234,9 @@ async function buildRows(companyId, rows, godown) {
       receivedQuantity: received,
       rejectedQuantity: rejected,
       rejectionReason: rejected > 0 ? readText(row.rejectionReason, `${label}: Rejection reason`, 300) : '',
+      lotNumber,
+      manufactureDate,
+      expiryDate,
       quantity: calc.quantity,
       rate: calc.rate,
       taxableAmount: calc.taxableAmount,
@@ -235,11 +261,13 @@ async function readForm(companyId, branch, data) {
   ]);
   const items = await buildRows(companyId, data.items, godown);
   const total = (field) => roundMoney(items.reduce((sum, row) => sum + row[field], 0));
+  const sourceRefId = readText(data.sourceRefId, 'Source reference ID', 128) || null;
 
   return {
     voucher: {
       branch: branch._id,
       date,
+      sourceRefId,
       destinationWarehouse: godown?._id || null,
       party: supplier?.linkedLedgerId || null,
       items,
@@ -542,6 +570,28 @@ export async function approveGoodsReceipt(companyId, id, userId = null) {
       throw grnError('Stock is already posted for this GRN.', 409, 'STOCK_ALREADY_POSTED');
     }
 
+    const acceptedRows = receipt.items.filter((row) => row.quantity > 0);
+    if (acceptedRows.length) {
+      const itemDocs = await StockItem.find({
+        _id: { $in: acceptedRows.map((row) => row.stockItem) },
+        company: companyId,
+      })
+        .select('name expiryRequired')
+        .lean();
+      const itemById = new Map(itemDocs.map((item) => [String(item._id), item]));
+      receipt.items.forEach((row, index) => {
+        if (!(row.quantity > 0)) return;
+        const item = itemById.get(String(row.stockItem));
+        if (item?.expiryRequired && !row.expiryDate) {
+          throw grnError(
+            `Row ${index + 1} (${row.itemName || item.name}): Expiry date is required for this item.`,
+            400,
+            'EXPIRY_DATE_REQUIRED'
+          );
+        }
+      });
+    }
+
     // Rejected material never enters stock; a fully rejected row moves nothing
     const movements = receipt.items
       .filter((row) => row.quantity > 0)
@@ -562,7 +612,7 @@ export async function approveGoodsReceipt(companyId, id, userId = null) {
         createdBy: userId,
       }));
 
-    // The approval and its stock are one transaction: both are saved, or neither, even if the server stops halfway
+    // The approval, stock movements, and batch/lots are one transaction: all are saved, or none
     const updated = await runAtomicTransaction(async (session) => {
       const now = new Date();
       const approved = await moveStatus(
@@ -578,12 +628,50 @@ export async function approveGoodsReceipt(companyId, id, userId = null) {
         historyEntry('approved', userId),
         session
       );
+
+      let movementsApplied = false;
       try {
-        if (movements.length) await applyStockMovements(companyId, movements, { session });
+        if (movements.length) {
+          await applyStockMovements(companyId, movements, { session });
+          movementsApplied = true;
+        }
+
+        const acceptedItems = approved.items.filter((row) => row.quantity > 0);
+        if (acceptedItems.length) {
+          const lots = acceptedItems.map((row, index) => ({
+            company: approved.company,
+            branch: approved.branch || null,
+            warehouse: row.warehouse,
+            stockItem: row.stockItem,
+            lotNumber:
+              String(row.lotNumber || '').trim() ||
+              `${approved.voucherNumber}-${String(index + 1).padStart(2, '0')}`,
+            receivedDate: approved.date || now,
+            manufactureDate: row.manufactureDate || null,
+            expiryDate: row.expiryDate || null,
+            initialQty: row.quantity,
+            remainingQty: row.quantity,
+            unitCost: Number(row.rate || 0),
+            sourceType: 'GRN',
+            sourceDocId: approved._id,
+            sourceRefId: approved.sourceRefId ? `${approved.sourceRefId}:${String(row._id || index + 1)}` : null,
+            status: 'active',
+            createdBy: userId || null,
+            updatedBy: userId || null,
+          }));
+          await StockBatchLot.insertMany(lots, session ? { session } : {});
+        }
       } catch (err) {
-        if (!session) await undoApproval(receipt._id);
+        if (!session) {
+          if (movementsApplied) {
+            await removeStockMovements({ company: companyId, inventoryVoucher: approved._id });
+          }
+          await StockBatchLot.deleteMany({ company: companyId, sourceType: 'GRN', sourceDocId: approved._id });
+          await undoApproval(receipt._id);
+        }
         throw err;
       }
+
       return approved;
     });
 
@@ -622,6 +710,7 @@ export async function cancelGoodsReceipt(companyId, id, reasonText, userId = nul
     if (from === 'cancelled') throw grnError('This GRN is already cancelled.', 409, 'INVALID_GRN_STATUS');
 
     const movements = { company: receipt.company, inventoryVoucher: receipt._id };
+    let lots = [];
     if (from === 'posted') {
       if (!canCancelApproved) {
         throw grnError('An approved GRN can be cancelled only by a user who can approve GRNs.', 403, 'FORBIDDEN');
@@ -630,6 +719,21 @@ export async function cancelGoodsReceipt(companyId, id, reasonText, userId = nul
         excludeMovements: { inventoryVoucher: receipt._id },
         action: 'This GRN cannot be cancelled.',
       });
+      lots = await StockBatchLot.find({
+        company: receipt.company,
+        sourceType: 'GRN',
+        sourceDocId: receipt._id,
+      }).lean();
+      const consumedLot = lots.find(
+        (lot) => lot.status !== 'cancelled' && Number(lot.remainingQty) !== Number(lot.initialQty)
+      );
+      if (consumedLot) {
+        throw grnError(
+          `This GRN cannot be cancelled because batch/lot "${consumedLot.lotNumber}" has already been consumed.`,
+          400,
+          'LOT_ALREADY_CONSUMED'
+        );
+      }
       await releaseInventoryVoucherLinks(companyId, receipt._id, reason, userId);
     }
 
@@ -646,9 +750,48 @@ export async function cancelGoodsReceipt(companyId, id, reasonText, userId = nul
       historyEntry('cancelled', userId, reason)
     );
     if (from === 'posted') {
+      const previousLotStates = lots.map((lot) => ({
+        _id: lot._id,
+        status: lot.status,
+        remainingQty: lot.remainingQty,
+        updatedBy: lot.updatedBy,
+      }));
       try {
+        if (lots.length > 0) {
+          await StockBatchLot.updateMany(
+            {
+              company: receipt.company,
+              sourceType: 'GRN',
+              sourceDocId: updated._id,
+              status: { $ne: 'cancelled' },
+            },
+            {
+              $set: {
+                status: 'cancelled',
+                remainingQty: 0,
+                updatedBy: userId || null,
+              },
+            }
+          );
+        }
         await cancelStockMovements(movements);
       } catch (err) {
+        if (previousLotStates.length > 0) {
+          await Promise.all(
+            previousLotStates.map((prev) =>
+              StockBatchLot.updateOne(
+                { _id: prev._id },
+                {
+                  $set: {
+                    status: prev.status,
+                    remainingQty: prev.remainingQty,
+                    updatedBy: prev.updatedBy || null,
+                  },
+                }
+              )
+            )
+          );
+        }
         await InventoryVoucher.updateOne(
           { _id: updated._id, status: 'cancelled' },
           {

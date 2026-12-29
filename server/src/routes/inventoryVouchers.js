@@ -7,6 +7,8 @@ import {
   cancelVoucher,
   getNextNumber,
 } from '../controllers/inventoryVoucherController.js';
+import { consumeStock } from '../controllers/stockConsumptionController.js';
+import { produce } from '../controllers/stockProductionController.js';
 import { authenticate, requireCompanyAccess, requireBranchAccess, requirePermission } from '../middleware/auth.js';
 import goodsReceiptRoutes from './goodsReceipts.js';
 
@@ -21,6 +23,8 @@ router.use('/goods-receipts', goodsReceiptRoutes);
 
 router.get('/next-number', requirePermission('vouchers.read'), getNextNumber);
 router.get('/', requirePermission('vouchers.read'), listVouchers);
+router.post('/consume', requirePermission('vouchers.create'), requirePermission('vouchers.post'), consumeStock);
+router.post('/produce', requirePermission('vouchers.create'), requirePermission('vouchers.post'), produce);
 router.post(
   '/',
   requirePermission('vouchers.create'),

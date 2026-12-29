@@ -66,6 +66,22 @@ const inventoryVoucherItemSchema = new mongoose.Schema(
     receivedQuantity: { type: Number, min: 0 },
     rejectedQuantity: { type: Number, min: 0 },
     rejectionReason: { type: String, trim: true, maxlength: [300, 'Rejection reason cannot exceed 300 characters'] },
+    lotNumber: { type: String, trim: true, default: '' },
+    manufactureDate: { type: Date, default: null },
+    expiryDate: { type: Date, default: null },
+    isByProduct: { type: Boolean, default: false },
+    lotAllocations: {
+      type: [
+        {
+          _id: false,
+          lotId: { type: mongoose.Schema.Types.ObjectId, ref: 'StockBatchLot', required: true },
+          lotNumber: { type: String, trim: true, default: '' },
+          quantity: { type: Number, required: true, min: 0 },
+          unitCost: { type: Number, required: true, min: 0 },
+        },
+      ],
+      default: undefined,
+    },
   },
   { _id: true }
 );
@@ -166,6 +182,88 @@ const inventoryVoucherSchema = new mongoose.Schema(
     referenceDate: {
       type: Date,
       default: null,
+    },
+    sourceRefId: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    sourceModule: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    sourceDocId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
+    operationalBatch: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'OperationalBatch',
+      default: null,
+    },
+    costCentre: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CostCentre',
+      default: null,
+    },
+    bomId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
+    additionalWipCost: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    processLossQty: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    yieldPercentage: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    totalInputCost: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    totalProductionCost: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    inputAllocations: {
+      type: [
+        {
+          _id: false,
+          stockItem: { type: mongoose.Schema.Types.ObjectId, ref: 'StockItem', required: true },
+          lotId: { type: mongoose.Schema.Types.ObjectId, ref: 'StockBatchLot', required: true },
+          lotNumber: { type: String, trim: true, default: '' },
+          quantity: { type: Number, required: true, min: 0 },
+          unitCost: { type: Number, required: true, min: 0 },
+        },
+      ],
+      default: undefined,
+    },
+    outputLots: {
+      type: [
+        {
+          _id: false,
+          stockItem: { type: mongoose.Schema.Types.ObjectId, ref: 'StockItem', required: true },
+          lotId: { type: mongoose.Schema.Types.ObjectId, ref: 'StockBatchLot', required: true },
+          lotNumber: { type: String, trim: true, default: '' },
+          quantity: { type: Number, required: true, min: 0 },
+          unitCost: { type: Number, required: true, min: 0 },
+          isByProduct: { type: Boolean, default: false },
+          manufactureDate: { type: Date, default: null },
+          expiryDate: { type: Date, default: null },
+        },
+      ],
+      default: undefined,
     },
     party: {
       type: mongoose.Schema.Types.ObjectId,
@@ -272,6 +370,13 @@ const inventoryVoucherSchema = new mongoose.Schema(
 inventoryVoucherSchema.index({ company: 1, voucherType: 1, voucherNumber: 1 }, { unique: true });
 inventoryVoucherSchema.index({ company: 1, date: -1 });
 inventoryVoucherSchema.index({ company: 1, linkingStatus: 1 });
+inventoryVoucherSchema.index(
+  { company: 1, sourceRefId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { sourceRefId: { $type: 'string', $gt: '' } },
+  }
+);
 
 const InventoryVoucher = mongoose.model('InventoryVoucher', inventoryVoucherSchema);
 export default InventoryVoucher;
