@@ -19,6 +19,8 @@ import {
   updateUom as serviceUpdateUom,
   deleteUom as serviceDeleteUom,
   getNextItemCategoryCode,
+  listItemCategories as serviceListItemCategories,
+  getItemCategory as serviceGetItemCategory,
   createItemCategory as serviceCreateItemCategory,
   updateItemCategory as serviceUpdateItemCategory,
   deleteItemCategory as serviceDeleteItemCategory,
@@ -29,7 +31,6 @@ import StockItem from '../models/StockItem.js';
 import StockMovement from '../models/StockMovement.js';
 import Warehouse from '../models/Warehouse.js';
 import UnitOfMeasurement from '../models/UnitOfMeasurement.js';
-import ItemCategory from '../models/ItemCategory.js';
 import { getCompanyAuthorizedBranchObjectIds, getUserBranchAuthContext } from '../utils/branchAccess.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
@@ -288,8 +289,15 @@ export async function getItemCategoryNextCode(req, res, next) {
 
 export async function listItemCategories(req, res, next) {
   try {
-    const categories = await ItemCategory.find({ company: req.params.companyId }).sort({ createdAt: -1 }).lean();
-    return successResponse(res, { categories });
+    return successResponse(res, await serviceListItemCategories(req.params.companyId, req.query));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getItemCategory(req, res, next) {
+  try {
+    return successResponse(res, { category: await serviceGetItemCategory(req.params.companyId, req.params.id) });
   } catch (err) {
     next(err);
   }

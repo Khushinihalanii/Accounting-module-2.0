@@ -18,34 +18,12 @@ import {
   validateItemForm,
   withUnits,
 } from '../../../utils/stockItem.js';
+import { Facts, Field } from '../MasterFields.jsx';
 import { useStockItemRights } from './stockItemView.js';
 import './stockItems.css';
 
 const uomLabel = (u) => `${u.name} (${u.symbol})`;
 const codeLabel = (r) => `${r.name} (${r.code})`;
-
-function Field({ label, id, required, error, hint, wide, children }) {
-  return (
-    <div className={wide ? 'im-wide' : undefined}>
-      <label className={`form-label ${required ? 'required' : ''}`} htmlFor={id}>{label}</label>
-      {children}
-      {(error || hint) && <div className={`im-hint ${error ? 'error' : ''}`} role={error ? 'alert' : undefined}>{error || hint}</div>}
-    </div>
-  );
-}
-
-function Facts({ rows }) {
-  return (
-    <dl className="im-facts">
-      {rows.map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value === '' || value === null || value === undefined ? '—' : value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
 
 function StockItemDetails({ item }) {
   const yesNo = (field) => (itemFlag(item, field) ? 'Yes' : 'No');

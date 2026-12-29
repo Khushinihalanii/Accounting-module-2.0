@@ -91,8 +91,13 @@ export const inventoryMastersApi = {
   // Item Categories (Common Org-level: ICAT-001)
   getNextCategoryCode: (companyId) =>
     apiRequest(`/companies/${companyId}/inventory/categories/next-code`),
-  listCategories: (companyId) =>
-    apiRequest(`/companies/${companyId}/inventory/categories`),
+  /** Without `page` all categories are returned; with it one page and the totals. */
+  listCategories: (companyId, params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return apiRequest(`/companies/${companyId}/inventory/categories${qs ? `?${qs}` : ''}`);
+  },
+  getCategory: (companyId, id) =>
+    apiRequest(`/companies/${companyId}/inventory/categories/${id}`),
   createCategory: (companyId, data) =>
     apiRequest(`/companies/${companyId}/inventory/categories`, { method: 'POST', body: data }),
   updateCategory: (companyId, id, data) =>

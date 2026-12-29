@@ -45,6 +45,7 @@ import {
   assertCodeImmutable,
   saveWithCodeRetry,
 } from './codeGeneratorService.js';
+import { readItemCategoryForm } from './itemCategoryForm.js';
 import { itemError, readStockItemForm } from './stockItemForm.js';
 
 /**
@@ -1936,72 +1937,100 @@ export async function getNextItemCategoryCode(companyId) {
   return result.code;
 }
 
-export async function createItemCategory(companyId, data, userId = null) {
-  const name = (data.name || '').trim();
-  if (!name) {
-    const err = new Error('Category name is required.');
-    err.statusCode = 400;
-    err.code = 'VALIDATION_ERROR';
-    throw err;
+const populateItemCategory = (query) =>
+  query.populate({ path: 'parent', select: 'name code status parent', populate: { path: 'parent', select: 'name code status' } });
+
+async function loadItemCategory(companyId, catId) {
+  const category = mongoose.Types.ObjectId.isValid(catId)
+    ? await ItemCategory.findOne({ _id: catId, company: companyId })
+    : null;
+  if (!category) throw itemError('Item category not found.', 404, 'NOT_FOUND');
+  return category;
+}
+
+/**
+ * Every category comes with its parent, and the parent with the grand parent. Without `page` all matching categories
+ * are returned, as the dropdowns need; with `page` one page and the totals are returned for the Item Category Master list.
+ */
+export async function listItemCategories(companyId, query = {}) {
+  const filter = { company: companyId };
+  if (['active', 'inactive'].includes(query.status)) filter.status = query.status;
+  if (query.parent === 'none') filter.parent = null;
+  else if (query.parent) {
+    if (!mongoose.Types.ObjectId.isValid(query.parent)) throw itemError('The parent category filter is not valid.');
+    filter.parent = query.parent;
   }
+  const search = escapeRegex(query.search);
+  if (search) filter.$or = ['code', 'name'].map((field) => ({ [field]: { $regex: search, $options: 'i' } }));
 
-  const saved = await saveWithCodeRetry(
-    async (assignedCode) => {
-      const doc = new ItemCategory({
-        company: companyId,
-        name,
-        code: assignedCode,
-        parent: data.parent && mongoose.Types.ObjectId.isValid(data.parent) ? data.parent : null,
-        description: (data.description || '').trim(),
-        status: data.status === 'inactive' ? 'inactive' : 'active',
-        createdBy: userId,
-        updatedBy: userId,
-      });
-      return doc.save();
-    },
-    () =>
-      allocateNextCode({
-        companyId,
-        branchId: null,
-        ...MASTER_CODE_CONFIG.ItemCategory,
-        model: ItemCategory,
-      })
-  );
+  const find = () => populateItemCategory(ItemCategory.find(filter)).sort({ createdAt: -1, _id: -1 });
+  if (query.page === undefined) return { categories: await find().lean() };
 
-  return saved.toObject();
+  const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 20));
+  const total = await ItemCategory.countDocuments(filter);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(totalPages, Math.max(1, parseInt(query.page, 10) || 1));
+  const categories = await find().skip((page - 1) * limit).limit(limit).lean();
+  return { categories, pagination: { page, limit, total, totalPages } };
+}
+
+export async function getItemCategory(companyId, catId) {
+  const { _id } = await loadItemCategory(companyId, catId);
+  return populateItemCategory(ItemCategory.findById(_id)).lean();
+}
+
+export async function createItemCategory(companyId, data, userId = null) {
+  // The lock keeps two requests from saving the same name or a circular hierarchy at the same moment
+  return withCompanyBooksLock(companyId, async () => {
+    const fields = await readItemCategoryForm(companyId, data);
+    const code = cleanName(data.code, 'Category Code').toUpperCase();
+    if (code && (await ItemCategory.exists({ company: companyId, code }))) {
+      throw itemError(`Category Code "${code}" already exists in this company.`, 409, 'DUPLICATE_CODE');
+    }
+    await assertUniqueMasterName(ItemCategory, companyId, fields.name, 'Item category');
+
+    const saved = await saveWithCodeRetry(
+      (assignedCode) =>
+        new ItemCategory({ ...fields, company: companyId, code: assignedCode, createdBy: userId, updatedBy: userId }).save(),
+      () =>
+        allocateNextCode({
+          companyId,
+          branchId: null,
+          ...MASTER_CODE_CONFIG.ItemCategory,
+          model: ItemCategory,
+        })
+    );
+    return getItemCategory(companyId, saved._id);
+  });
 }
 
 export async function updateItemCategory(companyId, catId, data, userId = null) {
-  const existing = await ItemCategory.findOne({ _id: catId, company: companyId });
-  if (!existing) {
-    const err = new Error('Item category not found.');
-    err.statusCode = 404;
-    err.code = 'NOT_FOUND';
-    throw err;
-  }
-
-  assertCodeImmutable(existing.code, data.code, 'Item Category');
-  if (data.name !== undefined && data.name.trim()) existing.name = data.name.trim();
-  if (data.description !== undefined) existing.description = (data.description || '').trim();
-  if (data.status && ['active', 'inactive'].includes(data.status)) existing.status = data.status;
-  existing.updatedBy = userId;
-
-  await existing.save();
-  return existing.toObject();
+  return withCompanyBooksLock(companyId, async () => {
+    const existing = await loadItemCategory(companyId, catId);
+    assertCodeImmutable(existing.code, data.code, 'Item Category');
+    const fields = await readItemCategoryForm(companyId, data, existing);
+    if (fields.name !== undefined && fields.name !== existing.name) {
+      await assertUniqueMasterName(ItemCategory, companyId, fields.name, 'Item category', existing._id);
+    }
+    existing.set({ ...fields, updatedBy: userId });
+    await existing.save();
+    return getItemCategory(companyId, existing._id);
+  });
 }
 
 export async function deleteItemCategory(companyId, catId) {
-  const existing = await ItemCategory.findOne({ _id: catId, company: companyId });
-  if (!existing) {
-    const err = new Error('Item category not found.');
-    err.statusCode = 404;
-    err.code = 'NOT_FOUND';
-    throw err;
-  }
-  await assertMasterUnused(`Item category "${existing.name}"`, [
-    [StockItem, { category: existing._id }, 'stock items'],
-    [ItemCategory, { parent: existing._id }, 'other categories as their parent'],
-  ]);
-  await ItemCategory.deleteOne({ _id: catId, company: companyId });
-  return { deleted: true, catId, message: `Item category "${existing.name}" (${existing.code}) deleted.` };
+  return withCompanyBooksLock(companyId, async () => {
+    const existing = await loadItemCategory(companyId, catId);
+    const id = existing._id;
+    await assertMasterUnused(`Item category "${existing.name}"`, [
+      [StockItem, { category: id }, 'stock items'],
+      [ItemCategory, { parent: id }, 'other categories as their parent'],
+      [InventoryVoucher, { 'items.itemCategory': id }, 'inventory vouchers'],
+      [Voucher, { 'inventoryItems.itemCategory': id }, 'accounting vouchers'],
+      [Vendor, { mappedStockCategoryIds: id }, 'supplier profiles'],
+      [Customer, { mappedStockCategoryIds: id }, 'buyer profiles'],
+    ]);
+    await ItemCategory.deleteOne({ _id: id, company: companyId });
+    return { deleted: true, catId, message: `Item category "${existing.name}" (${existing.code}) deleted.` };
+  });
 }

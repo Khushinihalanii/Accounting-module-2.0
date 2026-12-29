@@ -47,6 +47,12 @@
   color: #b91c1c;
 }
 
+.im-page .im-readonly {
+  background-color: #f1f5f9;
+  color: #475569;
+  cursor: not-allowed;
+}
+
 .im-checks {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));

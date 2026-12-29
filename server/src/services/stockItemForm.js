@@ -52,8 +52,8 @@ export function itemError(message, statusCode = 400, code = 'VALIDATION_ERROR') 
 const isEmpty = (value) => value === undefined || value === null || value === '';
 const sameId = (a, b) => Boolean(a && b) && String(a) === String(b);
 
-/** The record must be in this company, and active unless the item already uses it. */
-async function readReference(Model, companyId, value, label, currentId) {
+/** The record must be in this company, and active unless it is the one already in use (`currentId`). */
+export async function readReference(Model, companyId, value, label, currentId) {
   if (isEmpty(value)) return null;
   const id = typeof value === 'object' && value._id ? value._id : value;
   if (!['string', 'object'].includes(typeof id) || !mongoose.Types.ObjectId.isValid(String(id))) {

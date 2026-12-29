@@ -23,6 +23,7 @@ import {
   deleteUom,
   getItemCategoryNextCode,
   listItemCategories,
+  getItemCategory,
   createItemCategory,
   updateItemCategory,
   deleteItemCategory,
@@ -68,6 +69,7 @@ router.delete('/uoms/:id', requirePermission('inventory_management.delete', 'led
 // Item Categories (Common Org-level: ICAT-001)
 router.get('/categories/next-code', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getItemCategoryNextCode);
 router.get('/categories', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), listItemCategories);
+router.get('/categories/:id', requirePermission('inventory_management.read', 'ledgers.read', 'companies.read'), getItemCategory);
 router.post('/categories', requirePermission('inventory_management.create', 'ledgers.create', 'companies.create'), createItemCategory);
 router.put('/categories/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateItemCategory);
 router.patch('/categories/:id', requirePermission('inventory_management.update', 'ledgers.update', 'companies.update'), updateItemCategory);

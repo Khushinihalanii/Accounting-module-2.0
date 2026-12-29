@@ -36,6 +36,10 @@ test('the hidden masters keep their address; an unknown one falls back to the st
   assert.equal(STOCK_ITEMS_PATH, '/inventory/masters/stock-items');
 });
 
+test('the Item Category Master has its own page, also while it is not in the sidebar', () => {
+  assert.match(read('pages/inventory/InventoryMastersPage.jsx'), /master\.key === 'categories'\) return <ItemCategoryMasterPage \/>/);
+});
+
 test('the links open pages that have a route', () => {
   const routes = read('routes/AppRoutes.jsx');
   assert.equal(routes.split('path="inventory/masters/:master?"').length - 1, 1);

@@ -16,6 +16,7 @@ import StockItemForm from './stockItems/StockItemForm.jsx';
 import StockItemList from './stockItems/StockItemList.jsx';
 import { NEW_LIST_VIEW } from './stockItems/stockItemView.js';
 import GodownMasterPage from './GodownMasterPage.jsx';
+import ItemCategoryMasterPage from './itemCategories/ItemCategoryMasterPage.jsx';
 
 /** Each master has its own address and is opened from the sidebar; the old address opens the Stock Item Master. */
 export default function InventoryMastersPage() {
@@ -24,10 +25,11 @@ export default function InventoryMastersPage() {
   const master = findInventoryMaster(slug);
   if (!master) return <Navigate to={`${STOCK_ITEMS_PATH}${search}`} replace />;
   if (master.key === 'warehouses') return <GodownMasterPage />;
+  if (master.key === 'categories') return <ItemCategoryMasterPage />;
   return <InventoryMaster key={master.key} activeTab={master.key} title={master.label} />;
 }
 
-/** `activeTab`: items | warehouses | uoms | categories */
+/** `activeTab`: items | warehouses | uoms */
 function InventoryMaster({ activeTab, title }) {
   const { selectedCompany } = useCompany();
   const { selectedBranch } = useBranch();
@@ -66,7 +68,6 @@ function InventoryMaster({ activeTab, title }) {
   const [address, setAddress] = useState('');
   const [symbol, setSymbol] = useState('');
   const [decimalPlaces, setDecimalPlaces] = useState('0');
-  const [description, setDescription] = useState('');
 
   const loadAll = useCallback(async () => {
     if (!companyId) return;
@@ -112,7 +113,6 @@ function InventoryMaster({ activeTab, title }) {
     setAddress('');
     setSymbol('');
     setDecimalPlaces('0');
-    setDescription('');
     setModalOpen(true);
   };
 
@@ -124,7 +124,6 @@ function InventoryMaster({ activeTab, title }) {
     setAddress(rec.address || '');
     setSymbol(rec.symbol || '');
     setDecimalPlaces(String(rec.decimalPlaces ?? 0));
-    setDescription(rec.description || '');
     setModalOpen(true);
   };
 
@@ -137,10 +136,8 @@ function InventoryMaster({ activeTab, title }) {
     let promise;
     if (activeTab === 'warehouses') {
       promise = inventoryMastersApi.getNextWarehouseCode(companyId, branchId || null);
-    } else if (activeTab === 'uoms') {
-      promise = inventoryMastersApi.getNextUomCode(companyId);
     } else {
-      promise = inventoryMastersApi.getNextCategoryCode(companyId);
+      promise = inventoryMastersApi.getNextUomCode(companyId);
     }
 
     promise
@@ -168,14 +165,10 @@ function InventoryMaster({ activeTab, title }) {
         const payload = { name: name.trim(), branch: branchId || null, address: address.trim() };
         if (editingRecord) await inventoryMastersApi.updateWarehouse(companyId, editingRecord._id, payload);
         else await inventoryMastersApi.createWarehouse(companyId, payload);
-      } else if (activeTab === 'uoms') {
+      } else {
         const payload = { name: name.trim(), symbol: symbol.trim().toUpperCase(), decimalPlaces: Number(decimalPlaces) || 0 };
         if (editingRecord) await inventoryMastersApi.updateUom(companyId, editingRecord._id, payload);
         else await inventoryMastersApi.createUom(companyId, payload);
-      } else {
-        const payload = { name: name.trim(), description: description.trim() };
-        if (editingRecord) await inventoryMastersApi.updateCategory(companyId, editingRecord._id, payload);
-        else await inventoryMastersApi.createCategory(companyId, payload);
       }
 
       setModalOpen(false);
@@ -192,8 +185,7 @@ function InventoryMaster({ activeTab, title }) {
     if (!window.confirm(`Delete "${rec.name}" (${rec.code || rec.symbol})? Code will not be reused.`)) return;
     try {
       if (activeTab === 'warehouses') await inventoryMastersApi.deleteWarehouse(companyId, rec._id);
-      else if (activeTab === 'uoms') await inventoryMastersApi.deleteUom(companyId, rec._id);
-      else await inventoryMastersApi.deleteCategory(companyId, rec._id);
+      else await inventoryMastersApi.deleteUom(companyId, rec._id);
       setToast('Deleted.');
       loadAll();
     } catch (err) {
@@ -205,7 +197,6 @@ function InventoryMaster({ activeTab, title }) {
     items: { scopeNote: 'Common organization-level code shared across all units (e.g. ITM-001).' },
     warehouses: { addLabel: 'Add Warehouse', scopeNote: 'Unit-wise code per plant/branch/outlet (e.g. JAM-WH-001, ITS-WH-001).' },
     uoms: { addLabel: 'Add UOM', scopeNote: 'Common organization-level code (e.g. UOM-001).' },
-    categories: { addLabel: 'Add Category', scopeNote: 'Common organization-level code (e.g. ICAT-001).' },
   };
 
   if (activeTab === 'items' && openItemId && companyId) {
@@ -321,33 +312,6 @@ function InventoryMaster({ activeTab, title }) {
               </tbody>
             </table>
           )}
-
-          {activeTab === 'categories' && (
-            <table className="table" style={{ width: '100%' }}>
-              <thead>
-                <tr>
-                  <th>Category Code</th>
-                  <th>Name</th>
-                  <th>Description</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading ? <tr><td colSpan={4} style={{ textAlign: 'center', padding: '1.5rem' }}>Loading...</td></tr> :
-                  categories.map((c) => (
-                    <tr key={c._id}>
-                      <td><span style={{ fontFamily: 'monospace', fontWeight: 700, backgroundColor: '#eff6ff', color: '#1e40af', padding: '2px 8px', borderRadius: 4 }}>{c.code || '—'}</span></td>
-                      <td style={{ fontWeight: 600 }}>{c.name}</td>
-                      <td>{c.description || '—'}</td>
-                      <td style={{ textAlign: 'right' }}>
-                        {canEdit && <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditModal(c)} style={{ marginRight: 6 }}><Edit2 size={14} /></button>}
-                        {canDelete && <button type="button" className="btn btn-sm btn-secondary" onClick={() => handleDelete(c)} style={{ color: '#dc2626' }}><Trash2 size={14} /></button>}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          )}
         </div>
       </div>}
 
@@ -401,13 +365,6 @@ function InventoryMaster({ activeTab, title }) {
                   <label className="form-label" style={{ fontWeight: 600 }}>Decimal Places</label>
                   <input type="number" min="0" max="4" className="form-input" value={decimalPlaces} onChange={(e) => setDecimalPlaces(e.target.value)} />
                 </div>
-              </div>
-            )}
-
-            {activeTab === 'categories' && (
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" style={{ fontWeight: 600 }}>Description</label>
-                <input type="text" className="form-input" value={description} onChange={(e) => setDescription(e.target.value)} />
               </div>
             )}
           </div>
