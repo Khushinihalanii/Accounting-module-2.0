@@ -68,6 +68,7 @@ import villageMasterRoutes from './routes/villageMasters.js';
 import serviceProviderRoutes from './routes/serviceProviders.js';
 import sundryDebtorRoutes from './routes/sundryDebtors.js';
 import sundryCreditorRoutes from './routes/sundryCreditors.js';
+import broilerRoutes from './routes/broiler.js';
 
 const app = express();
 
@@ -291,6 +292,7 @@ app.use('/api/village-masters', villageMasterRoutes);
 app.use('/api/companies/:companyId/service-providers', serviceProviderRoutes);
 app.use('/api/companies/:companyId/sundry-debtors', sundryDebtorRoutes);
 app.use('/api/companies/:companyId/sundry-creditors', sundryCreditorRoutes);
+app.use('/api/companies/:companyId/broiler', broilerRoutes);
 
 // 404 handler for unmatched routes
 app.use((req, res) => {

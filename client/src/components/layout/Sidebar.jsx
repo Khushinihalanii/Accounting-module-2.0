@@ -54,6 +54,7 @@ import EnterpriseModulesMenu from './EnterpriseModulesMenu.jsx';
 import InventoryManagementMenu from './InventoryManagementMenu.jsx';
 import BreederSidebarMenu from './BreederSidebarMenu.jsx';
 import HatcherySidebarMenu from './HatcherySidebarMenu.jsx';
+import BroilerSidebarMenu from './BroilerSidebarMenu.jsx';
 
 export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
   const {
@@ -183,6 +184,12 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
         location.pathname.startsWith('/hatchery/test-inventory')
       ) {
         keysToExpand.push('hatchery_masters');
+      }
+    }
+    if (location.pathname.startsWith('/commercial-broiler')) {
+      keysToExpand.push('broiler_module');
+      if (location.pathname.startsWith('/commercial-broiler/masters')) {
+        keysToExpand.push('broiler_masters');
       }
     }
     if (isAdminActive) keysToExpand.push('administration');
@@ -1188,6 +1195,9 @@ export default function Sidebar({ mobileOpen = false, onCloseMobile }) {
 
         {/* Hatchery Module (Integrated Operational Module) */}
         <HatcherySidebarMenu accordion={accordion} />
+
+        {/* Commercial Broiler Division (Main Menu immediately below Hatchery) */}
+        <BroilerSidebarMenu accordion={accordion} />
 
         {/* Planned ERP Modules */}
         <EnterpriseModulesMenu accordion={accordion} />

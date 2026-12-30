@@ -84,6 +84,14 @@ import MasterRecordVillagePage from '../pages/masters/VillageMasterPage.jsx';
 import ServiceProvidersPage from '../pages/masters/ServiceProvidersPage.jsx';
 import SundryDebtorsPage from '../pages/masters/SundryDebtorsPage.jsx';
 import SundryCreditorsPage from '../pages/masters/SundryCreditorsPage.jsx';
+import BroilerDashboardPage from '../pages/broiler/BroilerDashboardPage.jsx';
+import BroilerMemberPage from '../pages/broiler/BroilerMemberPage.jsx';
+import BroilerShgPage from '../pages/broiler/BroilerShgPage.jsx';
+import BroilerMemberShedPage from '../pages/broiler/BroilerMemberShedPage.jsx';
+import BroilerSupervisorMappingPage from '../pages/broiler/BroilerSupervisorMappingPage.jsx';
+import BroilerAgreementPage from '../pages/broiler/BroilerAgreementPage.jsx';
+import BroilerMemberTransferPage from '../pages/broiler/BroilerMemberTransferPage.jsx';
+import BroilerShedMaintenancePage from '../pages/broiler/BroilerShedMaintenancePage.jsx';
 import HatcheryFoundationPage from '../pages/hatchery/HatcheryFoundationPage.jsx';
 import HatcheryConfigPage from '../pages/hatchery/HatcheryConfigPage.jsx';
 import HatcheryMachinesPage from '../pages/hatchery/HatcheryMachinesPage.jsx';
@@ -1044,6 +1052,70 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute permission="sundry_creditors.read">
               <SundryCreditorsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="commercial-broiler/dashboard"
+          element={
+            <ProtectedRoute permission="broiler_masters.read">
+              <BroilerDashboardPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="commercial-broiler/masters/members"
+          element={
+            <ProtectedRoute permission="broiler_masters.read">
+              <BroilerMemberPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="commercial-broiler/masters/shg"
+          element={
+            <ProtectedRoute permission="broiler_masters.read">
+              <BroilerShgPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="commercial-broiler/masters/sheds"
+          element={
+            <ProtectedRoute permission="broiler_masters.read">
+              <BroilerMemberShedPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="commercial-broiler/masters/member-shed-maintenance"
+          element={
+            <ProtectedRoute permission="broiler_shed_maintenance.read">
+              <BroilerShedMaintenancePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="commercial-broiler/masters/supervisor-mapping"
+          element={
+            <ProtectedRoute permission="broiler_masters.read">
+              <BroilerSupervisorMappingPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="commercial-broiler/masters/agreements"
+          element={
+            <ProtectedRoute permission="broiler_masters.read">
+              <BroilerAgreementPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="commercial-broiler/masters/member-transfer"
+          element={
+            <ProtectedRoute permission="broiler_member_transfers.read">
+              <BroilerMemberTransferPage />
             </ProtectedRoute>
           }
         />
