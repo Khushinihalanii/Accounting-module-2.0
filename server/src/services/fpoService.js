@@ -18,60 +18,29 @@ import {
 } from './fpoLogoStorageService.js';
 import { escapeRegex } from '../utils/regex.js';
 
+// The two Acts the client uses. aliases are the names saved before the list was reduced.
 export const DEFAULT_FPO_REGISTRATION_TYPES = [
   {
-    code: 'PRODUCER_COMPANY_2013',
-    label: 'Producer Company (Companies Act, 2013)',
+    code: 'PRODUCER_COMPANY_ACT',
+    label: 'Producer Company Act',
     idType: 'CIN',
     active: true,
+    aliases: ['Producer Company (Companies Act, 2013)', 'Producer Company (Companies Act, 1956)'],
   },
   {
-    code: 'PRODUCER_COMPANY_1956',
-    label: 'Producer Company (Companies Act, 1956)',
-    idType: 'CIN',
-    active: true,
-  },
-  {
-    code: 'SECTION_8_COMPANY',
-    label: 'Section 8 Company (Companies Act, 2013)',
-    idType: 'CIN',
-    active: true,
-  },
-  {
-    code: 'COOPERATIVE_SOCIETIES_ACT',
-    label: 'Cooperative Societies Act',
+    code: 'COOPERATIVE_SOCIETY_ACT',
+    label: 'Cooperative Society Act',
     idType: 'REG_NO',
     active: true,
-  },
-  {
-    code: 'MULTI_STATE_COOP_ACT_2002',
-    label: 'Multi-State Co-operative Societies Act, 2002',
-    idType: 'REG_NO',
-    active: true,
-  },
-  {
-    code: 'SOCIETIES_REGISTRATION_ACT_1860',
-    label: 'Societies Registration Act, 1860',
-    idType: 'REG_NO',
-    active: true,
-  },
-  {
-    code: 'INDIAN_TRUSTS_ACT_1882',
-    label: 'Indian Trusts Act, 1882',
-    idType: 'REG_NO',
-    active: true,
-  },
-  {
-    code: 'OTHER_STATUTORY_ACT',
-    label: 'Other Statutory Act',
-    idType: 'REG_NO',
-    active: true,
+    aliases: ['Cooperative Societies Act'],
   },
 ];
 
 const FPO_CODE_REGEX = /^FPO-(\d+)$/i;
 const GENERIC_FPO_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{1,29}$/;
 const STATUTORY_REG_CODE_REGEX = /^[A-Z0-9][A-Z0-9/\\.\-\s]{3,39}$/;
+const INDIAN_PIN_REGEX = /^[1-9][0-9]{5}$/;
+const GENERIC_PIN_REGEX = /^[A-Za-z0-9\-\s]{3,12}$/;
 const GENERAL_REG_NO_REGEX = /^[A-Z0-9][A-Z0-9/\\.\-\s]{2,59}$/;
 
 export class FpoServiceError extends Error {
@@ -104,25 +73,20 @@ export async function getRegistrationTypesConfig() {
 }
 
 function resolveRegistrationTypeSpec(rawRegisteredUnder, registrationTypes) {
-  const cleaned = String(rawRegisteredUnder || '').trim();
-  if (!cleaned) return null;
-
-  const lower = cleaned.toLowerCase();
-  const matched = registrationTypes.find(
-    (item) => item.label.toLowerCase() === lower || item.code.toLowerCase() === lower
+  const lower = String(rawRegisteredUnder || '').trim().toLowerCase();
+  if (!lower) return null;
+  return (
+    registrationTypes.find((item) =>
+      [item.label, item.code, ...(item.aliases || [])].some((name) => name.toLowerCase() === lower)
+    ) || null
   );
-  if (matched) return matched;
+}
 
-  // Fallback inference if configured/custom act names include MCA Companies Act terms
+/** An Act that is no longer in the list stays valid on the FPO that already has it. */
+function keepStoredRegistrationType(label) {
   const requiresCin =
-    /companies act|producer company|section 8/i.test(cleaned) && !/cooperative|society|trust/i.test(cleaned);
-  return {
-    code: cleaned.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, ''),
-    label: cleaned,
-    idType: requiresCin ? 'CIN' : 'REG_NO',
-    active: true,
-    isCustom: true,
-  };
+    /companies act|producer company|section 8/i.test(label) && !/cooperative|society|trust/i.test(label);
+  return { label, idType: requiresCin ? 'CIN' : 'REG_NO' };
 }
 
 export function formatFpoCodeFromSequence(seq) {
@@ -239,6 +203,10 @@ export function formatFpoListDto(doc) {
     registeredAddress: doc.registeredAddress,
     officeAddress: doc.officeAddress,
     communicationAddress: doc.communicationAddress,
+    country: doc.country || '',
+    state: doc.state || '',
+    district: doc.district || '',
+    pinCode: doc.pinCode || '',
     mobile: doc.mobile,
     officialEmail: doc.officialEmail,
     logo: doc.logo || null,
@@ -269,6 +237,10 @@ export function formatFpoDetailDto(doc) {
     registeredAddress: doc.registeredAddress,
     officeAddress: doc.officeAddress,
     communicationAddress: doc.communicationAddress,
+    country: doc.country || '',
+    state: doc.state || '',
+    district: doc.district || '',
+    pinCode: doc.pinCode || '',
     mobile: doc.mobile,
     officialEmail: doc.officialEmail,
     personalEmail: doc.personalEmail || '',
@@ -300,9 +272,14 @@ async function validateAndNormalizeFpoPayload(rawInput, { isEdit = false, existi
   }
 
   const rawRegisteredUnder = String(input.registeredUnder ?? existingDoc?.registeredUnder ?? '').trim();
-  const regTypeSpec = resolveRegistrationTypeSpec(rawRegisteredUnder, registrationTypes);
-  if (!rawRegisteredUnder || !regTypeSpec) {
+  let regTypeSpec = resolveRegistrationTypeSpec(rawRegisteredUnder, registrationTypes);
+  if (!regTypeSpec && isEdit && rawRegisteredUnder && rawRegisteredUnder === existingDoc?.registeredUnder) {
+    regTypeSpec = keepStoredRegistrationType(rawRegisteredUnder);
+  }
+  if (!rawRegisteredUnder) {
     fieldErrors.registeredUnder = 'Registered Under type is required.';
+  } else if (!regTypeSpec) {
+    fieldErrors.registeredUnder = `Registered Under must be one of: ${registrationTypes.map((t) => t.label).join(', ')}.`;
   }
 
   const rawDate = input.dateOfIncorporation ?? existingDoc?.dateOfIncorporation;
@@ -441,6 +418,23 @@ async function validateAndNormalizeFpoPayload(rawInput, { isEdit = false, existi
     fieldErrors.communicationAddress = 'Communication Address must be between 5 and 500 characters.';
   }
 
+  const location = {};
+  for (const [key, label] of [['country', 'Country'], ['state', 'State Name'], ['district', 'District']]) {
+    location[key] = String(input[key] ?? existingDoc?.[key] ?? '').trim().replace(/\s+/g, ' ');
+    if (!location[key]) fieldErrors[key] = `${label} is required.`;
+    else if (location[key].length > 100) fieldErrors[key] = `${label} cannot exceed 100 characters.`;
+  }
+
+  const pinCode = String(input.pinCode ?? existingDoc?.pinCode ?? '').trim();
+  const isIndia = location.country.toLowerCase() === 'india';
+  if (!pinCode) {
+    fieldErrors.pinCode = 'Pin Code is required.';
+  } else if (isIndia ? !INDIAN_PIN_REGEX.test(pinCode) : !GENERIC_PIN_REGEX.test(pinCode)) {
+    fieldErrors.pinCode = isIndia
+      ? 'Pin Code must be a valid 6-digit Indian PIN code (e.g. 466001).'
+      : 'Pin Code must be 3 to 12 alphanumeric characters.';
+  }
+
   const mobile = normalizeMobileInput(input.mobile ?? existingDoc?.mobile ?? '');
   if (!mobile) {
     fieldErrors.mobile = 'Mobile No. is required.';
@@ -505,6 +499,10 @@ async function validateAndNormalizeFpoPayload(rawInput, { isEdit = false, existi
     registeredAddress,
     officeAddress,
     communicationAddress,
+    country: location.country,
+    state: location.state,
+    district: location.district,
+    pinCode,
     mobile,
     officialEmail: officialEmailCheck.normalized,
     personalEmail: normalizedPersonalEmail,
@@ -805,6 +803,10 @@ export async function updateFpo(
   existing.registeredAddress = validated.registeredAddress;
   existing.officeAddress = validated.officeAddress;
   existing.communicationAddress = validated.communicationAddress;
+  existing.country = validated.country;
+  existing.state = validated.state;
+  existing.district = validated.district;
+  existing.pinCode = validated.pinCode;
   existing.mobile = validated.mobile;
   existing.officialEmail = validated.officialEmail;
   existing.personalEmail = validated.personalEmail;

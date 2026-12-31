@@ -86,7 +86,8 @@ describe('MPWPCL ERP – FPO Master Phase 1 Client Verification', () => {
               onClose: () => {},
               onSuccess: () => {},
               registrationTypes: [
-                { code: 'PRODUCER_COMPANY_2013', label: 'Producer Company (Companies Act, 2013)', idType: 'CIN', active: true },
+                { code: 'PRODUCER_COMPANY_ACT', label: 'Producer Company Act', idType: 'CIN', active: true },
+                { code: 'COOPERATIVE_SOCIETY_ACT', label: 'Cooperative Society Act', idType: 'REG_NO', active: true },
               ],
             })
           )
@@ -115,6 +116,10 @@ describe('MPWPCL ERP – FPO Master Phase 1 Client Verification', () => {
                 registeredAddress: 'Reg Addr',
                 officeAddress: 'Off Addr',
                 communicationAddress: 'Comm Addr',
+                country: 'India',
+                state: 'Madhya Pradesh',
+                district: 'Sehore',
+                pinCode: '466001',
                 mobile: '9826011223',
                 officialEmail: 'test@fpo.org',
                 status: 'active',
@@ -132,6 +137,9 @@ describe('MPWPCL ERP – FPO Master Phase 1 Client Verification', () => {
       assert.ok(modalHtml.includes('Registered Address'));
       assert.ok(modalHtml.includes('Office Address'));
       assert.ok(modalHtml.includes('Communication Address'));
+      for (const id of ['fpoCountrySelect', 'fpoStateInput', 'fpoDistrictInput', 'fpoPinCodeInput']) assert.ok(modalHtml.includes(`id="${id}"`), id);
+      assert.ok(modalHtml.includes('Cooperative Society Act'));
+      assert.ok(detailsHtml.includes('466001') && detailsHtml.includes('Madhya Pradesh'));
       assert.ok(detailsHtml.includes('FPO-001'));
       assert.ok(detailsHtml.includes('SSR Preview FPO'));
     } finally {

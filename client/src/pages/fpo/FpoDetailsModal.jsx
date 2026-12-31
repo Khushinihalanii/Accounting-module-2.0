@@ -189,6 +189,10 @@ export default function FpoDetailsModal({
                 <DetailItem label="Communication Address" value={record.communicationAddress} />
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.9rem 1.2rem' }}>
+                <DetailItem label="Country" value={record.country} />
+                <DetailItem label="State Name" value={record.state} />
+                <DetailItem label="District" value={record.district} />
+                <DetailItem label="Pin Code" value={record.pinCode} />
                 <DetailItem label="Mobile No." value={record.mobile} />
                 <DetailItem label="Official Email" value={record.officialEmail} />
                 <DetailItem label="Personal Email" value={record.personalEmail || '—'} />

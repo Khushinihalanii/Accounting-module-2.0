@@ -139,6 +139,12 @@ const fpoSchema = new mongoose.Schema(
       trim: true,
       maxlength: [500, 'Communication Address cannot exceed 500 characters'],
     },
+    // Mandatory in the form (fpoService). Not required here, because FPOs saved before these fields
+    // existed must still allow a status change.
+    country: { type: String, trim: true, default: '', maxlength: [100, 'Country cannot exceed 100 characters'] },
+    state: { type: String, trim: true, default: '', maxlength: [100, 'State Name cannot exceed 100 characters'] },
+    district: { type: String, trim: true, default: '', maxlength: [100, 'District cannot exceed 100 characters'] },
+    pinCode: { type: String, trim: true, default: '', maxlength: [12, 'Pin Code cannot exceed 12 characters'] },
     mobile: {
       type: String,
       required: [true, 'Mobile No. is required'],

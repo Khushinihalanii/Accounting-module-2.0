@@ -259,7 +259,10 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
       .get('/api/fpos/config')
       .set('Authorization', `Bearer ${fpoOperatorToken}`);
     assert.equal(configRes.status, 200);
-    assert.ok(configRes.body.data.registrationTypes.length >= 4);
+    assert.deepEqual(
+      configRes.body.data.registrationTypes.map((t) => t.label),
+      ['Producer Company Act', 'Cooperative Society Act']
+    );
 
     const nextCodeRes = await request(app)
       .get('/api/fpos/next-code')
@@ -292,6 +295,10 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
         registeredAddress: 'Plot 12, Krishi Upaj Mandi Road, Sehore, MP 466001',
         officeAddress: '2nd Floor, Kisan Bhawan, Arera Colony, Bhopal, MP 462016',
         communicationAddress: 'PO Box 44, Habibganj Post Office, Bhopal, MP 462016',
+        country: 'India',
+        state: 'Madhya Pradesh',
+        district: 'Sehore',
+        pinCode: '466001',
         mobile: '+91 9826011223',
         officialEmail: 'Office@NarmadaFPO.org',
         personalEmail: 'director.narmada@gmail.com',
@@ -307,6 +314,9 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     assert.equal(fpo.tan, 'BPLN12345A');
     assert.equal(fpo.officialEmail, 'office@narmadafpo.org');
     assert.equal(fpo.mobile, '9826011223');
+    // The name used before the list was reduced is saved as the new one
+    assert.equal(fpo.registeredUnder, 'Producer Company Act');
+    assert.deepEqual([fpo.country, fpo.state, fpo.district, fpo.pinCode], ['India', 'Madhya Pradesh', 'Sehore', '466001']);
     assert.notEqual(fpo.registeredAddress, fpo.officeAddress);
     assert.notEqual(fpo.officeAddress, fpo.communicationAddress);
 
@@ -338,6 +348,10 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
       registeredAddress: 'Reg Street 10, Vidisha',
       officeAddress: 'Office Complex 22, Vidisha',
       communicationAddress: 'Post Box 5, Vidisha',
+      country: 'India',
+      state: 'Madhya Pradesh',
+      district: 'Sehore',
+      pinCode: '466001',
       mobile: '9826099887',
       officialEmail: 'contact@vidishafpo.in',
     };
@@ -404,7 +418,20 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
       });
     assert.equal(badCinForCompany.status, 400);
 
-    // Valid Cooperative Societies Act non-CIN registration succeeds
+    // Country, State, District and Pin Code are mandatory; only the two listed Acts are accepted
+    for (const [field, value] of [
+      ['country', ''], ['state', ' '], ['district', undefined], ['pinCode', ''], ['pinCode', '46600'], ['pinCode', '066001'],
+      ['registeredUnder', 'Societies Registration Act, 1860'], ['registeredUnder', 'Section 8 Company (Companies Act, 2013)'],
+    ]) {
+      const res = await request(app)
+        .post('/api/fpos')
+        .set('Authorization', `Bearer ${fpoOperatorToken}`)
+        .send({ ...baseValid, [field]: value });
+      assert.equal(res.status, 400, `${field}=${value}`);
+      assert.ok(JSON.stringify(res.body).includes(`"${field}"`), JSON.stringify(res.body));
+    }
+
+    // Valid Cooperative Society Act non-CIN registration succeeds
     const validCoop = await request(app)
       .post('/api/fpos')
       .set('Authorization', `Bearer ${fpoOperatorToken}`)
@@ -416,7 +443,7 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
   test('8. Duplicate Prevention & Migration Code Preservation – Duplicate FPO Code, CIN/Reg No., and PAN rejected; migrated gap preserved', async () => {
     const dupBase = {
       fpoName: 'Duplicate Check FPO Ltd',
-      registeredUnder: 'Societies Registration Act, 1860',
+      registeredUnder: 'Cooperative Society Act',
       dateOfIncorporation: '2020-05-01',
       cinOrRegNo: 'SOC/MP/2020/7777',
       faceValuePerShare: 50,
@@ -425,6 +452,10 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
       registeredAddress: 'Address 1, Sehore',
       officeAddress: 'Address 2, Sehore',
       communicationAddress: 'Address 3, Sehore',
+      country: 'India',
+      state: 'Madhya Pradesh',
+      district: 'Sehore',
+      pinCode: '466001',
       mobile: '9826055443',
       officialEmail: 'dup@fpo.org',
     };
@@ -535,6 +566,29 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
     assert.ok(deactAudit && reactAudit);
   });
 
+  test('11b. FPOs saved before the location fields existed keep working', async () => {
+    const auth = (r) => r.set('Authorization', `Bearer ${fpoOperatorToken}`);
+    const { insertedId } = await Fpo.collection.insertOne({
+      fpoCode: 'FPO-OLD1', fpoName: 'Old Record FPO', registeredUnder: 'Societies Registration Act, 1860',
+      dateOfIncorporation: new Date('2020-01-01'), cinOrRegNo: 'OLD/REG/1', faceValuePerShare: 10, pan: 'AABCO1234A', tan: 'BPLO12345A',
+      registeredAddress: 'Old Address', officeAddress: 'Old Address', communicationAddress: 'Old Address',
+      mobile: '9826011999', officialEmail: 'old@fpotest.in', status: 'active', company: null,
+    });
+    for (const status of ['inactive', 'active']) {
+      assert.equal((await auth(request(app).patch(`/api/fpos/${insertedId}/status`)).send({ status })).status, 200);
+    }
+    assert.equal((await auth(request(app).get(`/api/fpos/${insertedId}`))).body.data.fpo.pinCode, '');
+    assert.equal((await auth(request(app).put(`/api/fpos/${insertedId}`)).send({ fpoName: 'Old Record FPO 2' })).status, 400);
+
+    const location = { country: 'India', state: 'Madhya Pradesh', district: 'Betul', pinCode: '460001' };
+    const kept = await auth(request(app).put(`/api/fpos/${insertedId}`)).send(location);
+    assert.equal(kept.status, 200, JSON.stringify(kept.body));
+    assert.deepEqual([kept.body.data.fpo.registeredUnder, kept.body.data.fpo.district], ['Societies Registration Act, 1860', 'Betul']);
+    const moved = await auth(request(app).put(`/api/fpos/${insertedId}`)).send({ registeredUnder: 'Cooperative Society Act' });
+    assert.equal(moved.body.data.fpo.registeredUnder, 'Cooperative Society Act');
+    await Fpo.collection.deleteOne({ _id: insertedId });
+  });
+
   test('12 & 14. RBAC Authorization, Cross-Company Isolation & Error Handling', async () => {
     // 401 unauthenticated
     const unauthRes = await request(app).get('/api/fpos');
@@ -590,6 +644,10 @@ describe('MPWPCL ERP – FPO Module Phase 1 (FPO Profile / Master)', () => {
         registeredAddress: 'Alpha Reg Address',
         officeAddress: 'Alpha Office Address',
         communicationAddress: 'Alpha Comm Address',
+        country: 'India',
+        state: 'Madhya Pradesh',
+        district: 'Sehore',
+        pinCode: '466001',
         mobile: '9826012345',
         officialEmail: 'alpha.fpo@fpotest.in',
       });

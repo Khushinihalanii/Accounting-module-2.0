@@ -15,7 +15,7 @@ const TEST_DB_URI = process.env.MONGODB_URI_TEST || 'mongodb://127.0.0.1:27017/f
 
 const fpoInput = (n, extra = {}) => ({
   fpoName: `Link Test FPO ${n}`,
-  registeredUnder: 'Cooperative Societies Act',
+  registeredUnder: 'Cooperative Society Act',
   dateOfIncorporation: '2021-06-15',
   cinOrRegNo: `LINK/COOP/2021/${n}`,
   faceValuePerShare: 10,
@@ -24,6 +24,10 @@ const fpoInput = (n, extra = {}) => ({
   registeredAddress: `Registered Road ${n}, Bhopal`,
   officeAddress: `Office Road ${n}, Bhopal`,
   communicationAddress: `Post Road ${n}, Bhopal`,
+  country: 'India',
+  state: 'Madhya Pradesh',
+  district: 'Sehore',
+  pinCode: '466001',
   mobile: `98765${40000 + n}`,
   officialEmail: `fpo${n}@linktest.org`,
   ...extra,
@@ -154,7 +158,7 @@ describe('Branch creation uses the FPO Master', () => {
     assert.equal(String(saved.company), String(companyA._id));
     assert.deepEqual(
       [saved.fpoCode, saved.fpoName, saved.registeredUnder, saved.dateOfIncorporation.toISOString().slice(0, 10), saved.cinNumber],
-      [full.fpoCode, 'Link Test FPO 11', 'Cooperative Societies Act', '2021-06-15', 'LINK/COOP/2021/11']
+      [full.fpoCode, 'Link Test FPO 11', 'Cooperative Society Act', '2021-06-15', 'LINK/COOP/2021/11']
     );
     assert.deepEqual(
       [saved.pan, saved.tanNumber, saved.gstin, saved.gstRegistrationType, saved.stateCode],

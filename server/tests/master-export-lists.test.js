@@ -137,11 +137,13 @@ describe('Master lists read page by page for Export CSV', () => {
     const dto = formatFpoListDto({
       fpoCode: 'FPO-001', fpoName: 'Test FPO', pan: 'AAACV1001A', pfRegistrationCode: 'PF1', esicRegistrationCode: 'ES1',
       professionalTaxNo: 'PT1', registeredAddress: 'R', officeAddress: 'O', communicationAddress: 'C',
+      country: 'India', state: 'Madhya Pradesh', district: 'Sehore', pinCode: '466001',
     });
     assert.deepEqual(
       [dto.pfRegistrationCode, dto.esicRegistrationCode, dto.professionalTaxNo, dto.registeredAddress, dto.officeAddress, dto.communicationAddress],
       ['PF1', 'ES1', 'PT1', 'R', 'O', 'C']
     );
+    assert.deepEqual([dto.country, dto.state, dto.district, dto.pinCode], ['India', 'Madhya Pradesh', 'Sehore', '466001']);
     assert.equal(dto.pan, undefined);
     assert.ok(!JSON.stringify(dto).includes('AAACV1001A'));
   });

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   ShieldCheck,
@@ -21,6 +21,7 @@ import {
   uploadFpoLogo,
 } from '../../api/fpos.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
+import { getCountryOptions, getStateOptions, getDistrictOptions } from '../../utils/geoMaster.js';
 
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg']);
@@ -28,6 +29,8 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const TAN_REGEX = /^[A-Z]{4}[0-9]{5}[A-Z]$/;
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const CIN_REGEX = /^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$/;
+const INDIAN_PIN_REGEX = /^[1-9][0-9]{5}$/;
+const GENERIC_PIN_REGEX = /^[A-Za-z0-9\-\s]{3,12}$/;
 const MOBILE_REGEX = /^[6-9]\d{9}$/;
 const EMAIL_REGEX = /^[a-zA-Z0-9](?:[a-zA-Z0-9._%+-]{0,62}[a-zA-Z0-9])?@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,24}$/;
 
@@ -47,6 +50,10 @@ const EMPTY_FORM = {
   registeredAddress: '',
   officeAddress: '',
   communicationAddress: '',
+  country: 'India',
+  state: '',
+  district: '',
+  pinCode: '',
   mobile: '',
   officialEmail: '',
   personalEmail: '',
@@ -59,6 +66,22 @@ function toDateInputValue(rawDate) {
   const d = new Date(rawDate);
   if (Number.isNaN(d.getTime())) return '';
   return d.toISOString().slice(0, 10);
+}
+
+/** Finds the option for a saved value, also when it was saved under an earlier name. */
+function findRegistrationType(value, registrationTypes) {
+  const clean = String(value || '').trim().toLowerCase();
+  if (!clean) return null;
+  return (
+    registrationTypes.find((item) =>
+      [item.label, item.code, ...(item.aliases || [])].some((name) => String(name || '').toLowerCase() === clean)
+    ) || null
+  );
+}
+
+/** Keeps a saved value selectable when its spelling is not in the list. */
+function withSavedValue(options, value) {
+  return value && !options.includes(value) ? [value, ...options] : options;
 }
 
 const sectionHeaderStyle = {
@@ -100,7 +123,13 @@ export default function FpoFormModal({
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [localLogoBlobUrl, setLocalLogoBlobUrl] = useState('');
+  const [previousRegisteredUnder, setPreviousRegisteredUnder] = useState('');
   const fileInputRef = useRef(null);
+
+  const countryOptions = useMemo(() => withSavedValue(getCountryOptions(), form.country), [form.country]);
+  const stateOptions = useMemo(() => getStateOptions(form.country), [form.country]);
+  const districtOptions = useMemo(() => getDistrictOptions(form.country, form.state), [form.country, form.state]);
+  const isIndia = form.country.trim().toLowerCase() === 'india';
 
   useEffect(() => {
     return () => {
@@ -113,6 +142,7 @@ export default function FpoFormModal({
     let active = true;
     setErrors({});
     setSubmitError('');
+    setPreviousRegisteredUnder('');
 
     if (localLogoBlobUrl) {
       URL.revokeObjectURL(localLogoBlobUrl);
@@ -125,10 +155,14 @@ export default function FpoFormModal({
         .then((res) => {
           if (!active) return;
           const doc = res?.fpo || editingFpo;
+          const savedAct = doc.registeredUnder || '';
+          const regType = findRegistrationType(savedAct, registrationTypes);
+          // An Act that is no longer offered has to be chosen again; show what was saved.
+          if (savedAct && !regType && registrationTypes.length > 0) setPreviousRegisteredUnder(savedAct);
           setForm({
             fpoCode: doc.fpoCode || '',
             fpoName: doc.fpoName || '',
-            registeredUnder: doc.registeredUnder || (registrationTypes[0]?.label || ''),
+            registeredUnder: regType?.label || (registrationTypes.length === 0 ? savedAct : ''),
             dateOfIncorporation: toDateInputValue(doc.dateOfIncorporation),
             cinOrRegNo: doc.cinOrRegNo || '',
             faceValuePerShare:
@@ -144,6 +178,10 @@ export default function FpoFormModal({
             registeredAddress: doc.registeredAddress || '',
             officeAddress: doc.officeAddress || '',
             communicationAddress: doc.communicationAddress || '',
+            country: doc.country || 'India',
+            state: doc.state || '',
+            district: doc.district || '',
+            pinCode: doc.pinCode || '',
             mobile: doc.mobile || '',
             officialEmail: doc.officialEmail || '',
             personalEmail: doc.personalEmail || '',
@@ -183,9 +221,7 @@ export default function FpoFormModal({
     };
   }, [isOpen, isEditing, fpoId, registrationTypes]);
 
-  const selectedRegSpec = registrationTypes.find(
-    (item) => item.label === form.registeredUnder || item.code === form.registeredUnder
-  );
+  const selectedRegSpec = findRegistrationType(form.registeredUnder, registrationTypes);
   const expectsCin =
     selectedRegSpec?.idType === 'CIN' ||
     (/companies act|producer company|section 8/i.test(form.registeredUnder || '') &&
@@ -200,6 +236,16 @@ export default function FpoFormModal({
         return next;
       });
     }
+    if (submitError) setSubmitError('');
+  };
+
+  const setLocation = (changes) => {
+    setForm((prev) => ({ ...prev, ...changes }));
+    setErrors((prev) => {
+      const next = { ...prev };
+      for (const key of Object.keys(changes)) delete next[key];
+      return next;
+    });
     if (submitError) setSubmitError('');
   };
 
@@ -332,6 +378,18 @@ export default function FpoFormModal({
       nextErrors.communicationAddress = 'Communication Address is required (min 5 characters).';
     }
 
+    if (!form.country.trim()) nextErrors.country = 'Country is required.';
+    if (!form.state.trim()) nextErrors.state = 'State Name is required.';
+    if (!form.district.trim()) nextErrors.district = 'District is required.';
+    const pinCode = form.pinCode.trim();
+    if (!pinCode) {
+      nextErrors.pinCode = 'Pin Code is required.';
+    } else if (isIndia ? !INDIAN_PIN_REGEX.test(pinCode) : !GENERIC_PIN_REGEX.test(pinCode)) {
+      nextErrors.pinCode = isIndia
+        ? 'Enter a valid 6-digit Pin Code (e.g. 466001).'
+        : 'Enter a valid postal code (3 to 12 letters or digits).';
+    }
+
     const cleanMobile = form.mobile.trim().replace(/[\s\-()]/g, '').replace(/^(?:\+?91|0)/, '');
     if (!cleanMobile) {
       nextErrors.mobile = 'Mobile No. is required.';
@@ -382,6 +440,10 @@ export default function FpoFormModal({
       registeredAddress: form.registeredAddress.trim(),
       officeAddress: form.officeAddress.trim(),
       communicationAddress: form.communicationAddress.trim(),
+      country: form.country.trim(),
+      state: form.state.trim(),
+      district: form.district.trim(),
+      pinCode: form.pinCode.trim(),
       mobile: form.mobile.trim().replace(/[\s\-()]/g, '').replace(/^(?:\+?91|0)/, ''),
       officialEmail: form.officialEmail.trim().toLowerCase(),
       personalEmail: form.personalEmail.trim().toLowerCase(),
@@ -483,11 +545,15 @@ export default function FpoFormModal({
                           {rt.label}
                         </option>
                       ))}
-                      {form.registeredUnder &&
-                        !registrationTypes.some((rt) => rt.label === form.registeredUnder) && (
-                          <option value={form.registeredUnder}>{form.registeredUnder}</option>
-                        )}
+                      {form.registeredUnder && registrationTypes.length === 0 && (
+                        <option value={form.registeredUnder}>{form.registeredUnder}</option>
+                      )}
                     </select>
+                    {previousRegisteredUnder && (
+                      <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: '0.2rem' }}>
+                        Saved earlier as “{previousRegisteredUnder}”. Please select one of the options above.
+                      </div>
+                    )}
                     {renderFieldError('registeredUnder')}
                   </div>
 
@@ -748,6 +814,96 @@ export default function FpoFormModal({
                       maxLength={500}
                     />
                     {renderFieldError('communicationAddress')}
+                  </div>
+
+                  <div style={{ ...grid2Style, gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label required" htmlFor="fpoCountrySelect">
+                        Country
+                      </label>
+                      <select
+                        id="fpoCountrySelect"
+                        className={`form-input${errors.country ? ' input-error' : ''}`}
+                        value={form.country}
+                        onChange={(e) => setLocation({ country: e.target.value, state: '', district: '', pinCode: '' })}
+                      >
+                        <option value="">Select Country</option>
+                        {countryOptions.map((name) => (
+                          <option key={name} value={name}>{name}</option>
+                        ))}
+                      </select>
+                      {renderFieldError('country')}
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label required" htmlFor="fpoStateInput">
+                        State Name
+                      </label>
+                      {stateOptions.length > 0 ? (
+                        <select
+                          id="fpoStateInput"
+                          className={`form-input${errors.state ? ' input-error' : ''}`}
+                          value={form.state}
+                          onChange={(e) => setLocation({ state: e.target.value, district: '' })}
+                        >
+                          <option value="">Select State</option>
+                          {withSavedValue(stateOptions, form.state).map((name) => (
+                            <option key={name} value={name}>{name}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          id="fpoStateInput"
+                          type="text"
+                          className={`form-input${errors.state ? ' input-error' : ''}`}
+                          value={form.state}
+                          onChange={(e) => setLocation({ state: e.target.value })}
+                          placeholder="Enter State Name"
+                          maxLength={100}
+                        />
+                      )}
+                      {renderFieldError('state')}
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label required" htmlFor="fpoDistrictInput">
+                        District
+                      </label>
+                      <input
+                        id="fpoDistrictInput"
+                        type="text"
+                        list="fpo-district-options"
+                        className={`form-input${errors.district ? ' input-error' : ''}`}
+                        value={form.district}
+                        onChange={(e) => setLocation({ district: e.target.value })}
+                        placeholder="Select or enter District"
+                        maxLength={100}
+                      />
+                      <datalist id="fpo-district-options">
+                        {districtOptions.map((name) => (
+                          <option key={name} value={name} />
+                        ))}
+                      </datalist>
+                      {renderFieldError('district')}
+                    </div>
+
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label required" htmlFor="fpoPinCodeInput">
+                        Pin Code
+                      </label>
+                      <input
+                        id="fpoPinCodeInput"
+                        type="text"
+                        inputMode={isIndia ? 'numeric' : 'text'}
+                        className={`form-input${errors.pinCode ? ' input-error' : ''}`}
+                        value={form.pinCode}
+                        onChange={(e) =>
+                          setLocation({ pinCode: isIndia ? e.target.value.replace(/\D/g, '').slice(0, 6) : e.target.value.slice(0, 12) })
+                        }
+                        placeholder={isIndia ? '6-digit Pin Code' : 'Postal code'}
+                      />
+                      {renderFieldError('pinCode')}
+                    </div>
                   </div>
 
                   <div style={grid2Style}>
