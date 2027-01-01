@@ -6,6 +6,12 @@ import AuditLog from '../models/AuditLog.js';
 const COUNTER_ID = 'village_master_code';
 const INDIAN_PIN_REGEX = /^[1-9][0-9]{5}$/;
 const GENERIC_PIN_REGEX = /^[A-Za-z0-9\-\s]{3,12}$/;
+const MAX_QUANTITY = 999999999;
+const QUANTITY_FIELDS = [
+  { key: 'noOfMember', label: 'No. Of Member', whole: true },
+  { key: 'totalProductionSpaceSqFt', label: 'Total Production Space (Sq. Ft.)', whole: false },
+  { key: 'totalPlacementCapacityBirds', label: 'Total Placement Capacity (Birds)', whole: true },
+];
 
 export class VillageMasterError extends Error {
   constructor(message, code = 'VILLAGE_MASTER_ERROR', statusCode = 400, details = null) {
@@ -45,6 +51,7 @@ function toDto(doc) {
     spAssigned: obj.spAssigned || '',
     noOfMember: Number(obj.noOfMember || 0),
     totalProductionSpaceSqFt: Number(obj.totalProductionSpaceSqFt || 0),
+    totalPlacementCapacityBirds: Number(obj.totalPlacementCapacityBirds || 0),
     status: obj.status || 'active',
     companyId: obj.companyId ? String(obj.companyId) : null,
     createdBy: obj.createdBy ? String(obj.createdBy) : null,
@@ -125,6 +132,20 @@ function validateAndSanitizePayload(payload = {}, { isUpdate = false } = {}) {
     errors.fpoCode = 'Selected FPO reference is invalid.';
   }
 
+  const spAssigned = String(payload.spAssigned ?? '').trim().replace(/\s+/g, ' ');
+  if (spAssigned.length > 150) errors.spAssigned = 'SP Assigned cannot exceed 150 characters.';
+
+  // Optional: an empty value is saved as 0
+  const quantities = {};
+  for (const { key, label, whole } of QUANTITY_FIELDS) {
+    const value = Number(String(payload[key] ?? '').trim());
+    if (!Number.isFinite(value) || value < 0 || value > MAX_QUANTITY || (whole && !Number.isInteger(value))) {
+      errors[key] = `${label} must be a ${whole ? 'whole ' : ''}number between 0 and ${MAX_QUANTITY}.`;
+    } else {
+      quantities[key] = Math.round(value * 100) / 100;
+    }
+  }
+
   if (Object.keys(errors).length > 0) {
     const firstMsg = Object.values(errors)[0];
     throw new VillageMasterError(firstMsg, 'VALIDATION_ERROR', 400, { fieldErrors: errors });
@@ -140,6 +161,8 @@ function validateAndSanitizePayload(payload = {}, { isUpdate = false } = {}) {
     pinCode,
     fpoId: fpoIdRaw || null,
     fpoCode: fpoCodeRaw || null,
+    spAssigned,
+    ...quantities,
   };
 }
 
@@ -356,9 +379,10 @@ export async function createVillageMaster(payload, { actorUserId, ipAddress, com
       fpoId: fpo._id,
       fpoCode: fpo.fpoCode,
       fpoName: fpo.fpoName,
-      spAssigned: '',
-      noOfMember: 0,
-      totalProductionSpaceSqFt: 0,
+      spAssigned: fields.spAssigned,
+      noOfMember: fields.noOfMember,
+      totalProductionSpaceSqFt: fields.totalProductionSpaceSqFt,
+      totalPlacementCapacityBirds: fields.totalPlacementCapacityBirds,
       status: 'active',
       companyId: companyId && mongoose.Types.ObjectId.isValid(companyId) ? companyId : null,
       createdBy: actorUserId || null,
@@ -408,6 +432,10 @@ export async function updateVillageMaster(id, payload, { actorUserId, ipAddress,
       pinCode: payload.pinCode ?? existing.pinCode,
       fpoId: payload.fpoId ?? String(existing.fpoId),
       fpoCode: payload.fpoCode ?? existing.fpoCode,
+      spAssigned: payload.spAssigned ?? existing.spAssigned,
+      noOfMember: payload.noOfMember ?? existing.noOfMember,
+      totalProductionSpaceSqFt: payload.totalProductionSpaceSqFt ?? existing.totalProductionSpaceSqFt,
+      totalPlacementCapacityBirds: payload.totalPlacementCapacityBirds ?? existing.totalPlacementCapacityBirds,
     },
     { isUpdate: true }
   );
@@ -420,7 +448,7 @@ export async function updateVillageMaster(id, payload, { actorUserId, ipAddress,
 
   await assertNoDuplicateVillage(fields, fpo._id, existing._id);
 
-  // Village Code is immutable; auto-filled aggregation fields are preserved safely
+  // Village Code is immutable
   existing.countryName = fields.countryName;
   existing.stateName = fields.stateName;
   existing.district = fields.district;
@@ -431,6 +459,10 @@ export async function updateVillageMaster(id, payload, { actorUserId, ipAddress,
   existing.fpoId = fpo._id;
   existing.fpoCode = fpo.fpoCode;
   existing.fpoName = fpo.fpoName;
+  existing.spAssigned = fields.spAssigned;
+  existing.noOfMember = fields.noOfMember;
+  existing.totalProductionSpaceSqFt = fields.totalProductionSpaceSqFt;
+  existing.totalPlacementCapacityBirds = fields.totalPlacementCapacityBirds;
   existing.updatedBy = actorUserId || existing.updatedBy;
 
   try {

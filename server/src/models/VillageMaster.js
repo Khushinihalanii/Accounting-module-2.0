@@ -117,7 +117,7 @@ const villageMasterSchema = new mongoose.Schema(
       trim: true,
       maxlength: [200, 'FPO Name cannot exceed 200 characters'],
     },
-    // Auto-filled fields (read-only on form; populated from linked Service Provider / Member / Farm modules when available)
+    // Entered by the user in the Village Master form
     spAssigned: {
       type: String,
       trim: true,
@@ -133,6 +133,11 @@ const villageMasterSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: [0, 'Total Production Space (Sq. Ft.) cannot be negative'],
+    },
+    totalPlacementCapacityBirds: {
+      type: Number,
+      default: 0,
+      min: [0, 'Total Placement Capacity (Birds) cannot be negative'],
     },
     status: {
       type: String,

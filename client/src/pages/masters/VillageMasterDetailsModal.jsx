@@ -81,7 +81,7 @@ export default function VillageMasterDetailsModal({ village, onClose }) {
             border: '1px solid #e2e8f0',
             backgroundColor: '#f8fafc',
             display: 'grid',
-            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
             gap: '1rem',
           }}
         >
@@ -90,6 +90,10 @@ export default function VillageMasterDetailsModal({ village, onClose }) {
           <DetailField
             label="Total Production Space (Sq. Ft.)"
             value={String(village.totalProductionSpaceSqFt ?? 0)}
+          />
+          <DetailField
+            label="Total Placement Capacity (Birds)"
+            value={String(village.totalPlacementCapacityBirds ?? 0)}
           />
         </div>
       </div>

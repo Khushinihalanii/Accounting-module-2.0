@@ -425,6 +425,7 @@ export const VILLAGE_MASTER_COLUMNS = [
   ['Service Provider Assigned', (v) => v.spAssigned],
   ['No. of Members', (v) => v.noOfMember ?? 0],
   ['Total Production Space (Sq Ft)', (v) => v.totalProductionSpaceSqFt ?? 0],
+  ['Total Placement Capacity (Birds)', (v) => v.totalPlacementCapacityBirds ?? 0],
   ['Status', (v) => capitalise(v.status)],
 ];
 

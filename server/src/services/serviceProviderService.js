@@ -87,7 +87,7 @@ export async function getServiceProviderOptions(companyId) {
   const [fpos, villages, tdsSections] = await Promise.all([
     Fpo.find({ status: 'active' }).select('_id fpoCode fpoName status').sort({ fpoCode: 1 }).lean(),
     VillageMaster.find({ status: 'active' })
-      .select('_id villageCode villageName fpoId fpoCode fpoName stateName district pinCode noOfMember totalProductionSpaceSqFt')
+      .select('_id villageCode villageName fpoId fpoCode fpoName stateName district pinCode noOfMember totalPlacementCapacityBirds')
       .sort({ villageCode: 1 })
       .lean(),
     TdsConfiguration.find({ company: cId, status: 'active' })
@@ -326,7 +326,7 @@ export async function createServiceProvider(companyId, payload, userId = null) {
         villageName: villageDoc.villageName,
         // Computed strictly from actual linked DB records (never accept frontend values)
         membersAssigned: Number(villageDoc.noOfMember || 0),
-        totalPlacementCapacity: Number(villageDoc.totalProductionSpaceSqFt || 0),
+        totalPlacementCapacity: Number(villageDoc.totalPlacementCapacityBirds || 0),
         status: 'Active',
         createdBy: userId || null,
         updatedBy: userId || null,
@@ -342,7 +342,7 @@ export async function getServiceProviderById(companyId, id) {
   if (!id || !mongoose.Types.ObjectId.isValid(id)) throw errWithCode('Invalid Service Provider ID.', 'INVALID_ID', 400);
   const doc = await ServiceProviderProfile.findOne({ _id: id, companyId: new mongoose.Types.ObjectId(companyId) })
     .populate('fpoId', 'fpoCode fpoName status')
-    .populate('villageId', 'villageCode villageName district stateName noOfMember totalProductionSpaceSqFt')
+    .populate('villageId', 'villageCode villageName district stateName noOfMember totalPlacementCapacityBirds')
     .populate('createdBy', 'name email')
     .populate('updatedBy', 'name email');
   if (!doc) throw errWithCode('Service Provider Profile not found.', 'NOT_FOUND', 404);
@@ -400,7 +400,7 @@ export async function updateServiceProvider(companyId, id, payload, userId = nul
     villageCode: villageDoc.villageCode,
     villageName: villageDoc.villageName,
     membersAssigned: Number(villageDoc.noOfMember || 0),
-    totalPlacementCapacity: Number(villageDoc.totalProductionSpaceSqFt || 0),
+    totalPlacementCapacity: Number(villageDoc.totalPlacementCapacityBirds || 0),
     updatedBy: userId || existing.updatedBy,
   });
   await existing.save();

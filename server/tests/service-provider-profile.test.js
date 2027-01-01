@@ -80,7 +80,7 @@ describe('Service Provider Profile – Backend API, Validation & RBAC', () => {
     ledgerOnlyToken = generateToken({ ...u2.toObject(), roles: [lRole] });
 
     fpo = await Fpo.create({ fpoCode: 'FPO-SP-1', fpoName: 'SP Test FPO', registeredUnder: 'Companies Act, 2013', dateOfIncorporation: new Date('2023-01-01'), cinOrRegNo: 'U01400MP2023PTC077771', faceValuePerShare: 10, pan: 'AABCP1234A', tan: 'BPLP12345A', registeredAddress: 'Main', officeAddress: 'Main', communicationAddress: 'Main', country: 'India', state: 'Madhya Pradesh', district: 'Sagar', pinCode: '470226', mobile: '9800002222', officialEmail: 'fposp@fids.local', status: 'active' });
-    village = await VillageMaster.create({ villageCode: 'VIL-0101', countryName: 'India', stateName: 'Madhya Pradesh', district: 'Sagar', tehsilName: 'Deori', blockName: 'Deori', villageName: 'Harrai', pinCode: '470226', fpoId: fpo._id, fpoCode: fpo.fpoCode, fpoName: fpo.fpoName, noOfMember: 12, totalProductionSpaceSqFt: 4800, status: 'active' });
+    village = await VillageMaster.create({ villageCode: 'VIL-0101', countryName: 'India', stateName: 'Madhya Pradesh', district: 'Sagar', tehsilName: 'Deori', blockName: 'Deori', villageName: 'Harrai', pinCode: '470226', fpoId: fpo._id, fpoCode: fpo.fpoCode, fpoName: fpo.fpoName, noOfMember: 12, totalProductionSpaceSqFt: 5200, totalPlacementCapacityBirds: 4800, status: 'active' });
 
     const grp = await AccountingGroup.create({ company: company._id, name: 'Sundry Creditors', nature: 'Liabilities', isPrimary: true });
     const ledger = await Ledger.create({ company: company._id, name: 'SP Ledger', group: grp._id, openingBalance: 0, openingBalanceType: 'Cr' });

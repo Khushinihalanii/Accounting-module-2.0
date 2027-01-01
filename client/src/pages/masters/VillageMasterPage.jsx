@@ -318,6 +318,7 @@ export default function VillageMasterPage() {
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'left', whiteSpace: 'nowrap' }}>SP Assigned</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>No. Of Member</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>Total Production Space (Sq. Ft.)</th>
+                    <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>Total Placement Capacity (Birds)</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'center', whiteSpace: 'nowrap' }}>Status</th>
                     <th style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
                   </tr>
@@ -351,6 +352,9 @@ export default function VillageMasterPage() {
                       </td>
                       <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>
                         {v.totalProductionSpaceSqFt ?? 0}
+                      </td>
+                      <td style={{ padding: '0.65rem 0.75rem', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        {v.totalPlacementCapacityBirds ?? 0}
                       </td>
                       <td style={{ padding: '0.65rem 0.75rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
                         <Badge variant={v.status === 'active' ? 'success' : 'secondary'}>

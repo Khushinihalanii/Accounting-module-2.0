@@ -11,6 +11,20 @@ import {
 const INDIAN_PIN_REGEX = /^[1-9][0-9]{5}$/;
 const GENERIC_PIN_REGEX = /^[A-Za-z0-9\-\s]{3,12}$/;
 
+const QUANTITY_FIELDS = [
+  { key: 'noOfMember', label: 'No. Of Member' },
+  { key: 'totalProductionSpaceSqFt', label: 'Total Production Space (Sq. Ft.)', decimals: true },
+  { key: 'totalPlacementCapacityBirds', label: 'Total Placement Capacity (Birds)' },
+];
+
+/** Keeps digits only (and up to two decimals where allowed). */
+function cleanQuantity(value, decimals) {
+  const text = decimals
+    ? (value.replace(/[^\d.]/g, '').match(/^\d*(?:\.\d{0,2})?/) || [''])[0]
+    : value.replace(/\D/g, '');
+  return text.replace(/^0+(?=\d)/, '').slice(0, decimals ? 12 : 9);
+}
+
 const EMPTY_FORM = {
   countryName: 'India',
   stateName: '',
@@ -22,6 +36,10 @@ const EMPTY_FORM = {
   fpoId: '',
   fpoCode: '',
   fpoName: '',
+  spAssigned: '',
+  noOfMember: '',
+  totalProductionSpaceSqFt: '',
+  totalPlacementCapacityBirds: '',
 };
 
 export default function VillageMasterFormModal({ isOpen, onClose, initialData = null, fpos = [], onSaved }) {
@@ -69,6 +87,10 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
         fpoId: initialData.fpoId || '',
         fpoCode: initialData.fpoCode || '',
         fpoName: initialData.fpoName || '',
+        spAssigned: initialData.spAssigned || '',
+        noOfMember: String(initialData.noOfMember ?? 0),
+        totalProductionSpaceSqFt: String(initialData.totalProductionSpaceSqFt ?? 0),
+        totalPlacementCapacityBirds: String(initialData.totalPlacementCapacityBirds ?? 0),
       });
       setPreviewCode(initialData.villageCode || '');
     } else {
@@ -176,6 +198,10 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
         pinCode: form.pinCode.trim(),
         fpoId: form.fpoId,
         fpoCode: form.fpoCode,
+        spAssigned: form.spAssigned.trim(),
+        noOfMember: Number(form.noOfMember || 0),
+        totalProductionSpaceSqFt: Number(form.totalProductionSpaceSqFt || 0),
+        totalPlacementCapacityBirds: Number(form.totalPlacementCapacityBirds || 0),
       };
 
       const res = isEdit
@@ -195,9 +221,10 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
     }
   };
 
-  const spDisplay = isEdit ? (initialData?.spAssigned || '—') : 'Auto-filled';
-  const memberDisplay = isEdit ? String(initialData?.noOfMember ?? 0) : '0';
-  const spaceDisplay = isEdit ? String(initialData?.totalProductionSpaceSqFt ?? 0) : '0';
+  const setValue = (key, value) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    clearFieldError(key);
+  };
 
   return (
     <Modal
@@ -426,7 +453,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
             </div>
           </div>
 
-          {/* Row 5: Auto-Filled Operational Summary Fields */}
+          {/* Row 5: Service Provider, Members & Capacity */}
           <div
             style={{
               marginTop: '1.1rem',
@@ -437,42 +464,41 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
             }}
           >
             <div style={{ fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#64748b', marginBottom: '0.6rem' }}>
-              Auto-Filled Information (Read-Only)
+              Service Provider, Members & Capacity (Optional)
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.9rem' }}>
-              <div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '0.2rem' }}>SP Assigned</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.9rem' }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" htmlFor="vm-spAssigned">SP Assigned</label>
                 <input
+                  id="vm-spAssigned"
                   type="text"
-                  className="form-control"
-                  value={spDisplay}
-                  readOnly
-                  disabled
-                  style={{ backgroundColor: '#ffffff', color: '#475569' }}
+                  className={`form-control ${fieldErrors.spAssigned ? 'is-invalid' : ''}`}
+                  value={form.spAssigned}
+                  onChange={(e) => setValue('spAssigned', e.target.value)}
+                  placeholder="Enter Service Provider name"
+                  maxLength={150}
                 />
+                {fieldErrors.spAssigned && (
+                  <div style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '0.2rem' }}>{fieldErrors.spAssigned}</div>
+                )}
               </div>
-              <div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '0.2rem' }}>No. Of Member</div>
-                <input
-                  type="text"
-                  className="form-control"
-                  value={memberDisplay}
-                  readOnly
-                  disabled
-                  style={{ backgroundColor: '#ffffff', color: '#475569' }}
-                />
-              </div>
-              <div>
-                <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '0.2rem' }}>Total Production Space (Sq. Ft.)</div>
-                <input
-                  type="text"
-                  className="form-control"
-                  value={spaceDisplay}
-                  readOnly
-                  disabled
-                  style={{ backgroundColor: '#ffffff', color: '#475569' }}
-                />
-              </div>
+              {QUANTITY_FIELDS.map(({ key, label, decimals }) => (
+                <div key={key} className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" htmlFor={`vm-${key}`}>{label}</label>
+                  <input
+                    id={`vm-${key}`}
+                    type="text"
+                    inputMode={decimals ? 'decimal' : 'numeric'}
+                    className={`form-control ${fieldErrors[key] ? 'is-invalid' : ''}`}
+                    value={form[key]}
+                    onChange={(e) => setValue(key, cleanQuantity(e.target.value, decimals))}
+                    placeholder="0"
+                  />
+                  {fieldErrors[key] && (
+                    <div style={{ color: '#dc2626', fontSize: '0.75rem', marginTop: '0.2rem' }}>{fieldErrors[key]}</div>
+                  )}
+                </div>
+              ))}
             </div>
           </div>
         </div>

@@ -201,8 +201,39 @@ describe('Village Master (under Master Record) API & RBAC Tests', () => {
     assert.equal(v.fpoName, 'TEST MAHILA MURGI UTPADAK SAMITI');
     assert.equal(v.noOfMember, 0);
     assert.equal(v.totalProductionSpaceSqFt, 0);
+    assert.equal(v.totalPlacementCapacityBirds, 0);
+    assert.equal(v.spAssigned, '');
     assert.equal(v.status, 'active');
     createdVillageId = v.id;
+  });
+
+  test('SP Assigned, members, production space and placement capacity are entered by the user', async () => {
+    const base = {
+      countryName: 'India', stateName: 'Madhya Pradesh', district: 'Sagar', tehsilName: 'Deori', blockName: 'Deori',
+      villageName: 'Capacity Village', pinCode: '470226', fpoId: String(testFpo._id),
+    };
+    const call = (method, path, body) => apiCall(baseUrl, `/api/village-masters${path}`, { method, token: adminToken, body });
+    for (const [field, value] of [
+      ['noOfMember', -1], ['noOfMember', 2.5], ['noOfMember', 'ten'], ['totalProductionSpaceSqFt', -0.5], ['totalProductionSpaceSqFt', { $gt: 0 }],
+      ['totalPlacementCapacityBirds', 10.5], ['totalPlacementCapacityBirds', 1e12], ['spAssigned', 'x'.repeat(151)],
+    ]) {
+      const bad = await call('POST', '', { ...base, [field]: value });
+      assert.equal(bad.status, 400, `${field}=${value}`);
+      assert.ok(bad.json.error.details.fieldErrors[field], field);
+    }
+    const pick = (v) => [v.spAssigned, v.noOfMember, v.totalProductionSpaceSqFt, v.totalPlacementCapacityBirds];
+    const made = await call('POST', '', { ...base, spAssigned: '  Test   Provider ', noOfMember: '25', totalProductionSpaceSqFt: 12500.75, totalPlacementCapacityBirds: 10000 });
+    assert.equal(made.status, 201, JSON.stringify(made.json));
+    const { id } = made.json.data.village;
+    assert.deepEqual(pick(made.json.data.village), ['Test Provider', 25, 12500.75, 10000]);
+
+    const other = await call('PUT', `/${id}`, { pinCode: '470227' });
+    assert.deepEqual(pick(other.json.data.village), ['Test Provider', 25, 12500.75, 10000], 'values that are not sent stay');
+    const cleared = await call('PUT', `/${id}`, { spAssigned: '', noOfMember: '', totalProductionSpaceSqFt: 0, totalPlacementCapacityBirds: 12000 });
+    assert.deepEqual(pick(cleared.json.data.village), ['', 0, 0, 12000]);
+    const read = await call('GET', `/${id}`);
+    assert.deepEqual(pick(read.json.data.village), ['', 0, 0, 12000]);
+    await VillageMaster.deleteOne({ _id: id });
   });
 
   test('Prevents duplicate village creation under same FPO and geography (409)', async () => {

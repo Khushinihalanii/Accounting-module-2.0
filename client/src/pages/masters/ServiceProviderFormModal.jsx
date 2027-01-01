@@ -205,7 +205,7 @@ export default function ServiceProviderFormModal({ isOpen, onClose, companyId, i
       district: v.district || prev.district,
       pinCode: v.pinCode || prev.pinCode,
       membersAssigned: Number(v.noOfMember || 0),
-      totalPlacementCapacity: Number(v.totalProductionSpaceSqFt || 0),
+      totalPlacementCapacity: Number(v.totalPlacementCapacityBirds || 0),
     }));
     setErrors((p) => { const c = { ...p }; delete c.villageCode; delete c.fpoId; return c; });
   };

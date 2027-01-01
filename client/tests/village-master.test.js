@@ -85,6 +85,11 @@ describe('Village Master (under Master Record) Client Verification', () => {
       assert.ok(formHtml.includes('SP Assigned'));
       assert.ok(formHtml.includes('No. Of Member'));
       assert.ok(formHtml.includes('Total Production Space (Sq. Ft.)'));
+      assert.ok(formHtml.includes('Total Placement Capacity (Birds)'));
+      for (const key of ['spAssigned', 'noOfMember', 'totalProductionSpaceSqFt', 'totalPlacementCapacityBirds']) {
+        const field = formHtml.match(new RegExp(`<input[^>]*id="vm-${key}"[^>]*>`))?.[0] || '';
+        assert.ok(field && !/readonly|disabled/i.test(field), `${key} must be editable`);
+      }
 
       const detailsHtml = renderToString(
         React.createElement(VillageMasterDetailsModal, {
@@ -103,12 +108,14 @@ describe('Village Master (under Master Record) Client Verification', () => {
             spAssigned: '',
             noOfMember: 0,
             totalProductionSpaceSqFt: 0,
+            totalPlacementCapacityBirds: 7350,
             status: 'active',
           },
           onClose: () => {},
         })
       );
       assert.ok(detailsHtml.includes('VIL-0007'));
+      assert.ok(detailsHtml.includes('7350'));
       assert.ok(detailsHtml.includes('Bhardbhard Tola'));
     } finally {
       await vite.close();
