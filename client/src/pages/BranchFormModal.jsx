@@ -16,6 +16,15 @@ import {
   mapFpoToBranchFields,
 } from '../utils/branchFpo.js';
 import { getCountryOptions, getStateOptions, getDistrictOptions } from '../utils/geoMaster.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../components/common/StepperForm.jsx';
+
+const BRANCH_STEPS = [
+  { id: 'basic', title: 'Basic & FPO', subtitle: 'Name and FPO profile' },
+  { id: 'statutory', title: 'Statutory', subtitle: 'PAN, GST and PF' },
+  { id: 'address', title: 'Address', subtitle: 'Office and location' },
+  { id: 'contact', title: 'Contact & Logo', subtitle: 'Mobile, email, logo' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 const PIN_REGEX = /^\d{6}$/;
@@ -61,6 +70,21 @@ const INITIAL_FORM = {
   useFpoLogo: true,
 };
 
+const CHECKED_FIELDS = [
+  'name',
+  'fpoId',
+  'officeAddress',
+  'communicationAddress',
+  'country',
+  'state',
+  'district',
+  'pinCode',
+  'mobile',
+  'email',
+  'personalEmail',
+  'gstin',
+];
+
 function SectionHeading({ icon: Icon, title, subtitle }) {
   return (
     <div
@@ -80,6 +104,8 @@ function SectionHeading({ icon: Icon, title, subtitle }) {
   );
 }
 
+const STEP_STYLE = { display: 'flex', flexDirection: 'column', gap: '1.25rem' };
+
 const READONLY_STYLE = {
   backgroundColor: '#f8fafc',
   color: '#334155',
@@ -98,7 +124,6 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
   const [fpoDetailLoading, setFpoDetailLoading] = useState(false);
   const [codeLoading, setCodeLoading] = useState(false);
   const [sameAsOffice, setSameAsOffice] = useState(false);
-  const [touched, setTouched] = useState({});
   const [fieldErrors, setFieldErrors] = useState({});
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -142,7 +167,6 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
     let active = true;
     setError('');
     setFieldErrors({});
-    setTouched({});
     setSameAsOffice(false);
     setFpoList([]);
     setFpoDetailLoading(false);
@@ -289,7 +313,6 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
   };
 
   const handleFieldBlur = (fieldName) => {
-    setTouched((prev) => ({ ...prev, [fieldName]: true }));
     const errMsg = validateSingleField(fieldName, form);
     setFieldErrors((prev) => {
       const next = { ...prev };
@@ -423,29 +446,17 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
     }));
   };
 
-  const validateAll = () => {
-    const requiredFields = [
-      'name',
-      'fpoId',
-      'officeAddress',
-      'communicationAddress',
-      'country',
-      'state',
-      'district',
-      'pinCode',
-      'mobile',
-      'email',
-      'personalEmail',
-      'gstin',
-    ];
+  const collectErrors = () => {
     const nextErrors = {};
-    const nextTouched = { ...touched };
-    for (const f of requiredFields) {
-      nextTouched[f] = true;
+    for (const f of CHECKED_FIELDS) {
       const msg = validateSingleField(f, form);
       if (msg) nextErrors[f] = msg;
     }
-    setTouched(nextTouched);
+    return nextErrors;
+  };
+
+  const validateAll = () => {
+    const nextErrors = collectErrors();
     setFieldErrors(nextErrors);
 
     const firstInvalidKey = Object.keys(nextErrors)[0];
@@ -545,7 +556,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
       title={isEditing ? `Edit Branch Profile — ${branch.code}` : 'Create Branch Profile'}
       maxWidth="880px"
     >
-      <form ref={formRef} onSubmit={handleSubmit} noValidate>
+      <StepperForm formRef={formRef} steps={BRANCH_STEPS} native={false} getErrors={collectErrors} onErrors={setFieldErrors} onSubmit={handleSubmit}>
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', maxHeight: '72vh', overflowY: 'auto' }}>
           {error && (
             <div
@@ -564,6 +575,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
             </div>
           )}
 
+          <FormStep id="basic" style={STEP_STYLE}>
           {/* Section 1: Branch Basic Information */}
           <section>
             <SectionHeading
@@ -701,7 +713,9 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
               </div>
             </div>
           </section>
+          </FormStep>
 
+          <FormStep id="statutory">
           {/* Section 3: Statutory & Registration Details */}
           <section>
             <SectionHeading
@@ -863,7 +877,9 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
               </div>
             </div>
           </section>
+          </FormStep>
 
+          <FormStep id="address">
           {/* Section 4: Address Details */}
           <section>
             <SectionHeading
@@ -1022,7 +1038,9 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
               </div>
             </div>
           </section>
+          </FormStep>
 
+          <FormStep id="contact" style={STEP_STYLE}>
           {/* Section 5: Contact Information */}
           <section>
             <SectionHeading icon={Phone} title="5. Contact Information" />
@@ -1176,6 +1194,7 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
                   <input
                     id="branch-logo-upload"
                     type="file"
+                    data-review-skip
                     accept="image/png,image/jpeg,image/webp"
                     onChange={handleLogoUpload}
                     style={{ display: 'none' }}
@@ -1201,17 +1220,24 @@ export default function BranchFormModal({ isOpen, onClose, companyId, branch, on
               </div>
             </div>
           </section>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         <div className="modal-footer">
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={loading || fpoDetailLoading}>
-            {loading ? <span className="loading-spinner" /> : isEditing ? 'Update Branch Profile' : 'Create Branch'}
-          </button>
+          <StepperActions disabled={loading}>
+            <button type="submit" className="btn btn-primary" disabled={loading || fpoDetailLoading}>
+              {loading ? <span className="loading-spinner" /> : isEditing ? 'Update Branch Profile' : 'Create Branch'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

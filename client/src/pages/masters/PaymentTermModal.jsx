@@ -3,6 +3,14 @@ import Modal from '../../components/common/Modal.jsx';
 import { paymentTermsApi } from '../../api/paymentTerms.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { Clock, ShieldCheck, AlertCircle, Building, Percent } from 'lucide-react';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const PAYMENT_TERM_STEPS = [
+  { id: 'basic', title: 'Term & Credit Days', subtitle: 'Name and due days' },
+  { id: 'rates', title: 'Discount & Interest', subtitle: 'Early, late payment' },
+  { id: 'scope', title: 'Applicability', subtitle: 'Parties, branch, status' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 export default function PaymentTermModal({
   isOpen,
@@ -117,7 +125,8 @@ export default function PaymentTermModal({
       title={isEditing ? `Edit Payment Term: ${term.termCode}` : 'Create Payment Term'}
       maxWidth="680px"
     >
-      <form onSubmit={handleSubmit} style={{ padding: '0.5rem 0' }}>
+      <StepperForm steps={PAYMENT_TERM_STEPS} getErrors={() => (formData.termName.trim() ? {} : { termName: 'Payment term name is required.' })} onSubmit={handleSubmit}>
+        <div className="modal-body">
         {error && (
           <div
             style={{
@@ -137,6 +146,7 @@ export default function PaymentTermModal({
           </div>
         )}
 
+        <FormStep id="basic">
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1rem', marginBottom: '1rem' }}>
           <div>
             <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
@@ -229,7 +239,9 @@ export default function PaymentTermModal({
             </div>
           </div>
         </div>
+        </FormStep>
 
+        <FormStep id="rates">
         {/* Discounts & Overdue Interest */}
         <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
           <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#1e293b', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -300,7 +312,9 @@ export default function PaymentTermModal({
             </div>
           </div>
         </div>
+        </FormStep>
 
+        <FormStep id="scope">
         {/* Applicability & Status */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem', marginBottom: '1rem' }}>
           <div>
@@ -378,42 +392,33 @@ export default function PaymentTermModal({
             style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
           />
         </div>
+        </FormStep>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', borderTop: '1px solid #e2e8f0', paddingTop: '1rem' }}>
+        <FormStep id="review">
+          <FormReview />
+        </FormStep>
+        </div>
+
+        <div className="modal-footer">
           <button
             type="button"
             onClick={onClose}
             disabled={loading}
-            style={{
-              padding: '0.5rem 1rem',
-              borderRadius: 6,
-              border: '1px solid #cbd5e1',
-              backgroundColor: '#fff',
-              color: '#475569',
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
+            className="btn btn-secondary"
           >
             Cancel
           </button>
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              padding: '0.5rem 1.25rem',
-              borderRadius: 6,
-              border: 'none',
-              backgroundColor: '#2563eb',
-              color: '#fff',
-              fontWeight: 600,
-              cursor: loading ? 'not-allowed' : 'pointer',
-              opacity: loading ? 0.7 : 1,
-            }}
-          >
-            {loading ? 'Saving...' : isEditing ? 'Update Term' : 'Save Payment Term'}
-          </button>
+          <StepperActions disabled={loading}>
+            <button
+              type="submit"
+              disabled={loading}
+              className="btn btn-primary"
+            >
+              {loading ? 'Saving...' : isEditing ? 'Update Term' : 'Save Payment Term'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

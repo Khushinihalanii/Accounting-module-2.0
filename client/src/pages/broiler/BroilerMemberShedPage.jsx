@@ -3,6 +3,13 @@ import { Plus, Search, Eye, Power, X } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import broilerApi from '../../api/broiler.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const MEMBER_SHED_STEPS = [
+  { id: 'shed', title: 'Member & Shed', subtitle: 'Name and type' },
+  { id: 'size', title: 'Size & Ownership', subtitle: 'Area and capacity' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const EMPTY = { memberId: '', shedName: '', shedType: 'Deep Litter', shedAreaSqFt: '', maxBirdCapacity: '', ownershipType: 'Owned' };
 
@@ -125,18 +132,30 @@ export default function BroilerMemberShedPage() {
           <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '580px', width: '95%', overflowY: 'auto', padding: '20px 24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px' }}><h3 style={{ margin: 0 }}>Add Member Shed</h3><button type="button" className="btn btn-icon" onClick={() => setModalOpen(false)}><X size={18} /></button></div>
             {error && <div style={{ marginBottom: '10px', padding: '8px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '0.82rem' }}>{error}</div>}
-            <form onSubmit={handleSave} style={{ flex: '0 0 auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <StepperForm steps={MEMBER_SHED_STEPS} onSubmit={handleSave} style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <FormStep id="shed" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div style={{ gridColumn: '1 / -1' }}><label className="form-label">Member *</label><select className="form-input" value={form.memberId} onChange={(e) => setForm((p) => ({ ...p, memberId: e.target.value }))} required><option value="">Select Member</option>{lookups.members.map((m) => <option key={m._id} value={m._id}>{m.memberName} ({m.memberCode})</option>)}</select></div>
               <div><label className="form-label">Shed Name *</label><input className="form-input" value={form.shedName} onChange={(e) => setForm((p) => ({ ...p, shedName: e.target.value }))} required /></div>
               <div><label className="form-label">Shed Type</label><select className="form-input" value={form.shedType} onChange={(e) => setForm((p) => ({ ...p, shedType: e.target.value }))}><option value="Deep Litter">Deep Litter</option><option value="Semi-Closed">Semi-Closed</option><option value="EC">EC</option><option value="Other">Other</option></select></div>
+              </FormStep>
+
+              <FormStep id="size" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div><label className="form-label">Area (Sq.Ft) *</label><input className="form-input" type="number" min={1} value={form.shedAreaSqFt} onChange={(e) => setForm((p) => ({ ...p, shedAreaSqFt: e.target.value }))} required /></div>
               <div><label className="form-label">Max Bird Capacity *</label><input className="form-input" type="number" min={1} value={form.maxBirdCapacity} onChange={(e) => setForm((p) => ({ ...p, maxBirdCapacity: e.target.value }))} required /></div>
               <div style={{ gridColumn: '1 / -1' }}><label className="form-label">Ownership Type</label><select className="form-input" value={form.ownershipType} onChange={(e) => setForm((p) => ({ ...p, ownershipType: e.target.value }))}><option value="Owned">Owned</option><option value="Leased">Leased</option><option value="Family">Family</option></select></div>
-              <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
+              </FormStep>
+
+              <FormStep id="review">
+                <FormReview />
+              </FormStep>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Create Shed'}</button>
+                <StepperActions disabled={saving}>
+                  <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Create Shed'}</button>
+                </StepperActions>
               </div>
-            </form>
+            </StepperForm>
           </div>
         </div>
       )}

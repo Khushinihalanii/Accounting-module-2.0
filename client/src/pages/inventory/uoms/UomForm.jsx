@@ -10,6 +10,13 @@ import { findInventoryMaster } from '../../../config/inventoryMasters.js';
 import { notify } from '../../../utils/notificationStore.js';
 import { baseChoices, uomLabel, uomPayload, uomToForm, validateUomForm } from '../../../utils/uom.js';
 import { Facts, Field } from '../MasterFields.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../../components/common/StepperForm.jsx';
+
+const UOM_STEPS = [
+  { id: 'general', title: 'General Information', subtitle: 'Name, symbol and type' },
+  { id: 'conversion', title: 'Conversion & Decimals', subtitle: 'Base unit and factor' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const LIST_PATH = findInventoryMaster('uoms').path;
 
@@ -185,13 +192,14 @@ export default function UomForm({ companyId, uomId, isEditing, rights, options }
   const symbol = form.symbol.trim().toUpperCase() || 'this unit';
 
   return (
-    <form className="im-page" onSubmit={save} noValidate>
+    <StepperForm steps={UOM_STEPS} native={false} getErrors={() => validateUomForm(form)} onErrors={setErrors} fieldIds={(field) => `im-${field}`} className="im-page" onSubmit={save}>
       <div className="page-header">
         {title}
         {exitButton}
       </div>
       <AlertBanner error={error} onDismiss={() => setError('')} />
 
+      <FormStep id="general">
       <section className="card">
         <h2 className="im-section-title">General Information</h2>
         <div className="im-grid">
@@ -220,7 +228,9 @@ export default function UomForm({ companyId, uomId, isEditing, rights, options }
           </Field>
         </div>
       </section>
+      </FormStep>
 
+      <FormStep id="conversion">
       <section className="card">
         <h2 className="im-section-title">Conversion and Decimals</h2>
         <div className="im-grid">
@@ -256,6 +266,14 @@ export default function UomForm({ companyId, uomId, isEditing, rights, options }
           </Field>
         </div>
       </section>
+      </FormStep>
+
+      <FormStep id="review">
+        <section className="card">
+          <h2 className="im-section-title">Review</h2>
+          <FormReview />
+        </section>
+      </FormStep>
 
       <div className="im-actions" style={{ justifyContent: 'flex-end' }}>
         <button type="button" className="btn btn-secondary" onClick={clear} disabled={saving || !isDirty}>
@@ -266,10 +284,12 @@ export default function UomForm({ companyId, uomId, isEditing, rights, options }
             <Eye size={16} /> View
           </button>
         )}
-        <button type="submit" className="btn btn-primary" disabled={saving}>
-          <Save size={16} /> {saving ? 'Saving...' : 'Save'}
-        </button>
+        <StepperActions disabled={saving}>
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            <Save size={16} /> {saving ? 'Saving...' : 'Save'}
+          </button>
+        </StepperActions>
       </div>
-    </form>
+    </StepperForm>
   );
 }

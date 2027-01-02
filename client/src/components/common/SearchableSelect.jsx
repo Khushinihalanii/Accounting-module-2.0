@@ -233,6 +233,7 @@ export default function SearchableSelect({
         }}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
+        data-empty={!selectedOption}
       >
         <span
           style={{

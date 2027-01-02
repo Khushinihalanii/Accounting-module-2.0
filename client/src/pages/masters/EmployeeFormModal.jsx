@@ -104,6 +104,17 @@ const STEP_ITEMS = [
   { id: 5, title: 'Insurance & TDS', subtitle: 'Policies & accounting' },
 ];
 
+// Step that holds the field of a message sent back by the server
+const STEP_2_FIELDS = ['pan', 'aadhaarNumber', 'uan', 'pfNumber', 'esicNumber', 'dinNumber', 'permanentAddress', 'communicationAddress', 'country', 'state', 'district', 'pincode', 'mobile', 'officialEmail', 'personalEmail', 'emergencyContactNumber'];
+const stepOfField = (field) => {
+  if (STEP_2_FIELDS.includes(field)) return 2;
+  if (field === 'maritalStatus' || field === 'marriageAnniversary' || field.startsWith('familyDetails')) return 3;
+  if (field.startsWith('bank') || field.startsWith('nomineeDetails')) return 4;
+  if (['tdsApplicable', 'tdsSection', 'billAllocationMethod'].includes(field)) return 5;
+  return 1;
+};
+const stepOfFieldErrors = (errors) => Math.min(...Object.keys(errors).map(stepOfField));
+
 const EMPTY_FORM = {
   accountType: 'Employee',
   employeeSubType: 'Employee',
@@ -161,6 +172,7 @@ const EMPTY_FORM = {
     name: '',
     relationship: '',
     aadhaarNumber: '',
+    mobile: '',
     bankAccountName: '',
     bankAccountNumber: '',
     bankIfscCode: '',
@@ -422,6 +434,7 @@ export default function EmployeeFormModal({
           name: activeEmployee.nomineeDetails?.name || '',
           relationship: activeEmployee.nomineeDetails?.relationship || '',
           aadhaarNumber: activeEmployee.nomineeDetails?.aadhaarNumber || '',
+          mobile: activeEmployee.nomineeDetails?.mobile || '',
           bankAccountName: activeEmployee.nomineeDetails?.bankAccountName || '',
           bankAccountNumber: activeEmployee.nomineeDetails?.bankAccountNumber || '',
           bankIfscCode: activeEmployee.nomineeDetails?.bankIfscCode || '',
@@ -448,7 +461,6 @@ export default function EmployeeFormModal({
       setFormData({
         ...EMPTY_FORM,
         joiningDate: new Date().toISOString().slice(0, 10),
-        dateOfAppointment: new Date().toISOString().slice(0, 10),
         branchId: defaultBranch,
       });
       fetchPreviewCodes(defaultBranch);
@@ -542,7 +554,6 @@ export default function EmployeeFormModal({
       if (!formData.fatherOrSpouseName.trim()) e.fatherOrSpouseName = "Father's Name / Spouse Name is required.";
       if (!formData.dateOfBirth) e.dateOfBirth = 'Date of Birth is required.';
       if (!formData.joiningDate) e.joiningDate = 'Date of Joining is required.';
-      if (!formData.dateOfAppointment) e.dateOfAppointment = 'Date of Appointment is required.';
       if (!formData.designation.trim()) e.designation = 'Designation is required.';
       if (!formData.workLocation.trim()) e.workLocation = 'Work Location is required.';
       if (formData.joiningDate && formData.dateOfLeaving && formData.dateOfLeaving < formData.joiningDate) {
@@ -577,6 +588,10 @@ export default function EmployeeFormModal({
       if (formData.maritalStatus === 'Married' && !formData.marriageAnniversary) {
         e.marriageAnniversary = 'Marriage Anniversary is required when Married.';
       }
+      const familyContact = String(formData.familyDetails?.familyContactNumber || '').trim();
+      if (familyContact && !MOBILE_REGEX.test(familyContact)) {
+        e['familyDetails.familyContactNumber'] = 'Family Contact Number must be a valid 10-digit mobile number.';
+      }
     }
     if (step === 4) {
       if (!formData.bankAccountNumber.trim()) e.bankAccountNumber = 'Bank Account Number is required.';
@@ -586,9 +601,16 @@ export default function EmployeeFormModal({
       if (!formData.nomineeDetails.relationship.trim()) e['nomineeDetails.relationship'] = 'Relationship is required.';
       if (!formData.nomineeDetails.aadhaarNumber.trim()) e['nomineeDetails.aadhaarNumber'] = 'Nominee Aadhaar ID is required.';
       else if (!AADHAAR_REGEX.test(formData.nomineeDetails.aadhaarNumber.trim())) e['nomineeDetails.aadhaarNumber'] = 'Nominee Aadhaar must be 12 numeric digits.';
+      if (formData.nomineeDetails.mobile && !MOBILE_REGEX.test(formData.nomineeDetails.mobile.trim())) {
+        e['nomineeDetails.mobile'] = 'Enter a valid 10-digit Indian mobile number.';
+      }
       if (formData.nomineeDetails.bankIfscCode && !IFSC_REGEX.test(formData.nomineeDetails.bankIfscCode.trim().toUpperCase())) {
         e['nomineeDetails.bankIfscCode'] = 'Invalid Nominee IFSC code format.';
       }
+    }
+    if (step === 5) {
+      if (formData.tdsApplicable === 'Yes' && !formData.tdsSection) e.tdsSection = 'TDS Under Section is required when TDS Applicable is Yes.';
+      if (!formData.billAllocationMethod) e.billAllocationMethod = 'Bill Allocation Method is required.';
     }
     setFieldErrors((prev) => ({ ...prev, ...e }));
     if (Object.keys(e).length > 0) {
@@ -599,100 +621,24 @@ export default function EmployeeFormModal({
     return true;
   };
 
-  const handleNextStep = () => {
-    if (validateStepOnly(currentStep)) {
-      setCurrentStep((s) => Math.min(STEP_ITEMS.length, s + 1));
+  // Going forward checks every step on the way; it stops on the first one that needs attention.
+  const goToStep = (target) => {
+    for (let step = currentStep; step < target; step += 1) {
+      if (!validateStepOnly(step)) {
+        setCurrentStep(step);
+        return false;
+      }
     }
+    setSubmitError('');
+    setCurrentStep(target);
+    return true;
   };
+
+  const handleNextStep = () => goToStep(Math.min(STEP_ITEMS.length, currentStep + 1));
 
   const handlePrevStep = () => {
     setSubmitError('');
     setCurrentStep((s) => Math.max(1, s - 1));
-  };
-
-  const validateClient = () => {
-    const e = {};
-    if (!formData.accountType.trim()) e.accountType = 'Account Type is required.';
-    if (!formData.employeeSubType.trim()) e.employeeSubType = 'Employee Sub Type is required.';
-    if (!formData.fullName.trim()) e.fullName = 'Employee Name is required.';
-    if (!formData.fatherOrSpouseName.trim()) e.fatherOrSpouseName = "Father's Name / Spouse Name is required.";
-    if (!formData.dateOfBirth) e.dateOfBirth = 'Date of Birth is required.';
-    if (!formData.joiningDate) e.joiningDate = 'Date of Joining is required.';
-    if (!formData.dateOfAppointment) e.dateOfAppointment = 'Date of Appointment is required.';
-    if (!formData.designation.trim()) e.designation = 'Designation is required.';
-    if (!formData.workLocation.trim()) e.workLocation = 'Work Location is required.';
-
-    if (formData.joiningDate && formData.dateOfLeaving && formData.dateOfLeaving < formData.joiningDate) {
-      e.dateOfLeaving = 'Date of Leaving cannot precede Date of Joining.';
-    }
-    if (formData.dateOfRejoining) {
-      if (!formData.dateOfLeaving) {
-        e.dateOfRejoining = 'Enter Date of Leaving before Date of Re-joining.';
-      } else if (formData.dateOfRejoining < formData.dateOfLeaving) {
-        e.dateOfRejoining = 'Date of Re-joining must be on or after Date of Leaving.';
-      }
-    }
-
-    if (!formData.pan.trim()) e.pan = 'PAN is required.';
-    else if (!PAN_REGEX.test(formData.pan.trim().toUpperCase())) e.pan = 'PAN format must be ABCDE1234F.';
-
-    if (!formData.aadhaarNumber.trim()) e.aadhaarNumber = 'Aadhaar Number is required.';
-    else if (!AADHAAR_REGEX.test(formData.aadhaarNumber.trim())) e.aadhaarNumber = 'Aadhaar must be 12 numeric digits.';
-
-    if (formData.uan && !UAN_REGEX.test(formData.uan.trim())) e.uan = 'UAN must be 12 numeric digits.';
-    if (formData.dinNumber && !DIN_REGEX.test(formData.dinNumber.trim())) e.dinNumber = 'DIN must be 8 numeric digits.';
-
-    if (!formData.permanentAddress.trim()) e.permanentAddress = 'Permanent Address is required.';
-    if (!formData.communicationAddress.trim()) e.communicationAddress = 'Communication Address is required.';
-    if (!formData.country.trim()) e.country = 'Country is required.';
-    if (!formData.state.trim()) e.state = 'State is required.';
-    if (!formData.district.trim()) e.district = 'District is required.';
-
-    const isIndia = formData.country.trim().toLowerCase() === 'india';
-    if (!formData.pincode.trim()) e.pincode = 'PIN Code is required.';
-    else if (isIndia && !INDIAN_PIN_REGEX.test(formData.pincode.trim())) e.pincode = 'PIN Code must be 6 digits.';
-
-    if (!formData.mobile.trim()) e.mobile = 'Mobile Number is required.';
-    else if (!MOBILE_REGEX.test(formData.mobile.trim())) e.mobile = 'Enter a valid 10-digit Indian mobile number.';
-
-    if (formData.officialEmail && !EMAIL_REGEX.test(formData.officialEmail.trim())) e.officialEmail = 'Invalid email format.';
-    if (formData.personalEmail && !EMAIL_REGEX.test(formData.personalEmail.trim())) e.personalEmail = 'Invalid email format.';
-    if (formData.emergencyContactNumber && !MOBILE_REGEX.test(formData.emergencyContactNumber.trim())) {
-      e.emergencyContactNumber = 'Enter a valid 10-digit mobile number.';
-    }
-
-    if (formData.maritalStatus === 'Married' && !formData.marriageAnniversary) {
-      e.marriageAnniversary = 'Marriage Anniversary is required when Married.';
-    }
-
-    if (!formData.bankAccountNumber.trim()) e.bankAccountNumber = 'Bank Account Number is required.';
-    if (!formData.bankIfscCode.trim()) e.bankIfscCode = 'Bank IFSC Code is required.';
-    else if (!IFSC_REGEX.test(formData.bankIfscCode.trim().toUpperCase())) e.bankIfscCode = 'Invalid IFSC code format.';
-
-    if (!formData.nomineeDetails.name.trim()) e['nomineeDetails.name'] = 'Nominee Name is required.';
-    if (!formData.nomineeDetails.relationship.trim()) e['nomineeDetails.relationship'] = 'Relationship is required.';
-    if (!formData.nomineeDetails.aadhaarNumber.trim()) {
-      e['nomineeDetails.aadhaarNumber'] = 'Nominee Aadhaar ID is required.';
-    } else if (!AADHAAR_REGEX.test(formData.nomineeDetails.aadhaarNumber.trim())) {
-      e['nomineeDetails.aadhaarNumber'] = 'Nominee Aadhaar must be 12 numeric digits.';
-    }
-    if (formData.nomineeDetails.bankIfscCode && !IFSC_REGEX.test(formData.nomineeDetails.bankIfscCode.trim().toUpperCase())) {
-      e['nomineeDetails.bankIfscCode'] = 'Invalid Nominee IFSC code format.';
-    }
-
-    if (formData.tdsApplicable === 'Yes' && !formData.tdsSection) {
-      e.tdsSection = 'Select a TDS Section when TDS Applicable is Yes.';
-    }
-    if (!formData.billAllocationMethod) {
-      e.billAllocationMethod = 'Bill Allocation Method is required.';
-    }
-
-    setFieldErrors(e);
-    if (Object.keys(e).length > 0) {
-      setSubmitError(Object.values(e)[0]);
-      return false;
-    }
-    return true;
   };
 
   const handleSubmit = async (e) => {
@@ -702,7 +648,11 @@ export default function EmployeeFormModal({
       setSubmitError('Please select an active company first.');
       return;
     }
-    if (!validateClient()) return;
+    const firstWrongStep = STEP_ITEMS.find((st) => !validateStepOnly(st.id));
+    if (firstWrongStep) {
+      setCurrentStep(firstWrongStep.id);
+      return;
+    }
 
     setSubmitting(true);
     setSubmitError('');
@@ -717,6 +667,7 @@ export default function EmployeeFormModal({
         bankIfscCode: formData.bankIfscCode.trim().toUpperCase(),
         tdsApplicable: formData.tdsApplicable === 'Yes',
         tdsSection: formData.tdsApplicable === 'Yes' ? formData.tdsSection : '',
+        dateOfAppointment: formData.dateOfAppointment || null,
         dateOfLeaving: formData.dateOfLeaving || null,
         dateOfTransfer: formData.dateOfTransfer || null,
         dateOfRejoining: formData.dateOfRejoining || null,
@@ -740,7 +691,11 @@ export default function EmployeeFormModal({
       onClose();
     } catch (err) {
       const fe = err?.details?.fieldErrors;
-      if (fe && typeof fe === 'object') setFieldErrors(fe);
+      if (fe && typeof fe === 'object') {
+        setFieldErrors(fe);
+        const wrongStep = stepOfFieldErrors(fe);
+        if (Number.isFinite(wrongStep)) setCurrentStep(wrongStep);
+      }
       setSubmitError(err?.message || 'Failed to save employee record.');
     } finally {
       setSubmitting(false);
@@ -783,11 +738,7 @@ export default function EmployeeFormModal({
                 <React.Fragment key={st.id}>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (st.id <= currentStep || validateStepOnly(currentStep)) {
-                        setCurrentStep(st.id);
-                      }
-                    }}
+                    onClick={() => goToStep(st.id)}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -961,8 +912,9 @@ export default function EmployeeFormModal({
                   <FieldError message={fieldErrors.joiningDate} />
                 </div>
                 <div>
-                  <label className="form-label">Date of Appointment <span style={{ color: '#dc2626' }}>*</span></label>
-                  <input type="date" className="form-input" value={formData.dateOfAppointment} onChange={(e) => setField('dateOfAppointment', e.target.value)} />
+                  <label className="form-label" htmlFor="emp-dateOfAppointment">Date of Appointment</label>
+                  <input id="emp-dateOfAppointment" type="date" className="form-input" value={formData.dateOfAppointment} onChange={(e) => setField('dateOfAppointment', e.target.value)} />
+                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem' }}>Leave empty when it does not apply.</div>
                   <FieldError message={fieldErrors.dateOfAppointment} />
                 </div>
                 <div>
@@ -1156,6 +1108,7 @@ export default function EmployeeFormModal({
                     <Heart size={14} />
                     <span>{familySummaryCount > 0 ? `Family Details (${familySummaryCount} saved)` : 'Add / Edit Family Details'}</span>
                   </button>
+                  <FieldError message={fieldErrors['familyDetails.familyContactNumber']} />
                 </div>
               </div>
             </section>
@@ -1234,6 +1187,11 @@ export default function EmployeeFormModal({
                     </button>
                   </div>
                   <FieldError message={fieldErrors['nomineeDetails.aadhaarNumber']} />
+                </div>
+                <div>
+                  <label className="form-label" htmlFor="emp-nominee-mobile">Nominee Phone Number</label>
+                  <input id="emp-nominee-mobile" type="tel" inputMode="numeric" autoComplete="off" className="form-input" value={formData.nomineeDetails.mobile} onChange={(e) => setNomineeField('mobile', e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="10-digit mobile (optional)" />
+                  <FieldError message={fieldErrors['nomineeDetails.mobile']} />
                 </div>
                 <div>
                   <label className="form-label">Nominee Bank Account Name</label>
@@ -1353,11 +1311,11 @@ export default function EmployeeFormModal({
                 </button>
               )}
               {currentStep < STEP_ITEMS.length ? (
-                <button type="button" className="btn btn-primary" onClick={handleNextStep}>
+                <button key="next" type="button" className="btn btn-primary" onClick={handleNextStep}>
                   Next
                 </button>
               ) : (
-                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                <button key="save" type="submit" className="btn btn-primary" disabled={submitting}>
                   {submitting ? 'Saving...' : isEditing ? 'Update Employee' : 'Save Employee'}
                 </button>
               )}
@@ -1370,7 +1328,11 @@ export default function EmployeeFormModal({
         isOpen={familyModalOpen}
         onClose={() => setFamilyModalOpen(false)}
         initialValue={formData.familyDetails}
-        onSave={(savedFamily) => setFormData((prev) => ({ ...prev, familyDetails: savedFamily }))}
+        onSave={(savedFamily) => {
+          setFormData((prev) => ({ ...prev, familyDetails: savedFamily }));
+          clearError('familyDetails.familyContactNumber');
+          setSubmitError('');
+        }}
       />
     </>
   );

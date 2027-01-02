@@ -831,7 +831,7 @@ export default function GroupFormModal({
             )}
 
             {currentStep < 3 ? (
-              <button
+              <button key="next"
                 type="button"
                 className="btn btn-primary"
                 onClick={handleNextStep}
@@ -841,7 +841,7 @@ export default function GroupFormModal({
                 Next <ChevronRight size={16} />
               </button>
             ) : (
-              <button
+              <button key="save"
                 type="submit"
                 className="btn btn-primary"
                 disabled={loading || deleting}

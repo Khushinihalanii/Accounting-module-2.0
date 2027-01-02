@@ -17,6 +17,13 @@ import { useNotification } from '../../context/NotificationContext.jsx';
 import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const CURVE_STEPS = [
+  { id: 'breed', title: 'Breed', subtitle: 'Curve ID and breed' },
+  { id: 'standards', title: 'Week Standards', subtitle: 'Target per week' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const EMPTY_WEEK_ROW = {
   age_week: '',
@@ -198,6 +205,43 @@ export default function BreederBreedCurvesPage() {
     setCreateRows((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
   };
 
+  const readRows = () => {
+    const seenWeeks = new Set();
+    const cleanedRows = [];
+    for (let i = 0; i < createRows.length; i += 1) {
+      const row = createRows[i];
+      const weekNum = Number(row.age_week);
+      if (row.age_week === '' || !Number.isFinite(weekNum) || !Number.isInteger(weekNum) || weekNum < 1) {
+        return { error: `Row #${i + 1}: Age Week must be a valid positive whole number (>= 1).` };
+      }
+      if (seenWeeks.has(weekNum)) {
+        return { error: `Duplicate Age Week (${weekNum}) within the same breed is not allowed.` };
+      }
+      seenWeeks.add(weekNum);
+
+      const hdpErr = validatePctInput(row.std_hdp_pct, `Week ${weekNum} Standard HDP %`);
+      if (hdpErr) {
+        return { error: hdpErr };
+      }
+      const hatchErr = validatePctInput(row.std_hatchable_egg_pct, `Week ${weekNum} Standard Hatchable Egg %`);
+      if (hatchErr) {
+        return { error: hatchErr };
+      }
+      const mortErr = validatePctInput(row.std_cum_mortality_pct, `Week ${weekNum} Standard Cumulative Mortality %`);
+      if (mortErr) {
+        return { error: mortErr };
+      }
+
+      cleanedRows.push({
+        age_week: weekNum,
+        std_hdp_pct: Number(row.std_hdp_pct),
+        std_hatchable_egg_pct: Number(row.std_hatchable_egg_pct),
+        std_cum_mortality_pct: Number(row.std_cum_mortality_pct),
+      });
+    }
+    return { rows: cleanedRows };
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
     if (!companyId) return;
@@ -257,43 +301,10 @@ export default function BreederBreedCurvesPage() {
       return;
     }
 
-    const seenWeeks = new Set();
-    const cleanedRows = [];
-    for (let i = 0; i < createRows.length; i += 1) {
-      const row = createRows[i];
-      const weekNum = Number(row.age_week);
-      if (row.age_week === '' || !Number.isFinite(weekNum) || !Number.isInteger(weekNum) || weekNum < 1) {
-        setFormError(`Row #${i + 1}: Age Week must be a valid positive whole number (>= 1).`);
-        return;
-      }
-      if (seenWeeks.has(weekNum)) {
-        setFormError(`Duplicate Age Week (${weekNum}) within the same breed is not allowed.`);
-        return;
-      }
-      seenWeeks.add(weekNum);
-
-      const hdpErr = validatePctInput(row.std_hdp_pct, `Week ${weekNum} Standard HDP %`);
-      if (hdpErr) {
-        setFormError(hdpErr);
-        return;
-      }
-      const hatchErr = validatePctInput(row.std_hatchable_egg_pct, `Week ${weekNum} Standard Hatchable Egg %`);
-      if (hatchErr) {
-        setFormError(hatchErr);
-        return;
-      }
-      const mortErr = validatePctInput(row.std_cum_mortality_pct, `Week ${weekNum} Standard Cumulative Mortality %`);
-      if (mortErr) {
-        setFormError(mortErr);
-        return;
-      }
-
-      cleanedRows.push({
-        age_week: weekNum,
-        std_hdp_pct: Number(row.std_hdp_pct),
-        std_hatchable_egg_pct: Number(row.std_hatchable_egg_pct),
-        std_cum_mortality_pct: Number(row.std_cum_mortality_pct),
-      });
+    const { error: rowsError, rows: cleanedRows } = readRows();
+    if (rowsError) {
+      setFormError(rowsError);
+      return;
     }
 
     setSaving(true);
@@ -562,7 +573,7 @@ export default function BreederBreedCurvesPage() {
         maxWidth={editing ? '640px' : '780px'}
         className={editing ? 'breeder-modal' : 'breeder-modal breeder-modal-lg'}
       >
-        <form onSubmit={handleSave}>
+        <StepperForm steps={CURVE_STEPS} getErrors={() => (editing ? {} : { curveRows: readRows().error })} onSubmit={handleSave}>
           <div className="modal-body">
             {formError && (
               <div role="alert" className="breeder-error-banner">
@@ -570,7 +581,7 @@ export default function BreederBreedCurvesPage() {
               </div>
             )}
 
-            <div className="breeder-form-grid">
+            <FormStep id="breed" className="breeder-form-grid">
               <div className={editing ? 'breeder-field breeder-field-full' : 'breeder-field'}>
                 <label className="form-label breeder-field-label" htmlFor="curve-pk-id">
                   Curve ID
@@ -618,6 +629,9 @@ export default function BreederBreedCurvesPage() {
                 </select>
               </div>
 
+            </FormStep>
+
+            <FormStep id="standards" className="breeder-form-grid">
               {editing ? (
                 <>
                   <div className="breeder-field">
@@ -692,7 +706,7 @@ export default function BreederBreedCurvesPage() {
                   </div>
                 </>
               ) : (
-                <div className="breeder-field breeder-field-full" style={{ marginTop: 6 }}>
+                <div className="breeder-field breeder-field-full" style={{ marginTop: 6 }} data-field="curveRows" data-review-label="Week-wise standard rows" data-review-value={`${createRows.length} ${createRows.length === 1 ? 'week' : 'weeks'} (${createRows.map((r) => r.age_week).filter(Boolean).join(', ')})`}>
                   <div
                     style={{
                       display: 'flex',
@@ -812,19 +826,25 @@ export default function BreederBreedCurvesPage() {
                   </div>
                 </div>
               )}
-            </div>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </div>
 
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary breeder-modal-btn" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary breeder-modal-btn" disabled={saving}>
-              <Save size={15} aria-hidden="true" />
-              <span>{saving ? 'Saving...' : 'Save Standard Curve'}</span>
-            </button>
+            <StepperActions disabled={saving}>
+              <button type="submit" className="btn btn-primary breeder-modal-btn" disabled={saving}>
+                <Save size={15} aria-hidden="true" />
+                <span>{saving ? 'Saving...' : 'Save Standard Curve'}</span>
+              </button>
+            </StepperActions>
           </div>
-        </form>
+        </StepperForm>
       </Modal>
 
       {/* View Modal */}

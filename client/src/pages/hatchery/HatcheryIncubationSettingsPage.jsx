@@ -18,6 +18,15 @@ import { hatcheryApi } from '../../api/hatchery.js';
 import Modal, { ModalBody, ModalFooter } from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../../components/common/Feedback.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const SETTING_STEPS = [
+  { id: 'profile', title: 'Profile', subtitle: 'Branch, name, breed' },
+  { id: 'climate', title: 'Temperature & Humidity', subtitle: 'Setter and hatcher' },
+  { id: 'schedule', title: 'Turning & Days', subtitle: 'Turning and key days' },
+  { id: 'protocols', title: 'Protocols & Status', subtitle: 'Cooling, fumigation' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const EMPTY_FORM = {
   branchId: '',
@@ -183,6 +192,19 @@ export default function HatcheryIncubationSettingsPage() {
       status: doc.status || 'active',
     });
     setModalOpen(true);
+  };
+
+  // The rules of handleSave, tied to their fields
+  const collectErrors = () => {
+    const errs = {};
+    if (!form.settingName.trim()) errs.settingName = 'Setting name is required.';
+    if (Number(form.expectedCandlingDay) > Number(form.expectedTransferDay)) {
+      errs.expectedTransferDay = 'Transfer Day cannot be before Candling Day.';
+    }
+    if (Number(form.expectedTransferDay) > Number(form.expectedHatchDay)) {
+      errs.expectedHatchDay = 'Hatch Day cannot be before Transfer Day.';
+    }
+    return errs;
   };
 
   const handleSave = async (e) => {
@@ -438,11 +460,11 @@ export default function HatcheryIncubationSettingsPage() {
         title={editing ? `Edit Incubation Setting — ${editing.settingCode}` : 'Create Incubation Setting'}
         size="lg"
       >
-        <form onSubmit={handleSave}>
+        <StepperForm steps={SETTING_STEPS} getErrors={collectErrors} onSubmit={handleSave}>
           <ModalBody style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
             {formError && <ErrorBanner message={formError} />}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.8rem' }}>
+            <FormStep id="profile" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.8rem' }}>
               <div className="form-group">
                 <label className="form-label">Branch *</label>
                 <select
@@ -479,6 +501,7 @@ export default function HatcheryIncubationSettingsPage() {
                 <input
                   type="text"
                   className="form-control"
+                  data-field="settingName"
                   value={form.settingName}
                   onChange={(e) => setForm((p) => ({ ...p, settingName: e.target.value }))}
                   placeholder="e.g. Broiler Parent Profile"
@@ -506,6 +529,9 @@ export default function HatcheryIncubationSettingsPage() {
                 </select>
               </div>
 
+            </FormStep>
+
+            <FormStep id="climate" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.8rem' }}>
               <div className="form-group">
                 <label className="form-label">Setter Temp *</label>
                 <input type="number" step="0.01" className="form-control" value={form.setterTemperature} onChange={(e) => setForm((p) => ({ ...p, setterTemperature: e.target.value }))} required />
@@ -542,6 +568,9 @@ export default function HatcheryIncubationSettingsPage() {
                 <input type="number" step="0.1" min={1} max={100} className="form-control" value={form.hatcherHumidityPct} onChange={(e) => setForm((p) => ({ ...p, hatcherHumidityPct: e.target.value }))} required />
               </div>
 
+            </FormStep>
+
+            <FormStep id="schedule" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.8rem' }}>
               <div className="form-group">
                 <label className="form-label">Turning Interval (Mins) *</label>
                 <input type="number" min={1} max={1440} className="form-control" value={form.turningIntervalMinutes} onChange={(e) => setForm((p) => ({ ...p, turningIntervalMinutes: e.target.value }))} required />
@@ -564,14 +593,18 @@ export default function HatcheryIncubationSettingsPage() {
 
               <div className="form-group">
                 <label className="form-label">Expected Transfer Day *</label>
-                <input type="number" min={1} max={60} step={1} className="form-control" value={form.expectedTransferDay} onChange={(e) => setForm((p) => ({ ...p, expectedTransferDay: e.target.value }))} required />
+                <input type="number" min={1} max={60} step={1} className="form-control" data-field="expectedTransferDay" value={form.expectedTransferDay} onChange={(e) => setForm((p) => ({ ...p, expectedTransferDay: e.target.value }))} required />
               </div>
 
               <div className="form-group">
                 <label className="form-label">Expected Hatch Day *</label>
-                <input type="number" min={1} max={60} step={1} className="form-control" value={form.expectedHatchDay} onChange={(e) => setForm((p) => ({ ...p, expectedHatchDay: e.target.value }))} required />
+                <input type="number" min={1} max={60} step={1} className="form-control" data-field="expectedHatchDay" value={form.expectedHatchDay} onChange={(e) => setForm((p) => ({ ...p, expectedHatchDay: e.target.value }))} required />
               </div>
 
+            </FormStep>
+
+            <FormStep id="protocols" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.8rem' }}>
               <div className="form-group">
                 <label className="form-label">Max CO2 (ppm)</label>
                 <input type="number" min={0} className="form-control" value={form.ventilationCo2MaxPpm} onChange={(e) => setForm((p) => ({ ...p, ventilationCo2MaxPpm: e.target.value }))} />
@@ -606,16 +639,23 @@ export default function HatcheryIncubationSettingsPage() {
               <label className="form-label">Remarks</label>
               <textarea rows={2} className="form-control" value={form.remarks} onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))} />
             </div>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </ModalBody>
 
           <ModalFooter>
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Save size={15} />
-              <span>{saving ? 'Saving...' : editing ? 'Update Setting' : 'Create Setting'}</span>
-            </button>
+            <StepperActions disabled={saving}>
+              <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Save size={15} />
+                <span>{saving ? 'Saving...' : editing ? 'Update Setting' : 'Create Setting'}</span>
+              </button>
+            </StepperActions>
           </ModalFooter>
-        </form>
+        </StepperForm>
       </Modal>
 
       <Modal isOpen={Boolean(viewing)} onClose={() => setViewing(null)} title={`Incubation Setting — ${viewing?.settingCode || ''}`}>

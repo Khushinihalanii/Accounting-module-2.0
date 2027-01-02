@@ -27,6 +27,13 @@ import { breederMastersAdapter, formatMasterOptionLabel } from '../../api/breede
 import Modal from '../../components/common/Modal.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const FEED_STEPS = [
+  { id: 'log', title: 'Daily Log', subtitle: 'Shed performance entry' },
+  { id: 'lines', title: 'Feed Details', subtitle: 'Item, godown, quantity' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const FEED_UNITS = ['Kg', 'Bags', 'Tons', 'Quintals', 'Grams'];
 const FEEDING_SHIFTS = ['Morning', 'Afternoon', 'Evening', 'Full Day', 'Other'];
@@ -381,34 +388,42 @@ export default function BreederFeedDetailPage() {
 
   const selectedDailyLog = dailyLogs.find((d) => d._id === selectedDailyLogId) || null;
 
-  const validateFormClient = () => {
+  // The first rule that is not met: [field id, message]
+  const findProblem = () => {
     if (!selectedDailyLogId) {
-      return 'Daily Shed Performance Log selection is required.';
+      return ['feed-daily-log-select', 'Daily Shed Performance Log selection is required.'];
     }
     if (lines.length === 0) {
-      return 'At least one feed detail row is required.';
+      return ['feed-section-lines', 'At least one feed detail row is required.'];
     }
     for (let i = 0; i < lines.length; i += 1) {
       const row = lines[i];
       const prefix = lines.length > 1 ? `Row ${i + 1}: ` : '';
-      if (!row.feedItem) return `${prefix}Feed Item selection is required.`;
-      if (!row.godown) return `${prefix}Godown selection is required.`;
+      if (!row.feedItem) return [`feed-item-${i}`, `${prefix}Feed Item selection is required.`];
+      if (!row.godown) return [`feed-godown-${i}`, `${prefix}Godown selection is required.`];
 
       const feedObj = feedItems.find((fi) => fi._id === row.feedItem);
       const godownObj = godowns.find((g) => g._id === row.godown);
       if (feedObj?.isTempOption || godownObj?.isTempOption) {
-        return `${prefix}Valid Inventory Feed Item and Godown masters are required to save feed records.`;
+        return [`feed-item-${i}`, `${prefix}Valid Inventory Feed Item and Godown masters are required to save feed records.`];
       }
 
       const qty = Number(row.quantity);
       if (!Number.isFinite(qty) || qty <= 0) {
-        return `${prefix}Feed quantity must be greater than zero.`;
+        return [`feed-qty-${i}`, `${prefix}Feed quantity must be greater than zero.`];
       }
       if (!FEED_UNITS.includes(row.unit)) {
-        return `${prefix}Select a valid feed unit.`;
+        return [`feed-unit-${i}`, `${prefix}Select a valid feed unit.`];
       }
     }
-    return '';
+    return null;
+  };
+
+  const validateFormClient = () => findProblem()?.[1] || '';
+
+  const collectErrors = () => {
+    const problem = findProblem();
+    return problem ? { [problem[0]]: problem[1] } : {};
   };
 
   const handleSave = async (e, nextAction = 'draft') => {
@@ -1091,7 +1106,7 @@ export default function BreederFeedDetailPage() {
         }
         maxWidth="860px"
       >
-        <form onSubmit={(e) => handleSave(e, 'draft')}>
+        <StepperForm steps={FEED_STEPS} getErrors={collectErrors} onSubmit={(e) => handleSave(e, 'draft')}>
           <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {formError && (
               <div
@@ -1130,6 +1145,7 @@ export default function BreederFeedDetailPage() {
               </div>
             )}
 
+            <FormStep id="log">
             {/* A. Daily Shed Performance Log Reference */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="feed-section-log">
               <div id="feed-section-log" style={FORM_SECTION_TITLE_STYLE}>
@@ -1193,7 +1209,9 @@ export default function BreederFeedDetailPage() {
                 )}
               </div>
             </section>
+            </FormStep>
 
+            <FormStep id="lines">
             {/* B. Feed Consumption Lines */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="feed-section-lines">
               <div
@@ -1385,47 +1403,54 @@ export default function BreederFeedDetailPage() {
                 ))}
               </div>
             </section>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </div>
 
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
-            <button
-              type="submit"
-              className="btn btn-secondary"
-              disabled={saving}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <Save size={15} />
-              <span>{saving ? 'Saving...' : 'Save as Draft'}</span>
-            </button>
-            {canSubmit && (
+            <StepperActions disabled={saving}>
               <button
-                type="button"
+                type="submit"
                 className="btn btn-secondary"
                 disabled={saving}
-                onClick={(e) => handleSave(e, 'submit')}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1d4ed8', borderColor: '#bfdbfe' }}
-              >
-                <Send size={15} />
-                <span>{saving ? 'Submitting...' : 'Submit for Approval'}</span>
-              </button>
-            )}
-            {canApprove && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={saving}
-                onClick={(e) => handleSave(e, 'approve')}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
               >
-                <CheckCircle2 size={15} />
-                <span>{saving ? 'Approving...' : 'Approve'}</span>
+                <Save size={15} />
+                <span>{saving ? 'Saving...' : 'Save as Draft'}</span>
               </button>
-            )}
+              {canSubmit && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={saving}
+                  onClick={(e) => handleSave(e, 'submit')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1d4ed8', borderColor: '#bfdbfe' }}
+                >
+                  <Send size={15} />
+                  <span>{saving ? 'Submitting...' : 'Submit for Approval'}</span>
+                </button>
+              )}
+              {canApprove && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={saving}
+                  onClick={(e) => handleSave(e, 'approve')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <CheckCircle2 size={15} />
+                  <span>{saving ? 'Approving...' : 'Approve'}</span>
+                </button>
+              )}
+            </StepperActions>
           </div>
-        </form>
+        </StepperForm>
       </Modal>
 
       {/* View Detail Modal */}

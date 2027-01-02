@@ -47,6 +47,13 @@ import {
   Check,
   FileSpreadsheet,
 } from 'lucide-react';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const BANK_ACCOUNT_STEPS = [
+  { id: 'account', title: 'Account Details', subtitle: 'Ledger, bank, number' },
+  { id: 'branch', title: 'Branch & Balance', subtitle: 'IFSC and opening' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 function formatCurrency(val) {
   return Number(val || 0).toLocaleString('en-IN', {
@@ -3167,8 +3174,8 @@ export default function BankingPage() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveAccount}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1rem' }}>
+            <StepperForm steps={BANK_ACCOUNT_STEPS} onSubmit={handleSaveAccount}>
+              <FormStep id="account" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', margin: '1rem 0' }}>
                 <div style={{ gridColumn: '1 / -1' }}>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
                     Account Ledger Name *
@@ -3210,6 +3217,9 @@ export default function BankingPage() {
                   />
                 </div>
 
+              </FormStep>
+
+              <FormStep id="branch" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', margin: '1rem 0' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
                     IFSC Code
@@ -3281,7 +3291,11 @@ export default function BankingPage() {
                     </select>
                   </div>
                 </div>
-              </div>
+              </FormStep>
+
+              <FormStep id="review" style={{ margin: '1rem 0', maxHeight: '50vh', overflowY: 'auto' }}>
+                <FormReview />
+              </FormStep>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.25rem' }}>
                 <button
@@ -3298,23 +3312,25 @@ export default function BankingPage() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  style={{
-                    padding: '0.45rem 1.25rem',
-                    fontSize: '0.825rem',
-                    backgroundColor: '#2563eb',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: 6,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {editingAccount ? 'Update Account' : 'Save Account'}
-                </button>
+                <StepperActions>
+                  <button
+                    type="submit"
+                    style={{
+                      padding: '0.45rem 1.25rem',
+                      fontSize: '0.825rem',
+                      backgroundColor: '#2563eb',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: 6,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {editingAccount ? 'Update Account' : 'Save Account'}
+                  </button>
+                </StepperActions>
               </div>
-            </form>
+            </StepperForm>
           </div>
         </div>
       )}

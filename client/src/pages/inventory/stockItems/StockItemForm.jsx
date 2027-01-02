@@ -22,6 +22,15 @@ import { standardFactor, uomLabel } from '../../../utils/uom.js';
 import { Facts, Field } from '../MasterFields.jsx';
 import { useStockItemRights } from './stockItemView.js';
 import './stockItems.css';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../../components/common/StepperForm.jsx';
+
+const STOCK_ITEM_STEPS = [
+  { id: 'general', title: 'General Information', subtitle: 'Name, type and status' },
+  { id: 'units', title: 'Category & Units', subtitle: 'Stock and purchase unit' },
+  { id: 'rates', title: 'Class, Tax & Rates', subtitle: 'HSN, GST, rates' },
+  { id: 'checks', title: 'Usage & Checks', subtitle: 'Yes/No settings' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const codeLabel = (r) => `${r.name} (${r.code})`;
 
@@ -255,13 +264,14 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
   const ofItem = (field) => (hasConversion ? units(field).filter((u) => [form.uomLargest, form.uomSmallest].includes(u._id)) : units(field));
 
   return (
-    <form className="im-page" onSubmit={save} noValidate>
+    <StepperForm steps={STOCK_ITEM_STEPS} native={false} getErrors={() => validateItemForm(form)} onErrors={setErrors} fieldIds={(field) => `im-${field}`} className="im-page" onSubmit={save}>
       <div className="page-header">
         {title}
         {exitButton}
       </div>
       <AlertBanner error={error} onDismiss={() => setError('')} />
 
+      <FormStep id="general">
       <section className="card">
         <h2 className="im-section-title">General Information</h2>
         <div className="im-grid">
@@ -287,9 +297,11 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
           </Field>
         </div>
       </section>
+      </FormStep>
 
+      <FormStep id="units">
       <section className="card">
-        <h2 className="im-section-title">Item Information</h2>
+        <h2 className="im-section-title">Category and Units</h2>
         <div className="im-grid">
           <Field label="Category" id="im-category" required error={errors.category}>
             {select('category', selectableRecords(categories, item?.category), codeLabel)}
@@ -312,6 +324,14 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
           <Field label="UOM Stock" id="im-uom" required error={errors.uom} hint={stockUnitLocked ? 'Locked: the item is already used in this unit.' : ''}>
             {select('uom', stockUnitLocked ? units('uom') : ofItem('uom'), uomLabel, { disabled: stockUnitLocked })}
           </Field>
+        </div>
+      </section>
+      </FormStep>
+
+      <FormStep id="rates">
+      <section className="card">
+        <h2 className="im-section-title">Class, Tax and Rates</h2>
+        <div className="im-grid">
           {optionField('itemClass', 'Class')}
           {optionField('itemGroup', 'Item Group')}
           <Field label="HSN/SAC Code" id="im-hsnCode">
@@ -323,6 +343,14 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
           <Field label="Default Godown" id="im-defaultWarehouse">
             {select('defaultWarehouse', selectableRecords(warehouses, item?.defaultWarehouse), codeLabel, { placeholder: 'None' })}
           </Field>
+        </div>
+      </section>
+      </FormStep>
+
+      <FormStep id="checks">
+      <section className="card">
+        <h2 className="im-section-title">Usage and Checks</h2>
+        <div className="im-grid">
           {YES_NO_FIELDS.map((field) => yesNoField(field))}
         </div>
         <fieldset className="im-checks">
@@ -335,6 +363,14 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
           ))}
         </fieldset>
       </section>
+      </FormStep>
+
+      <FormStep id="review">
+        <section className="card">
+          <h2 className="im-section-title">Review</h2>
+          <FormReview />
+        </section>
+      </FormStep>
 
       <div className="im-actions" style={{ justifyContent: 'flex-end' }}>
         <button type="button" className="btn btn-secondary" onClick={clear} disabled={saving || !isDirty}>
@@ -345,10 +381,12 @@ export default function StockItemForm({ companyId, itemId, isEditing, categories
             <Eye size={16} /> View
           </button>
         )}
-        <button type="submit" className="btn btn-primary" disabled={saving}>
-          <Save size={16} /> {saving ? 'Saving...' : 'Save'}
-        </button>
+        <StepperActions disabled={saving}>
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            <Save size={16} /> {saving ? 'Saving...' : 'Save'}
+          </button>
+        </StepperActions>
       </div>
-    </form>
+    </StepperForm>
   );
 }

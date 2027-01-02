@@ -2,6 +2,13 @@ import React, { useState, useEffect } from 'react';
 import Modal from '../components/common/Modal.jsx';
 import { groupsApi } from '../api/groups.js';
 import { companiesApi } from '../api/companies.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../components/common/StepperForm.jsx';
+
+const GROUP_STEPS = [
+  { id: 'details', title: 'Group Details', subtitle: 'Name and address' },
+  { id: 'members', title: 'Member Companies', subtitle: 'Companies in this group' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 export default function GroupFormModal({ isOpen, onClose, group, onSuccess }) {
   const isEditing = !!group;
@@ -118,7 +125,7 @@ export default function GroupFormModal({ isOpen, onClose, group, onSuccess }) {
       title={isEditing ? `Group Company Alteration — ${group.name}` : 'Group Company Creation'}
       maxWidth="700px"
     >
-      <form onSubmit={handleInitialSubmit}>
+      <StepperForm steps={GROUP_STEPS} getErrors={() => (form.name.trim() ? {} : { name: 'Group name is required.' })} onSubmit={handleInitialSubmit}>
         <div className="modal-body">
           {error && (
             <div
@@ -136,6 +143,7 @@ export default function GroupFormModal({ isOpen, onClose, group, onSuccess }) {
             </div>
           )}
 
+          <FormStep id="details">
           {/* Identification Details */}
           <div style={{ marginBottom: '1.25rem' }}>
             <h4
@@ -267,9 +275,11 @@ export default function GroupFormModal({ isOpen, onClose, group, onSuccess }) {
               </div>
             </div>
           </div>
+          </FormStep>
 
+          <FormStep id="members">
           {/* Member Companies Selection */}
-          <div>
+          <div data-review-checked>
             <h4
               style={{
                 fontSize: '0.85rem',
@@ -290,7 +300,7 @@ export default function GroupFormModal({ isOpen, onClose, group, onSuccess }) {
 
             <div
               style={{
-                maxHeight: '180px',
+                maxHeight: '300px',
                 overflowY: 'auto',
                 border: '1px solid #e2e8f0',
                 borderRadius: '6px',
@@ -349,12 +359,19 @@ export default function GroupFormModal({ isOpen, onClose, group, onSuccess }) {
               )}
             </div>
           </div>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         <div className="modal-footer" style={{ position: 'relative' }}>
           {/* Confirmation Accept Dialog Box */}
           {showConfirm && (
             <div
+              role="alertdialog"
+              aria-label="Accept ?"
               style={{
                 position: 'absolute',
                 right: '1.5rem',
@@ -397,11 +414,13 @@ export default function GroupFormModal({ isOpen, onClose, group, onSuccess }) {
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            {isEditing ? 'Save Changes' : 'Accept & Create Group'}
-          </button>
+          <StepperActions disabled={loading || showConfirm}>
+            <button type="submit" className="btn btn-primary" disabled={loading}>
+              {isEditing ? 'Save Changes' : 'Accept & Create Group'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

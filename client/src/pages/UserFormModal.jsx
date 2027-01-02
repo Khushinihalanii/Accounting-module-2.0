@@ -18,6 +18,14 @@ import {
   AlertTriangle,
   Info,
 } from 'lucide-react';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../components/common/StepperForm.jsx';
+
+const USER_STEPS = [
+  { id: 'identity', title: 'User Details', subtitle: 'Name, email, password' },
+  { id: 'roles', title: 'Roles & Access', subtitle: 'Role, scope, status' },
+  { id: 'company', title: 'Company & Branch', subtitle: 'Where they can work' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
   const isEditing = !!user;
@@ -189,7 +197,7 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
     return union.size;
   }, [selectedRolesList]);
 
-  const validate = () => {
+  const collectErrors = () => {
     const errors = {};
     if (!name.trim()) errors.name = 'Full name is required.';
     if (!email.trim()) {
@@ -217,6 +225,11 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
       errors.company = 'Please assign a company for this user.';
     }
 
+    return errors;
+  };
+
+  const validate = () => {
+    const errors = collectErrors();
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -273,7 +286,7 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
       title={isEditing ? `Edit User — ${user?.name}` : 'Create New User'}
       maxWidth="600px"
     >
-      <form onSubmit={handleSubmit}>
+      <StepperForm steps={USER_STEPS} getErrors={collectErrors} onErrors={setValidationErrors} onSubmit={handleSubmit}>
         <div className="modal-body" style={{ padding: '1.25rem 1.5rem', maxHeight: '78vh', overflowY: 'auto' }}>
           {error && (
             <div
@@ -295,6 +308,7 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
             </div>
           )}
 
+          <FormStep id="identity">
           {/* Full Name */}
           <div className="form-group" style={{ marginBottom: '1.1rem' }}>
             <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -302,7 +316,7 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
             </label>
             <input
               type="text"
-              className={`form-input ${validationErrors.name ? 'is-invalid' : ''}`}
+              data-field="name" className={`form-input ${validationErrors.name ? 'is-invalid' : ''}`}
               placeholder="e.g. Rahul Sharma"
               value={name}
               onChange={(e) => {
@@ -325,7 +339,7 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
             </label>
             <input
               type="email"
-              className={`form-input ${validationErrors.email ? 'is-invalid' : ''}`}
+              data-field="email" className={`form-input ${validationErrors.email ? 'is-invalid' : ''}`}
               placeholder="e.g. rahul.sharma@example.com"
               value={email}
               onChange={(e) => {
@@ -378,7 +392,7 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
             </label>
             <input
               type="password"
-              className={`form-input ${validationErrors.password ? 'is-invalid' : ''}`}
+              data-field="password" className={`form-input ${validationErrors.password ? 'is-invalid' : ''}`}
               placeholder={isEditing ? 'Leave blank to retain current password' : 'At least 8 characters'}
               value={password}
               onChange={(e) => {
@@ -401,9 +415,11 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
               </span>
             )}
           </div>
+          </FormStep>
 
+          <FormStep id="roles">
           {/* Assigned Roles (Multi-Role Aggregation) */}
-          <div className="form-group" style={{ marginBottom: '1.1rem' }}>
+          <div data-field="role" data-review-checked className="form-group" style={{ marginBottom: '1.1rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
               <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem', margin: 0 }}>
                 <ShieldCheck size={15} color="#2563eb" /> Assigned Roles <span style={{ color: '#dc2626' }}>*</span>
@@ -517,7 +533,7 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
             <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.4rem', display: 'block' }}>
               Account Status
             </label>
-            <div style={{ display: 'flex', gap: '1.25rem' }}>
+            <div data-field-label="Account Status" style={{ display: 'flex', gap: '1.25rem' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontSize: '0.85rem' }}>
                 <input
                   type="radio"
@@ -540,9 +556,11 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
               </label>
             </div>
           </div>
+          </FormStep>
 
+          <FormStep id="company">
           {/* Company Scope Context (Placed before Branch Assignment so Company -> Branches flow is clear) */}
-          <div className="form-group" style={{ marginBottom: '1.1rem' }}>
+          <div data-field="company" className="form-group" style={{ marginBottom: '1.1rem' }}>
             <label className="form-label" style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               <Building2 size={15} color="#2563eb" /> Assigned Company
             </label>
@@ -767,6 +785,11 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
               onChange={(e) => setReason(e.target.value)}
             />
           </div>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         <div
@@ -782,11 +805,13 @@ export default function UserFormModal({ isOpen, onClose, user, onSuccess }) {
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? 'Saving...' : isEditing ? 'Update User' : 'Create User'}
-          </button>
+          <StepperActions disabled={loading}>
+            <button type="submit" className="btn btn-primary" disabled={loading}>
+              {loading ? 'Saving...' : isEditing ? 'Update User' : 'Create User'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

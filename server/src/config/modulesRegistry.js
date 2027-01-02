@@ -1715,7 +1715,7 @@ export const ERP_MODULE_TREE = [
         features: [
           {
             id: 'branch_units',
-            name: 'Operational Branches & Branch Groups',
+            name: 'Operational Branches',
             operations: [
               op('view', 'branches.read', 'View Branches'),
               op('create', 'branches.create', 'Create Branch'),

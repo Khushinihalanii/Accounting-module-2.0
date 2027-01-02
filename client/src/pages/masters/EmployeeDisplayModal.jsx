@@ -206,6 +206,7 @@ export default function EmployeeDisplayModal({ isOpen, onClose, employee }) {
             </h4>
             <Row label="Nominee Name" value={nominee.name} />
             <Row label="Relationship" value={nominee.relationship} />
+            <Row label="Nominee Phone Number" value={nominee.mobile} mono />
             <Row label="Nominee Aadhaar" value={unmaskSensitive ? nominee.aadhaarNumber : employee.maskedNomineeAadhaar || maskTail(nominee.aadhaarNumber)} mono />
             <Row label="Nominee Bank A/C Name" value={nominee.bankAccountName} />
             <Row label="Nominee Bank A/C No." value={unmaskSensitive ? nominee.bankAccountNumber : employee.maskedNomineeBankAccountNumber || maskTail(nominee.bankAccountNumber)} mono />

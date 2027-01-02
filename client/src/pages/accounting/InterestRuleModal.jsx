@@ -19,6 +19,13 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { todayInput } from '../../utils/localDate.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const INTEREST_RULE_STEPS = [
+  { id: 'rule', title: 'Rule & Applicability', subtitle: 'Name, type and target' },
+  { id: 'rates', title: 'Rates & Dates', subtitle: 'Rate, grace, period' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 export default function InterestRuleModal({
   isOpen,
@@ -257,6 +264,18 @@ export default function InterestRuleModal({
     return null;
   }, [name, isRateValid, applyTo, ledgerId, groupId, effectiveFrom, effectiveTo]);
 
+  // The rules of handleSubmit, tied to their fields
+  const collectErrors = () => {
+    const errs = {};
+    if (!name.trim()) errs.name = 'Rule Name is required.';
+    if (applyTo === 'ledger' && !ledgerId) errs.ledgerId = 'Please select the Target Party Ledger for this rule.';
+    if (applyTo === 'group' && !groupId) errs.groupId = 'Please select the Target Accounting Group for this rule.';
+    if (!isRateValid) errs.rate = 'Please enter a valid non-negative interest rate percentage.';
+    if (!effectiveFrom) errs.effectiveFrom = 'Effective From date is required.';
+    if (effectiveFrom && !isDatesValid) errs.effectiveTo = 'Effective To date cannot be earlier than Effective From date.';
+    return errs;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
@@ -347,8 +366,7 @@ export default function InterestRuleModal({
         maxHeight: 'min(86vh, calc(100vh - 2rem))',
       }}
     >
-      <form
-        onSubmit={handleSubmit}
+      <StepperForm steps={INTEREST_RULE_STEPS} getErrors={collectErrors} onSubmit={handleSubmit}
         style={{
           display: 'flex',
           flexDirection: 'column',
@@ -389,6 +407,7 @@ export default function InterestRuleModal({
             </div>
           )}
 
+          <FormStep id="rule">
           {/* Section 1: Rule Definition & Applicability */}
           <div
             style={{
@@ -426,6 +445,7 @@ export default function InterestRuleModal({
                 <label className="form-label required">Rule Name *</label>
                 <input
                   type="text"
+                  data-field="name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Standard Debtors 18% p.a."
@@ -466,7 +486,7 @@ export default function InterestRuleModal({
               </div>
 
               {applyTo === 'ledger' && (
-                <div>
+                <div data-field="ledgerId">
                   <label className="form-label required">Target Party Ledger *</label>
                   <SearchableSelect
                     options={partyLedgerOptions}
@@ -479,7 +499,7 @@ export default function InterestRuleModal({
               )}
 
               {applyTo === 'group' && (
-                <div>
+                <div data-field="groupId">
                   <label className="form-label required">Target Accounting Group *</label>
                   <SearchableSelect
                     options={groupOptions}
@@ -504,7 +524,9 @@ export default function InterestRuleModal({
               </div>
             </div>
           </div>
+          </FormStep>
 
+          <FormStep id="rates">
           {/* Section 2: Interest Rates, Overdue Boundaries & Grace Periods */}
           <div
             style={{
@@ -544,6 +566,7 @@ export default function InterestRuleModal({
                   type="number"
                   step="0.01"
                   min="0"
+                  data-field="rate"
                   value={rate}
                   onChange={(e) => setRate(e.target.value)}
                   placeholder="18.00"
@@ -612,6 +635,7 @@ export default function InterestRuleModal({
                 <label className="form-label required">Effective From *</label>
                 <input
                   type="date"
+                  data-field="effectiveFrom"
                   value={effectiveFrom}
                   onChange={(e) => setEffectiveFrom(e.target.value)}
                   className="form-input"
@@ -623,6 +647,7 @@ export default function InterestRuleModal({
                 <label className="form-label">Effective To (Optional)</label>
                 <input
                   type="date"
+                  data-field="effectiveTo"
                   value={effectiveTo}
                   onChange={(e) => setEffectiveTo(e.target.value)}
                   className="form-input"
@@ -662,6 +687,11 @@ export default function InterestRuleModal({
               </div>
             </div>
           </div>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         {/* Modal Footer Controls - ALWAYS VISIBLE AND PINNED TO BOTTOM */}
@@ -711,34 +741,36 @@ export default function InterestRuleModal({
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={submitting || !isFormValid}
-              className="btn btn-primary"
-              style={{
-                padding: '0.5rem 1.35rem',
-                fontSize: '0.85rem',
-                fontWeight: 600,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.45rem',
-                borderRadius: '6px',
-                cursor: submitting || !isFormValid ? 'not-allowed' : 'pointer',
-                backgroundColor: !isFormValid || submitting ? '#94a3b8' : '#2563eb',
-                borderColor: !isFormValid || submitting ? '#94a3b8' : '#2563eb',
-                color: '#ffffff',
-                boxShadow: isFormValid && !submitting ? '0 1px 3px rgba(37, 99, 235, 0.3)' : 'none',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              {submitting && (
-                <RefreshCw size={14} style={{ animation: 'spin 0.8s linear infinite' }} />
-              )}
-              <span>{submitting ? 'Saving Rule...' : isEditing ? 'Update Rule' : 'Create Rule'}</span>
-            </button>
+            <StepperActions disabled={submitting}>
+              <button
+                type="submit"
+                disabled={submitting || !isFormValid}
+                className="btn btn-primary"
+                style={{
+                  padding: '0.5rem 1.35rem',
+                  fontSize: '0.85rem',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  borderRadius: '6px',
+                  cursor: submitting || !isFormValid ? 'not-allowed' : 'pointer',
+                  backgroundColor: !isFormValid || submitting ? '#94a3b8' : '#2563eb',
+                  borderColor: !isFormValid || submitting ? '#94a3b8' : '#2563eb',
+                  color: '#ffffff',
+                  boxShadow: isFormValid && !submitting ? '0 1px 3px rgba(37, 99, 235, 0.3)' : 'none',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                {submitting && (
+                  <RefreshCw size={14} style={{ animation: 'spin 0.8s linear infinite' }} />
+                )}
+                <span>{submitting ? 'Saving Rule...' : isEditing ? 'Update Rule' : 'Create Rule'}</span>
+              </button>
+            </StepperActions>
           </div>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

@@ -22,6 +22,39 @@ import {
 } from '../../api/fpos.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { getCountryOptions, getStateOptions, getDistrictOptions } from '../../utils/geoMaster.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const FPO_STEPS = [
+  { id: 'basic', title: 'Basic Information', subtitle: 'Name and registration' },
+  { id: 'statutory', title: 'Statutory', subtitle: 'PAN, TAN, GST' },
+  { id: 'address', title: 'Address & Contact', subtitle: 'Location and contact' },
+  { id: 'branding', title: 'Logo & Status', subtitle: 'Branding' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
+
+const FPO_FIELD_IDS = {
+  fpoName: 'fpoNameInput',
+  registeredUnder: 'fpoRegUnderSelect',
+  dateOfIncorporation: 'fpoIncorpDateInput',
+  cinOrRegNo: 'fpoCinRegInput',
+  faceValuePerShare: 'fpoFaceValueInput',
+  pan: 'fpoPanInput',
+  tan: 'fpoTanInput',
+  gstin: 'fpoGstinInput',
+  pfRegistrationCode: 'fpoPfInput',
+  esicRegistrationCode: 'fpoEsicInput',
+  professionalTaxNo: 'fpoPtInput',
+  registeredAddress: 'fpoRegAddrInput',
+  officeAddress: 'fpoOfficeAddrInput',
+  communicationAddress: 'fpoCommAddrInput',
+  country: 'fpoCountrySelect',
+  state: 'fpoStateInput',
+  district: 'fpoDistrictInput',
+  pinCode: 'fpoPinCodeInput',
+  mobile: 'fpoMobileInput',
+  officialEmail: 'fpoOfficialEmailInput',
+  personalEmail: 'fpoPersonalEmailInput',
+};
 
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg']);
@@ -309,7 +342,7 @@ export default function FpoFormModal({
     setField('logo', null);
   };
 
-  const validateClientForm = () => {
+  const collectErrors = () => {
     const nextErrors = {};
 
     const name = form.fpoName.trim();
@@ -409,6 +442,11 @@ export default function FpoFormModal({
       nextErrors.personalEmail = 'Enter a valid Personal Email address.';
     }
 
+    return nextErrors;
+  };
+
+  const validateClientForm = () => {
+    const nextErrors = collectErrors();
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
   };
@@ -487,7 +525,7 @@ export default function FpoFormModal({
       maxWidth="880px"
       width="94vw"
     >
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', maxHeight: '78vh' }}>
+      <StepperForm steps={FPO_STEPS} getErrors={collectErrors} onErrors={setErrors} errors={errors} fieldIds={FPO_FIELD_IDS} onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', maxHeight: '78vh' }}>
         <div style={{ overflowY: 'auto', padding: '1.25rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
           {submitError && <AlertBanner error={submitError} showToast={false} />}
 
@@ -495,6 +533,7 @@ export default function FpoFormModal({
             <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>Loading FPO details...</div>
           ) : (
             <>
+              <FormStep id="basic">
               {/* SECTION A – BASIC FPO INFORMATION */}
               <section>
                 <div style={sectionHeaderStyle}>
@@ -611,7 +650,9 @@ export default function FpoFormModal({
                   </div>
                 </div>
               </section>
+              </FormStep>
 
+              <FormStep id="statutory">
               {/* SECTION B – STATUTORY INFORMATION */}
               <section>
                 <div style={sectionHeaderStyle}>
@@ -722,7 +763,9 @@ export default function FpoFormModal({
                   </div>
                 </div>
               </section>
+              </FormStep>
 
+              <FormStep id="address">
               {/* SECTION C – ADDRESS & COMMUNICATION DETAILS */}
               <section>
                 <div style={sectionHeaderStyle}>
@@ -957,7 +1000,9 @@ export default function FpoFormModal({
                   </div>
                 </div>
               </section>
+              </FormStep>
 
+              <FormStep id="branding">
               {/* SECTION D – BRANDING & STATUS */}
               <section>
                 <div style={sectionHeaderStyle}>
@@ -1042,6 +1087,11 @@ export default function FpoFormModal({
                   </div>
                 </div>
               </section>
+              </FormStep>
+
+              <FormStep id="review">
+                <FormReview />
+              </FormStep>
             </>
           )}
         </div>
@@ -1060,17 +1110,19 @@ export default function FpoFormModal({
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={saving || uploadingLogo || loadingInit}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-          >
-            <Save size={15} />
-            {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Save FPO Profile'}
-          </button>
+          <StepperActions disabled={saving || loadingInit}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={saving || uploadingLogo || loadingInit}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+            >
+              <Save size={15} />
+              {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Save FPO Profile'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

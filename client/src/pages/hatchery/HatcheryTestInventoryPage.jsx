@@ -18,6 +18,13 @@ import { hatcheryApi } from '../../api/hatchery.js';
 import Modal, { ModalBody, ModalFooter } from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../../components/common/Feedback.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const MASTER_STEPS = [
+  { id: 'master', title: 'Master Details', subtitle: 'Branch, category, name' },
+  { id: 'status', title: 'Unit & Status', subtitle: 'Unit and description' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const OPTION_TYPES = [
   { value: 'vaccine_item', label: 'Vaccines', defaultUnit: 'Doses' },
@@ -404,10 +411,11 @@ export default function HatcheryTestInventoryPage() {
         onClose={() => setModalOpen(false)}
         title={editing ? `Edit Master — ${editing.code}` : 'Create Temporary Inventory Master'}
       >
-        <form onSubmit={handleSave}>
+        <StepperForm steps={MASTER_STEPS} getErrors={() => (form.name.trim() ? {} : { name: 'Name is required.' })} onSubmit={handleSave}>
           <ModalBody style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             {formError && <ErrorBanner message={formError} />}
 
+            <FormStep id="master" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             <div className="form-group">
               <label className="form-label">Branch *</label>
               <select
@@ -468,6 +476,7 @@ export default function HatcheryTestInventoryPage() {
               <input
                 type="text"
                 className="form-control"
+                data-field="name"
                 value={form.name}
                 onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
                 placeholder="e.g. Marek's HVT Vaccine / Egg Cold Room"
@@ -475,6 +484,9 @@ export default function HatcheryTestInventoryPage() {
               />
             </div>
 
+            </FormStep>
+
+            <FormStep id="status" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             {form.optionType !== 'godown' && (
               <div className="form-group">
                 <label className="form-label">Default Unit</label>
@@ -505,16 +517,23 @@ export default function HatcheryTestInventoryPage() {
                 <option value="inactive">Inactive</option>
               </select>
             </div>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </ModalBody>
 
           <ModalFooter>
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Save size={15} />
-              <span>{saving ? 'Saving...' : editing ? 'Update Master' : 'Create Master'}</span>
-            </button>
+            <StepperActions disabled={saving}>
+              <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Save size={15} />
+                <span>{saving ? 'Saving...' : editing ? 'Update Master' : 'Create Master'}</span>
+              </button>
+            </StepperActions>
           </ModalFooter>
-        </form>
+        </StepperForm>
       </Modal>
 
       <Modal isOpen={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Temporary Inventory Master">

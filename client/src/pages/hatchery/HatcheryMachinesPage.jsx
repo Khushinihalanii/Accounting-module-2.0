@@ -20,6 +20,13 @@ import { hatcheryApi } from '../../api/hatchery.js';
 import Modal, { ModalBody, ModalFooter } from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { LoadingState, EmptyState, ErrorBanner } from '../../components/common/Feedback.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const MACHINE_STEPS = [
+  { id: 'machine', title: 'Machine Details', subtitle: 'Name, type and make' },
+  { id: 'capacity', title: 'Capacity & Status', subtitle: 'Eggs, trays, trolleys' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const EMPTY_FORM = {
   branchId: '',
@@ -466,11 +473,11 @@ export default function HatcheryMachinesPage() {
         title={editing ? `Edit Machine — ${editing.machineCode}` : 'Create Hatchery Machine'}
         size="lg"
       >
-        <form onSubmit={handleSave}>
+        <StepperForm steps={MACHINE_STEPS} getErrors={() => (form.machineName.trim() ? {} : { machineName: 'Machine name is required.' })} onSubmit={handleSave}>
           <ModalBody style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
             {formError && <ErrorBanner message={formError} />}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
+            <FormStep id="machine" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
               <div className="form-group">
                 <label className="form-label">Branch *</label>
                 <select
@@ -507,6 +514,7 @@ export default function HatcheryMachinesPage() {
                 <input
                   type="text"
                   className="form-control"
+                  data-field="machineName"
                   value={form.machineName}
                   onChange={(e) => setForm((p) => ({ ...p, machineName: e.target.value }))}
                   placeholder="e.g. Setter Unit 01"
@@ -568,6 +576,10 @@ export default function HatcheryMachinesPage() {
                 />
               </div>
 
+            </FormStep>
+
+            <FormStep id="capacity" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
               <div className="form-group">
                 <label className="form-label">Egg Capacity *</label>
                 <input
@@ -641,18 +653,25 @@ export default function HatcheryMachinesPage() {
                 onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))}
               />
             </div>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </ModalBody>
 
           <ModalFooter>
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Save size={15} />
-              <span>{saving ? 'Saving...' : editing ? 'Update Machine' : 'Create Machine'}</span>
-            </button>
+            <StepperActions disabled={saving}>
+              <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Save size={15} />
+                <span>{saving ? 'Saving...' : editing ? 'Update Machine' : 'Create Machine'}</span>
+              </button>
+            </StepperActions>
           </ModalFooter>
-        </form>
+        </StepperForm>
       </Modal>
 
       {/* View Modal */}

@@ -5,6 +5,23 @@ import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { AlertBanner } from '../../components/common/Feedback.jsx';
 import { createFpoBranchMapping, updateFpoBranchMapping } from '../../api/fpoBranchMappings.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const MAPPING_STEPS = [
+  { id: 'mapping', title: 'FPO & Branch', subtitle: 'What is linked' },
+  { id: 'period', title: 'Period & Notes', subtitle: 'Dates and primary' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
+
+const MAPPING_FIELD_IDS = {
+  fpo: 'fbmFpoSelect',
+  company: 'fbmCompanySelect',
+  branch: 'fbmBranchSelect',
+  effectiveFrom: 'fbmEffectiveFrom',
+  effectiveTo: 'fbmEffectiveTo',
+};
+
+const STEP_GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.95rem 1.15rem' };
 
 function toDateInput(value) {
   if (!value) return '';
@@ -96,21 +113,27 @@ export default function FpoBranchMappingFormModal({
     setError('');
   };
 
+  const collectErrors = () => {
+    const errors = {};
+    if (!isEditing) {
+      if (!fpoId) errors.fpo = 'Please select an active FPO.';
+      if (!effectiveCompanyId) errors.company = 'Please select an active Company.';
+      if (!branchId) errors.branch = 'Please select an active Branch.';
+    }
+    if (!effectiveFrom) {
+      errors.effectiveFrom = 'Effective From date is required.';
+    } else if (effectiveTo && new Date(effectiveTo) < new Date(effectiveFrom)) {
+      errors.effectiveTo = 'Effective To date must be on or after Effective From date.';
+    }
+    return errors;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (saving) return;
 
-    if (!isEditing) {
-      if (!fpoId) return setError('Please select an active FPO.');
-      if (!effectiveCompanyId) return setError('Please select an active Company.');
-      if (!branchId) return setError('Please select an active Branch.');
-    }
-    if (!effectiveFrom) {
-      return setError('Effective From date is required.');
-    }
-    if (effectiveTo && new Date(effectiveTo) < new Date(effectiveFrom)) {
-      return setError('Effective To date must be on or after Effective From date.');
-    }
+    const [firstError] = Object.values(collectErrors());
+    if (firstError) return setError(firstError);
 
     setSaving(true);
     setError('');
@@ -152,10 +175,11 @@ export default function FpoBranchMappingFormModal({
       maxWidth="660px"
       width="94vw"
     >
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', maxHeight: '78vh' }}>
+      <StepperForm steps={MAPPING_STEPS} getErrors={collectErrors} fieldIds={MAPPING_FIELD_IDS} onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', maxHeight: '78vh' }}>
         <div style={{ padding: '1.25rem 1.5rem', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {error && <AlertBanner error={error} showToast={false} />}
 
+          <FormStep id="mapping" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {isEditing && (
             <AutoCodeField
               label="Mapping ID"
@@ -166,7 +190,7 @@ export default function FpoBranchMappingFormModal({
             />
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.95rem 1.15rem' }}>
+          <div style={STEP_GRID}>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label required" htmlFor="fbmFpoSelect">
                 FPO
@@ -267,6 +291,11 @@ export default function FpoBranchMappingFormModal({
               )}
             </div>
 
+          </div>
+          </FormStep>
+
+          <FormStep id="period" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div style={STEP_GRID}>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label required" htmlFor="fbmEffectiveFrom">
                 Effective From
@@ -342,6 +371,11 @@ export default function FpoBranchMappingFormModal({
               placeholder="Optional governance or effective-date remarks"
             />
           </div>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         <div
@@ -357,17 +391,19 @@ export default function FpoBranchMappingFormModal({
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={saving}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-          >
-            {isEditing ? <Save size={15} /> : <Link2 size={15} />}
-            {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Mapping'}
-          </button>
+          <StepperActions disabled={saving}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={saving}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+            >
+              {isEditing ? <Save size={15} /> : <Link2 size={15} />}
+              {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Mapping'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

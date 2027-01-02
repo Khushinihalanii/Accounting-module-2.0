@@ -23,6 +23,13 @@ import {
   RefreshCw,
   CheckCircle2,
 } from 'lucide-react';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const BUDGET_STEPS = [
+  { id: 'details', title: 'Budget Details', subtitle: 'Year, period and type' },
+  { id: 'allocations', title: 'Allocations', subtitle: 'Amount per target' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 export default function BudgetFormModal({
   isOpen,
@@ -299,6 +306,22 @@ export default function BudgetFormModal({
     return null;
   }, [name, financialYear, startDate, endDate, allocations]);
 
+  // The rules of handleSubmit, tied to their fields
+  const collectErrors = () => {
+    const errs = {};
+    if (!name.trim()) errs.name = 'Budget Name is required.';
+    if (!financialYear.trim()) errs.financialYear = 'Financial Year is required.';
+    if (startDate && endDate && new Date(endDate) < new Date(startDate)) errs.endDate = 'End Date cannot precede Start Date.';
+    const seen = new Set();
+    allocations.forEach((row, i) => {
+      const key = `${row.allocationType}:${row.targetId}`;
+      if (!row.targetId) errs[`target-${row.id}`] = `Row ${i + 1}: Please select a target.`;
+      else if (seen.has(key)) errs[`target-${row.id}`] = `Row ${i + 1}: This target is already used above.`;
+      seen.add(key);
+    });
+    return errs;
+  };
+
   // Submit Handler
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -412,8 +435,7 @@ export default function BudgetFormModal({
         maxHeight: 'min(86vh, calc(100vh - 2rem))',
       }}
     >
-      <form
-        onSubmit={handleSubmit}
+      <StepperForm steps={BUDGET_STEPS} getErrors={collectErrors} onSubmit={handleSubmit}
         style={{
           display: 'flex',
           flexDirection: 'column',
@@ -453,6 +475,7 @@ export default function BudgetFormModal({
           </div>
         )}
 
+        <FormStep id="details">
         {/* Basic Header Details Card */}
         <div
           style={{
@@ -490,6 +513,7 @@ export default function BudgetFormModal({
               <label className="form-label required">Budget Name</label>
               <input
                 type="text"
+                data-field="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. FY 2026-27 Corporate Operational Budget"
@@ -511,6 +535,7 @@ export default function BudgetFormModal({
               <label className="form-label required">Financial Year</label>
               <input
                 type="text"
+                data-field="financialYear"
                 value={financialYear}
                 onChange={(e) => handleFinancialYearChange(e.target.value)}
                 placeholder="e.g. 2026-2027"
@@ -549,6 +574,7 @@ export default function BudgetFormModal({
               <label className="form-label required">End Date</label>
               <input
                 type="date"
+                data-field="endDate"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 className="form-input"
@@ -592,9 +618,11 @@ export default function BudgetFormModal({
             </div>
           </div>
         </div>
+        </FormStep>
 
+        <FormStep id="allocations">
         {/* Dynamic Allocations Table Section */}
-        <div>
+        <div data-review-label="Allocations" data-review-value={`${allocations.length} ${allocations.length === 1 ? 'row' : 'rows'}, total ₹${totalBudgetAmount.toLocaleString('en-IN')}`}>
           <div
             style={{
               display: 'flex',
@@ -663,7 +691,7 @@ export default function BudgetFormModal({
                             <option value="cost_category">Cost Category-wise</option>
                           </select>
                         </td>
-                        <td>
+                        <td data-field={`target-${row.id}`}>
                           <SearchableSelect
                             options={targetOptions}
                             value={row.targetId}
@@ -677,6 +705,7 @@ export default function BudgetFormModal({
                             type="number"
                             min="0"
                             step="0.01"
+                            aria-label="Budget Amount"
                             value={row.amount}
                             onChange={(e) => handleUpdateRow(row.id, 'amount', e.target.value)}
                             placeholder="0.00"
@@ -745,6 +774,11 @@ export default function BudgetFormModal({
             </div>
           </div>
         </div>
+        </FormStep>
+
+        <FormStep id="review">
+          <FormReview />
+        </FormStep>
       </div>
 
       {/* Modal Footer Controls - ALWAYS VISIBLE AT BOTTOM */}
@@ -812,34 +846,36 @@ export default function BudgetFormModal({
           >
             Cancel
           </button>
-          <button
-            type="submit"
-            disabled={submitting || !isFormValid}
-            className="btn btn-primary"
-            style={{
-              padding: '0.55rem 1.5rem',
-              fontSize: '0.875rem',
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              borderRadius: '6px',
-              cursor: submitting || !isFormValid ? 'not-allowed' : 'pointer',
-              backgroundColor: !isFormValid || submitting ? '#94a3b8' : '#2563eb',
-              borderColor: !isFormValid || submitting ? '#94a3b8' : '#2563eb',
-              color: '#ffffff',
-              boxShadow: isFormValid && !submitting ? '0 2px 4px rgba(37, 99, 235, 0.25)' : 'none',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            {submitting && (
-              <RefreshCw size={15} style={{ animation: 'spin 0.8s linear infinite' }} />
-            )}
-            <span>{submitting ? 'Saving Budget...' : isEditing ? 'Update Budget' : 'Create Budget'}</span>
-          </button>
+          <StepperActions disabled={submitting}>
+            <button
+              type="submit"
+              disabled={submitting || !isFormValid}
+              className="btn btn-primary"
+              style={{
+                padding: '0.55rem 1.5rem',
+                fontSize: '0.875rem',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                borderRadius: '6px',
+                cursor: submitting || !isFormValid ? 'not-allowed' : 'pointer',
+                backgroundColor: !isFormValid || submitting ? '#94a3b8' : '#2563eb',
+                borderColor: !isFormValid || submitting ? '#94a3b8' : '#2563eb',
+                color: '#ffffff',
+                boxShadow: isFormValid && !submitting ? '0 2px 4px rgba(37, 99, 235, 0.25)' : 'none',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              {submitting && (
+                <RefreshCw size={15} style={{ animation: 'spin 0.8s linear infinite' }} />
+              )}
+              <span>{submitting ? 'Saving Budget...' : isEditing ? 'Update Budget' : 'Create Budget'}</span>
+            </button>
+          </StepperActions>
         </div>
       </div>
-    </form>
+    </StepperForm>
   </Modal>
   );
 }

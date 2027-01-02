@@ -10,6 +10,13 @@ import { findInventoryMaster } from '../../../config/inventoryMasters.js';
 import { categoryPayload, categoryToForm, parentChoices, validateCategoryForm } from '../../../utils/itemCategory.js';
 import { notify } from '../../../utils/notificationStore.js';
 import { Facts, Field } from '../MasterFields.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../../components/common/StepperForm.jsx';
+
+const CATEGORY_STEPS = [
+  { id: 'general', title: 'Category Details', subtitle: 'Code, name and status' },
+  { id: 'parent', title: 'Parent & Description', subtitle: 'Place in the tree' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const LIST_PATH = findInventoryMaster('item-categories').path;
 const inactiveNote = (category) => (category?.status === 'inactive' ? 'This category is inactive now.' : '');
@@ -176,13 +183,14 @@ export default function ItemCategoryForm({ companyId, categoryId, isEditing, rig
   );
 
   return (
-    <form className="im-page" onSubmit={save} noValidate>
+    <StepperForm steps={CATEGORY_STEPS} native={false} getErrors={() => validateCategoryForm(form)} onErrors={setErrors} fieldIds={(field) => `im-${field}`} className="im-page" onSubmit={save}>
       <div className="page-header">
         {title}
         {exitButton}
       </div>
       <AlertBanner error={error} onDismiss={() => setError('')} />
 
+      <FormStep id="general">
       <section className="card">
         <h2 className="im-section-title">General Information</h2>
         <div className="im-grid">
@@ -197,7 +205,13 @@ export default function ItemCategoryForm({ companyId, categoryId, isEditing, rig
             </select>
           </Field>
         </div>
-        <div className="im-grid" style={{ marginTop: '0.9rem' }}>
+      </section>
+      </FormStep>
+
+      <FormStep id="parent">
+      <section className="card">
+        <h2 className="im-section-title">Parent Category</h2>
+        <div className="im-grid">
           <Field label="Parent Code" id="im-parent" hint={inactiveNote(parent)}>
             <SearchableSelect id="im-parent" value={form.parent} onChange={(value) => change('parent', value)} options={parentOptions} searchPlaceholder="Name or code" noResultsText="No category found that can be the parent" />
           </Field>
@@ -209,6 +223,14 @@ export default function ItemCategoryForm({ companyId, categoryId, isEditing, rig
           </Field>
         </div>
       </section>
+      </FormStep>
+
+      <FormStep id="review">
+        <section className="card">
+          <h2 className="im-section-title">Review</h2>
+          <FormReview />
+        </section>
+      </FormStep>
 
       <div className="im-actions" style={{ justifyContent: 'flex-end' }}>
         <button type="button" className="btn btn-secondary" onClick={clear} disabled={saving || !isDirty}>
@@ -219,10 +241,12 @@ export default function ItemCategoryForm({ companyId, categoryId, isEditing, rig
             <Eye size={16} /> View
           </button>
         )}
-        <button type="submit" className="btn btn-primary" disabled={saving}>
-          <Save size={16} /> {saving ? 'Saving...' : 'Save'}
-        </button>
+        <StepperActions disabled={saving}>
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            <Save size={16} /> {saving ? 'Saving...' : 'Save'}
+          </button>
+        </StepperActions>
       </div>
-    </form>
+    </StepperForm>
   );
 }

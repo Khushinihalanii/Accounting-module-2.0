@@ -1038,9 +1038,9 @@ export default function CustomerFormModal({
             <button type="button" className="btn btn-secondary" disabled={submitting} onClick={onClose}>Cancel</button>
             {step > 1 && <button type="button" className="btn btn-secondary" disabled={submitting} onClick={() => { setSubmitError(''); setStep((s) => s - 1); }}>Previous</button>}
             {step < STEPS.length ? (
-              <button type="button" className="btn btn-primary" onClick={() => validateStep(step) && setStep((s) => s + 1)}>Next</button>
+              <button key="next" type="button" className="btn btn-primary" onClick={() => validateStep(step) && setStep((s) => s + 1)}>Next</button>
             ) : (
-              <button type="submit" className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : isEditing ? 'Update Buyer Profile' : 'Save Buyer Profile'}</button>
+              <button key="save" type="submit" className="btn btn-primary" disabled={submitting}>{submitting ? 'Saving...' : isEditing ? 'Update Buyer Profile' : 'Save Buyer Profile'}</button>
             )}
           </div>
         </div>

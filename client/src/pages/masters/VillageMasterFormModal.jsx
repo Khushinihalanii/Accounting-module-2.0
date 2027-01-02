@@ -7,6 +7,13 @@ import {
   updateVillageMaster,
   getNextVillageMasterCode,
 } from '../../api/villageMasters.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const VILLAGE_STEPS = [
+  { id: 'location', title: 'Village & Location', subtitle: 'State to PIN code' },
+  { id: 'fpo', title: 'FPO & Capacity', subtitle: 'FPO, members, birds' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const INDIAN_PIN_REGEX = /^[1-9][0-9]{5}$/;
 const GENERIC_PIN_REGEX = /^[A-Za-z0-9\-\s]{3,12}$/;
@@ -154,7 +161,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
     clearFieldError('pinCode');
   };
 
-  const validateClient = () => {
+  const collectErrors = () => {
     const errors = {};
     if (!String(form.countryName || '').trim()) errors.countryName = 'Country Name is required.';
     if (!String(form.stateName || '').trim()) errors.stateName = 'State Name is required.';
@@ -177,6 +184,11 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
       errors.fpoCode = 'FPO Code is required.';
     }
 
+    return errors;
+  };
+
+  const validateClient = () => {
+    const errors = collectErrors();
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -233,7 +245,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
       title={isEdit ? `Edit Village — ${initialData?.villageCode || ''}` : 'Add New Village'}
       maxWidth="760px"
     >
-      <form onSubmit={handleSubmit} noValidate>
+      <StepperForm steps={VILLAGE_STEPS} native={false} getErrors={collectErrors} onErrors={setFieldErrors} errors={fieldErrors} onSubmit={handleSubmit}>
         <div style={{ padding: '1.25rem 1.5rem', maxHeight: '72vh', overflowY: 'auto' }}>
           {submitError && (
             <div style={{ marginBottom: '1rem' }}>
@@ -241,6 +253,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
             </div>
           )}
 
+          <FormStep id="location">
           {/* Row 1: Auto-Generated Village Code + Mandatory Country & State */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.9rem' }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
@@ -262,7 +275,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
                 Country Name <span style={{ color: '#dc2626' }}>*</span>
               </label>
               <select
-                className={`form-control ${fieldErrors.countryName ? 'is-invalid' : ''}`}
+                data-field="countryName" className={`form-control ${fieldErrors.countryName ? 'is-invalid' : ''}`}
                 value={form.countryName}
                 onChange={(e) => handleCountryChange(e.target.value)}
               >
@@ -282,7 +295,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
               </label>
               {stateOptions.length > 0 ? (
                 <select
-                  className={`form-control ${fieldErrors.stateName ? 'is-invalid' : ''}`}
+                  data-field="stateName" className={`form-control ${fieldErrors.stateName ? 'is-invalid' : ''}`}
                   value={form.stateName}
                   onChange={(e) => handleStateChange(e.target.value)}
                 >
@@ -294,7 +307,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
               ) : (
                 <input
                   type="text"
-                  className={`form-control ${fieldErrors.stateName ? 'is-invalid' : ''}`}
+                  data-field="stateName" className={`form-control ${fieldErrors.stateName ? 'is-invalid' : ''}`}
                   value={form.stateName}
                   onChange={(e) => {
                     setForm((prev) => ({ ...prev, stateName: e.target.value }));
@@ -318,7 +331,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
               <input
                 type="text"
                 list="vm-district-options"
-                className={`form-control ${fieldErrors.district ? 'is-invalid' : ''}`}
+                data-field="district" className={`form-control ${fieldErrors.district ? 'is-invalid' : ''}`}
                 value={form.district}
                 onChange={(e) => {
                   setForm((prev) => ({ ...prev, district: e.target.value }));
@@ -342,7 +355,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
               </label>
               <input
                 type="text"
-                className={`form-control ${fieldErrors.tehsilName ? 'is-invalid' : ''}`}
+                data-field="tehsilName" className={`form-control ${fieldErrors.tehsilName ? 'is-invalid' : ''}`}
                 value={form.tehsilName}
                 onChange={(e) => {
                   setForm((prev) => ({ ...prev, tehsilName: e.target.value }));
@@ -361,7 +374,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
               </label>
               <input
                 type="text"
-                className={`form-control ${fieldErrors.blockName ? 'is-invalid' : ''}`}
+                data-field="blockName" className={`form-control ${fieldErrors.blockName ? 'is-invalid' : ''}`}
                 value={form.blockName}
                 onChange={(e) => {
                   setForm((prev) => ({ ...prev, blockName: e.target.value }));
@@ -383,7 +396,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
               </label>
               <input
                 type="text"
-                className={`form-control ${fieldErrors.villageName ? 'is-invalid' : ''}`}
+                data-field="villageName" className={`form-control ${fieldErrors.villageName ? 'is-invalid' : ''}`}
                 value={form.villageName}
                 onChange={(e) => {
                   setForm((prev) => ({ ...prev, villageName: e.target.value }));
@@ -403,7 +416,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
               <input
                 type="text"
                 inputMode="numeric"
-                className={`form-control ${fieldErrors.pinCode ? 'is-invalid' : ''}`}
+                data-field="pinCode" className={`form-control ${fieldErrors.pinCode ? 'is-invalid' : ''}`}
                 value={form.pinCode}
                 onChange={(e) => handlePinChange(e.target.value)}
                 placeholder={String(form.countryName || 'India').toLowerCase() === 'india' ? '6-digit PIN' : 'Postal Code'}
@@ -413,7 +426,9 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
               )}
             </div>
           </div>
+          </FormStep>
 
+          <FormStep id="fpo">
           {/* Row 4: FPO Code (Mandatory dropdown) + FPO Name (Auto-Filled) */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '0.9rem', marginTop: '0.95rem' }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
@@ -421,7 +436,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
                 FPO Code <span style={{ color: '#dc2626' }}>*</span>
               </label>
               <select
-                className={`form-control ${fieldErrors.fpoCode ? 'is-invalid' : ''}`}
+                data-field="fpoCode" className={`form-control ${fieldErrors.fpoCode ? 'is-invalid' : ''}`}
                 value={form.fpoId}
                 onChange={(e) => handleFpoChange(e.target.value)}
               >
@@ -472,7 +487,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
                 <input
                   id="vm-spAssigned"
                   type="text"
-                  className={`form-control ${fieldErrors.spAssigned ? 'is-invalid' : ''}`}
+                  data-field="spAssigned" className={`form-control ${fieldErrors.spAssigned ? 'is-invalid' : ''}`}
                   value={form.spAssigned}
                   onChange={(e) => setValue('spAssigned', e.target.value)}
                   placeholder="Enter Service Provider name"
@@ -489,7 +504,7 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
                     id={`vm-${key}`}
                     type="text"
                     inputMode={decimals ? 'decimal' : 'numeric'}
-                    className={`form-control ${fieldErrors[key] ? 'is-invalid' : ''}`}
+                    data-field={key} className={`form-control ${fieldErrors[key] ? 'is-invalid' : ''}`}
                     value={form[key]}
                     onChange={(e) => setValue(key, cleanQuantity(e.target.value, decimals))}
                     placeholder="0"
@@ -501,6 +516,11 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
               ))}
             </div>
           </div>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         <div
@@ -516,11 +536,13 @@ export default function VillageMasterFormModal({ isOpen, onClose, initialData = 
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? 'Saving...' : isEdit ? 'Update Village' : 'Save Village'}
-          </button>
+          <StepperActions disabled={saving}>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Saving...' : isEdit ? 'Update Village' : 'Save Village'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

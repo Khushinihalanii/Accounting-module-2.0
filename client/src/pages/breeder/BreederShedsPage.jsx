@@ -8,6 +8,13 @@ import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const SHED_STEPS = [
+  { id: 'shed', title: 'Shed Details', subtitle: 'Code, branch and name' },
+  { id: 'capacity', title: 'Type & Capacity', subtitle: 'Birds and status' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const SHED_TYPES = ['Deep Litter', 'Cage'];
 const SHED_STATUSES = [
@@ -544,7 +551,7 @@ export default function BreederShedsPage() {
         maxWidth="640px"
         className="breeder-modal"
       >
-        <form onSubmit={handleSave}>
+        <StepperForm steps={SHED_STEPS} getErrors={() => (form.shed_name.trim() ? {} : { 'shed-name-input': 'Shed name is required.' })} onSubmit={handleSave}>
           <div className="modal-body">
             {formError && (
               <div role="alert" className="breeder-error-banner">
@@ -552,7 +559,7 @@ export default function BreederShedsPage() {
               </div>
             )}
 
-            <div className="breeder-form-grid">
+            <FormStep id="shed" className="breeder-form-grid">
               {editing && (
                 <div className="breeder-field breeder-field-full">
                   <label className="form-label breeder-field-label" htmlFor="shed-pk-id">
@@ -614,6 +621,9 @@ export default function BreederShedsPage() {
                 />
               </div>
 
+            </FormStep>
+
+            <FormStep id="capacity" className="breeder-form-grid">
               <div className="breeder-field">
                 <label className="form-label required breeder-field-label" htmlFor="shed-type-select">
                   Shed Type
@@ -668,7 +678,11 @@ export default function BreederShedsPage() {
                   ))}
                 </select>
               </div>
-            </div>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </div>
 
           <div className="modal-footer">
@@ -679,16 +693,18 @@ export default function BreederShedsPage() {
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              className="btn btn-primary breeder-modal-btn"
-              disabled={saving}
-            >
-              <Save size={15} aria-hidden="true" />
-              <span>{saving ? 'Saving...' : 'Save Shed'}</span>
-            </button>
+            <StepperActions disabled={saving}>
+              <button
+                type="submit"
+                className="btn btn-primary breeder-modal-btn"
+                disabled={saving}
+              >
+                <Save size={15} aria-hidden="true" />
+                <span>{saving ? 'Saving...' : 'Save Shed'}</span>
+              </button>
+            </StepperActions>
           </div>
-        </form>
+        </StepperForm>
       </Modal>
 
       {/* View Modal */}

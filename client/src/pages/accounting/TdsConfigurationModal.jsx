@@ -17,6 +17,17 @@ import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { listLedgers } from '../../api/ledgers.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { todayInput } from '../../utils/localDate.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const TDS_STEPS = [
+  { id: 'general', title: 'General', subtitle: 'Rule and account' },
+  { id: 'threshold', title: 'Threshold', subtitle: 'Limits and basis' },
+  { id: 'gst', title: 'GST', subtitle: 'Treatment' },
+  { id: 'rules', title: 'Deduction', subtitle: 'When to deduct' },
+  { id: 'mapping', title: 'Ledgers', subtitle: 'Posting accounts' },
+  { id: 'grid', title: 'Tax Details', subtitle: 'Sub-rates' },
+  { id: 'review', title: 'Review', subtitle: 'Check and save' },
+];
 
 export const TDS_NATURE_OPTIONS = [
   // Income-tax Act, 2025 (Effective 01-Apr-2026)
@@ -46,7 +57,6 @@ export default function TdsConfigurationModal(props) {
 
 function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSuccess }) {
   const isEditing = Boolean(rule?._id);
-  const [activeTab, setActiveTab] = useState('general'); // general | threshold | gst | rules | mapping | grid | calculator
 
   // Ledgers for dropdowns
   const [ledgers, setLedgers] = useState([]);
@@ -346,37 +356,43 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
     handleSimulateCalculation();
   }, [simPrevCumulative, simTaxable, simGst, simPanAvailable, thresholdAmount, tdsPercentage, gstTreatment, deductionRule]);
 
+  // The rules of handleSubmit, tied to their fields
+  const collectErrors = () => {
+    const errs = {};
+    if (!ruleName.trim()) errs.ruleName = 'Please enter a TDS Rule Name.';
+    if (!tdsAccount) errs.tdsAccount = 'Please select a TDS Account from the accounts list.';
+    if (!effectiveFrom) errs.effectiveFrom = 'Please provide an Effective From date.';
+    if (!(parseFloat(tdsPercentage) >= 0)) errs.tdsPercentage = 'Please provide a valid non-negative TDS Percentage.';
+    if (!(parseFloat(thresholdAmount) >= 0)) errs.thresholdAmount = 'Please provide a valid non-negative Threshold Amount.';
+    return errs;
+  };
+
   // Form Submit
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
 
     if (!ruleName.trim()) {
       setError('Please enter a TDS Rule Name.');
-      setActiveTab('general');
       return;
     }
     if (!tdsAccount) {
       setError('Please select a TDS Account from the accounts list.');
-      setActiveTab('general');
       return;
     }
     if (!effectiveFrom) {
       setError('Please provide an Effective From date.');
-      setActiveTab('general');
       return;
     }
 
     const numPercentage = parseFloat(tdsPercentage);
     if (isNaN(numPercentage) || numPercentage < 0) {
       setError('Please provide a valid non-negative TDS Percentage.');
-      setActiveTab('general');
       return;
     }
 
     const numThreshold = parseFloat(thresholdAmount);
     if (isNaN(numThreshold) || numThreshold < 0) {
       setError('Please provide a valid non-negative Threshold Amount.');
-      setActiveTab('threshold');
       return;
     }
 
@@ -533,46 +549,13 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
           </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div
-          style={{
-            display: 'flex',
-            overflowX: 'auto',
-            borderBottom: '1px solid #e2e8f0',
-            backgroundColor: '#ffffff',
-            padding: '0 1rem',
-          }}
+        <StepperForm
+          steps={TDS_STEPS}
+          native={false}
+          getErrors={collectErrors}
+          onSubmit={handleSubmit}
+          style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
         >
-          {[
-            { id: 'general', label: 'Section A: General' },
-            { id: 'threshold', label: 'Section B: Threshold' },
-            { id: 'gst', label: 'Section C: GST Treatment' },
-            { id: 'rules', label: 'Section D: Deduction Rules' },
-            { id: 'mapping', label: 'Section E: Accounting Mapping' },
-            { id: 'grid', label: `Tax Details Grid (${taxDetails.length})` },
-            { id: 'calculator', label: '🧮 Live Simulator' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              style={{
-                padding: '0.75rem 1rem',
-                border: 'none',
-                borderBottom: activeTab === tab.id ? '2px solid #2563eb' : '2px solid transparent',
-                backgroundColor: 'transparent',
-                fontWeight: activeTab === tab.id ? 700 : 500,
-                color: activeTab === tab.id ? '#2563eb' : '#64748b',
-                fontSize: '0.82rem',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
         {/* Error Alert */}
         {error && (
           <div
@@ -597,7 +580,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
         {/* Body content */}
         <div style={{ padding: '1.25rem 1.5rem', overflowY: 'auto', flex: 1 }}>
           {/* TAB 1: SECTION A - GENERAL INFORMATION */}
-          {activeTab === 'general' && (
+          <FormStep id="general">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem' }}>
                 <AutoCodeField
@@ -641,6 +624,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                   <input
                     type="text"
                     className="form-input"
+                    data-field="ruleName"
                     value={ruleName}
                     onChange={(e) => setRuleName(e.target.value)}
                     placeholder="e.g. TDS on Purchase of Goods (Sec 194Q)"
@@ -672,6 +656,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                   </label>
                   <select
                     className="form-input"
+                    data-field="tdsAccount"
                     value={tdsAccount}
                     onChange={(e) => {
                       setTdsAccount(e.target.value);
@@ -734,6 +719,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                     min="0"
                     max="100"
                     className="form-input"
+                    data-field="tdsPercentage"
                     value={tdsPercentage}
                     onChange={(e) => setTdsPercentage(e.target.value)}
                     placeholder="e.g. 0.1 for 194Q"
@@ -748,6 +734,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                   <input
                     type="date"
                     className="form-input"
+                    data-field="effectiveFrom"
                     value={effectiveFrom}
                     onChange={(e) => setEffectiveFrom(e.target.value)}
                   />
@@ -776,10 +763,10 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                 />
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* TAB 2: SECTION B - THRESHOLD CONFIGURATION */}
-          {activeTab === 'threshold' && (
+          <FormStep id="threshold">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               
 
@@ -806,6 +793,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                     step="1"
                     min="0"
                     className="form-input"
+                    data-field="thresholdAmount"
                     value={thresholdAmount}
                     onChange={(e) => setThresholdAmount(e.target.value)}
                     placeholder="e.g. 5000000"
@@ -909,10 +897,10 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                 </div>
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* TAB 3: SECTION C - GST TREATMENT */}
-          {activeTab === 'gst' && (
+          <FormStep id="gst">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1rem' }}>
                 <div className="form-group" style={{ marginBottom: 0 }}>
@@ -997,10 +985,10 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                 </div>
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* TAB 4: SECTION D - TDS DEDUCTION RULES */}
-          {activeTab === 'rules' && (
+          <FormStep id="rules">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1rem' }}>
                 <div className="form-group" style={{ marginBottom: 0 }}>
@@ -1039,7 +1027,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                   />
                   <div>
                     <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#1e293b' }}>Apply Vendor Cumulative Threshold</div>
-                    <div style={{ fontSize: '0.73rem', color: '#64748b' }}>Check vendor FY aggregate transactions before deducting</div>
+                    <div data-hint style={{ fontSize: '0.73rem', color: '#64748b' }}>Check vendor FY aggregate transactions before deducting</div>
                   </div>
                 </label>
 
@@ -1052,7 +1040,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                   />
                   <div>
                     <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#1e293b' }}>Recalculate on Subsequent Transactions</div>
-                    <div style={{ fontSize: '0.73rem', color: '#64748b' }}>Seamlessly re-evaluate threshold crossing on adjustments</div>
+                    <div data-hint style={{ fontSize: '0.73rem', color: '#64748b' }}>Seamlessly re-evaluate threshold crossing on adjustments</div>
                   </div>
                 </label>
               </div>
@@ -1067,7 +1055,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                   />
                   <div>
                     <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#1e293b' }}>Generate Automatic TDS Journal Entry</div>
-                    <div style={{ fontSize: '0.73rem', color: '#64748b' }}>Auto-post Credit to TDS Payable & Debit to Expense</div>
+                    <div data-hint style={{ fontSize: '0.73rem', color: '#64748b' }}>Auto-post Credit to TDS Payable & Debit to Expense</div>
                   </div>
                 </label>
 
@@ -1080,15 +1068,15 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                   />
                   <div>
                     <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#1e293b' }}>Allow Manual Override</div>
-                    <div style={{ fontSize: '0.73rem', color: '#64748b' }}>Permit authorized accountants to adjust calculated TDS</div>
+                    <div data-hint style={{ fontSize: '0.73rem', color: '#64748b' }}>Permit authorized accountants to adjust calculated TDS</div>
                   </div>
                 </label>
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* TAB 5: SECTION E - ACCOUNTING MAPPING */}
-          {activeTab === 'mapping' && (
+          <FormStep id="mapping">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748b' }}>
                 Map statutory ledgers from existing Accounts Master to automate journal posting upon TDS deduction.
@@ -1166,10 +1154,10 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                 </div>
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* TAB 6: TAX DETAILS GRID */}
-          {activeTab === 'grid' && (
+          <FormStep id="grid">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
@@ -1191,7 +1179,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
               </div>
 
               <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                <table aria-label="Tax Details" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
                   <thead>
                     <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left' }}>
                       <th style={{ padding: '6px 8px', width: '100px' }}>Tax ID</th>
@@ -1286,10 +1274,11 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                 </table>
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* TAB 7: LIVE TDS CALCULATOR & ACCOUNTING ENTRY PREVIEW */}
-          {activeTab === 'calculator' && (
+          <FormStep id="review" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <FormReview />
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div style={{ padding: '0.85rem 1rem', backgroundColor: '#eff6ff', borderRadius: 8, border: '1px solid #bfdbfe' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#1d4ed8', fontWeight: 700, fontSize: '0.88rem' }}>
@@ -1398,7 +1387,7 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
                 </div>
               )}
             </div>
-          )}
+          </FormStep>
         </div>
 
         {/* Footer */}
@@ -1408,13 +1397,10 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
             borderTop: '1px solid #e2e8f0',
             backgroundColor: '#f8fafc',
             display: 'flex',
-            justifyContent: 'space-between',
+            justifyContent: 'flex-end',
             alignItems: 'center',
           }}
         >
-          <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-            Current Tab: <strong>{activeTab.toUpperCase()}</strong>
-          </div>
           <div style={{ display: 'flex', gap: 10 }}>
             <button
               type="button"
@@ -1425,17 +1411,19 @@ function TdsConfigurationForm({ isOpen, onClose, companyId, rule = null, onSucce
             >
               Cancel
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleSubmit}
-              disabled={loading}
-              style={{ padding: '6px 20px', fontSize: '0.85rem', fontWeight: 600 }}
-            >
-              {loading ? 'Saving Rule...' : isEditing ? 'Update Configuration' : 'Save TDS Configuration'}
-            </button>
+            <StepperActions disabled={loading}>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={loading}
+                style={{ padding: '6px 20px', fontSize: '0.85rem', fontWeight: 600 }}
+              >
+                {loading ? 'Saving Rule...' : isEditing ? 'Update Configuration' : 'Save TDS Configuration'}
+              </button>
+            </StepperActions>
           </div>
         </div>
+        </StepperForm>
       </div>
     </div>
   );

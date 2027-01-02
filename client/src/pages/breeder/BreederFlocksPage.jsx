@@ -21,6 +21,13 @@ import { breederApi } from '../../api/breeder.js';
 import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const FLOCK_STEPS = [
+  { id: 'batch', title: 'Batch & Shed', subtitle: 'Shed and breed' },
+  { id: 'birds', title: 'Housing & Birds', subtitle: 'Date, stage, counts' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const BIRD_STAGES = ['Brooding', 'Growing', 'Layering'];
 const LIFECYCLE_PHASES = BIRD_STAGES;
@@ -296,6 +303,28 @@ export default function BreederFlocksPage() {
     }
   };
 
+  const shedCapacityError = () => {
+    const femCount = Number(form.opening_female_count);
+    const maleCount = Number(form.opening_male_count);
+    const chosenShed = sheds.find((s) => String(s._id) === String(form.shed_id));
+    if (chosenShed && chosenShed.capacityBirds) {
+      const maxCap = Number(chosenShed.max_bird_capacity ?? chosenShed.capacityBirds ?? 0);
+      const currentOccupied = Number(chosenShed.occupied_birds ?? chosenShed.occupiedBirds ?? 0);
+      const editingBirds = editing?._id
+        ? Number(editing.liveFemaleCount ?? editing.openingFemaleCount ?? 0) +
+          Number(editing.liveMaleCount ?? editing.openingMaleCount ?? 0)
+        : 0;
+      const effectiveAvailable = editing?._id
+        ? Math.max(0, maxCap - Math.max(0, currentOccupied - editingBirds))
+        : Number(chosenShed.available_capacity ?? chosenShed.availableCapacity ?? Math.max(0, maxCap - currentOccupied));
+
+      if (femCount + maleCount > effectiveAvailable) {
+        return `Allocated birds (${femCount + maleCount}) exceed available capacity (${effectiveAvailable.toLocaleString('en-IN')}) of Shed ${chosenShed.shedCode || chosenShed.shedName} (Max: ${maxCap.toLocaleString('en-IN')}).`;
+      }
+    }
+    return '';
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
     if (!companyId) return;
@@ -333,24 +362,10 @@ export default function BreederFlocksPage() {
       return;
     }
 
-    const chosenShed = sheds.find((s) => String(s._id) === String(form.shed_id));
-    if (chosenShed && chosenShed.capacityBirds) {
-      const maxCap = Number(chosenShed.max_bird_capacity ?? chosenShed.capacityBirds ?? 0);
-      const currentOccupied = Number(chosenShed.occupied_birds ?? chosenShed.occupiedBirds ?? 0);
-      const editingBirds = editing?._id
-        ? Number(editing.liveFemaleCount ?? editing.openingFemaleCount ?? 0) +
-          Number(editing.liveMaleCount ?? editing.openingMaleCount ?? 0)
-        : 0;
-      const effectiveAvailable = editing?._id
-        ? Math.max(0, maxCap - Math.max(0, currentOccupied - editingBirds))
-        : Number(chosenShed.available_capacity ?? chosenShed.availableCapacity ?? Math.max(0, maxCap - currentOccupied));
-
-      if (femCount + maleCount > effectiveAvailable) {
-        setFormError(
-          `Allocated birds (${femCount + maleCount}) exceed available capacity (${effectiveAvailable.toLocaleString('en-IN')}) of Shed ${chosenShed.shedCode || chosenShed.shedName} (Max: ${maxCap.toLocaleString('en-IN')}).`
-        );
-        return;
-      }
+    const capacityError = shedCapacityError();
+    if (capacityError) {
+      setFormError(capacityError);
+      return;
     }
 
     setSaving(true);
@@ -806,7 +821,7 @@ export default function BreederFlocksPage() {
         maxWidth="640px"
         className="breeder-modal"
       >
-        <form onSubmit={handleSave}>
+        <StepperForm steps={FLOCK_STEPS} getErrors={() => ({ 'flock-opening-female': shedCapacityError() })} onSubmit={handleSave}>
           <div className="modal-body">
             {formError && (
               <div role="alert" className="breeder-error-banner">
@@ -814,7 +829,7 @@ export default function BreederFlocksPage() {
               </div>
             )}
 
-            <div className="breeder-form-grid">
+            <FormStep id="batch" className="breeder-form-grid">
               <div className="breeder-field">
                 <AutoCodeField
                   label="Flock Batch ID"
@@ -933,6 +948,9 @@ export default function BreederFlocksPage() {
                 )}
               </div>
 
+            </FormStep>
+
+            <FormStep id="birds" className="breeder-form-grid">
               <div className="breeder-field">
                 <label className="form-label required breeder-field-label" htmlFor="flock-housing-date">
                   Housing Date
@@ -1005,7 +1023,11 @@ export default function BreederFlocksPage() {
                   required
                 />
               </div>
-            </div>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </div>
 
           <div className="modal-footer">
@@ -1016,16 +1038,18 @@ export default function BreederFlocksPage() {
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              className="btn btn-primary breeder-modal-btn"
-              disabled={saving}
-            >
-              <Save size={15} aria-hidden="true" />
-              <span>{saving ? 'Saving...' : editing ? 'Update Flock Batch' : 'Save Flock Batch'}</span>
-            </button>
+            <StepperActions disabled={saving}>
+              <button
+                type="submit"
+                className="btn btn-primary breeder-modal-btn"
+                disabled={saving}
+              >
+                <Save size={15} aria-hidden="true" />
+                <span>{saving ? 'Saving...' : editing ? 'Update Flock Batch' : 'Save Flock Batch'}</span>
+              </button>
+            </StepperActions>
           </div>
-        </form>
+        </StepperForm>
       </Modal>
 
       {/* View Flock / Batch Modal */}

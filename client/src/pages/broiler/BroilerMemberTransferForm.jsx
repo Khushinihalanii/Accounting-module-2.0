@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { X, Lock, AlertTriangle } from 'lucide-react';
 import broilerMemberTransfersApi from '../../api/broilerMemberTransfers.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const TRANSFER_STEPS = [
+  { id: 'member', title: 'Member & Branch', subtitle: 'From, member, to' },
+  { id: 'assignment', title: 'New Assignment', subtitle: 'FPO, village, reason' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const EMPTY = {
   documentDate: new Date().toISOString().slice(0, 10),
@@ -68,6 +75,14 @@ export default function BroilerMemberTransferForm({ isOpen, onClose, companyId, 
 
   const f = (k, v) => setForm((p) => ({ ...p, [k]: v }));
 
+  // The rules of handleSave, tied to their fields
+  const collectErrors = () => {
+    const errs = {};
+    if (form.toBranchId && form.fromBranchId === form.toBranchId) errs.toBranchId = 'From Branch and To Branch cannot be the same.';
+    if (!form.transferReason.trim()) errs.transferReason = 'Transfer Reason is required.';
+    return errs;
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
     if (!form.fromBranchId || !form.memberId || !form.toBranchId || !form.transferReason.trim()) {
@@ -108,19 +123,14 @@ export default function BroilerMemberTransferForm({ isOpen, onClose, companyId, 
 
         {error && <div style={{ marginBottom: '10px', padding: '8px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '0.82rem' }}>{error}</div>}
 
-        <form onSubmit={handleSave} style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <StepperForm steps={TRANSFER_STEPS} getErrors={collectErrors} onSubmit={handleSave} style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <FormStep id="member" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
             <div><label className="form-label">Document Number <Lock size={11} /></label><input className="form-input" value={isEdit ? initialData.documentNumber : nextCode || 'Loading...'} readOnly disabled style={{ background: '#f1f5f9', fontWeight: 700, fontFamily: 'monospace' }} /></div>
             <div><label className="form-label">Document Date *</label><input className="form-input" type="date" value={form.documentDate} onChange={(e) => f('documentDate', e.target.value)} required /></div>
             <div><label className="form-label">From Branch *</label><select className="form-input" value={form.fromBranchId} onChange={(e) => setForm((p) => ({ ...p, fromBranchId: e.target.value, memberId: '' }))} required><option value="">Select From Branch</option>{options.fromBranches.map((b) => <option key={b._id} value={b._id}>{b.name} ({b.code})</option>)}</select></div>
             <div><label className="form-label">Member / Farm *</label><select className="form-input" value={form.memberId} onChange={(e) => f('memberId', e.target.value)} required><option value="">Select Member</option>{eligibleMembers.map((m) => <option key={m._id} value={m._id}>{m.memberName} ({m.memberCode})</option>)}</select></div>
-            <div><label className="form-label">To Branch *</label><select className="form-input" value={form.toBranchId} onChange={(e) => f('toBranchId', e.target.value)} required><option value="">Select To Branch</option>{options.branches.map((b) => <option key={b._id} value={b._id}>{b.name} ({b.code})</option>)}</select></div>
-            <div><label className="form-label">To FPO (optional)</label><select className="form-input" value={form.toFpoId} onChange={(e) => f('toFpoId', e.target.value)}><option value="">Keep current</option>{options.fpos.map((fp) => <option key={fp._id} value={fp._id}>{fp.fpoName}</option>)}</select></div>
-            <div><label className="form-label">To Village (optional)</label><select className="form-input" value={form.toVillageId} onChange={(e) => f('toVillageId', e.target.value)}><option value="">Keep current</option>{options.villages.map((v) => <option key={v._id} value={v._id}>{v.villageName} ({v.villageCode})</option>)}</select></div>
-            <div><label className="form-label">From Line</label><input className="form-input" value={form.fromLine} onChange={(e) => f('fromLine', e.target.value)} placeholder="Optional" /></div>
-            <div><label className="form-label">To Line</label><input className="form-input" value={form.toLine} onChange={(e) => f('toLine', e.target.value)} placeholder="Optional" /></div>
-            <div><label className="form-label">New Supervisor (optional)</label><select className="form-input" value={form.newSupervisorId} onChange={(e) => f('newSupervisorId', e.target.value)}><option value="">Keep current</option>{options.employees.map((em) => <option key={em._id} value={em._id}>{em.fullName} ({em.employeeCode})</option>)}</select></div>
-            <div style={{ gridColumn: '1 / -1' }}><label className="form-label">Transfer Reason *</label><textarea className="form-input" rows={2} value={form.transferReason} onChange={(e) => f('transferReason', e.target.value)} required placeholder="Reason for administrative branch transfer" /></div>
+            <div><label className="form-label">To Branch *</label><select className="form-input" data-field="toBranchId" value={form.toBranchId} onChange={(e) => f('toBranchId', e.target.value)} required><option value="">Select To Branch</option>{options.branches.map((b) => <option key={b._id} value={b._id}>{b.name} ({b.code})</option>)}</select></div>
           </div>
 
           {selectedMember && (
@@ -135,7 +145,19 @@ export default function BroilerMemberTransferForm({ isOpen, onClose, companyId, 
               <div><strong>Active Batch:</strong> None (Phase 2 pending)</div>
             </div>
           )}
+          </FormStep>
 
+          <FormStep id="assignment" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
+            <div><label className="form-label">To FPO (optional)</label><select className="form-input" value={form.toFpoId} onChange={(e) => f('toFpoId', e.target.value)}><option value="">Keep current</option>{options.fpos.map((fp) => <option key={fp._id} value={fp._id}>{fp.fpoName}</option>)}</select></div>
+            <div><label className="form-label">To Village (optional)</label><select className="form-input" value={form.toVillageId} onChange={(e) => f('toVillageId', e.target.value)}><option value="">Keep current</option>{options.villages.map((v) => <option key={v._id} value={v._id}>{v.villageName} ({v.villageCode})</option>)}</select></div>
+            <div><label className="form-label">From Line</label><input className="form-input" value={form.fromLine} onChange={(e) => f('fromLine', e.target.value)} placeholder="Optional" /></div>
+            <div><label className="form-label">To Line</label><input className="form-input" value={form.toLine} onChange={(e) => f('toLine', e.target.value)} placeholder="Optional" /></div>
+            <div><label className="form-label">New Supervisor (optional)</label><select className="form-input" value={form.newSupervisorId} onChange={(e) => f('newSupervisorId', e.target.value)}><option value="">Keep current</option>{options.employees.map((em) => <option key={em._id} value={em._id}>{em.fullName} ({em.employeeCode})</option>)}</select></div>
+            <div style={{ gridColumn: '1 / -1' }}><label className="form-label">Transfer Reason *</label><textarea className="form-input" data-field="transferReason" rows={2} value={form.transferReason} onChange={(e) => f('transferReason', e.target.value)} required placeholder="Reason for administrative branch transfer" /></div>
+          </FormStep>
+
+          <FormStep id="review" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <FormReview />
           <div style={{ padding: '10px 12px', borderRadius: '8px', background: '#fffbeb', border: '1px solid #fde68a', fontSize: '0.78rem', color: '#92400e', display: 'flex', gap: '8px' }}>
             <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: '1px' }} />
             <div>
@@ -143,12 +165,15 @@ export default function BroilerMemberTransferForm({ isOpen, onClose, companyId, 
               <div><strong>Ledger Balance:</strong> Member sub-ledger balance unavailable (Phase 5 integration pending). No journal voucher or stock movement will be auto-created.</div>
             </div>
           </div>
+          </FormStep>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Draft'}</button>
+            <StepperActions disabled={saving}>
+              <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Draft'}</button>
+            </StepperActions>
           </div>
-        </form>
+        </StepperForm>
       </div>
     </div>
   );

@@ -6,6 +6,13 @@ import { branchesApi } from '../../api/branches.js';
 import { useBranch } from '../../context/BranchContext.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { AlertCircle, Save, Plus, Layers } from 'lucide-react';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const BATCH_STEPS = [
+  { id: 'batch', title: 'Batch Details', subtitle: 'Code, unit and name' },
+  { id: 'schedule', title: 'Dates & Quantity', subtitle: 'Period, birds, status' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const BATCH_TYPES = [
   'Breeder Flock',
@@ -145,7 +152,7 @@ export default function OperationalBatchFormModal({
       }
       maxWidth="660px"
     >
-      <form onSubmit={handleSubmit}>
+      <StepperForm steps={BATCH_STEPS} getErrors={() => (name.trim() ? {} : { name: 'Batch / Flock name is required.' })} onSubmit={handleSubmit}>
         <div className="modal-body" style={{ padding: '1.25rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {error && (
             <div style={{ padding: '0.7rem 0.9rem', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, color: '#b91c1c', fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -154,6 +161,7 @@ export default function OperationalBatchFormModal({
             </div>
           )}
 
+          <FormStep id="batch" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
             <AutoCodeField
               label="Batch / Flock Code"
@@ -181,6 +189,7 @@ export default function OperationalBatchFormModal({
               <label className="form-label required" style={{ fontWeight: 600 }}>Batch / Flock Name</label>
               <input
                 type="text"
+                data-field="name"
                 className="form-input"
                 placeholder="e.g. Winter Broiler Lot A"
                 value={name}
@@ -198,7 +207,9 @@ export default function OperationalBatchFormModal({
               </select>
             </div>
           </div>
+          </FormStep>
 
+          <FormStep id="schedule" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '1rem' }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label" style={{ fontWeight: 600 }}>Start Date</label>
@@ -229,16 +240,23 @@ export default function OperationalBatchFormModal({
             <label className="form-label" style={{ fontWeight: 600 }}>Remarks</label>
             <textarea className="form-input" rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
           </div>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         <div className="modal-footer" style={{ padding: '0.9rem 1.5rem', backgroundColor: '#f8fafc' }}>
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={loading} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            {isEditing ? <Save size={15} /> : <Plus size={15} />}
-            <span>{loading ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Batch'}</span>
-          </button>
+          <StepperActions disabled={loading}>
+            <button type="submit" className="btn btn-primary" disabled={loading} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {isEditing ? <Save size={15} /> : <Plus size={15} />}
+              <span>{loading ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Batch'}</span>
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

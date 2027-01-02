@@ -3,6 +3,13 @@ import { Plus, Search, Eye, Pencil, Power, X } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import broilerApi from '../../api/broiler.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const SHG_STEPS = [
+  { id: 'place', title: 'Branch & Village', subtitle: 'Where the group is' },
+  { id: 'group', title: 'Group Details', subtitle: 'Name and leader' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const EMPTY = { branchId: '', fpoId: '', villageId: '', shgName: '', leaderName: '', formationDate: '' };
 
@@ -139,7 +146,8 @@ export default function BroilerShgPage() {
               <button type="button" className="btn btn-icon" onClick={() => setModalOpen(false)}><X size={18} /></button>
             </div>
             {error && <div style={{ marginBottom: '10px', padding: '8px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '0.82rem' }}>{error}</div>}
-            <form onSubmit={handleSave} style={{ flex: '0 0 auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <StepperForm steps={(editing ? SHG_STEPS.slice(1) : SHG_STEPS)} onSubmit={handleSave} style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <FormStep id="place" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               {!editing && (
                 <>
                   <div><label className="form-label">Branch *</label><select className="form-input" value={form.branchId} onChange={(e) => setForm((p) => ({ ...p, branchId: e.target.value }))} required><option value="">Select Branch</option>{lookups.branches.map((b) => <option key={b._id} value={b._id}>{b.name}</option>)}</select></div>
@@ -147,14 +155,25 @@ export default function BroilerShgPage() {
                   <div style={{ gridColumn: '1 / -1' }}><label className="form-label">Village *</label><select className="form-input" value={form.villageId} onChange={(e) => setForm((p) => ({ ...p, villageId: e.target.value }))} required><option value="">Select Village</option>{lookups.villages.map((v) => <option key={v._id} value={v._id}>{v.villageName} ({v.villageCode})</option>)}</select></div>
                 </>
               )}
+              </FormStep>
+
+              <FormStep id="group" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div><label className="form-label">SHG Name *</label><input className="form-input" value={form.shgName} onChange={(e) => setForm((p) => ({ ...p, shgName: e.target.value }))} required /></div>
               <div><label className="form-label">Leader Name</label><input className="form-input" value={form.leaderName} onChange={(e) => setForm((p) => ({ ...p, leaderName: e.target.value }))} /></div>
               <div><label className="form-label">Formation Date</label><input className="form-input" type="date" value={form.formationDate} onChange={(e) => setForm((p) => ({ ...p, formationDate: e.target.value }))} /></div>
-              <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
+              </FormStep>
+
+              <FormStep id="review">
+                <FormReview />
+              </FormStep>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : editing ? 'Update SHG' : 'Create SHG'}</button>
+                <StepperActions disabled={saving}>
+                  <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : editing ? 'Update SHG' : 'Create SHG'}</button>
+                </StepperActions>
               </div>
-            </form>
+            </StepperForm>
           </div>
         </div>
       )}

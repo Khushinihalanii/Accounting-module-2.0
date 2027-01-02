@@ -8,6 +8,13 @@ import Modal from '../../components/common/Modal.jsx';
 import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import BreedBulkImportModal from '../../components/breeder/BreedBulkImportModal.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const BREED_STEPS = [
+  { id: 'breed', title: 'Breed Details', subtitle: 'Name, ratio and weeks' },
+  { id: 'standards', title: 'Weekly Standards', subtitle: 'Optional targets' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const SPECIES_CATEGORIES = [
   'Parent Stock - Broiler',
@@ -144,23 +151,17 @@ export default function BreederBreedsPage() {
     }));
   };
 
-  const handleSave = async (e) => {
-    e.preventDefault();
-    if (!companyId) return;
-    setFormError('');
-
+  const readStandards = () => {
     const seenWeeks = new Set();
     const cleanedStandards = [];
     for (let i = 0; i < (form.weeklyStandards || []).length; i += 1) {
       const row = form.weeklyStandards[i];
       const wk = Number(row.weekNumber);
       if (row.weekNumber === '' || !Number.isInteger(wk) || wk < 1 || wk > 120) {
-        setFormError(`Weekly target row #${i + 1}: Week Number must be a whole number between 1 and 120.`);
-        return;
+        return { error: `Weekly target row #${i + 1}: Week Number must be a whole number between 1 and 120.` };
       }
       if (seenWeeks.has(wk)) {
-        setFormError(`Duplicate Week Number (${wk}) is not allowed for the same breed.`);
-        return;
+        return { error: `Duplicate Week Number (${wk}) is not allowed for the same breed.` };
       }
       seenWeeks.add(wk);
 
@@ -181,8 +182,7 @@ export default function BreederBreedsPage() {
         mort < 0 ||
         mort > 100
       ) {
-        setFormError(`Weekly target Week ${wk}: HDP %, Hatch Egg %, and Mortality % must be between 0 and 100.`);
-        return;
+        return { error: `Weekly target Week ${wk}: HDP %, Hatch Egg %, and Mortality % must be between 0 and 100.` };
       }
 
       cleanedStandards.push({
@@ -193,6 +193,19 @@ export default function BreederBreedsPage() {
         stdFeedGmsPerBird: row.stdFeedGmsPerBird === '' ? 0 : Math.max(0, Number(row.stdFeedGmsPerBird)),
         stdBodyWeightGms: row.stdBodyWeightGms === '' ? 0 : Math.max(0, Number(row.stdBodyWeightGms)),
       });
+    }
+    return { rows: cleanedStandards };
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (!companyId) return;
+    setFormError('');
+
+    const { error: standardsError, rows: cleanedStandards } = readStandards();
+    if (standardsError) {
+      setFormError(standardsError);
+      return;
     }
 
     setSaving(true);
@@ -391,7 +404,7 @@ export default function BreederBreedsPage() {
         maxWidth="780px"
         className="breeder-modal breeder-modal-lg"
       >
-        <form onSubmit={handleSave}>
+        <StepperForm steps={BREED_STEPS} getErrors={() => ({ weeklyStandards: readStandards().error })} onSubmit={handleSave}>
           <div className="modal-body">
             {formError && (
               <div role="alert" className="breeder-error-banner">
@@ -399,7 +412,7 @@ export default function BreederBreedsPage() {
               </div>
             )}
 
-            <div className="breeder-form-grid">
+            <FormStep id="breed" className="breeder-form-grid">
               <div className="breeder-field">
                 <AutoCodeField
                   label="Breed Code"
@@ -522,9 +535,10 @@ export default function BreederBreedsPage() {
                   style={{ minHeight: 62, resize: 'vertical' }}
                 />
               </div>
-            </div>
+            </FormStep>
 
-            <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '16px', marginTop: '20px' }}>
+            <FormStep id="standards">
+            <div data-field="weeklyStandards" data-review-label="Weekly KPI Standards" data-review-value={form.weeklyStandards.length ? `${form.weeklyStandards.length} ${form.weeklyStandards.length === 1 ? 'week' : 'weeks'}` : ''}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' }}>
                 <span style={{ fontWeight: 600, fontSize: '0.875rem', color: '#0f172a' }}>
                   Weekly KPI Standards (Optional)
@@ -571,18 +585,25 @@ export default function BreederBreedsPage() {
                 </div>
               )}
             </div>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </div>
 
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary breeder-modal-btn" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary breeder-modal-btn" disabled={saving}>
-              <Save size={15} aria-hidden="true" />
-              <span>{saving ? 'Saving...' : 'Save Breed'}</span>
-            </button>
+            <StepperActions disabled={saving}>
+              <button type="submit" className="btn btn-primary breeder-modal-btn" disabled={saving}>
+                <Save size={15} aria-hidden="true" />
+                <span>{saving ? 'Saving...' : 'Save Breed'}</span>
+              </button>
+            </StepperActions>
           </div>
-        </form>
+        </StepperForm>
       </Modal>
 
       <BreederDeleteModal

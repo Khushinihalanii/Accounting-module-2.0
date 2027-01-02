@@ -14,6 +14,7 @@ import { normalizeIndianState } from '../../utils/gstUtils.js';
 import { notify } from '../../utils/notificationStore.js';
 import { partyAccountType } from '../../utils/partyLedger.js';
 import { INVALID_AMOUNT_MESSAGE, hasInvalidAmount } from '../../utils/voucherEntry.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
 import {
   FileText,
   FolderTree,
@@ -24,8 +25,6 @@ import {
   Sparkles,
   AlertTriangle,
   Check,
-  ChevronRight,
-  ChevronLeft,
   Shield,
   HelpCircle,
   Building,
@@ -83,7 +82,6 @@ export default function AccountMasterModal({
 
   const isEditing = !!account;
 
-  const [activeTab, setActiveTab] = useState(1);
   const [loading, setLoading] = useState(false);
   const [loadingCode, setLoadingCode] = useState(false);
   const [error, setError] = useState('');
@@ -225,7 +223,6 @@ export default function AccountMasterModal({
   useEffect(() => {
     if (!isOpen) return;
 
-    setActiveTab(1);
     setError('');
 
     if (account) {
@@ -520,6 +517,7 @@ export default function AccountMasterModal({
           : []
       ),
       { id: 2, key: 'mapping', title: 'Advanced Settings', icon: FolderTree, subtitle: 'Consolidation & Mapping' },
+      { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
     ];
   }, [
     accountType,
@@ -544,26 +542,13 @@ export default function AccountMasterModal({
     ifscCode,
   ]);
 
-  // Keep activeTab aligned with visibleTabs
-  useEffect(() => {
-    if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === activeTab)) {
-      setActiveTab(visibleTabs[0].id);
-    }
-  }, [visibleTabs, activeTab]);
-
-  const currentTabIndex = visibleTabs.findIndex((t) => t.id === activeTab);
-  const prevTab = currentTabIndex > 0 ? visibleTabs[currentTabIndex - 1] : null;
-  const nextTab = currentTabIndex >= 0 && currentTabIndex < visibleTabs.length - 1 ? visibleTabs[currentTabIndex + 1] : null;
-
   // Validation
   const validateCurrent = () => {
     if (!name.trim()) {
-      setActiveTab(1);
       setError('Account Name is required.');
       return false;
     }
     if (!group) {
-      setActiveTab(1);
       setError('Under Group is required. Please select an accounting group.');
       return false;
     }
@@ -572,18 +557,26 @@ export default function AccountMasterModal({
       return false;
     }
     if (creditLimit === '') {
-      setActiveTab(3);
       setError('Enter a valid credit limit, or 0 for no limit.');
       return false;
     }
     const bal = parseFloat(openingBalance);
     if (isNaN(bal) || bal < 0) {
-      setActiveTab(3);
       setError('Opening balance must be a non-negative number.');
       return false;
     }
     setError('');
     return true;
+  };
+
+  // The rules of validateCurrent, tied to their fields
+  const collectErrors = () => {
+    const errs = {};
+    if (!name.trim()) errs.name = 'Account Name is required.';
+    if (!group) errs.group = 'Under Group is required. Please select an accounting group.';
+    if (creditLimit === '') errs.creditLimit = 'Enter a valid credit limit, or 0 for no limit.';
+    if (!(parseFloat(openingBalance) >= 0)) errs.openingBalance = 'Opening balance must be a non-negative number.';
+    return errs;
   };
 
   const handleSubmit = async (e) => {
@@ -695,57 +688,11 @@ export default function AccountMasterModal({
       title={isEditing ? `Edit Account: ${account?.name || ''}` : 'Create Account Master'}
       maxWidth="840px"
     >
-      <div style={{ display: 'flex', flexDirection: 'column', minHeight: '520px' }}>
-        {/* ======================================================== */}
-        {/* TAB NAVIGATION BAR */}
-        {/* ======================================================== */}
-        <div
-          style={{
-            display: 'flex',
-            borderBottom: '1px solid #e2e8f0',
-            backgroundColor: '#f8fafc',
-            overflowX: 'auto',
-            padding: '0 0.5rem',
-          }}
-        >
-          {visibleTabs.map((tab) => {
-            const Icon = tab.icon;
-            const isCurrent = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setActiveTab(tab.id);
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '0.75rem 1rem',
-                  fontSize: '0.82rem',
-                  fontWeight: isCurrent ? 700 : 500,
-                  color: isCurrent ? '#2563eb' : '#64748b',
-                  border: 'none',
-                  borderBottom: isCurrent ? '2px solid #2563eb' : '2px solid transparent',
-                  backgroundColor: isCurrent ? '#ffffff' : 'transparent',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <Icon size={15} color={isCurrent ? '#2563eb' : '#64748b'} />
-                <span>{tab.title}</span>
-              </button>
-            );
-          })}
-        </div>
-
+      <StepperForm steps={visibleTabs} native={false} getErrors={collectErrors} onSubmit={handleSubmit}>
         {/* ======================================================== */}
         {/* MODAL BODY */}
         {/* ======================================================== */}
-        <div style={{ padding: '1.25rem 1.5rem', flex: 1, overflowY: 'auto' }}>
+        <div className="modal-body" style={{ minHeight: 'min(380px, 50vh)' }}>
           {error && (
             <div
               style={{
@@ -769,7 +716,7 @@ export default function AccountMasterModal({
           {/* ---------------------------------------------------- */}
           {/* TAB 1: GENERAL INFORMATION */}
           {/* ---------------------------------------------------- */}
-          {activeTab === 1 && (
+          <FormStep id={1}>
             <div>
               <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 2fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
                 <AutoCodeField
@@ -788,6 +735,7 @@ export default function AccountMasterModal({
                     className="form-input"
                     required
                     placeholder="e.g. Acme Corporation Pvt Ltd"
+                    data-field="name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     autoFocus
@@ -824,7 +772,7 @@ export default function AccountMasterModal({
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1.8fr 1.2fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div className="form-group" style={{ marginBottom: 0 }}>
+                <div className="form-group" data-field="group" style={{ marginBottom: 0 }}>
                   <label className="form-label required">Under Group (Parent) *</label>
                   <SearchableSelect
                     options={groupSelectOptions}
@@ -867,12 +815,12 @@ export default function AccountMasterModal({
                 </div>
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* ---------------------------------------------------- */}
           {/* TAB 2: ADVANCED SETTINGS / GROUP MAPPING */}
           {/* ---------------------------------------------------- */}
-          {activeTab === 2 && (
+          <FormStep id={2}>
             <div>
               <div
                 style={{
@@ -950,12 +898,12 @@ export default function AccountMasterModal({
                 </div>
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* ---------------------------------------------------- */}
           {/* TAB 3: ACCOUNT INFORMATION (BALANCES & TERMS) */}
           {/* ---------------------------------------------------- */}
-          {activeTab === 3 && (
+          <FormStep id={3}>
             <div>
               <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
                 <div className="form-group" style={{ marginBottom: 0 }}>
@@ -963,6 +911,7 @@ export default function AccountMasterModal({
                   <AmountInput
                     className="form-input"
                     placeholder="0.00"
+                    data-field="openingBalance"
                     value={openingBalance}
                     onChange={setOpeningBalance}
                   />
@@ -991,6 +940,7 @@ export default function AccountMasterModal({
                       <AmountInput
                         className="form-input"
                         placeholder="e.g. 100000"
+                        data-field="creditLimit"
                         value={creditLimit}
                         onChange={setCreditLimit}
                       />
@@ -1085,12 +1035,12 @@ export default function AccountMasterModal({
                 />
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* ---------------------------------------------------- */}
           {/* TAB 4: COMMUNICATION DETAILS */}
           {/* ---------------------------------------------------- */}
-          {activeTab === 4 && (
+          <FormStep id={4}>
             <div>
               <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
                 <div className="form-group" style={{ marginBottom: 0 }}>
@@ -1230,12 +1180,12 @@ export default function AccountMasterModal({
                 </div>
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* ---------------------------------------------------- */}
           {/* TAB 5: TAX & STATUTORY INFORMATION */}
           {/* ---------------------------------------------------- */}
-          {activeTab === 5 && (
+          <FormStep id={5}>
             <div>
               {/* Employee Statutory Fields */}
               {accountType === 'Employee' ? (
@@ -1671,12 +1621,12 @@ export default function AccountMasterModal({
                 </div>
               )}
             </div>
-          )}
+          </FormStep>
 
           {/* ---------------------------------------------------- */}
           {/* TAB 6: BANKING DETAILS */}
           {/* ---------------------------------------------------- */}
-          {activeTab === 6 && (
+          <FormStep id={6}>
             <div>
               {accountType === 'Employee' ? (
                 /* Employee Salary Bank Details */
@@ -1998,77 +1948,37 @@ export default function AccountMasterModal({
                 </div>
               )}
             </div>
-          )}
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         {/* ======================================================== */}
         {/* MODAL FOOTER */}
         {/* ======================================================== */}
-        <div
-          style={{
-            padding: '1rem 1.5rem',
-            borderTop: '1px solid #e2e8f0',
-            backgroundColor: '#ffffff',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <div>
-            {prevTab ? (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  setError('');
-                  setActiveTab(prevTab.id);
-                }}
-                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-              >
-                <ChevronLeft size={16} />
-                Previous: {prevTab.title}
-              </button>
-            ) : (
-              <button type="button" className="btn btn-secondary" onClick={onClose}>
-                Cancel
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {nextTab && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  if (activeTab === 1 && !validateCurrent()) return;
-                  setError('');
-                  setActiveTab(nextTab.id);
-                }}
-                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-              >
-                Next: {nextTab.title}
-                <ChevronRight size={16} />
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleSubmit}
-              disabled={loading}
-              style={{
-                backgroundColor: '#2563eb',
-                borderColor: '#2563eb',
-                fontWeight: 600,
-                minWidth: '130px',
-              }}
-            >
-              {loading ? 'Saving...' : isEditing ? 'Update Account' : 'Create Account'}
+        <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
+              Cancel
             </button>
-          </div>
+            <StepperActions disabled={loading}>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={loading}
+                style={{
+                  backgroundColor: '#2563eb',
+                  borderColor: '#2563eb',
+                  fontWeight: 600,
+                  minWidth: '130px',
+                }}
+              >
+                {loading ? 'Saving...' : isEditing ? 'Update Account' : 'Create Account'}
+              </button>
+            </StepperActions>
         </div>
-      </div>
+      </StepperForm>
     </Modal>
   );
 }

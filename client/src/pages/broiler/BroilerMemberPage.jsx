@@ -520,9 +520,9 @@ export default function BroilerMemberPage() {
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
                   {step < 6 ? (
-                    <button type="button" className="btn btn-primary" onClick={() => { if (validateStep(step)) setStep((s) => s + 1); }}>Next <ChevronRight size={14} /></button>
+                    <button key="next" type="button" className="btn btn-primary" onClick={() => { if (validateStep(step)) setStep((s) => s + 1); }}>Next <ChevronRight size={14} /></button>
                   ) : (
-                    <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : editing ? 'Update Member & Sheds' : 'Save Member & Sheds'}</button>
+                    <button key="save" type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : editing ? 'Update Member & Sheds' : 'Save Member & Sheds'}</button>
                   )}
                 </div>
               </div>

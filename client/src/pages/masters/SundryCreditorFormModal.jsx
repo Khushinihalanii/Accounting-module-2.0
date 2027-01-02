@@ -667,11 +667,11 @@ export default function SundryCreditorFormModal({ isOpen, onClose, companyId, in
             <div style={{ display: 'flex', gap: '8px' }}>
               <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
               {step < 5 ? (
-                <button type="button" className="btn btn-primary" onClick={handleNext}>
+                <button key="next" type="button" className="btn btn-primary" onClick={handleNext}>
                   Next <ChevronRight size={15} />
                 </button>
               ) : (
-                <button type="submit" className="btn btn-primary" disabled={saving}>
+                <button key="save" type="submit" className="btn btn-primary" disabled={saving}>
                   {saving ? 'Saving...' : isEdit ? 'Update Sundry Creditor' : 'Submit Sundry Creditor'}
                 </button>
               )}

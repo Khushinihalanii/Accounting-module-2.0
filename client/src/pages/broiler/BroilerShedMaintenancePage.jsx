@@ -3,6 +3,13 @@ import { Plus, Search, Eye, Pencil, Send, CheckCircle2, XCircle, Trash2, Lock, X
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import api from '../../api/broilerShedMaintenance.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const MAINTENANCE_STEPS = [
+  { id: 'document', title: 'Document & Member', subtitle: 'Branch, member, type' },
+  { id: 'sheds', title: 'Shed Details', subtitle: 'One or more sheds' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const EMPTY_DRAFT = {
   documentDate: new Date().toISOString().slice(0, 10),
@@ -240,7 +247,8 @@ export default function BroilerShedMaintenancePage() {
             </div>
             {error && <div style={{ marginBottom: '10px', padding: '8px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '0.82rem' }}>{error}</div>}
 
-            <form onSubmit={handleSave} style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <StepperForm steps={MAINTENANCE_STEPS} getErrors={() => (entries.length ? {} : { shedEntries: 'Add at least one shed entry.' })} onSubmit={handleSave} style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <FormStep id="document">
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: '10px' }}>
                 <div><label className="form-label">Document No. <Lock size={11} /></label><input className="form-input" value={editing ? editing.documentNumber : nextCode || 'Loading...'} readOnly disabled style={{ background: '#f1f5f9', fontWeight: 700, fontFamily: 'monospace' }} /></div>
                 <div><label className="form-label">Document Date *</label><input className="form-input" type="date" value={form.documentDate} onChange={(e) => setForm((p) => ({ ...p, documentDate: e.target.value }))} required /></div>
@@ -251,8 +259,10 @@ export default function BroilerShedMaintenancePage() {
                 <div><label className="form-label">Farm Status <Lock size={11} /></label><input className="form-input" value={selectedMember?.farmStatus || '—'} readOnly disabled style={{ background: '#f1f5f9' }} /></div>
                 <div><label className="form-label">Capacity Change (Sq.Ft.)</label><input className="form-input" type="number" min={0} step="0.01" value={form.capacityChange} onChange={(e) => setForm((p) => ({ ...p, capacityChange: e.target.value }))} placeholder="Auto from sheds" /></div>
               </div>
+              </FormStep>
 
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '8px' }}>
+              <FormStep id="sheds" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div data-review-skip style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '8px' }}>
                 <div><label className="form-label">Shed Name *</label><input className="form-input" value={shedDraft.shedName} onChange={(e) => setShedDraft((p) => ({ ...p, shedName: e.target.value }))} /></div>
                 <div><label className="form-label">Roof Type</label><select className="form-input" value={shedDraft.roofType} onChange={(e) => setShedDraft((p) => ({ ...p, roofType: e.target.value }))}><option value="">Select</option>{options.roofTypes.map((t) => <option key={t} value={t}>{t}</option>)}</select></div>
                 <div><label className="form-label">Floor Type</label><select className="form-input" value={shedDraft.floorType} onChange={(e) => setShedDraft((p) => ({ ...p, floorType: e.target.value }))}><option value="">Select</option>{options.floorTypes.map((t) => <option key={t} value={t}>{t}</option>)}</select></div>
@@ -270,6 +280,7 @@ export default function BroilerShedMaintenancePage() {
                 </div>
               </div>
 
+              <div data-field="shedEntries" style={{ overflowX: 'auto' }} data-review-label="Sheds" data-review-value={entries.map((s) => `${s.shedName} (${s.shedAreaSqFt} sq.ft)`).join(', ')}>
               <table className="table" style={{ width: '100%', fontSize: '0.8rem' }}>
                 <thead><tr><th>Shed</th><th>Roof</th><th>Floor</th><th>EB</th><th>Water</th><th>pH</th><th>Tanks</th><th>L × B</th><th>Sq.Ft</th><th></th></tr></thead>
                 <tbody>
@@ -285,22 +296,29 @@ export default function BroilerShedMaintenancePage() {
                   ))}
                 </tbody>
               </table>
+              </div>
+              </FormStep>
 
+              <FormStep id="review" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <FormReview />
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '10px 14px', fontSize: '0.84rem' }}>
                 <div><strong>Existing Capacity:</strong> {existingCap} sq.ft</div>
                 <div><strong>Capacity Change:</strong> +{changeVal} sq.ft</div>
                 <div><strong>Revised Capacity:</strong> {revisedCap} sq.ft</div>
                 <div><strong>Total Shed-wise:</strong> {totalShedCap} sq.ft</div>
               </div>
+              </FormStep>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.74rem', color: '#64748b' }}>
                 <span>Note: SMS notifications are currently unavailable (no SMS service configured).</span>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Exit</button>
-                  <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Draft'}</button>
+                  <StepperActions disabled={saving}>
+                    <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save Draft'}</button>
+                  </StepperActions>
                 </div>
               </div>
-            </form>
+            </StepperForm>
           </div>
         </div>
       )}

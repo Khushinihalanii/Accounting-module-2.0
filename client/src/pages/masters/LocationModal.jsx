@@ -4,6 +4,14 @@ import { locationsApi } from '../../api/locations.js';
 import { GST_STATE_MAP } from '../../utils/gstUtils.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { MapPin, Building, AlertCircle } from 'lucide-react';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const LOCATION_STEPS = [
+  { id: 'basic', title: 'Basic Details', subtitle: 'Name, type and branch' },
+  { id: 'address', title: 'Address', subtitle: 'Place and state' },
+  { id: 'contact', title: 'Contact & GSTIN', subtitle: 'Person, phone, notes' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const LOCATION_TYPES = ['Warehouse', 'Factory', 'Branch Office', 'Head Office', 'Depot', 'Retail Store', 'Other'];
 
@@ -112,7 +120,8 @@ export default function LocationModal({
       title={isEditing ? `Edit Location: ${location.locationCode}` : 'Create Location'}
       maxWidth="700px"
     >
-      <form onSubmit={handleSubmit} style={{ padding: '0.5rem 0' }}>
+      <StepperForm steps={LOCATION_STEPS} getErrors={() => (formData.locationName.trim() ? {} : { locationName: 'Location name is required.' })} onSubmit={handleSubmit}>
+        <div className="modal-body">
         {error && (
           <div
             style={{
@@ -132,6 +141,7 @@ export default function LocationModal({
           </div>
         )}
 
+        <FormStep id="basic">
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1rem', marginBottom: '1rem' }}>
           <div>
             <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
@@ -225,7 +235,9 @@ export default function LocationModal({
             </select>
           </div>
         </div>
+        </FormStep>
 
+        <FormStep id="address">
         {/* Address & Jurisdiction */}
         <div style={{ backgroundColor: '#f8fafc', padding: '1rem', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: '1rem' }}>
           <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#1e293b', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -306,7 +318,9 @@ export default function LocationModal({
             </div>
           </div>
         </div>
+        </FormStep>
 
+        <FormStep id="contact">
         {/* Contact & GSTIN */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem', marginBottom: '1rem' }}>
           <div>
@@ -364,42 +378,33 @@ export default function LocationModal({
             style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
           />
         </div>
+        </FormStep>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', borderTop: '1px solid #e2e8f0', paddingTop: '1rem' }}>
+        <FormStep id="review">
+          <FormReview />
+        </FormStep>
+        </div>
+
+        <div className="modal-footer">
           <button
             type="button"
             onClick={onClose}
             disabled={loading}
-            style={{
-              padding: '0.5rem 1rem',
-              borderRadius: 6,
-              border: '1px solid #cbd5e1',
-              backgroundColor: '#fff',
-              color: '#475569',
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
+            className="btn btn-secondary"
           >
             Cancel
           </button>
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              padding: '0.5rem 1.25rem',
-              borderRadius: 6,
-              border: 'none',
-              backgroundColor: '#2563eb',
-              color: '#fff',
-              fontWeight: 600,
-              cursor: loading ? 'not-allowed' : 'pointer',
-              opacity: loading ? 0.7 : 1,
-            }}
-          >
-            {loading ? 'Saving...' : isEditing ? 'Update Location' : 'Save Location'}
-          </button>
+          <StepperActions disabled={loading}>
+            <button
+              type="submit"
+              disabled={loading}
+              className="btn btn-primary"
+            >
+              {loading ? 'Saving...' : isEditing ? 'Update Location' : 'Save Location'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

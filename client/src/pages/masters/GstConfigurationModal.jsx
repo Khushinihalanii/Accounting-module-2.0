@@ -26,6 +26,15 @@ import {
   Edit3,
 } from 'lucide-react';
 import { todayInput } from '../../utils/localDate.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const GST_STEPS = [
+  { id: 'basic', title: 'Basic Details', subtitle: 'Slab, code and name' },
+  { id: 'rates', title: 'Tax Rates', subtitle: 'CGST, SGST, IGST, cess' },
+  { id: 'rules', title: 'Territory & Rules', subtitle: 'Dates, status, RCM' },
+  { id: 'ledgers', title: 'Ledger Mapping', subtitle: 'Output and input tax' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const COMMON_SLABS = [
   { rate: 0, title: '0%', subtitle: 'Nil / Exempt' },
@@ -337,6 +346,9 @@ export default function GstConfigurationModal({
     }
   };
 
+  const showFieldErrors = (found) =>
+    setTouched((prev) => ({ ...prev, ...Object.fromEntries(Object.keys(found).map((field) => [field, true])) }));
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setTouched({
@@ -452,7 +464,7 @@ export default function GstConfigurationModal({
             ))}
           </select>
         ) : slotState.mode === 'single' && slotState.selectedLedger ? (
-          <div className="gst-mapping-card" title={`${slotState.selectedLedger.name}${slotState.selectedLedger.code ? ` (${slotState.selectedLedger.code})` : ''}`}>
+          <div className="gst-mapping-card" data-review-label={label} data-review-value={slotState.selectedLedger.name} title={`${slotState.selectedLedger.name}${slotState.selectedLedger.code ? ` (${slotState.selectedLedger.code})` : ''}`}>
             <div className="gst-mapping-card-main">
               <CheckCircle2 size={15} style={{ color: accentColor, flexShrink: 0 }} />
               <span className="gst-mapping-ledger-name">{slotState.selectedLedger.name}</span>
@@ -479,7 +491,7 @@ export default function GstConfigurationModal({
       maxWidth="940px"
       className="gst-modal-dialog"
     >
-      <form onSubmit={handleSubmit} noValidate>
+      <StepperForm steps={GST_STEPS} native={false} getErrors={() => validationErrors} onErrors={showFieldErrors} onSubmit={handleSubmit}>
         <div className="modal-body gst-modal-body">
           {error && (
             <div
@@ -502,6 +514,7 @@ export default function GstConfigurationModal({
             </div>
           )}
 
+          <FormStep id="basic">
           {/* Section 1: Basic Configuration & Quick Slab Selection */}
           <section className="gst-section-card" aria-labelledby={`${uid}-sec-basic`}>
             <div className="gst-section-title">
@@ -595,7 +608,9 @@ export default function GstConfigurationModal({
               </div>
             </div>
           </section>
+          </FormStep>
 
+          <FormStep id="rates">
           {/* Section 2: Tax Breakdown */}
           <section className="gst-section-card" aria-labelledby={`${uid}-sec-rates`}>
             <div className="gst-section-title">
@@ -717,7 +732,9 @@ export default function GstConfigurationModal({
               </div>
             )}
           </section>
+          </FormStep>
 
+          <FormStep id="rules">
           {/* Section 3: Territory & Tax Rules */}
           <section className="gst-section-card" aria-labelledby={`${uid}-sec-rules`}>
             <div className="gst-section-title">
@@ -819,7 +836,9 @@ export default function GstConfigurationModal({
               />
             </div>
           </section>
+          </FormStep>
 
+          <FormStep id="ledgers">
           {/* Section 4: Accounting Ledger Mappings */}
           <section className="gst-section-card" aria-labelledby={`${uid}-sec-ledgers`}>
             <div className="gst-section-title">
@@ -919,6 +938,11 @@ export default function GstConfigurationModal({
               </div>
             </div>
           </section>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         {/* Sticky / Pinned Footer — always visible regardless of scroll depth */}
@@ -954,23 +978,25 @@ export default function GstConfigurationModal({
               <RotateCcw size={14} />
               Reset
             </button>
-            <button
-              type="submit"
-              disabled={loading || !isFormValid}
-              className="gst-btn gst-btn-primary"
-            >
-              {loading ? (
-                <>
-                  <Loader2 size={15} className="spin" />
-                  <span>{isEditing ? 'Updating...' : 'Creating...'}</span>
-                </>
-              ) : (
-                <span>{isEditing ? 'Update Configuration' : 'Create GST Configuration'}</span>
-              )}
-            </button>
+            <StepperActions disabled={loading}>
+              <button
+                type="submit"
+                disabled={loading || !isFormValid}
+                className="gst-btn gst-btn-primary"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 size={15} className="spin" />
+                    <span>{isEditing ? 'Updating...' : 'Creating...'}</span>
+                  </>
+                ) : (
+                  <span>{isEditing ? 'Update Configuration' : 'Create GST Configuration'}</span>
+                )}
+              </button>
+            </StepperActions>
           </div>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

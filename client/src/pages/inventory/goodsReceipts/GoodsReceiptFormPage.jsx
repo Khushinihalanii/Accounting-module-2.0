@@ -26,6 +26,15 @@ import { fetchAllPages } from '../../../utils/masterExport.js';
 import { notify } from '../../../utils/notificationStore.js';
 import { canReceiveItem } from '../../../utils/stockItem.js';
 import './goodsReceipts.css';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../../components/common/StepperForm.jsx';
+
+const GRN_STEPS = [
+  { id: 'general', title: 'General Information', subtitle: 'Date, branch, godown' },
+  { id: 'supplier', title: 'Supplier', subtitle: 'Challan and invoice' },
+  { id: 'material', title: 'Material Details', subtitle: 'Items and quantities' },
+  { id: 'other', title: 'Other Information', subtitle: 'Transport and remarks' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 let rowKey = 0;
 const blankRow = () => ({
@@ -273,6 +282,25 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
     setForm((prev) => ({ ...prev, transporter, vehicleNumber: prev.vehicleNumber || vehicle }));
   };
 
+  // Rows left completely empty are not sent, so they need nothing
+  const collectErrors = () => {
+    const errs = {};
+    if (!form.branch) errs['grn-branch'] = 'Select the branch.';
+    form.items.forEach((row, i) => {
+      const used = row.receivedQuantity || row.orderedQuantity || row.rejectedQuantity || row.rate;
+      if (used && !row.stockItem) errs[`grn-item-${i}`] = 'Please select an item.';
+      if (Number(row.rejectedQuantity) > Number(row.receivedQuantity)) errs[`grn-rejected-${i}`] = 'Rejected is more than received.';
+    });
+    return errs;
+  };
+  const reviewItems = rows
+    .filter((row) => row.stockItem)
+    .map((row) => {
+      const item = itemById.get(row.stockItem);
+      return `${item?.name || 'Item'}: ${formatQuantity(calculateGrnRow(row).accepted)} ${(uomById.get(item?.uom?._id) || item?.uom)?.symbol || ''} accepted @ ₹${formatMoney(Number(row.rate) || 0)}`;
+    })
+    .join('; ');
+
   const save = async (submit) => {
     if (busy.current) return;
     if (!form.branch) {
@@ -317,7 +345,9 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
   const branchName = branches.find((b) => b._id === form.branch)?.name || 'this branch';
 
   return (
-    <form
+    <StepperForm
+      steps={GRN_STEPS}
+      getErrors={collectErrors}
       className="grn-page"
       onSubmit={(e) => {
         e.preventDefault();
@@ -344,6 +374,7 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
       )}
       <AlertBanner error={error} onDismiss={() => setError('')} showToast={error === 'Select the branch.'} />
 
+      <FormStep id="general">
       <section className="card">
         <h2 className="grn-section-title">General Information</h2>
         <div className="grn-grid">
@@ -388,7 +419,9 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
           )}
         </div>
       </section>
+      </FormStep>
 
+      <FormStep id="supplier">
       <section className="card">
         <h2 className="grn-section-title">Supplier Information</h2>
         <div className="grn-grid">
@@ -415,7 +448,9 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
           </Field>
         </div>
       </section>
+      </FormStep>
 
+      <FormStep id="material">
       <section className="card">
         <div className="page-header" style={{ marginBottom: '0.6rem' }}>
           <h2 className="grn-section-title" style={{ margin: 0 }}>Material Details</h2>
@@ -423,7 +458,7 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
             <Plus size={15} /> Add Item
           </button>
         </div>
-        <div className="table-container">
+        <div className="table-container" data-review-label="Items" data-review-value={reviewItems}>
           <table className="data-table grn-items-table">
             <thead>
               <tr>
@@ -450,7 +485,7 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
                 const amounts = calculateGrnRow(row);
                 const quantity = (field, label) => (
                   <input
-                    type="number" min="0" step={uom ? step : 'any'} className="form-input" aria-label={`Row ${index + 1} ${label}`}
+                    type="number" min="0" step={uom ? step : 'any'} className="form-input" aria-label={`Row ${index + 1} ${label}`} data-field={field === 'rejectedQuantity' ? `grn-rejected-${index}` : undefined}
                     value={row[field]} onChange={(e) => setRow(row.key, { [field]: e.target.value })} onWheel={(e) => e.currentTarget.blur()}
                   />
                 );
@@ -495,13 +530,15 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
             </tbody>
           </table>
         </div>
-        <div className="grn-totals">
+        <div className="grn-totals" data-review-label="Total Amount" data-review-value={`₹ ${formatMoney(totals.total)}`}>
           <div><span>Taxable Amount</span><span>₹ {formatMoney(totals.taxable)}</span></div>
           <div><span>GST</span><span>₹ {formatMoney(totals.gst)}</span></div>
           <div className="grand"><span>Total Amount</span><span>₹ {formatMoney(totals.total)}</span></div>
         </div>
       </section>
+      </FormStep>
 
+      <FormStep id="other">
       <section className="card">
         <h2 className="grn-section-title">Other Information</h2>
         <div className="grn-grid">
@@ -519,18 +556,28 @@ function GoodsReceiptForm({ companyId, companyName, receiptId }) {
           </Field>
         </div>
       </section>
+      </FormStep>
+
+      <FormStep id="review">
+        <section className="card">
+          <h2 className="grn-section-title">Review</h2>
+          <FormReview />
+        </section>
+      </FormStep>
 
       <div className="grn-actions" style={{ justifyContent: 'flex-end' }}>
-        <button type="submit" className="btn btn-secondary" disabled={Boolean(saving)}>
-          <Save size={16} /> {saving === 'draft' ? 'Saving...' : 'Save Draft'}
-        </button>
-        {canSubmit && (
-          <button type="button" className="btn btn-primary" disabled={Boolean(saving)} onClick={() => save(true)}>
-            <Send size={16} /> {saving === 'submit' ? 'Submitting...' : 'Submit for Approval'}
+        <StepperActions disabled={Boolean(saving)}>
+          <button type="submit" className="btn btn-secondary" disabled={Boolean(saving)}>
+            <Save size={16} /> {saving === 'draft' ? 'Saving...' : 'Save Draft'}
           </button>
-        )}
+          {canSubmit && (
+            <button type="button" className="btn btn-primary" disabled={Boolean(saving)} onClick={() => save(true)}>
+              <Send size={16} /> {saving === 'submit' ? 'Submitting...' : 'Submit for Approval'}
+            </button>
+          )}
+        </StepperActions>
       </div>
-    </form>
+    </StepperForm>
   );
 }
 

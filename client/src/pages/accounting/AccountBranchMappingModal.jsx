@@ -21,6 +21,13 @@ import {
   Search,
   RotateCcw,
 } from 'lucide-react';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const MAPPING_STEPS = [
+  { id: 'general', title: 'Account & Scope', subtitle: 'Account, company, budget' },
+  { id: 'branches', title: 'Branch Allocation', subtitle: 'Budget per branch' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 export default function AccountBranchMappingModal({
   isOpen,
@@ -376,6 +383,23 @@ export default function AccountBranchMappingModal({
     ];
   }, [branches]);
 
+  const collectErrors = () => {
+    const errs = {};
+    if (!selectedAccountId) errs.account = 'Please select an Account from Accounts Master.';
+    if (!(selectedCompanyId || companyId)) errs.company = 'Please select a Company.';
+    if (!isEditing && !loadingBranches && branches.length === 0) errs.branches = 'No eligible branches found for this company scope.';
+    return errs;
+  };
+
+  // The save allocates to every listed branch when none is ticked
+  const reviewBranches = () => {
+    const picked = isEditing || selectedBranchIds.size === 0 ? branches : branches.filter((b) => selectedBranchIds.has(b._id.toString()));
+    if (picked.length > 12) return `${picked.length} of ${branches.length} branches`;
+    return picked
+      .map((b) => `${b.name} (₹${(budgetApplicableToAll ? globalBudget : branchBudgets[b._id.toString()]) || 0})`)
+      .join(', ');
+  };
+
   // Form submit
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
@@ -490,8 +514,8 @@ export default function AccountBranchMappingModal({
       }
       maxWidth="860px"
     >
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: '1.25rem 1.5rem', maxHeight: '72vh', overflowY: 'auto' }}>
+      <StepperForm steps={MAPPING_STEPS} getErrors={collectErrors} onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column' }}>
+        <div className="modal-body">
           {error && (
             <div
               style={{
@@ -515,13 +539,14 @@ export default function AccountBranchMappingModal({
           {/* ======================================================== */}
           {/* SECTION 1: GENERAL INFORMATION */}
           {/* ======================================================== */}
-          <div style={{ marginBottom: '1.25rem' }}>
+          <FormStep id="general">
+          <div>
             <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155', textTransform: 'uppercase', marginBottom: '0.75rem', letterSpacing: '0.04em' }}>
               General Information
             </div>
 
             {/* Account Cascading Group -> Ledger Select */}
-            <div className="form-group" style={{ marginBottom: '0.85rem' }}>
+            <div className="form-group" data-field="account" style={{ marginBottom: '0.85rem' }}>
               <GroupLedgerCascadingSelect
                 companyId={selectedCompanyId || companyId}
                 groups={groups}
@@ -547,6 +572,7 @@ export default function AccountBranchMappingModal({
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label required">Company *</label>
                 <select
+                  data-field="company"
                   className="form-input"
                   value={selectedCompanyId}
                   onChange={(e) => setSelectedCompanyId(e.target.value)}
@@ -689,10 +715,13 @@ export default function AccountBranchMappingModal({
             </div>
           </div>
 
+          </FormStep>
+
           {/* ======================================================== */}
           {/* SECTION 2: BRANCH ALLOCATION TABLE */}
           {/* ======================================================== */}
-          <div>
+          <FormStep id="branches">
+          <div data-field="branches" data-review-label="Branches" data-review-value={reviewBranches()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
               <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                 Branch Allocation Table ({branches.length} Eligible)
@@ -840,6 +869,11 @@ export default function AccountBranchMappingModal({
               </table>
             </div>
           </div>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         {/* Modal Footer */}
@@ -857,21 +891,23 @@ export default function AccountBranchMappingModal({
             Cancel
           </button>
 
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={loading}
-            style={{
-              backgroundColor: '#2563eb',
-              borderColor: '#2563eb',
-              fontWeight: 600,
-              minWidth: '140px',
-            }}
-          >
-            {loading ? 'Saving...' : isEditing ? 'Update Mapping' : 'Save Allocations'}
-          </button>
+          <StepperActions disabled={loading}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={loading}
+              style={{
+                backgroundColor: '#2563eb',
+                borderColor: '#2563eb',
+                fontWeight: 600,
+                minWidth: '140px',
+              }}
+            >
+              {loading ? 'Saving...' : isEditing ? 'Update Mapping' : 'Save Allocations'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

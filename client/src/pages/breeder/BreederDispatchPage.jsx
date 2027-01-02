@@ -26,6 +26,20 @@ import { breederMastersAdapter, formatMasterOptionLabel } from '../../api/breede
 import Modal from '../../components/common/Modal.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const DISPATCH_STEPS = [
+  { id: 'source', title: 'Source & Destination', subtitle: 'Date, flock, hatchery' },
+  { id: 'quantity', title: 'Quantity & Challan', subtitle: 'Eggs, challan, remarks' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
+
+// An existing dispatch also records what was received
+const DISPATCH_EDIT_STEPS = [
+  ...DISPATCH_STEPS.slice(0, 2),
+  { id: 'receiving', title: 'Receiving', subtitle: 'Received and broken' },
+  DISPATCH_STEPS[2],
+];
 
 const STATUS_BADGE_MAP = {
   draft: {
@@ -331,6 +345,30 @@ export default function BreederDispatchPage() {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
+  const reconciliationError = (dispCheck, recCheck, brkCheck) => {
+      if (recCheck.value !== null && brkCheck.value !== null) {
+        const reconciledTotal = recCheck.value + brkCheck.value;
+        if (reconciledTotal !== dispCheck.value) {
+          return `When reconciliation is completed, Quantity Received (${recCheck.value}) + Breakage Count (${brkCheck.value}) = ${reconciledTotal} must equal Quantity Dispatched (${dispCheck.value}).`;
+        }
+      } else if (recCheck.value !== null || brkCheck.value !== null) {
+        const partialTotal = (recCheck.value ?? 0) + (brkCheck.value ?? 0);
+        if (partialTotal > dispCheck.value) {
+          return `Partial receiving quantity (${partialTotal}) cannot exceed Quantity Dispatched (${dispCheck.value}).`;
+        }
+      }
+    return '';
+  };
+
+  const collectErrors = () => {
+    if (!editing) return {};
+    const sent = parseStrictIntCheck(form.quantityDispatched, 'Quantity Dispatched', { min: 1, nullable: false });
+    const received = parseStrictIntCheck(form.quantityReceived, 'Quantity Received', { min: 0, nullable: true });
+    const broken = parseStrictIntCheck(form.transitBreakage, 'Breakage Count (Transit Breakage)', { min: 0, nullable: true });
+    if (!sent.ok || !received.ok || !broken.ok) return {};
+    return { 'dispatch-received-input': reconciliationError(sent, received, broken) };
+  };
+
   const handleSave = async (e, nextAction = 'draft') => {
     if (e) e.preventDefault();
     setFormError('');
@@ -383,23 +421,12 @@ export default function BreederDispatchPage() {
         setFormError(brkCheck.error);
         return;
       }
-      if (recCheck.value !== null && brkCheck.value !== null) {
-        const reconciledTotal = recCheck.value + brkCheck.value;
-        if (reconciledTotal !== dispCheck.value) {
-          setFormError(
-            `When reconciliation is completed, Quantity Received (${recCheck.value}) + Breakage Count (${brkCheck.value}) = ${reconciledTotal} must equal Quantity Dispatched (${dispCheck.value}).`
-          );
-          return;
-        }
-      } else if (recCheck.value !== null || brkCheck.value !== null) {
-        const partialTotal = (recCheck.value ?? 0) + (brkCheck.value ?? 0);
-        if (partialTotal > dispCheck.value) {
-          setFormError(
-            `Partial receiving quantity (${partialTotal}) cannot exceed Quantity Dispatched (${dispCheck.value}).`
-          );
-          return;
-        }
+      const mismatch = reconciliationError(dispCheck, recCheck, brkCheck);
+      if (mismatch) {
+        setFormError(mismatch);
+        return;
       }
+
       payload.quantityReceived = recCheck.value;
       payload.transitBreakage = brkCheck.value;
     }
@@ -955,7 +982,7 @@ export default function BreederDispatchPage() {
         }
         maxWidth="780px"
       >
-        <form onSubmit={(e) => handleSave(e, 'draft')}>
+        <StepperForm steps={editing ? DISPATCH_EDIT_STEPS : DISPATCH_STEPS} getErrors={collectErrors} onSubmit={(e) => handleSave(e, 'draft')}>
           <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {formError && (
               <div
@@ -973,6 +1000,7 @@ export default function BreederDispatchPage() {
               </div>
             )}
 
+            <FormStep id="source">
             {/* A. Dispatch Metadata */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="dispatch-section-basic">
               <div id="dispatch-section-basic" style={FORM_SECTION_TITLE_STYLE}>
@@ -1045,7 +1073,9 @@ export default function BreederDispatchPage() {
                 </div>
               </div>
             </section>
+            </FormStep>
 
+            <FormStep id="quantity">
             {/* B. Dispatch Quantity & Challan Reference */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="dispatch-section-qty">
               <div id="dispatch-section-qty" style={FORM_SECTION_TITLE_STYLE}>
@@ -1092,7 +1122,9 @@ export default function BreederDispatchPage() {
                 </div>
               </div>
             </section>
+            </FormStep>
 
+            <FormStep id={editing ? 'receiving' : 'quantity'}>
             {/* C. Receiving & Transit Reconciliation (Only for existing dispatch records) */}
             {editing ? (
               <section style={FORM_SECTION_STYLE} aria-labelledby="dispatch-section-rec">
@@ -1166,7 +1198,9 @@ export default function BreederDispatchPage() {
                 Receiving and transit breakage reconciliation quantities remain pending until recorded against an existing dispatch entry.
               </div>
             )}
+            </FormStep>
 
+            <FormStep id="quantity">
             {/* D. Remarks */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="dispatch-section-remarks">
               <div id="dispatch-section-remarks" style={FORM_SECTION_TITLE_STYLE}>
@@ -1187,47 +1221,54 @@ export default function BreederDispatchPage() {
                 />
               </div>
             </section>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </div>
 
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
-            <button
-              type="submit"
-              className="btn btn-secondary"
-              disabled={saving}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <Save size={15} />
-              <span>{saving ? 'Saving...' : 'Save as Draft'}</span>
-            </button>
-            {canSubmit && (
+            <StepperActions disabled={saving}>
               <button
-                type="button"
+                type="submit"
                 className="btn btn-secondary"
                 disabled={saving}
-                onClick={(e) => handleSave(e, 'submit')}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1d4ed8', borderColor: '#bfdbfe' }}
-              >
-                <Send size={15} />
-                <span>{saving ? 'Submitting...' : 'Submit for Approval'}</span>
-              </button>
-            )}
-            {canApprove && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={saving}
-                onClick={(e) => handleSave(e, 'approve')}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
               >
-                <CheckCircle2 size={15} />
-                <span>{saving ? 'Approving...' : 'Approve'}</span>
+                <Save size={15} />
+                <span>{saving ? 'Saving...' : 'Save as Draft'}</span>
               </button>
-            )}
+              {canSubmit && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={saving}
+                  onClick={(e) => handleSave(e, 'submit')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1d4ed8', borderColor: '#bfdbfe' }}
+                >
+                  <Send size={15} />
+                  <span>{saving ? 'Submitting...' : 'Submit for Approval'}</span>
+                </button>
+              )}
+              {canApprove && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={saving}
+                  onClick={(e) => handleSave(e, 'approve')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <CheckCircle2 size={15} />
+                  <span>{saving ? 'Approving...' : 'Approve'}</span>
+                </button>
+              )}
+            </StepperActions>
           </div>
-        </form>
+        </StepperForm>
       </Modal>
 
       {/* View Details Modal */}

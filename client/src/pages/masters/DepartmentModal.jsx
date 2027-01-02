@@ -4,6 +4,13 @@ import { departmentsApi } from '../../api/departments.js';
 import { costCentresApi } from '../../api/costCentres.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { Building, Target, AlertCircle } from 'lucide-react';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const DEPARTMENT_STEPS = [
+  { id: 'details', title: 'Department Details', subtitle: 'Name, head and parent' },
+  { id: 'mapping', title: 'Mapping & Status', subtitle: 'Cost centre and branch' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 export default function DepartmentModal({
   isOpen,
@@ -114,7 +121,8 @@ export default function DepartmentModal({
       title={isEditing ? `Edit Department: ${department.departmentCode}` : 'Create Department'}
       maxWidth="650px"
     >
-      <form onSubmit={handleSubmit} style={{ padding: '0.5rem 0' }}>
+      <StepperForm steps={DEPARTMENT_STEPS} getErrors={() => (formData.departmentName.trim() ? {} : { departmentName: 'Department name is required.' })} onSubmit={handleSubmit}>
+        <div className="modal-body">
         {error && (
           <div
             style={{
@@ -134,6 +142,7 @@ export default function DepartmentModal({
           </div>
         )}
 
+        <FormStep id="details">
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1rem', marginBottom: '1rem' }}>
           <div>
             <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
@@ -209,7 +218,9 @@ export default function DepartmentModal({
             </select>
           </div>
         </div>
+        </FormStep>
 
+        <FormStep id="mapping">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem', marginBottom: '1rem' }}>
           <div>
             <label style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: '#334155', marginBottom: 4 }}>
@@ -275,42 +286,33 @@ export default function DepartmentModal({
             style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 6, border: '1px solid #cbd5e1' }}
           />
         </div>
+        </FormStep>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', borderTop: '1px solid #e2e8f0', paddingTop: '1rem' }}>
+        <FormStep id="review">
+          <FormReview />
+        </FormStep>
+        </div>
+
+        <div className="modal-footer">
           <button
             type="button"
             onClick={onClose}
             disabled={loading}
-            style={{
-              padding: '0.5rem 1rem',
-              borderRadius: 6,
-              border: '1px solid #cbd5e1',
-              backgroundColor: '#fff',
-              color: '#475569',
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
+            className="btn btn-secondary"
           >
             Cancel
           </button>
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              padding: '0.5rem 1.25rem',
-              borderRadius: 6,
-              border: 'none',
-              backgroundColor: '#2563eb',
-              color: '#fff',
-              fontWeight: 600,
-              cursor: loading ? 'not-allowed' : 'pointer',
-              opacity: loading ? 0.7 : 1,
-            }}
-          >
-            {loading ? 'Saving...' : isEditing ? 'Update Department' : 'Save Department'}
-          </button>
+          <StepperActions disabled={loading}>
+            <button
+              type="submit"
+              disabled={loading}
+              className="btn btn-primary"
+            >
+              {loading ? 'Saving...' : isEditing ? 'Update Department' : 'Save Department'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

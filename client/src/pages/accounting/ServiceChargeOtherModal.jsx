@@ -1769,7 +1769,7 @@ export default function ServiceChargeOtherModal({
             {/* Right side: Next Step or Save on Review step */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               {currentStep < 4 ? (
-                <button
+                <button key="next"
                   type="button"
                   onClick={handleNextStep}
                   style={{
@@ -1793,7 +1793,7 @@ export default function ServiceChargeOtherModal({
                   <ArrowRight size={16} />
                 </button>
               ) : (
-                <button
+                <button key="save"
                   type="submit"
                   disabled={submitting}
                   style={{

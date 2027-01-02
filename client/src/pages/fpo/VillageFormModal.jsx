@@ -5,6 +5,26 @@ import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import { AlertBanner } from '../../components/common/Feedback.jsx';
 import { createVillage, updateVillage, getNextVillageCode } from '../../api/villages.js';
 import { useNotification } from '../../context/NotificationContext.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const VILLAGE_STEPS = [
+  { id: 'village', title: 'Village Details', subtitle: 'Name and location' },
+  { id: 'mapping', title: 'FPO & Branch', subtitle: 'Mapping and remarks' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
+
+const VILLAGE_FIELD_IDS = {
+  village_name: 'vilNameInput',
+  lgd_village_code: 'vilLgdInput',
+  state: 'vilStateInput',
+  district: 'vilDistrictInput',
+  tehsil: 'vilTehsilInput',
+  pincode: 'vilPinInput',
+  fpo_id: 'vilFpoSelect',
+  branch_id: 'vilBranchSelect',
+};
+
+const STEP_GRID = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '0.95rem 1.15rem' };
 
 const PIN_REGEX = /^[1-9][0-9]{5}$/;
 
@@ -92,7 +112,7 @@ export default function VillageFormModal({
     setErrors((prev) => ({ ...prev, fpo_id: undefined, branch_id: undefined }));
   };
 
-  const validate = () => {
+  const collectErrors = () => {
     const next = {};
     if (!villageName.trim() || villageName.trim().length < 2) next.village_name = 'Village Name is required (min 2 chars).';
     if (!state.trim()) next.state = 'State is required.';
@@ -104,6 +124,11 @@ export default function VillageFormModal({
     }
     if (!fpoId) next.fpo_id = 'Select an active FPO.';
     if (!branchId) next.branch_id = 'Select an actively mapped Branch.';
+    return next;
+  };
+
+  const validate = () => {
+    const next = collectErrors();
     setErrors(next);
     return Object.keys(next).length === 0;
   };
@@ -164,11 +189,11 @@ export default function VillageFormModal({
       maxWidth="720px"
       width="94vw"
     >
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', maxHeight: '78vh' }}>
+      <StepperForm steps={VILLAGE_STEPS} getErrors={collectErrors} onErrors={setErrors} errors={errors} fieldIds={VILLAGE_FIELD_IDS} onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', maxHeight: '78vh' }}>
         <div style={{ padding: '1.25rem 1.5rem', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {submitError && <AlertBanner error={submitError} showToast={false} />}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '0.95rem 1.15rem' }}>
+          <FormStep id="village" style={STEP_GRID}>
             <AutoCodeField
               label="Village Code"
               value={villageCode}
@@ -272,6 +297,9 @@ export default function VillageFormModal({
               {errLine('pincode')}
             </div>
 
+          </FormStep>
+
+          <FormStep id="mapping" style={STEP_GRID}>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label required" htmlFor="vilFpoSelect">
                 FPO
@@ -336,19 +364,25 @@ export default function VillageFormModal({
                 maxLength={300}
               />
             </div>
-          </div>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', padding: '0.9rem 1.5rem', borderTop: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Save size={15} />
-            {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Save Village'}
-          </button>
+          <StepperActions disabled={saving}>
+            <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+              <Save size={15} />
+              {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Save Village'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

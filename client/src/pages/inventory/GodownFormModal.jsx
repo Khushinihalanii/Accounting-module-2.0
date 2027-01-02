@@ -5,6 +5,14 @@ import AutoCodeField from '../../components/common/AutoCodeField.jsx';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import { inventoryMastersApi } from '../../api/inventory.js';
 import { getCountryOptions, getStateOptions, getDistrictOptions } from '../../utils/geoMaster.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const GODOWN_STEPS = [
+  { id: 'godown', title: 'Godown & Branch', subtitle: 'Name, type and FPO' },
+  { id: 'address', title: 'Location & Address', subtitle: 'State, district, PIN' },
+  { id: 'rent', title: 'Rent Agreement', subtitle: 'Only when rented' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const GODOWN_TYPE_OPTIONS = ['Main Godown', 'Sub Godown', 'Village Godown'];
 const PIN_CODE_REGEX = /^\d{6}$/;
@@ -300,6 +308,28 @@ export default function GodownFormModal({
     e.target.value = '';
   };
 
+  // The rules of handleSubmit, tied to their fields
+  const collectErrors = () => {
+    const errs = {};
+    const unassigned = isLegacyUnassigned && !form.fpoId && !form.branchId;
+    if (!form.name.trim()) errs.name = 'Godown Name is required.';
+    if (!form.godownType && !unassigned) errs.godownType = 'Godown Type is required.';
+    if (!form.fpoId && !unassigned) errs.fpoId = 'FPO Code is required.';
+    if (!form.branchId && !unassigned) errs.branchId = 'Branch Code is required.';
+    if (!form.address.trim()) errs.address = 'Address is required.';
+    const pin = (form.pinCode || '').trim();
+    if (!unassigned || (form.state || '').trim() || (form.district || '').trim() || pin) {
+      if (!(form.country || '').trim()) errs.country = 'Country is required.';
+      if (!(form.state || '').trim()) errs.state = 'State Name is required.';
+      if (!(form.district || '').trim()) errs.district = 'District is required.';
+      if (!PIN_CODE_REGEX.test(pin)) errs.pinCode = 'Pin Code is required and must be exactly 6 numeric digits.';
+    }
+    if (form.isRented && !form.rentAgreement?.dataUrl) {
+      errs.rentAgreement = 'Godown Rent Agreement is mandatory when the Godown is rented.';
+    }
+    return errs;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -395,7 +425,7 @@ export default function GodownFormModal({
       title={isEditing ? `Edit Godown — ${godown.code}` : 'Add Godown'}
       maxWidth="780px"
     >
-      <form onSubmit={handleSubmit} noValidate>
+      <StepperForm steps={GODOWN_STEPS} native={false} getErrors={collectErrors} onSubmit={handleSubmit}>
         <div
           className="modal-body"
           style={{
@@ -427,6 +457,7 @@ export default function GodownFormModal({
             </div>
           )}
 
+          <FormStep id="godown" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {/* 1. Godown Code, 2. Godown Name, 3. Godown Type */}
           <div style={{ display: 'grid', gridTemplateColumns: '0.9fr 1.3fr 1fr', gap: '0.9rem' }}>
             <AutoCodeField
@@ -445,6 +476,7 @@ export default function GodownFormModal({
                 type="text"
                 className="form-input"
                 maxLength={100}
+                data-field="name"
                 value={form.name}
                 onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
                 placeholder="Descriptive name of the godown"
@@ -457,6 +489,7 @@ export default function GodownFormModal({
               </label>
               <select
                 className="form-select"
+                data-field="godownType"
                 value={form.godownType}
                 onChange={(e) => setForm((prev) => ({ ...prev, godownType: e.target.value }))}
                 required
@@ -495,6 +528,7 @@ export default function GodownFormModal({
                 </label>
                 <select
                   className="form-select"
+                  data-field="fpoId"
                   value={form.fpoId}
                   onChange={(e) => handleFpoChange(e.target.value)}
                   disabled={lookupsLoading}
@@ -535,6 +569,7 @@ export default function GodownFormModal({
                 </label>
                 <select
                   className="form-select"
+                  data-field="branchId"
                   value={form.branchId}
                   onChange={(e) => handleBranchChange(e.target.value)}
                   disabled={!form.fpoId}
@@ -568,7 +603,9 @@ export default function GodownFormModal({
               </div>
             </div>
           </div>
+          </FormStep>
 
+          <FormStep id="address">
           {/* 8. Address, 9. Country, 10. State Name, 11. District, 12. Pin Code */}
           <div
             style={{
@@ -606,6 +643,7 @@ export default function GodownFormModal({
                 rows={2}
                 maxLength={300}
                 className="form-textarea"
+                data-field="address"
                 value={form.address}
                 onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
                 placeholder="Physical street / landmark address of the godown"
@@ -614,7 +652,7 @@ export default function GodownFormModal({
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.1fr 1.1fr 0.85fr', gap: '0.75rem' }}>
-              <div className="form-group" style={{ marginBottom: 0 }}>
+              <div data-field="country" className="form-group" style={{ marginBottom: 0 }}>
                 <label className={`form-label${!isLegacyUnassigned ? ' required' : ''}`} style={{ fontWeight: 600 }}>
                   Country
                 </label>
@@ -627,7 +665,7 @@ export default function GodownFormModal({
                 />
               </div>
 
-              <div className="form-group" style={{ marginBottom: 0 }}>
+              <div data-field="state" className="form-group" style={{ marginBottom: 0 }}>
                 <label className={`form-label${!isLegacyUnassigned ? ' required' : ''}`} style={{ fontWeight: 600 }}>
                   State Name
                 </label>
@@ -642,7 +680,7 @@ export default function GodownFormModal({
                 />
               </div>
 
-              <div className="form-group" style={{ marginBottom: 0 }}>
+              <div data-field="district" className="form-group" style={{ marginBottom: 0 }}>
                 <label className={`form-label${!isLegacyUnassigned ? ' required' : ''}`} style={{ fontWeight: 600 }}>
                   District
                 </label>
@@ -667,6 +705,7 @@ export default function GodownFormModal({
                   maxLength={6}
                   pattern="\d{6}"
                   className="form-input"
+                  data-field="pinCode"
                   value={form.pinCode}
                   onChange={(e) =>
                     setForm((prev) => ({
@@ -679,7 +718,9 @@ export default function GodownFormModal({
               </div>
             </div>
           </div>
+          </FormStep>
 
+          <FormStep id="rent">
           {/* 13. Godown Rent Agreement (Mandatory only when Rented) */}
           <div
             style={{
@@ -724,6 +765,9 @@ export default function GodownFormModal({
 
             {form.isRented && (
               <div
+                data-field="rentAgreement"
+                data-review-label="Godown Rent Agreement"
+                data-review-value={form.rentAgreement?.fileName || ''}
                 style={{
                   border: '1px dashed #cbd5e1',
                   backgroundColor: '#ffffff',
@@ -783,17 +827,24 @@ export default function GodownFormModal({
               </div>
             )}
           </div>
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         <div className="modal-footer" style={{ padding: '0.9rem 1.5rem', backgroundColor: '#f8fafc' }}>
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Godown'}
-          </button>
+          <StepperActions disabled={saving}>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Godown'}
+            </button>
+          </StepperActions>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

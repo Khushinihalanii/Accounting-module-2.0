@@ -4,13 +4,18 @@ import { createVoucherType, updateVoucherType } from '../../api/voucherTypes.js'
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import {
   Shield,
-  Hash,
-  Sliders,
   AlertCircle,
-  FileText,
   CheckCircle2,
   Info,
 } from 'lucide-react';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const VOUCHER_TYPE_STEPS = [
+  { id: 'general', title: 'General Identity', subtitle: 'Name and category' },
+  { id: 'numbering', title: 'Numbering', subtitle: 'Method and format' },
+  { id: 'behavior', title: 'Behavior & Controls', subtitle: 'Entry options' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const CATEGORY_OPTIONS = [
   { label: 'Contra (Cash/Bank Transfers)', value: 'Contra', nature: 'Accounting' },
@@ -55,9 +60,6 @@ export default function VoucherTypeFormModal({
 }) {
   const isEditing = Boolean(voucherType);
 
-  // Tab navigation
-  const [activeTab, setActiveTab] = useState('general'); // 'general' | 'numbering' | 'behavior'
-
   // General Details
   const [name, setName] = useState('');
   const [alias, setAlias] = useState('');
@@ -91,7 +93,6 @@ export default function VoucherTypeFormModal({
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
-    setActiveTab('general');
 
     if (voucherType) {
       setName(voucherType.name || '');
@@ -160,13 +161,11 @@ export default function VoucherTypeFormModal({
 
     if (!name.trim()) {
       setError('Voucher type name is required.');
-      setActiveTab('general');
       return;
     }
 
     if (!category) {
       setError('Please select a voucher category.');
-      setActiveTab('general');
       return;
     }
 
@@ -220,85 +219,7 @@ export default function VoucherTypeFormModal({
       title={isEditing ? `Alter Voucher Type — ${voucherType.name}` : 'Create Voucher Type'}
       maxWidth="780px"
     >
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-        {/* Navigation Tabs */}
-        <div
-          style={{
-            display: 'flex',
-            borderBottom: '1px solid #e2e8f0',
-            backgroundColor: '#f8fafc',
-            padding: '0 1.5rem',
-            gap: '1rem',
-            flexShrink: 0,
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setActiveTab('general')}
-            style={{
-              padding: '0.85rem 0.5rem',
-              fontSize: '0.875rem',
-              fontWeight: activeTab === 'general' ? 700 : 500,
-              color: activeTab === 'general' ? '#2563eb' : '#64748b',
-              borderBottom: activeTab === 'general' ? '2.5px solid #2563eb' : '2.5px solid transparent',
-              background: 'none',
-              borderTop: 'none',
-              borderLeft: 'none',
-              borderRight: 'none',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
-            <FileText size={16} /> General Identity
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('numbering')}
-            style={{
-              padding: '0.85rem 0.5rem',
-              fontSize: '0.875rem',
-              fontWeight: activeTab === 'numbering' ? 700 : 500,
-              color: activeTab === 'numbering' ? '#2563eb' : '#64748b',
-              borderBottom: activeTab === 'numbering' ? '2.5px solid #2563eb' : '2.5px solid transparent',
-              background: 'none',
-              borderTop: 'none',
-              borderLeft: 'none',
-              borderRight: 'none',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
-            <Hash size={16} /> Numbering Configuration
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('behavior')}
-            style={{
-              padding: '0.85rem 0.5rem',
-              fontSize: '0.875rem',
-              fontWeight: activeTab === 'behavior' ? 700 : 500,
-              color: activeTab === 'behavior' ? '#2563eb' : '#64748b',
-              borderBottom: activeTab === 'behavior' ? '2.5px solid #2563eb' : '2.5px solid transparent',
-              background: 'none',
-              borderTop: 'none',
-              borderLeft: 'none',
-              borderRight: 'none',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
-            <Sliders size={16} /> Behavior & Controls
-          </button>
-        </div>
-
+      <StepperForm steps={VOUCHER_TYPE_STEPS} getErrors={() => (name.trim() ? {} : { name: 'Voucher type name is required.' })} onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
         {/* Modal Body */}
         <div className="modal-body" style={{ padding: '1.5rem', overflowY: 'auto', flex: 1, minHeight: 0 }}>
           {error && (
@@ -322,7 +243,7 @@ export default function VoucherTypeFormModal({
           )}
 
           {/* TAB 1: GENERAL IDENTITY */}
-          {activeTab === 'general' && (
+          <FormStep id="general">
             <div
               style={{
                 display: 'grid',
@@ -337,6 +258,7 @@ export default function VoucherTypeFormModal({
                 </label>
                 <input
                   type="text"
+                  data-field="name"
                   className="form-input"
                   placeholder="e.g., GST Tax Invoice, Petty Cash, Export Sales"
                   value={name}
@@ -418,10 +340,10 @@ export default function VoucherTypeFormModal({
                 </div>
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* TAB 2: NUMBERING CONFIGURATION */}
-          {activeTab === 'numbering' && (
+          <FormStep id="numbering">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               {/* Live Preview Banner */}
               <div
@@ -599,10 +521,10 @@ export default function VoucherTypeFormModal({
                 </div>
               </div>
             </div>
-          )}
+          </FormStep>
 
           {/* TAB 3: BEHAVIOR & CONTROLS */}
-          {activeTab === 'behavior' && (
+          <FormStep id="behavior">
             <div
               style={{
                 display: 'flex',
@@ -689,7 +611,11 @@ export default function VoucherTypeFormModal({
                 </div>
               </div>
             </div>
-          )}
+          </FormStep>
+
+          <FormStep id="review">
+            <FormReview />
+          </FormStep>
         </div>
 
         {/* Modal Footer */}
@@ -709,12 +635,14 @@ export default function VoucherTypeFormModal({
             Cancel
           </button>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Voucher Type'}
-            </button>
+            <StepperActions disabled={submitting}>
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting ? 'Saving...' : isEditing ? 'Save Changes' : 'Create Voucher Type'}
+              </button>
+            </StepperActions>
           </div>
         </div>
-      </form>
+      </StepperForm>
     </Modal>
   );
 }

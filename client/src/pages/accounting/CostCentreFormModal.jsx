@@ -8,6 +8,13 @@ import { branchesApi } from '../../api/branches.js';
 import { useBranch } from '../../context/BranchContext.jsx';
 import CostCategoryFormModal from './CostCategoryFormModal.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const COST_CENTRE_STEPS = [
+  { id: 'details', title: 'Centre Details', subtitle: 'Name, code and unit' },
+  { id: 'category', title: 'Category & Status', subtitle: 'Category, parent, notes' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 export default function CostCentreFormModal({
   isOpen,
@@ -130,7 +137,7 @@ export default function CostCentreFormModal({
     });
   }, [existingCentres, centre, category]);
 
-  const validate = () => {
+  const collectErrors = () => {
     const errs = {};
     if (!name.trim()) {
       errs.name = 'Cost centre name is required.';
@@ -141,6 +148,11 @@ export default function CostCentreFormModal({
     if (parent && centre && parent === centre._id) {
       errs.parent = 'A cost centre cannot be its own parent.';
     }
+    return errs;
+  };
+
+  const validate = () => {
+    const errs = collectErrors();
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -216,7 +228,7 @@ export default function CostCentreFormModal({
   return (
     <>
       <Modal isOpen={isOpen} onClose={onClose} title={modalTitle} maxWidth="620px">
-        <form onSubmit={handleSubmit}>
+        <StepperForm steps={COST_CENTRE_STEPS} plain={isView} getErrors={collectErrors} onErrors={setErrors} onSubmit={handleSubmit}>
           <div className="modal-body" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
             {error && (
               <div
@@ -237,6 +249,7 @@ export default function CostCentreFormModal({
               </div>
             )}
 
+            <FormStep id="details" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {/* Row 1: Centre Name & Code */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               <div className="form-group" style={{ marginBottom: 0 }}>
@@ -245,6 +258,7 @@ export default function CostCentreFormModal({
                 </label>
                 <input
                   type="text"
+                  data-field="name"
                   className="form-input"
                   placeholder="e.g. Mumbai Head Office, Sales North"
                   value={name}
@@ -300,7 +314,9 @@ export default function CostCentreFormModal({
                   : 'Determines unit prefix in the auto-generated cost centre code.'}
               </span>
             </div>
+            </FormStep>
 
+            <FormStep id="category" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {/* Row 2: Cost Category & Parent Cost Centre */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               {/* Cost Category */}
@@ -332,6 +348,7 @@ export default function CostCentreFormModal({
                 </div>
 
                 <select
+                  data-field="category"
                   className="form-select"
                   value={category}
                   onChange={(e) => {
@@ -396,6 +413,7 @@ export default function CostCentreFormModal({
                   Parent Cost Centre <span style={{ fontSize: '0.75rem', fontWeight: 400, color: '#64748b' }}>(Optional)</span>
                 </label>
                 <select
+                  data-field="parent"
                   className="form-select"
                   value={parent}
                   onChange={(e) => {
@@ -455,6 +473,11 @@ export default function CostCentreFormModal({
                 <option value="inactive">Inactive (Disabled)</option>
               </select>
             </div>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </div>
 
           {/* Modal Footer */}
@@ -463,6 +486,7 @@ export default function CostCentreFormModal({
               {isView ? 'Close' : 'Cancel'}
             </button>
             {!isView && (
+              <StepperActions disabled={loading}>
               <button
                 type="submit"
                 className="btn btn-primary"
@@ -481,9 +505,10 @@ export default function CostCentreFormModal({
                   </>
                 )}
               </button>
+              </StepperActions>
             )}
           </div>
-        </form>
+        </StepperForm>
       </Modal>
 
       {/* Quick Category Creation Modal */}

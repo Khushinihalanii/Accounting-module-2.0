@@ -17,6 +17,7 @@ const nomineeDetailsSchema = new mongoose.Schema(
     name: { type: String, trim: true, default: '', maxlength: 150 },
     relationship: { type: String, trim: true, default: '', maxlength: 80 },
     aadhaarNumber: { type: String, trim: true, default: '', maxlength: 20 },
+    mobile: { type: String, trim: true, default: '', maxlength: 20 },
     bankAccountName: { type: String, trim: true, default: '', maxlength: 150 },
     bankAccountNumber: { type: String, trim: true, default: '', maxlength: 40 },
     bankIfscCode: { type: String, trim: true, uppercase: true, default: '', maxlength: 15 },

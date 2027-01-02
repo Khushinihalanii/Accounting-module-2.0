@@ -1,0 +1,239 @@
+/* On a page the title stays above the steps */
+.stepper-form > .page-header {
+  order: -1;
+}
+
+.stepper-bar {
+  container-type: inline-size;
+  flex-shrink: 0;
+  padding: 0.7rem 1.25rem;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.stepper-count {
+  display: none;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.stepper-list {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.stepper-item {
+  display: flex;
+  align-items: center;
+  flex: 1 0 auto;
+}
+
+.stepper-item:last-child {
+  flex-grow: 0;
+}
+
+.stepper-item:not(:last-child)::after {
+  content: '';
+  flex: 1;
+  min-width: 10px;
+  height: 2px;
+  margin: 0 0.25rem;
+  background: #e2e8f0;
+}
+
+.stepper-item.done::after {
+  background: #60a5fa !important;
+}
+
+.stepper-item button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.32rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.stepper-item.active button {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+.stepper-item button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.stepper-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.stepper-item.active .stepper-dot {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.stepper-item.done .stepper-dot {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.stepper-text strong {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.stepper-item.active .stepper-text strong {
+  font-weight: 700;
+  color: #1d4ed8;
+}
+
+.stepper-text small {
+  display: block;
+  font-size: 0.65rem;
+  color: #64748b;
+}
+
+.stepper-bar.many .stepper-text small {
+  display: none;
+}
+
+/* Four or five steps in a narrow popup: titles only */
+@container (max-width: 660px) {
+  .stepper-bar.some .stepper-text small {
+    display: none;
+  }
+}
+
+.form-step {
+  outline: none;
+  min-width: 0;
+}
+
+.step-invalid,
+.step-invalid:focus {
+  border-color: #dc2626 !important;
+}
+
+.stepper-review {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.stepper-review-note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #64748b;
+}
+
+.stepper-review-group {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.stepper-review-group > .stepper-review-note {
+  padding: 0.65rem 0.9rem;
+}
+
+.stepper-review-group header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.45rem 0.9rem;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.stepper-review-group h4 {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.stepper-review-group header .btn {
+  padding: 0.2rem 0.55rem;
+  font-size: 0.74rem;
+}
+
+.stepper-review-group dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 0.6rem 1rem;
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+}
+
+.stepper-review-group dt {
+  font-size: 0.7rem;
+  color: #64748b;
+}
+
+.stepper-review-group dd {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+
+.stepper-review-group dd.empty {
+  font-weight: 400;
+  color: #94a3b8;
+}
+
+@media (max-width: 720px) {
+  .stepper-bar {
+    padding: 0.55rem 0.9rem;
+  }
+
+  .stepper-count {
+    display: block;
+    margin-bottom: 0.35rem;
+  }
+
+  .stepper-text {
+    display: none;
+  }
+
+  .stepper-item {
+    flex-shrink: 1;
+  }
+
+  .stepper-item button {
+    padding: 0.2rem;
+  }
+
+  .stepper-form .form-step[style*='grid-template-columns'],
+  .stepper-form .form-step [style*='grid-template-columns'] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .stepper-form .form-step [style*='grid-column'] {
+    grid-column: auto !important;
+  }
+}

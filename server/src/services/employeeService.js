@@ -295,7 +295,7 @@ function normalizeIncomingPayload(data = {}, existing = null) {
     joiningDate: data.joiningDate !== undefined ? parseValidDate(data.joiningDate) : existing?.joiningDate || null,
     dateOfAppointment:
       data.dateOfAppointment !== undefined
-        ? parseValidDate(data.dateOfAppointment)
+        ? (data.dateOfAppointment ? new Date(data.dateOfAppointment) : null)
         : existing?.dateOfAppointment || null,
     dateOfLeaving:
       data.dateOfLeaving !== undefined ? parseValidDate(data.dateOfLeaving) : existing?.dateOfLeaving || null,
@@ -343,6 +343,7 @@ function normalizeIncomingPayload(data = {}, existing = null) {
         nomineeRaw.relationship !== undefined ? trimStr(nomineeRaw.relationship) : trimStr(existingNominee.relationship),
       aadhaarNumber:
         nomineeRaw.aadhaarNumber !== undefined ? trimStr(nomineeRaw.aadhaarNumber) : trimStr(existingNominee.aadhaarNumber),
+      mobile: nomineeRaw.mobile !== undefined ? trimStr(nomineeRaw.mobile) : trimStr(existingNominee.mobile),
       bankAccountName:
         nomineeRaw.bankAccountName !== undefined
           ? trimStr(nomineeRaw.bankAccountName)
@@ -385,7 +386,10 @@ async function validateEmployeeFields(companyId, fields) {
   if (!fields.fatherOrSpouseName) errors.fatherOrSpouseName = "Father's Name / Spouse Name is required.";
   if (!fields.dateOfBirth) errors.dateOfBirth = 'Date of Birth is required.';
   if (!fields.joiningDate) errors.joiningDate = 'Date of Joining is required.';
-  if (!fields.dateOfAppointment) errors.dateOfAppointment = 'Date of Appointment is required.';
+  // Optional: no rule in the project says when it applies, so only a wrong date is refused
+  if (fields.dateOfAppointment && Number.isNaN(fields.dateOfAppointment.getTime())) {
+    errors.dateOfAppointment = 'Enter a valid Date of Appointment.';
+  }
   if (!fields.designation) errors.designation = 'Designation is required.';
   if (!fields.workLocation) errors.workLocation = 'Work Location is required.';
 
@@ -483,6 +487,9 @@ async function validateEmployeeFields(companyId, fields) {
     errors['nomineeDetails.aadhaarNumber'] = 'Nominee Aadhaar ID is required.';
   } else if (!AADHAAR_REGEX.test(fields.nomineeDetails.aadhaarNumber)) {
     errors['nomineeDetails.aadhaarNumber'] = 'Nominee Aadhaar ID must be a valid 12-digit numeric value.';
+  }
+  if (fields.nomineeDetails?.mobile && !MOBILE_REGEX.test(fields.nomineeDetails.mobile)) {
+    errors['nomineeDetails.mobile'] = 'Nominee Phone Number must be a valid 10-digit Indian phone number starting with 6-9.';
   }
   if (fields.nomineeDetails?.bankIfscCode && !IFSC_REGEX.test(fields.nomineeDetails.bankIfscCode)) {
     errors['nomineeDetails.bankIfscCode'] = 'Nominee Bank IFSC Code must follow the 11-character format.';

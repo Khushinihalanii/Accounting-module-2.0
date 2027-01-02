@@ -30,6 +30,14 @@ import {
 import Modal from '../../components/common/Modal.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const DAILY_STEPS = [
+  { id: 'basic', title: 'Basic Information', subtitle: 'Date, shed and flock' },
+  { id: 'birds', title: 'Bird Population', subtitle: 'Counts and weights' },
+  { id: 'environment', title: 'Water & Environment', subtitle: 'Water, temperature' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const WATER_UNITS = ['Liters', 'Gallons', 'mL'];
 const TEMP_UNITS = ['C', 'F'];
@@ -621,84 +629,92 @@ export default function BreederDailyPerformancePage() {
     ? openMNum + addMNum - mortMNum - cullMNum
     : 0;
 
-  const validateFormClient = () => {
-    if (!form.logDate) return 'Date of entry is required.';
-    if (!form.shed) return 'Shed selection is required.';
-    if (!form.flock) return 'Flock / Batch selection is required.';
+  // The first rule that is not met: [field id, message]
+  const findProblem = () => {
+    if (!form.logDate) return ['daily-log-date', 'Date of entry is required.'];
+    if (!form.shed) return ['daily-log-shed', 'Shed selection is required.'];
+    if (!form.flock) return ['daily-log-flock', 'Flock / Batch selection is required.'];
 
     const checkWhole = [
-      ['Opening female bird count', form.openingFemale === '' ? null : Number(form.openingFemale)],
-      ['Opening male bird count', form.openingMale === '' ? null : Number(form.openingMale)],
-      ['Female additions', addFNum],
-      ['Male additions', addMNum],
-      ['Female mortality', mortFNum],
-      ['Male mortality', mortMNum],
-      ['Female culling', cullFNum],
-      ['Male culling', cullMNum],
+      ['daily-opening-female', 'Opening female bird count', form.openingFemale === '' ? null : Number(form.openingFemale)],
+      ['daily-opening-male', 'Opening male bird count', form.openingMale === '' ? null : Number(form.openingMale)],
+      ['daily-add-female', 'Female additions', addFNum],
+      ['daily-add-male', 'Male additions', addMNum],
+      ['daily-mortality-female', 'Female mortality', mortFNum],
+      ['daily-mortality-male', 'Male mortality', mortMNum],
+      ['daily-culling-female', 'Female culling', cullFNum],
+      ['daily-culling-male', 'Male culling', cullMNum],
     ];
 
-    for (const [label, val] of checkWhole) {
+    for (const [id, label, val] of checkWhole) {
       if (val === null || !Number.isFinite(val) || val < 0 || !Number.isInteger(val)) {
-        return `${label} must be a non-negative whole number.`;
+        return [id, `${label} must be a non-negative whole number.`];
       }
     }
 
     const availF = openFNum + addFNum;
     if (mortFNum > availF) {
-      return `Female mortality (${mortFNum}) cannot exceed available ${form.birdStage} female birds (${availF}).`;
+      return ['daily-mortality-female', `Female mortality (${mortFNum}) cannot exceed available ${form.birdStage} female birds (${availF}).`];
     }
     if (cullFNum > availF - mortFNum) {
-      return `Female culling (${cullFNum}) cannot exceed available ${form.birdStage} female birds (${availF - mortFNum} after mortality).`;
+      return ['daily-culling-female', `Female culling (${cullFNum}) cannot exceed available ${form.birdStage} female birds (${availF - mortFNum} after mortality).`];
     }
 
     const availM = openMNum + addMNum;
     if (mortMNum > availM) {
-      return `Male mortality (${mortMNum}) cannot exceed available ${form.birdStage} male birds (${availM}).`;
+      return ['daily-mortality-male', `Male mortality (${mortMNum}) cannot exceed available ${form.birdStage} male birds (${availM}).`];
     }
     if (cullMNum > availM - mortMNum) {
-      return `Male culling (${cullMNum}) cannot exceed available ${form.birdStage} male birds (${availM - mortMNum} after mortality).`;
+      return ['daily-culling-male', `Male culling (${cullMNum}) cannot exceed available ${form.birdStage} male birds (${availM - mortMNum} after mortality).`];
     }
 
     const totalCullNum = cullFNum + cullMNum;
     if (form.birdStage === 'Brooding' && form.cullingDisposition === 'Sold') {
-      return 'Brooding culling cannot be marked as Sold. Record Brooding culled birds as Dead / Disposal.';
+      return ['daily-culling-disp', 'Brooding culling cannot be marked as Sold. Record Brooding culled birds as Dead / Disposal.'];
     }
     if (totalCullNum > 0 && !form.cullingDisposition) {
-      return 'Please select a Culling Disposition for culled birds.';
+      return ['daily-culling-disp', 'Please select a Culling Disposition for culled birds.'];
     }
     if (totalCullNum === 0 && form.cullingDisposition === 'Sold') {
-      return 'Sold disposition requires Female or Male Culling quantity greater than 0.';
+      return ['daily-culling-disp', 'Sold disposition requires Female or Male Culling quantity greater than 0.'];
     }
 
     if (form.avgFemaleWeightGrams !== '' && (!Number.isFinite(Number(form.avgFemaleWeightGrams)) || Number(form.avgFemaleWeightGrams) < 0)) {
-      return 'Average female bird weight cannot be negative.';
+      return ['daily-weight-female', 'Average female bird weight cannot be negative.'];
     }
     if (form.avgMaleWeightGrams !== '' && (!Number.isFinite(Number(form.avgMaleWeightGrams)) || Number(form.avgMaleWeightGrams) < 0)) {
-      return 'Average male bird weight cannot be negative.';
+      return ['daily-weight-male', 'Average male bird weight cannot be negative.'];
     }
 
     if (
       form.waterIntake !== '' &&
       (!Number.isFinite(Number(form.waterIntake)) || Number(form.waterIntake) < 0)
     ) {
-      return 'Water intake cannot be negative.';
+      return ['daily-water-intake', 'Water intake cannot be negative.'];
     }
 
     if (form.minTemp !== '' && !Number.isFinite(Number(form.minTemp))) {
-      return 'Minimum temperature must be a valid number.';
+      return ['daily-min-temp', 'Minimum temperature must be a valid number.'];
     }
     if (form.maxTemp !== '' && !Number.isFinite(Number(form.maxTemp))) {
-      return 'Maximum temperature must be a valid number.';
+      return ['daily-max-temp', 'Maximum temperature must be a valid number.'];
     }
     if (
       form.minTemp !== '' &&
       form.maxTemp !== '' &&
       Number(form.minTemp) > Number(form.maxTemp)
     ) {
-      return 'Minimum temperature cannot be greater than maximum temperature.';
+      return ['daily-max-temp', 'Minimum temperature cannot be greater than maximum temperature.'];
     }
 
-    return '';
+    return null;
+  };
+
+  const validateFormClient = () => findProblem()?.[1] || '';
+
+  const collectErrors = () => {
+    const problem = findProblem();
+    return problem ? { [problem[0]]: problem[1] } : {};
   };
 
   const buildPayload = () => ({
@@ -1484,7 +1500,7 @@ export default function BreederDailyPerformancePage() {
         }
         maxWidth="820px"
       >
-        <form onSubmit={(e) => handleSave(e, 'draft')}>
+        <StepperForm steps={DAILY_STEPS} getErrors={collectErrors} onSubmit={(e) => handleSave(e, 'draft')}>
           <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {formError && (
               <div
@@ -1517,6 +1533,7 @@ export default function BreederDailyPerformancePage() {
               </div>
             )}
 
+            <FormStep id="basic">
             {/* A. Basic Information */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="section-basic-info">
               <div id="section-basic-info" style={FORM_SECTION_TITLE_STYLE}>
@@ -1676,7 +1693,9 @@ export default function BreederDailyPerformancePage() {
                 </div>
               )}
             </section>
+            </FormStep>
 
+            <FormStep id="birds">
             {/* B. Bird Population */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="section-bird-population">
               <div
@@ -2022,7 +2041,9 @@ export default function BreederDailyPerformancePage() {
                 </div>
               )}
             </section>
+            </FormStep>
 
+            <FormStep id="environment" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {/* C. Water Consumption & D. Shed Environment */}
             <div
               style={{
@@ -2161,47 +2182,54 @@ export default function BreederDailyPerformancePage() {
                 />
               </div>
             </section>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </div>
 
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
-            <button
-              type="submit"
-              className="btn btn-secondary"
-              disabled={saving || noMastersConfigured}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <Save size={15} />
-              <span>{saving ? 'Saving...' : 'Save as Draft'}</span>
-            </button>
-            {canSubmit && (
+            <StepperActions disabled={saving || noMastersConfigured}>
               <button
-                type="button"
+                type="submit"
                 className="btn btn-secondary"
                 disabled={saving || noMastersConfigured}
-                onClick={(e) => handleSave(e, 'submit')}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1d4ed8', borderColor: '#bfdbfe' }}
-              >
-                <Send size={15} />
-                <span>{saving ? 'Submitting...' : 'Submit for Approval'}</span>
-              </button>
-            )}
-            {canApprove && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={saving || noMastersConfigured}
-                onClick={(e) => handleSave(e, 'approve')}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
               >
-                <CheckCircle2 size={15} />
-                <span>{saving ? 'Approving...' : 'Approve'}</span>
+                <Save size={15} />
+                <span>{saving ? 'Saving...' : 'Save as Draft'}</span>
               </button>
-            )}
+              {canSubmit && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={saving || noMastersConfigured}
+                  onClick={(e) => handleSave(e, 'submit')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1d4ed8', borderColor: '#bfdbfe' }}
+                >
+                  <Send size={15} />
+                  <span>{saving ? 'Submitting...' : 'Submit for Approval'}</span>
+                </button>
+              )}
+              {canApprove && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={saving || noMastersConfigured}
+                  onClick={(e) => handleSave(e, 'approve')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <CheckCircle2 size={15} />
+                  <span>{saving ? 'Approving...' : 'Approve'}</span>
+                </button>
+              )}
+            </StepperActions>
           </div>
-        </form>
+        </StepperForm>
       </Modal>
 
       {/* View Detail Modal */}

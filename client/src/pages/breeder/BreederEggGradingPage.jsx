@@ -25,6 +25,13 @@ import { breederOperationsApi } from '../../api/breederOperations.js';
 import Modal from '../../components/common/Modal.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const GRADING_STEPS = [
+  { id: 'log', title: 'Daily Log', subtitle: 'Shed performance entry' },
+  { id: 'eggs', title: 'Egg Quantities', subtitle: 'Four categories, remarks' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const STATUS_BADGE_MAP = {
   draft: {
@@ -296,6 +303,13 @@ export default function BreederEggGradingPage() {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
+  const duplicateError = () => {
+    if (!editing && selectedDailyLog?.existingEggGradingId) {
+      return `Egg grading record ${selectedDailyLog.existingEggGradingId} already exists for daily log ${selectedDailyLog.logNumber}.`;
+    }
+    return '';
+  };
+
   const handleSave = async (e, nextAction = 'draft') => {
     if (e) e.preventDefault();
     setFormError('');
@@ -305,10 +319,8 @@ export default function BreederEggGradingPage() {
       return;
     }
 
-    if (!editing && selectedDailyLog?.existingEggGradingId) {
-      setFormError(
-        `Egg grading record ${selectedDailyLog.existingEggGradingId} already exists for daily log ${selectedDailyLog.logNumber}.`
-      );
+    if (duplicateError()) {
+      setFormError(duplicateError());
       return;
     }
 
@@ -856,7 +868,7 @@ export default function BreederEggGradingPage() {
         }
         maxWidth="760px"
       >
-        <form onSubmit={(e) => handleSave(e, 'draft')}>
+        <StepperForm steps={GRADING_STEPS} getErrors={() => ({ 'grading-daily-log-select': duplicateError() })} onSubmit={(e) => handleSave(e, 'draft')}>
           <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {formError && (
               <div
@@ -874,6 +886,7 @@ export default function BreederEggGradingPage() {
               </div>
             )}
 
+            <FormStep id="log">
             {/* A. Daily Shed Performance Log Reference */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="grading-section-log">
               <div id="grading-section-log" style={FORM_SECTION_TITLE_STYLE}>
@@ -942,7 +955,9 @@ export default function BreederEggGradingPage() {
                 )}
               </div>
             </section>
+            </FormStep>
 
+            <FormStep id="eggs" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {/* B. Egg Category Quantities */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="grading-section-counts">
               <div id="grading-section-counts" style={FORM_SECTION_TITLE_STYLE}>
@@ -1067,47 +1082,54 @@ export default function BreederEggGradingPage() {
                 />
               </div>
             </section>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </div>
 
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
-            <button
-              type="submit"
-              className="btn btn-secondary"
-              disabled={saving}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <Save size={15} />
-              <span>{saving ? 'Saving...' : 'Save as Draft'}</span>
-            </button>
-            {canSubmit && (
+            <StepperActions disabled={saving}>
               <button
-                type="button"
+                type="submit"
                 className="btn btn-secondary"
                 disabled={saving}
-                onClick={(e) => handleSave(e, 'submit')}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1d4ed8', borderColor: '#bfdbfe' }}
-              >
-                <Send size={15} />
-                <span>{saving ? 'Submitting...' : 'Submit for Approval'}</span>
-              </button>
-            )}
-            {canApprove && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={saving}
-                onClick={(e) => handleSave(e, 'approve')}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
               >
-                <CheckCircle2 size={15} />
-                <span>{saving ? 'Approving...' : 'Approve'}</span>
+                <Save size={15} />
+                <span>{saving ? 'Saving...' : 'Save as Draft'}</span>
               </button>
-            )}
+              {canSubmit && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={saving}
+                  onClick={(e) => handleSave(e, 'submit')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1d4ed8', borderColor: '#bfdbfe' }}
+                >
+                  <Send size={15} />
+                  <span>{saving ? 'Submitting...' : 'Submit for Approval'}</span>
+                </button>
+              )}
+              {canApprove && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={saving}
+                  onClick={(e) => handleSave(e, 'approve')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <CheckCircle2 size={15} />
+                  <span>{saving ? 'Approving...' : 'Approve'}</span>
+                </button>
+              )}
+            </StepperActions>
           </div>
-        </form>
+        </StepperForm>
       </Modal>
 
       {/* View Details Modal */}

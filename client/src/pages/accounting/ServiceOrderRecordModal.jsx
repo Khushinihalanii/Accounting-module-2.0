@@ -21,6 +21,14 @@ import { costCategoriesApi } from '../../api/costCategories.js';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { normalizeIndianState } from '../../utils/gstUtils.js';
 import { todayInput } from '../../utils/localDate.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const SOR_STEPS = [
+  { id: 'order', title: 'Order & Provider', subtitle: 'Branch, dates, vendor' },
+  { id: 'service', title: 'Service & GST', subtitle: 'SAC, amount and tax' },
+  { id: 'allocation', title: 'TDS & Cost Centres', subtitle: 'Deduction and split' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 export const SAC_PRESETS = [
   { code: '998311', label: 'Management consulting and management services' },
@@ -347,6 +355,20 @@ export default function ServiceOrderRecordModal({
     });
   };
 
+  // The rules of handleSubmit, tied to their fields
+  const collectErrors = () => {
+    const errs = {};
+    if (!sacCode.trim()) errs.sacCode = 'SAC Code is required for service expenses.';
+    if (!taxableAmount || taxableAmount <= 0) errs.taxableAmount = 'Taxable amount must be greater than 0.';
+    if (costCentreAllocations.length > 0) {
+      const allocated = costCentreAllocations.reduce((sum, a) => sum + (parseFloat(a.amount) || 0), 0);
+      if (Math.abs(allocated - taxableAmount) > 0.05) {
+        errs.costCentres = `Cost Centre allocations (₹${allocated.toFixed(2)}) must match the Taxable Amount (₹${Number(taxableAmount).toFixed(2)}).`;
+      }
+    }
+    return errs;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -484,7 +506,8 @@ export default function ServiceOrderRecordModal({
       }
       maxWidth="880px"
     >
-      <div style={{ maxHeight: 'calc(88vh - 70px)', overflowY: 'auto', padding: '1.25rem' }}>
+      <StepperForm steps={SOR_STEPS} getErrors={collectErrors} onSubmit={handleSubmit}>
+        <div className="modal-body">
         {error && (
           <div
             style={{
@@ -505,7 +528,7 @@ export default function ServiceOrderRecordModal({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <FormStep id="order" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {/* Order Header Grid */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem' }}>
             <div>
@@ -619,7 +642,9 @@ export default function ServiceOrderRecordModal({
               </div>
             </div>
           </div>
+          </FormStep>
 
+          <FormStep id="service" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {/* Service Particulars & SAC Code */}
           <div style={sectionBoxStyle}>
             <div style={sectionHeaderStyle}>
@@ -634,6 +659,7 @@ export default function ServiceOrderRecordModal({
                 </label>
                 <input
                   type="text"
+                  data-field="sacCode"
                   value={sacCode}
                   onChange={(e) => setSacCode(e.target.value)}
                   placeholder="e.g. 998311"
@@ -714,6 +740,7 @@ export default function ServiceOrderRecordModal({
                   type="number"
                   min="0"
                   step="0.01"
+                  data-field="taxableAmount"
                   value={taxableAmount}
                   onChange={(e) => setTaxableAmount(parseFloat(e.target.value) || 0)}
                   style={{ ...inputStyle, fontWeight: 700, backgroundColor: '#f1f5f9' }}
@@ -805,7 +832,9 @@ export default function ServiceOrderRecordModal({
               </div>
             )}
           </div>
+          </FormStep>
 
+          <FormStep id="allocation" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {/* TDS Configuration */}
           <div style={sectionBoxStyle}>
             <div style={sectionHeaderStyle}>
@@ -856,7 +885,7 @@ export default function ServiceOrderRecordModal({
           </div>
 
           {/* Cost Centre Allocations */}
-          <div style={sectionBoxStyle}>
+          <div style={sectionBoxStyle} data-field="costCentres">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={sectionHeaderStyle}>
                 <Calculator size={16} color="#2563eb" />
@@ -873,7 +902,7 @@ export default function ServiceOrderRecordModal({
             </div>
 
             {costCentreAllocations.length > 0 ? (
-              <table className="erp-table" style={{ fontSize: '0.8125rem', marginTop: '0.25rem' }}>
+              <table className="erp-table" aria-label="Cost Centre Allocations" style={{ fontSize: '0.8125rem', marginTop: '0.25rem' }}>
                 <thead>
                   <tr>
                     <th>Category</th>
@@ -957,6 +986,21 @@ export default function ServiceOrderRecordModal({
             )}
           </div>
 
+          {/* Remarks */}
+          <div>
+            <label style={labelStyle}>Remarks / Narration</label>
+            <textarea
+              rows="2"
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+              placeholder="Internal notes or service contract reference details..."
+              style={{ ...inputStyle, resize: 'vertical' }}
+            />
+          </div>
+          </FormStep>
+
+          <FormStep id="review" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <FormReview />
           {/* Financial Settlement Live Summary */}
           <div
             style={{
@@ -997,39 +1041,21 @@ export default function ServiceOrderRecordModal({
               </div>
             </div>
           </div>
-
-          {/* Remarks */}
-          <div>
-            <label style={labelStyle}>Remarks / Narration</label>
-            <textarea
-              rows="2"
-              value={remarks}
-              onChange={(e) => setRemarks(e.target.value)}
-              placeholder="Internal notes or service contract reference details..."
-              style={{ ...inputStyle, resize: 'vertical' }}
-            />
-          </div>
+          </FormStep>
+        </div>
 
           {/* Form Actions Footer */}
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'flex-end',
-              gap: '0.75rem',
-              marginTop: '0.5rem',
-              paddingTop: '0.75rem',
-              borderTop: '1px solid #e2e8f0',
-            }}
-          >
+          <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary" disabled={loading}>
-              {loading ? 'Saving...' : editingSor ? 'Update Service Order' : 'Create Service Order'}
-            </button>
+            <StepperActions disabled={loading}>
+              <button type="submit" className="btn btn-primary" disabled={loading}>
+                {loading ? 'Saving...' : editingSor ? 'Update Service Order' : 'Create Service Order'}
+              </button>
+            </StepperActions>
           </div>
-        </form>
-      </div>
+      </StepperForm>
     </Modal>
   );
 }

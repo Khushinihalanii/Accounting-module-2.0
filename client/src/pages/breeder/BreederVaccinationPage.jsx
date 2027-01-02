@@ -26,6 +26,14 @@ import { breederMastersAdapter, formatMasterOptionLabel } from '../../api/breede
 import Modal from '../../components/common/Modal.jsx';
 import BreederDeleteModal from '../../components/breeder/BreederDeleteModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const VACCINATION_STEPS = [
+  { id: 'medicine', title: 'Flock & Medicine', subtitle: 'Batch and vaccine' },
+  { id: 'schedule', title: 'Schedule', subtitle: 'Planned and given on' },
+  { id: 'dose', title: 'Dosage & Notes', subtitle: 'Quantity and remarks' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const SCHEDULED_AGE_UNITS = ['Days', 'Weeks'];
 
@@ -322,6 +330,22 @@ export default function BreederVaccinationPage() {
     });
   };
 
+  const medicineError = () => {
+    const medObj = medicineItems.find((m) => String(m._id) === String(form.medicineItem));
+    if (medObj?.isTempOption) {
+      return 'Cannot save record using a temporary Medicine option. Please select a valid Stock Item master.';
+    }
+    return '';
+  };
+
+  const collectErrors = () => ({
+    'vacc-medicine-select': medicineError(),
+    'vacc-administered-date':
+      form.scheduledDate && form.administeredDate && form.administeredDate < form.scheduledDate
+        ? 'Administered date cannot be earlier than scheduled date.'
+        : '',
+  });
+
   const handleSave = async (e, nextAction = 'draft') => {
     if (e) e.preventDefault();
     setFormError('');
@@ -335,9 +359,8 @@ export default function BreederVaccinationPage() {
       return;
     }
 
-    const medObj = medicineItems.find((m) => String(m._id) === String(form.medicineItem));
-    if (medObj?.isTempOption) {
-      setFormError('Cannot save record using a temporary Medicine option. Please select a valid Stock Item master.');
+    if (medicineError()) {
+      setFormError(medicineError());
       return;
     }
 
@@ -930,7 +953,7 @@ export default function BreederVaccinationPage() {
         }
         maxWidth="780px"
       >
-        <form onSubmit={(e) => handleSave(e, 'draft')}>
+        <StepperForm steps={VACCINATION_STEPS} getErrors={collectErrors} onSubmit={(e) => handleSave(e, 'draft')}>
           <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             {formError && (
               <div
@@ -963,6 +986,7 @@ export default function BreederVaccinationPage() {
               </div>
             )}
 
+            <FormStep id="medicine">
             {/* A. Flock & Medicine Selection */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="vacc-section-master">
               <div id="vacc-section-master" style={FORM_SECTION_TITLE_STYLE}>
@@ -1038,7 +1062,9 @@ export default function BreederVaccinationPage() {
                 </div>
               </div>
             </section>
+            </FormStep>
 
+            <FormStep id="schedule">
             {/* B. Schedule & Administration Dates */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="vacc-section-schedule">
               <div id="vacc-section-schedule" style={FORM_SECTION_TITLE_STYLE}>
@@ -1113,7 +1139,9 @@ export default function BreederVaccinationPage() {
                 </div>
               </div>
             </section>
+            </FormStep>
 
+            <FormStep id="dose">
             {/* C. Dosage & Notes */}
             <section style={FORM_SECTION_STYLE} aria-labelledby="vacc-section-dose">
               <div id="vacc-section-dose" style={FORM_SECTION_TITLE_STYLE}>
@@ -1180,47 +1208,54 @@ export default function BreederVaccinationPage() {
                 />
               </div>
             </section>
+            </FormStep>
+
+            <FormStep id="review">
+              <FormReview />
+            </FormStep>
           </div>
 
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
               Cancel
             </button>
-            <button
-              type="submit"
-              className="btn btn-secondary"
-              disabled={saving}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <Save size={15} />
-              <span>{saving ? 'Saving...' : 'Save as Draft'}</span>
-            </button>
-            {canSubmit && (
+            <StepperActions disabled={saving}>
               <button
-                type="button"
+                type="submit"
                 className="btn btn-secondary"
                 disabled={saving}
-                onClick={(e) => handleSave(e, 'submit')}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1d4ed8', borderColor: '#bfdbfe' }}
-              >
-                <Send size={15} />
-                <span>{saving ? 'Submitting...' : 'Submit for Approval'}</span>
-              </button>
-            )}
-            {canApprove && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={saving}
-                onClick={(e) => handleSave(e, 'approve')}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
               >
-                <CheckCircle2 size={15} />
-                <span>{saving ? 'Approving...' : 'Approve'}</span>
+                <Save size={15} />
+                <span>{saving ? 'Saving...' : 'Save as Draft'}</span>
               </button>
-            )}
+              {canSubmit && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={saving}
+                  onClick={(e) => handleSave(e, 'submit')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#1d4ed8', borderColor: '#bfdbfe' }}
+                >
+                  <Send size={15} />
+                  <span>{saving ? 'Submitting...' : 'Submit for Approval'}</span>
+                </button>
+              )}
+              {canApprove && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={saving}
+                  onClick={(e) => handleSave(e, 'approve')}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <CheckCircle2 size={15} />
+                  <span>{saving ? 'Approving...' : 'Approve'}</span>
+                </button>
+              )}
+            </StepperActions>
           </div>
-        </form>
+        </StepperForm>
       </Modal>
 
       {/* View Details Modal */}

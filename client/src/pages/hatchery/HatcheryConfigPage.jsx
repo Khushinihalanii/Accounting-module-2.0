@@ -6,6 +6,14 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
 import { hatcheryApi } from '../../api/hatchery.js';
 import { LoadingState, ErrorBanner } from '../../components/common/Feedback.jsx';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const CONFIG_STEPS = [
+  { id: 'unit', title: 'Unit Details', subtitle: 'Code, name and status' },
+  { id: 'defaults', title: 'Operational Defaults', subtitle: 'Days and capacities' },
+  { id: 'stores', title: 'Warehouses', subtitle: 'Optional links' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const EMPTY_FORM = {
   unitCode: '',
@@ -150,6 +158,17 @@ export default function HatcheryConfigPage() {
     loadConfig();
   }, [loadConfig]);
 
+  // The rules of handleSubmit, tied to their fields
+  const collectErrors = () => {
+    const errs = {};
+    if (!form.unitCode.trim()) errs.unitCode = 'Unit code is required.';
+    if (!form.unitName.trim()) errs.unitName = 'Unit name is required.';
+    if (Number(form.defaultSetterDays) + Number(form.defaultHatcherDays) > Number(form.defaultIncubationDays)) {
+      errs.defaultIncubationDays = 'Setter days + Hatcher days cannot exceed Total Incubation days.';
+    }
+    return errs;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!canEdit || !companyId) return;
@@ -284,11 +303,11 @@ export default function HatcheryConfigPage() {
 
       {error && <ErrorBanner message={error} />}
 
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <StepperForm steps={CONFIG_STEPS} plain={!canEdit} getErrors={collectErrors} onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <FormStep id="unit" className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, fontSize: '0.95rem', borderBottom: '1px solid var(--border-light, #e2e8f0)', paddingBottom: '0.5rem' }}>
             <GitBranch size={16} />
-            <span>Branch Unit Identity & Operational Defaults</span>
+            <span>Branch Unit Identity</span>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.9rem' }}>
@@ -297,6 +316,7 @@ export default function HatcheryConfigPage() {
               <input
                 type="text"
                 className="form-control"
+                data-field="unitCode"
                 value={form.unitCode}
                 disabled={!canEdit || configured}
                 onChange={(e) => setForm((p) => ({ ...p, unitCode: e.target.value.toUpperCase() }))}
@@ -313,6 +333,7 @@ export default function HatcheryConfigPage() {
               <input
                 type="text"
                 className="form-control"
+                data-field="unitName"
                 value={form.unitName}
                 disabled={!canEdit}
                 onChange={(e) => setForm((p) => ({ ...p, unitName: e.target.value }))}
@@ -348,6 +369,56 @@ export default function HatcheryConfigPage() {
             </div>
 
             <div className="form-group">
+              <label className="form-label">Cost Category (Optional)</label>
+              <select
+                className="form-control"
+                value={form.costCategory}
+                disabled={!canEdit}
+                onChange={(e) => setForm((p) => ({ ...p, costCategory: e.target.value }))}
+              >
+                <option value="">Auto-create Hatchery Operations</option>
+                {lookups.costCategories.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.name} ({c.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="form-group" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', paddingTop: '1.6rem' }}>
+              <input
+                id="allowExternalEggInward"
+                type="checkbox"
+                checked={Boolean(form.allowExternalEggInward)}
+                disabled={!canEdit}
+                onChange={(e) => setForm((p) => ({ ...p, allowExternalEggInward: e.target.checked }))}
+              />
+              <label htmlFor="allowExternalEggInward" style={{ margin: 0, cursor: 'pointer', fontSize: '0.88rem' }}>
+                Allow External Hatching Egg Inward
+              </label>
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">Remarks</label>
+            <textarea
+              rows={2}
+              className="form-control"
+              value={form.remarks}
+              disabled={!canEdit}
+              onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))}
+              placeholder="Optional branch hatchery operational notes..."
+            />
+          </div>
+        </FormStep>
+
+        <FormStep id="defaults" className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div style={{ fontWeight: 700, fontSize: '0.92rem', borderBottom: '1px solid var(--border-light, #e2e8f0)', paddingBottom: '0.45rem' }}>
+            Operational Defaults
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.9rem' }}>
+            <div className="form-group">
               <label className="form-label">Default Setter Days *</label>
               <input
                 type="number"
@@ -382,6 +453,7 @@ export default function HatcheryConfigPage() {
                 min={1}
                 max={60}
                 className="form-control"
+                data-field="defaultIncubationDays"
                 value={form.defaultIncubationDays}
                 disabled={!canEdit}
                 onChange={(e) => setForm((p) => ({ ...p, defaultIncubationDays: e.target.value }))}
@@ -427,52 +499,10 @@ export default function HatcheryConfigPage() {
                 required
               />
             </div>
-
-            <div className="form-group">
-              <label className="form-label">Cost Category (Optional)</label>
-              <select
-                className="form-control"
-                value={form.costCategory}
-                disabled={!canEdit}
-                onChange={(e) => setForm((p) => ({ ...p, costCategory: e.target.value }))}
-              >
-                <option value="">Auto-create Hatchery Operations</option>
-                {lookups.costCategories.map((c) => (
-                  <option key={c._id} value={c._id}>
-                    {c.name} ({c.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', paddingTop: '1.6rem' }}>
-              <input
-                id="allowExternalEggInward"
-                type="checkbox"
-                checked={Boolean(form.allowExternalEggInward)}
-                disabled={!canEdit}
-                onChange={(e) => setForm((p) => ({ ...p, allowExternalEggInward: e.target.checked }))}
-              />
-              <label htmlFor="allowExternalEggInward" style={{ margin: 0, cursor: 'pointer', fontSize: '0.88rem' }}>
-                Allow External Hatching Egg Inward
-              </label>
-            </div>
           </div>
+        </FormStep>
 
-          <div className="form-group">
-            <label className="form-label">Remarks</label>
-            <textarea
-              rows={2}
-              className="form-control"
-              value={form.remarks}
-              disabled={!canEdit}
-              onChange={(e) => setForm((p) => ({ ...p, remarks: e.target.value }))}
-              placeholder="Optional branch hatchery operational notes..."
-            />
-          </div>
-        </div>
-
-        <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <FormStep id="stores" className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <div style={{ fontWeight: 700, fontSize: '0.92rem', borderBottom: '1px solid var(--border-light, #e2e8f0)', paddingBottom: '0.45rem' }}>
             Future Integration Hooks (Optional — Warehouses & Ledgers)
           </div>
@@ -506,17 +536,25 @@ export default function HatcheryConfigPage() {
               </div>
             ))}
           </div>
-        </div>
+        </FormStep>
 
         {canEdit && (
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-              <Save size={16} />
-              <span>{saving ? 'Saving Configuration...' : 'Save Hatchery Configuration'}</span>
-            </button>
+          <FormStep id="review" className="card" style={{ padding: '1.25rem' }}>
+            <FormReview />
+          </FormStep>
+        )}
+
+        {canEdit && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+            <StepperActions disabled={saving}>
+              <button type="submit" className="btn btn-primary" disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <Save size={16} />
+                <span>{saving ? 'Saving Configuration...' : 'Save Hatchery Configuration'}</span>
+              </button>
+            </StepperActions>
           </div>
         )}
-      </form>
+      </StepperForm>
     </div>
   );
 }

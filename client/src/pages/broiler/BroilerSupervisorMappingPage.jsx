@@ -3,6 +3,13 @@ import { Plus, Power, Eye, X } from 'lucide-react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import broilerApi from '../../api/broiler.js';
+import StepperForm, { FormReview, FormStep, StepperActions } from '../../components/common/StepperForm.jsx';
+
+const MAPPING_STEPS = [
+  { id: 'supervisor', title: 'Supervisor & Branch', subtitle: 'Employee, branch, FPO' },
+  { id: 'route', title: 'Route & Date', subtitle: 'Route and start' },
+  { id: 'review', title: 'Review & Save', subtitle: 'Check and save' },
+];
 
 const EMPTY = { branchId: '', fpoId: '', employeeId: '', routeName: '', effectiveFrom: '' };
 
@@ -99,17 +106,29 @@ export default function BroilerSupervisorMappingPage() {
           <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '540px', width: '95%', overflowY: 'auto', padding: '20px 24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px' }}><h3 style={{ margin: 0 }}>Add Supervisor Mapping</h3><button type="button" className="btn btn-icon" onClick={() => setModalOpen(false)}><X size={18} /></button></div>
             {error && <div style={{ marginBottom: '10px', padding: '8px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '0.82rem' }}>{error}</div>}
-            <form onSubmit={handleSave} style={{ flex: '0 0 auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <StepperForm steps={MAPPING_STEPS} onSubmit={handleSave} style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <FormStep id="supervisor" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div style={{ gridColumn: '1 / -1' }}><label className="form-label">Employee (Supervisor) *</label><select className="form-input" value={form.employeeId} onChange={(e) => setForm((p) => ({ ...p, employeeId: e.target.value }))} required><option value="">Select Employee</option>{lookups.employees.map((em) => <option key={em._id} value={em._id}>{em.fullName} ({em.employeeCode})</option>)}</select></div>
               <div><label className="form-label">Branch *</label><select className="form-input" value={form.branchId} onChange={(e) => setForm((p) => ({ ...p, branchId: e.target.value }))} required><option value="">Select Branch</option>{lookups.branches.map((b) => <option key={b._id} value={b._id}>{b.name}</option>)}</select></div>
               <div><label className="form-label">FPO *</label><select className="form-input" value={form.fpoId} onChange={(e) => setForm((p) => ({ ...p, fpoId: e.target.value }))} required><option value="">Select FPO</option>{lookups.fpos.map((fp) => <option key={fp._id} value={fp._id}>{fp.fpoName}</option>)}</select></div>
+              </FormStep>
+
+              <FormStep id="route" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div><label className="form-label">Route Name</label><input className="form-input" value={form.routeName} onChange={(e) => setForm((p) => ({ ...p, routeName: e.target.value }))} placeholder="e.g. Route Kolar" /></div>
               <div><label className="form-label">Effective From</label><input className="form-input" type="date" value={form.effectiveFrom} onChange={(e) => setForm((p) => ({ ...p, effectiveFrom: e.target.value }))} /></div>
-              <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
+              </FormStep>
+
+              <FormStep id="review">
+                <FormReview />
+              </FormStep>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Create Mapping'}</button>
+                <StepperActions disabled={saving}>
+                  <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Create Mapping'}</button>
+                </StepperActions>
               </div>
-            </form>
+            </StepperForm>
           </div>
         </div>
       )}
