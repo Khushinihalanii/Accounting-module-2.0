@@ -11,6 +11,7 @@ import {
   updateHandler,
   toggleStatusHandler,
 } from '../controllers/serviceProviderController.js';
+import { deleteMasterHandler } from '../controllers/masterDeleteController.js';
 
 const router = Router({ mergeParams: true });
 
@@ -28,5 +29,6 @@ router.get('/:id', requirePermission('service_providers.read'), getByIdHandler);
 router.put('/:id', requirePermission('service_providers.update'), updateHandler);
 router.patch('/:id', requirePermission('service_providers.update'), updateHandler);
 router.patch('/:id/status', requirePermission('service_providers.disable'), toggleStatusHandler);
+router.delete('/:id', requirePermission('service_providers.disable'), deleteMasterHandler('serviceProvider'));
 
 export default router;

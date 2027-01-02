@@ -11,6 +11,7 @@ import {
   updateFpoHandler,
   updateFpoStatusHandler,
 } from '../controllers/fpoController.js';
+import { deleteMasterHandler } from '../controllers/masterDeleteController.js';
 
 const router = express.Router();
 
@@ -35,5 +36,6 @@ router.get('/:id', requirePermission(...FPO_READ_PERMISSIONS), getFpoByIdHandler
 router.put('/:id', requirePermission('fpo.update'), updateFpoHandler);
 router.patch('/:id', requirePermission('fpo.update'), updateFpoHandler);
 router.patch('/:id/status', requirePermission('fpo.disable'), updateFpoStatusHandler);
+router.delete('/:id', requirePermission('fpo.disable'), deleteMasterHandler('fpo'));
 
 export default router;

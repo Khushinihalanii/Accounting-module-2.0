@@ -53,6 +53,10 @@ export function updateFpo(id, payload) {
   });
 }
 
+export function deleteFpo(id) {
+  return apiRequest(`/fpos/${id}`, { method: 'DELETE' });
+}
+
 export function updateFpoStatus(id, status) {
   return apiRequest(`/fpos/${id}/status`, {
     method: 'PATCH',

@@ -23,4 +23,5 @@ export const serviceProvidersApi = {
   create: (companyId, data) => apiRequest(`/companies/${companyId}/service-providers`, { method: 'POST', body: data }),
   update: (companyId, id, data) => apiRequest(`/companies/${companyId}/service-providers/${id}`, { method: 'PUT', body: data }),
   toggleStatus: (companyId, id) => apiRequest(`/companies/${companyId}/service-providers/${id}/status`, { method: 'PATCH' }),
+  remove: (companyId, id) => apiRequest(`/companies/${companyId}/service-providers/${id}`, { method: 'DELETE' }),
 };

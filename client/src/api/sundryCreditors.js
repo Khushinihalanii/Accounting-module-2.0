@@ -22,6 +22,7 @@ export const sundryCreditorsApi = {
   create: (companyId, data) => apiRequest(`/companies/${companyId}/sundry-creditors`, { method: 'POST', body: data }),
   update: (companyId, id, data) => apiRequest(`/companies/${companyId}/sundry-creditors/${id}`, { method: 'PUT', body: data }),
   toggleStatus: (companyId, id) => apiRequest(`/companies/${companyId}/sundry-creditors/${id}/status`, { method: 'PATCH' }),
+  remove: (companyId, id) => apiRequest(`/companies/${companyId}/sundry-creditors/${id}`, { method: 'DELETE' }),
 };
 
 export default sundryCreditorsApi;

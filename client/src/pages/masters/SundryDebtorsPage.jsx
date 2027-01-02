@@ -6,6 +6,7 @@ import sundryDebtorsApi from '../../api/sundryDebtors.js';
 import SundryDebtorFormModal from './SundryDebtorFormModal.jsx';
 import SundryDebtorDisplayModal from './SundryDebtorDisplayModal.jsx';
 import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import DeleteRecordButton from '../../components/common/DeleteRecordButton.jsx';
 import { fetchAllPages } from '../../utils/masterExport.js';
 import { SUNDRY_DEBTOR_COLUMNS } from '../../config/masterExportColumns.js';
 import { billAllocationLabel } from '../../utils/billAllocation.js';
@@ -178,6 +179,16 @@ export default function SundryDebtorsPage() {
                       )}
                       {canDisable && (
                         <button type="button" className="btn btn-icon" title={row.status === 'Active' ? 'Deactivate' : 'Activate'} onClick={() => handleToggleStatus(row)}><Power size={15} /></button>
+                      )}
+                      {canDisable && (
+                        <DeleteRecordButton
+                          label="Sundry Debtor"
+                          name={`${row.accountName} (${row.accountCode})`}
+                          className="btn btn-icon"
+                          iconSize={15}
+                          onDelete={() => sundryDebtorsApi.remove(companyId, row._id)}
+                          onDeleted={() => loadData(items.length === 1 && pagination.page > 1 ? pagination.page - 1 : pagination.page)}
+                        />
                       )}
                     </td>
                   </tr>

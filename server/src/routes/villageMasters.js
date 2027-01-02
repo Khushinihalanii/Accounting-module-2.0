@@ -9,6 +9,7 @@ import {
   updateHandler,
   updateStatusHandler,
 } from '../controllers/villageMasterController.js';
+import { deleteMasterHandler } from '../controllers/masterDeleteController.js';
 
 const router = express.Router();
 
@@ -23,5 +24,6 @@ router.get('/:id', requirePermission('village_master.read'), getByIdHandler);
 router.put('/:id', requirePermission('village_master.update'), updateHandler);
 router.patch('/:id', requirePermission('village_master.update'), updateHandler);
 router.patch('/:id/status', requirePermission('village_master.disable'), updateStatusHandler);
+router.delete('/:id', requirePermission('village_master.disable'), deleteMasterHandler('villageMaster'));
 
 export default router;

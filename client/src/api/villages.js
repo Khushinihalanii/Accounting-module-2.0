@@ -45,6 +45,10 @@ export function updateVillage(id, payload) {
   });
 }
 
+export function deleteVillage(id) {
+  return apiRequest(`/villages/${id}`, { method: 'DELETE' });
+}
+
 export function updateVillageStatus(id, status, remarks = '') {
   return apiRequest(`/villages/${id}/status`, {
     method: 'PATCH',

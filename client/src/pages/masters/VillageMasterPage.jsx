@@ -15,6 +15,7 @@ import {
   getVillageMasters,
   getVillageMasterLookups,
   updateVillageMasterStatus,
+  deleteVillageMaster,
 } from '../../api/villageMasters.js';
 import Badge from '../../components/common/Badge.jsx';
 import Modal from '../../components/common/Modal.jsx';
@@ -22,6 +23,7 @@ import { LoadingState, EmptyState, AlertBanner } from '../../components/common/F
 import VillageMasterFormModal from './VillageMasterFormModal.jsx';
 import VillageMasterDetailsModal from './VillageMasterDetailsModal.jsx';
 import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import DeleteRecordButton from '../../components/common/DeleteRecordButton.jsx';
 import { fetchAllPages } from '../../utils/masterExport.js';
 import { VILLAGE_MASTER_COLUMNS } from '../../config/masterExportColumns.js';
 
@@ -120,6 +122,12 @@ export default function VillageMasterPage() {
         : `Village "${savedVillage?.villageName || ''}" (${savedVillage?.villageCode || ''}) created successfully.`
     );
     await Promise.all([fetchVillages(), fetchLookups()]);
+  };
+
+  const handleDeleted = async () => {
+    if (villages.length === 1 && page > 1) setPage(page - 1);
+    else await fetchVillages();
+    await fetchLookups();
   };
 
   const handleConfirmStatusChange = async () => {
@@ -396,6 +404,15 @@ export default function VillageMasterPage() {
                             >
                               <Power size={14} />
                             </button>
+                          )}
+                          {canToggleStatus && (
+                            <DeleteRecordButton
+                              label="Village"
+                              name={`${v.villageName} (${v.villageCode})`}
+                              style={{ padding: '0.3rem 0.45rem' }}
+                              onDelete={() => deleteVillageMaster(v.id || v._id)}
+                              onDeleted={handleDeleted}
+                            />
                           )}
                         </div>
                       </td>

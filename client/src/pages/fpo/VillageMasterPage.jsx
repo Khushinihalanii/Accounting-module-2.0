@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
-import { getVillages, getVillageLookups, updateVillageStatus } from '../../api/villages.js';
+import { getVillages, getVillageLookups, updateVillageStatus, deleteVillage } from '../../api/villages.js';
 import Badge from '../../components/common/Badge.jsx';
 import Modal from '../../components/common/Modal.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
@@ -23,6 +23,7 @@ import VillageDetailsModal from './VillageDetailsModal.jsx';
 import VillageHistoryModal from './VillageHistoryModal.jsx';
 import VillageImportModal from './VillageImportModal.jsx';
 import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import DeleteRecordButton from '../../components/common/DeleteRecordButton.jsx';
 import { fetchAllPages } from '../../utils/masterExport.js';
 import { VILLAGE_MAPPING_COLUMNS } from '../../config/masterExportColumns.js';
 
@@ -107,6 +108,12 @@ export default function VillageMasterPage() {
   useEffect(() => {
     fetchVillages();
   }, [fetchVillages]);
+
+  const handleDeleted = async () => {
+    if (villages.length === 1 && page > 1) setPage(page - 1);
+    else await fetchVillages();
+    await fetchLookups();
+  };
 
   const handleConfirmStatus = async () => {
     if (!statusTarget || toggling) return;
@@ -326,6 +333,15 @@ export default function VillageMasterPage() {
                               <button type="button" className="btn btn-secondary" style={{ padding: '0.32rem 0.5rem', color: isActive ? '#dc2626' : '#059669' }} title={isActive ? 'Deactivate' : 'Activate'} onClick={() => setStatusTarget(row)}>
                                 {isActive ? <Power size={14} /> : <CheckCircle2 size={14} />}
                               </button>
+                            )}
+                            {canDisable && (
+                              <DeleteRecordButton
+                                label="Village"
+                                name={`${row.village_name} (${row.village_code})`}
+                                style={{ padding: '0.32rem 0.5rem' }}
+                                onDelete={() => deleteVillage(row.id || row._id)}
+                                onDeleted={handleDeleted}
+                              />
                             )}
                           </div>
                         </td>

@@ -9,6 +9,7 @@ import { LoadingState, EmptyState, AlertBanner } from '../../components/common/F
 import ServiceProviderFormModal from './ServiceProviderFormModal.jsx';
 import ServiceProviderDisplayModal from './ServiceProviderDisplayModal.jsx';
 import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import DeleteRecordButton from '../../components/common/DeleteRecordButton.jsx';
 import { fetchAllPages } from '../../utils/masterExport.js';
 import { SERVICE_PROVIDER_COLUMNS } from '../../config/masterExportColumns.js';
 import { PROVIDER_NAME_LABEL, providerName } from '../../utils/serviceProviderNames.js';
@@ -69,6 +70,10 @@ export default function ServiceProvidersPage() {
     try { const r = await serviceProvidersApi.get(companyId, row._id); setEditTarget(r?.data || r || row); }
     catch { setEditTarget(row); }
     setFormOpen(true);
+  };
+  const handleDeleted = async () => {
+    if (rows.length === 1 && page > 1) setPage(page - 1);
+    else await fetchRows();
   };
   const toggleStatus = async (row) => {
     try {
@@ -171,6 +176,7 @@ export default function ServiceProvidersPage() {
                           <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.45rem' }} title="View" onClick={() => openView(r)}><Eye size={14} /></button>
                           {canEdit && <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.45rem' }} title="Edit" onClick={() => openEdit(r)}><Edit3 size={14} /></button>}
                           {canToggle && <button type="button" className="btn btn-secondary" style={{ padding: '0.28rem 0.45rem', color: r.status === 'Active' ? '#d97706' : '#16a34a' }} title="Toggle Status" onClick={() => toggleStatus(r)}><Power size={14} /></button>}
+                          {canToggle && <DeleteRecordButton label="Service Provider" name={`${providerName(r)} (${r.accountCode})`} style={{ padding: '0.28rem 0.45rem' }} onDelete={() => serviceProvidersApi.remove(companyId, r._id)} onDeleted={handleDeleted} />}
                         </div>
                       </td>
                     </tr>

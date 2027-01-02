@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useNotification } from '../../context/NotificationContext.jsx';
-import { getFpos, getFpoConfig, updateFpoStatus } from '../../api/fpos.js';
+import { getFpos, getFpoConfig, updateFpoStatus, deleteFpo } from '../../api/fpos.js';
 import Badge from '../../components/common/Badge.jsx';
 import Modal from '../../components/common/Modal.jsx';
 import { LoadingState, EmptyState, AlertBanner } from '../../components/common/Feedback.jsx';
@@ -21,6 +21,7 @@ import FpoFormModal from './FpoFormModal.jsx';
 import FpoDetailsModal from './FpoDetailsModal.jsx';
 import FpoLogoPreview from './FpoLogoPreview.jsx';
 import ExportCsvButton from '../../components/common/ExportCsvButton.jsx';
+import DeleteRecordButton from '../../components/common/DeleteRecordButton.jsx';
 import { fetchAllPages } from '../../utils/masterExport.js';
 import { FPO_COLUMNS } from '../../config/masterExportColumns.js';
 
@@ -103,6 +104,11 @@ export default function FpoMasterPage() {
   const handleOpenEdit = (fpo) => {
     setEditingFpo(fpo);
     setFormOpen(true);
+  };
+
+  const handleDeleted = async () => {
+    if (fpos.length === 1 && page > 1) setPage(page - 1);
+    else await fetchFpos();
   };
 
   const handleConfirmStatusChange = async () => {
@@ -325,6 +331,15 @@ export default function FpoMasterPage() {
                               >
                                 {isActive ? <Power size={14} /> : <CheckCircle2 size={14} />}
                               </button>
+                            )}
+                            {canToggleStatus && (
+                              <DeleteRecordButton
+                                label="FPO"
+                                name={`${row.fpoName} (${row.fpoCode})`}
+                                style={{ padding: '0.35rem 0.55rem' }}
+                                onDelete={() => deleteFpo(row.id || row._id)}
+                                onDeleted={handleDeleted}
+                              />
                             )}
                           </div>
                         </td>

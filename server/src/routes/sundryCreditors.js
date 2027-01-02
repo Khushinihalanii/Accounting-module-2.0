@@ -11,6 +11,7 @@ import {
   updateHandler,
   toggleStatusHandler,
 } from '../controllers/sundryCreditorController.js';
+import { deleteMasterHandler } from '../controllers/masterDeleteController.js';
 
 const router = Router({ mergeParams: true });
 
@@ -28,5 +29,6 @@ router.get('/:id', requirePermission('sundry_creditors.read'), getByIdHandler);
 router.put('/:id', requirePermission('sundry_creditors.update'), updateHandler);
 router.patch('/:id', requirePermission('sundry_creditors.update'), updateHandler);
 router.patch('/:id/status', requirePermission('sundry_creditors.disable'), toggleStatusHandler);
+router.delete('/:id', requirePermission('sundry_creditors.disable'), deleteMasterHandler('sundryCreditor'));
 
 export default router;

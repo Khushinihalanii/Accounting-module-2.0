@@ -39,6 +39,10 @@ export function updateVillageMaster(id, payload) {
   });
 }
 
+export function deleteVillageMaster(id) {
+  return apiRequest(`/village-masters/${id}`, { method: 'DELETE' });
+}
+
 export function updateVillageMasterStatus(id, status) {
   return apiRequest(`/village-masters/${id}/status`, {
     method: 'PATCH',

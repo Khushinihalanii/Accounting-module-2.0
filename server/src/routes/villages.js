@@ -12,6 +12,7 @@ import {
   validateImportHandler,
   bulkImportHandler,
 } from '../controllers/villageController.js';
+import { deleteMasterHandler } from '../controllers/masterDeleteController.js';
 
 const router = express.Router();
 
@@ -31,5 +32,6 @@ router.get('/:id/history', requirePermission('village.read'), getVillageHistoryH
 router.put('/:id', requirePermission('village.update'), updateVillageHandler);
 router.patch('/:id', requirePermission('village.update'), updateVillageHandler);
 router.patch('/:id/status', requirePermission('village.disable'), updateVillageStatusHandler);
+router.delete('/:id', requirePermission('village.disable'), deleteMasterHandler('villageMapping'));
 
 export default router;

@@ -412,7 +412,7 @@ export const ERP_MODULES = [
       { key: 'read', actionType: 'view', name: 'View FPO Profiles', description: 'View FPO Master list and full profile details' },
       { key: 'create', actionType: 'create', name: 'Create FPO Profiles', description: 'Create new FPO Master records and upload FPO logos' },
       { key: 'update', actionType: 'edit', name: 'Edit FPO Profiles', description: 'Update FPO Master profile details and branding' },
-      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate FPOs', description: 'Toggle FPO Active / Inactive status safely' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate / Delete FPOs', description: 'Toggle FPO Active / Inactive status safely' },
     ],
   },
   {
@@ -436,7 +436,7 @@ export const ERP_MODULES = [
       { key: 'read', actionType: 'view', name: 'View Villages', description: 'View Village Master records and mapping history' },
       { key: 'create', actionType: 'create', name: 'Create Villages', description: 'Create new Village Master entries and import from Excel/CSV' },
       { key: 'update', actionType: 'edit', name: 'Edit & Reassign Villages', description: 'Update Village details and reassign FPO/Branch mappings' },
-      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Villages', description: 'Soft-deactivate or reactivate Village Master records' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate / Delete Villages', description: 'Soft-deactivate or reactivate Village Master records' },
     ],
   },
   {
@@ -448,7 +448,7 @@ export const ERP_MODULES = [
       { key: 'read', actionType: 'view', name: 'View Service Providers', description: 'View Service Provider profiles and dropdown options' },
       { key: 'create', actionType: 'create', name: 'Create Service Providers', description: 'Create new Service Provider profiles' },
       { key: 'update', actionType: 'edit', name: 'Edit Service Providers', description: 'Update existing Service Provider profiles and status' },
-      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Service Providers', description: 'Toggle Service Provider Active / Inactive status' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate / Delete Service Providers', description: 'Toggle Service Provider Active / Inactive status' },
     ],
   },
   {
@@ -460,7 +460,7 @@ export const ERP_MODULES = [
       { key: 'read', actionType: 'view', name: 'View Sundry Debtors', description: 'View Sundry Debtor profiles and dropdown options' },
       { key: 'create', actionType: 'create', name: 'Create Sundry Debtors', description: 'Create new Sundry Debtor profiles' },
       { key: 'update', actionType: 'edit', name: 'Edit Sundry Debtors', description: 'Update existing Sundry Debtor profiles and status' },
-      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Sundry Debtors', description: 'Toggle Sundry Debtor Active / Inactive status' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate / Delete Sundry Debtors', description: 'Toggle Sundry Debtor Active / Inactive status' },
     ],
   },
   {
@@ -472,7 +472,7 @@ export const ERP_MODULES = [
       { key: 'read', actionType: 'view', name: 'View Sundry Creditors', description: 'View Sundry Creditor profiles and dropdown options' },
       { key: 'create', actionType: 'create', name: 'Create Sundry Creditors', description: 'Create new Sundry Creditor profiles' },
       { key: 'update', actionType: 'edit', name: 'Edit Sundry Creditors', description: 'Update existing Sundry Creditor profiles and status' },
-      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Sundry Creditors', description: 'Toggle Sundry Creditor Active / Inactive status' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate / Delete Sundry Creditors', description: 'Toggle Sundry Creditor Active / Inactive status' },
     ],
   },
   {
@@ -563,7 +563,7 @@ export const ERP_MODULES = [
       { key: 'read', actionType: 'view', name: 'View Villages', description: 'View Village Master directory and full details' },
       { key: 'create', actionType: 'create', name: 'Create Villages', description: 'Add new Village Master records' },
       { key: 'update', actionType: 'edit', name: 'Edit Villages', description: 'Update existing Village Master details' },
-      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate Villages', description: 'Toggle Village Active / Inactive status safely' },
+      { key: 'disable', actionType: 'delete', name: 'Activate / Deactivate / Delete Villages', description: 'Toggle Village Active / Inactive status safely' },
     ],
   },
   // MPWPCL Hatchery Module Sub-Modules
@@ -2235,7 +2235,7 @@ export const ERP_MODULE_TREE = [
               op('view', 'fpo.read', 'View FPO Master & Profiles'),
               op('create', 'fpo.create', 'Create FPO Profiles'),
               op('edit', 'fpo.update', 'Edit FPO Profiles'),
-              op('delete', 'fpo.disable', 'Activate / Deactivate FPOs'),
+              op('delete', 'fpo.disable', 'Activate / Deactivate / Delete FPOs'),
             ],
           },
         ],
@@ -2267,7 +2267,7 @@ export const ERP_MODULE_TREE = [
               op('view', 'village.read', 'View Villages & Mapping History'),
               op('create', 'village.create', 'Create & Import Villages'),
               op('edit', 'village.update', 'Edit & Reassign Villages'),
-              op('delete', 'village.disable', 'Activate / Deactivate Villages'),
+              op('delete', 'village.disable', 'Activate / Deactivate / Delete Villages'),
             ],
           },
         ],
