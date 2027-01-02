@@ -21,6 +21,7 @@ import {
   assertCodeImmutable,
 } from '../services/codeGeneratorService.js';
 import { resolveGroupClassification } from '../utils/accountingNature.js';
+import { assertMainGroupNature, readMainGroup, readSubGroupCode } from '../utils/chartOfAccounts.js';
 import { withKeyedLock } from '../utils/keyedLock.js';
 import { cleanName, nameKey, nameMatcher, withTextFields } from '../utils/textInput.js';
 import { successResponse, errorResponse } from '../utils/response.js';
@@ -32,10 +33,31 @@ const EXPANDED_NATURES = {
   'Direct Income': ['Income', true],
   'Indirect Income': ['Income', false],
 };
-const GROUP_TEXT_FIELDS = ['alias', 'code', 'description', 'scheduleNumber'];
+const GROUP_TEXT_FIELDS = ['alias', 'code', 'description', 'scheduleNumber', 'subGroupCode', 'mainGroup'];
 
 function withGroupLock(companyId, work) {
   return withKeyedLock(`group-master:${companyId}`, work);
+}
+
+/** The Chart of Accounts fields that were sent, checked. A field that was not sent keeps its saved value. */
+async function readGroupCoaFields(companyId, { subGroupCode, mainGroup }, groupId = null) {
+  const fields = {};
+  if (mainGroup !== undefined) fields.mainGroup = readMainGroup(mainGroup);
+  if (subGroupCode !== undefined) {
+    fields.subGroupCode = readSubGroupCode(subGroupCode);
+    const other = fields.subGroupCode && (await AccountingGroup.findOne({
+      company: companyId,
+      subGroupCode: fields.subGroupCode,
+      ...(groupId ? { _id: { $ne: groupId } } : {}),
+    }).select('name').lean());
+    if (other) {
+      const err = new Error(`Sub-group code "${fields.subGroupCode}" is already used by "${other.name}".`);
+      err.code = 'DUPLICATE_SUB_GROUP_CODE';
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+  return fields;
 }
 
 /** Every group below `groupId`, at any depth. */
@@ -180,6 +202,8 @@ async function createAccountingGroupLocked(req, res, next) {
       scheduleRequired,
       scheduleNumber,
       nettBalance,
+      subGroupCode,
+      mainGroup,
     } = withTextFields(req.body || {}, GROUP_TEXT_FIELDS);
 
     const trimmedName = cleanName(name, 'Group name');
@@ -204,6 +228,8 @@ async function createAccountingGroupLocked(req, res, next) {
         400
       );
     }
+
+    const coaFields = await readGroupCoaFields(companyId, { subGroupCode, mainGroup });
 
     // Auto-generate code atomically if requested or omitted, or check duplicate explicit code
     let finalCode = trimmedCode;
@@ -260,6 +286,7 @@ async function createAccountingGroupLocked(req, res, next) {
         resolvedAffectsGross = false;
       }
     }
+    assertMainGroupNature(coaFields.mainGroup, resolvedNature, trimmedName);
 
     const newGroup = await AccountingGroup.create({
       company: companyId,
@@ -275,6 +302,7 @@ async function createAccountingGroupLocked(req, res, next) {
       scheduleRequired: Boolean(scheduleRequired) || Boolean((scheduleNumber || '').trim()),
       scheduleNumber: (scheduleNumber || '').trim(),
       nettBalance: Boolean(nettBalance),
+      ...coaFields,
       description: (description || '').trim(),
     });
 
@@ -562,6 +590,8 @@ async function updateAccountingGroupLocked(req, res, next) {
       scheduleRequired,
       scheduleNumber,
       nettBalance,
+      subGroupCode,
+      mainGroup,
     } = withTextFields(req.body || {}, GROUP_TEXT_FIELDS);
     const name = cleanName(rawName, 'Group name');
     if (rawName !== undefined && !name) {
@@ -572,6 +602,7 @@ async function updateAccountingGroupLocked(req, res, next) {
     if (!group) {
       return errorResponse(res, 'Accounting group not found.', 'NOT_FOUND', 404);
     }
+    Object.assign(group, await readGroupCoaFields(companyId, { subGroupCode, mainGroup }, group._id));
 
     // System group protections
     if (group.isSystem) {
@@ -579,7 +610,7 @@ async function updateAccountingGroupLocked(req, res, next) {
       if (name && nameKey(name) !== nameKey(group.name)) {
         return errorResponse(res, `Cannot rename standard predefined Tally group "${group.name}".`, 'PROTECTED_SYSTEM_GROUP', 400);
       }
-      if (parent !== undefined && String(parent) !== String(group.parent || '')) {
+      if (parent !== undefined && String(parent?._id || parent || '') !== String(group.parent || '')) {
         return errorResponse(res, `Cannot change parent of standard predefined Tally group "${group.name}".`, 'PROTECTED_SYSTEM_GROUP', 400);
       }
       if (nature && nature !== group.nature) {
@@ -605,6 +636,7 @@ async function updateAccountingGroupLocked(req, res, next) {
       if (scheduleRequired !== undefined) group.scheduleRequired = Boolean(scheduleRequired);
       if (scheduleNumber !== undefined) group.scheduleNumber = group.scheduleRequired ? scheduleNumber.trim() : '';
       if (nettBalance !== undefined) group.nettBalance = Boolean(nettBalance);
+      assertMainGroupNature(group.mainGroup, group.nature, group.name);
 
       await group.save();
       const updated = await AccountingGroup.findById(group._id).populate('parent', 'name nature affectsGrossProfit');
@@ -712,6 +744,16 @@ async function updateAccountingGroupLocked(req, res, next) {
       group.scheduleRequired = Boolean(scheduleRequired) || Boolean(group.scheduleNumber);
     }
     if (nettBalance !== undefined) group.nettBalance = Boolean(nettBalance);
+
+    assertMainGroupNature(group.mainGroup, group.nature, group.name);
+    if (group.nature !== previousNature) {
+      const below = await AccountingGroup.find({
+        company: companyId,
+        _id: { $in: await getDescendantGroupIds(companyId, group._id) },
+        mainGroup: { $gt: '' },
+      }).select('name mainGroup').lean();
+      below.forEach((child) => assertMainGroupNature(child.mainGroup, group.nature, child.name));
+    }
 
     await group.save();
 

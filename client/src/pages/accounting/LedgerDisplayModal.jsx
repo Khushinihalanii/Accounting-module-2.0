@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Modal from '../../components/common/Modal.jsx';
 import { getLedger } from '../../api/ledgers.js';
+import './chartOfAccounts.css';
 import {
   Shield,
   BookOpen,
@@ -22,7 +23,8 @@ const NATURE_COLORS = {
   Expenses: { bg: '#fffbeb', text: '#b45309', border: '#fde68a' },
 };
 
-export default function LedgerDisplayModal({ isOpen, onClose, ledger, companyId, onSwitchToAlter }) {
+/** `coaFields`: optional [label, value] pairs of the Chart of Accounts fields, shown in the given order. */
+export default function LedgerDisplayModal({ isOpen, onClose, ledger, companyId, onSwitchToAlter, coaFields = null }) {
   const [details, setDetails] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -195,6 +197,17 @@ export default function LedgerDisplayModal({ isOpen, onClose, ledger, companyId,
             </div>
           </div>
         </div>
+
+        {coaFields && (
+          <dl className="coa-details">
+            {coaFields.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value || '-'}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
 
         {/* Two Column Grid for Details */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.25rem' }}>

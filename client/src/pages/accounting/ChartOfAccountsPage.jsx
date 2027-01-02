@@ -1,14 +1,17 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useCompany } from '../../context/CompanyContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { getChartOfAccounts, listLedgers } from '../../api/ledgers.js';
+import { getChartOfAccounts } from '../../api/ledgers.js';
 import { accountingGroupsApi } from '../../api/accountingGroups.js';
+import GlAccountFormModal from './GlAccountFormModal.jsx';
+import GlAccountsTable from './GlAccountsTable.jsx';
 import LedgerFormModal from './LedgerFormModal.jsx';
 import LedgerDisplayModal from './LedgerDisplayModal.jsx';
 import GroupFormModal from './GroupFormModal.jsx';
 import GroupDisplayModal from './GroupDisplayModal.jsx';
 import ImportAccountsModal from './ImportAccountsModal.jsx';
 import { LoadingState, EmptyState } from '../../components/common/Feedback.jsx';
+import { COA_COLUMNS, EMPTY_COA_FILTERS, buildGlRows, flattenGroups } from '../../utils/chartOfAccounts.js';
 import {
   FolderTree,
   BookOpen,
@@ -42,9 +45,11 @@ export default function ChartOfAccountsPage() {
   const { selectedCompany } = useCompany();
   const { isSuperAdmin, hasPermission } = useAuth();
 
-  const [activeTab, setActiveTab] = useState('tree'); // 'tree' | 'groups' | 'ledgers'
+  const [activeTab, setActiveTab] = useState('ledgers'); // 'ledgers' | 'tree' | 'groups'
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedNature, setSelectedNature] = useState('ALL');
+  const [glFilters, setGlFilters] = useState(EMPTY_COA_FILTERS);
+  const [glPage, setGlPage] = useState(1);
 
   // Tree data
   const [hierarchyData, setHierarchyData] = useState(null);
@@ -57,6 +62,8 @@ export default function ChartOfAccountsPage() {
   // Modals state
   const [importModalOpen, setImportModalOpen] = useState(false);
 
+  // GL form: null, or { row, serial, groupId }; row is empty while creating
+  const [glForm, setGlForm] = useState(null);
   const [createLedgerModalOpen, setCreateLedgerModalOpen] = useState(false);
   const [alterLedgerModalOpen, setAlterLedgerModalOpen] = useState(false);
   const [displayLedgerModalOpen, setDisplayLedgerModalOpen] = useState(false);
@@ -71,6 +78,10 @@ export default function ChartOfAccountsPage() {
 
   const canManageLedgers = isSuperAdmin || hasPermission('ledgers.create') || hasPermission('ledgers.update');
   const canManageGroups = isSuperAdmin || hasPermission('accounting_groups.create') || hasPermission('accounting_groups.update');
+
+  const glRows = useMemo(() => buildGlRows(hierarchyData?.roots), [hierarchyData]);
+  const allGroups = useMemo(() => flattenGroups(hierarchyData?.roots), [hierarchyData]);
+  const findGlRow = (ledger) => glRows.find((row) => String(row.ledger._id) === String(ledger?._id)) || null;
 
   const fetchChartOfAccounts = useCallback(async () => {
     if (!selectedCompany?._id) return;
@@ -142,9 +153,7 @@ export default function ChartOfAccountsPage() {
 
   // Quick action helpers
   const handleCreateLedgerUnderGroup = (groupId) => {
-    setSelectedLedger(null);
-    setSelectedParentGroupIdForLedger(groupId);
-    setCreateLedgerModalOpen(true);
+    setGlForm({ row: null, serial: null, groupId: String(groupId || '') });
   };
 
   const handleDisplayLedger = (l) => {
@@ -152,15 +161,21 @@ export default function ChartOfAccountsPage() {
     setDisplayLedgerModalOpen(true);
   };
 
-  const handleAlterLedger = (l) => {
-    setSelectedLedger(l);
-    setAlterLedgerModalOpen(true);
+  const handleAlterLedger = (l, serial = null) => {
+    setGlForm({ row: findGlRow(l), serial, groupId: '' });
+  };
+
+  const handleOpenFullLedgerForm = (ledger, groupId) => {
+    setGlForm(null);
+    setSelectedLedger(ledger);
+    setSelectedParentGroupIdForLedger(ledger ? null : groupId || null);
+    if (ledger) setAlterLedgerModalOpen(true);
+    else setCreateLedgerModalOpen(true);
   };
 
   const handleSwitchFromDisplayToAlterLedger = (l) => {
     setDisplayLedgerModalOpen(false);
-    setSelectedLedger(l);
-    setAlterLedgerModalOpen(true);
+    handleAlterLedger(l);
   };
 
   const handleDisplayGroup = (g) => {
@@ -334,14 +349,10 @@ export default function ChartOfAccountsPage() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => {
-                setSelectedLedger(null);
-                setSelectedParentGroupIdForLedger(null);
-                setCreateLedgerModalOpen(true);
-              }}
+              onClick={() => handleCreateLedgerUnderGroup('')}
               style={{ padding: '0.45rem 0.85rem', fontSize: '0.825rem', display: 'flex', alignItems: 'center', gap: 6 }}
             >
-              <Plus size={15} /> Create Ledger
+              <Plus size={15} /> Create GL Account
             </button>
           )}
         </div>
@@ -422,6 +433,26 @@ export default function ChartOfAccountsPage() {
         <div style={{ display: 'flex', gap: 4, backgroundColor: '#f1f5f9', padding: 3, borderRadius: 6 }}>
           <button
             type="button"
+            onClick={() => setActiveTab('ledgers')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '0.35rem 0.85rem',
+              fontSize: '0.8rem',
+              fontWeight: activeTab === 'ledgers' ? 700 : 500,
+              backgroundColor: activeTab === 'ledgers' ? '#ffffff' : 'transparent',
+              color: activeTab === 'ledgers' ? '#2563eb' : '#64748b',
+              border: 'none',
+              borderRadius: 4,
+              cursor: 'pointer',
+              boxShadow: activeTab === 'ledgers' ? '0 1px 2px rgba(0,0,0,0.05)' : 'none',
+            }}
+          >
+            <BookOpen size={14} /> GL Accounts
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('tree')}
             style={{
               display: 'flex',
@@ -460,26 +491,6 @@ export default function ChartOfAccountsPage() {
           >
             <Layers size={14} /> Groups View
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('ledgers')}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '0.35rem 0.85rem',
-              fontSize: '0.8rem',
-              fontWeight: activeTab === 'ledgers' ? 700 : 500,
-              backgroundColor: activeTab === 'ledgers' ? '#ffffff' : 'transparent',
-              color: activeTab === 'ledgers' ? '#2563eb' : '#64748b',
-              border: 'none',
-              borderRadius: 4,
-              cursor: 'pointer',
-              boxShadow: activeTab === 'ledgers' ? '0 1px 2px rgba(0,0,0,0.05)' : 'none',
-            }}
-          >
-            <BookOpen size={14} /> Ledgers View
-          </button>
         </div>
 
         {/* Right: Search, Filter & Expand/Collapse */}
@@ -489,27 +500,32 @@ export default function ChartOfAccountsPage() {
             <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
             <input
               type="text"
-              placeholder="Search group or ledger..."
+              placeholder={activeTab === 'ledgers' ? 'Search all columns...' : 'Search group or ledger...'}
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setGlPage(1);
+              }}
               className="form-input"
               style={{ height: '34px', paddingLeft: '2rem', fontSize: '0.8rem', width: '100%' }}
             />
           </div>
 
-          {/* Nature Filter */}
-          <select
-            className="form-select"
-            value={selectedNature}
-            onChange={(e) => setSelectedNature(e.target.value)}
-            style={{ height: '34px', fontSize: '0.8rem', width: 140 }}
-          >
-            <option value="ALL">All Natures</option>
-            <option value="Assets">Assets</option>
-            <option value="Liabilities">Liabilities</option>
-            <option value="Income">Income</option>
-            <option value="Expenses">Expenses</option>
-          </select>
+          {/* Nature Filter: the GL list has its own filters */}
+          {activeTab !== 'ledgers' && (
+            <select
+              className="form-select"
+              value={selectedNature}
+              onChange={(e) => setSelectedNature(e.target.value)}
+              style={{ height: '34px', fontSize: '0.8rem', width: 140 }}
+            >
+              <option value="ALL">All Natures</option>
+              <option value="Assets">Assets</option>
+              <option value="Liabilities">Liabilities</option>
+              <option value="Income">Income</option>
+              <option value="Expenses">Expenses</option>
+            </select>
+          )}
 
           {/* Tree view expand / collapse buttons */}
           {activeTab === 'tree' && (
@@ -624,19 +640,21 @@ export default function ChartOfAccountsPage() {
             </div>
           )}
 
-          {/* TAB 3: LEDGERS VIEW */}
+          {/* TAB 3: GL ACCOUNTS WITH THE 17 CHART OF ACCOUNTS FIELDS */}
           {activeTab === 'ledgers' && (
-            <FlatLedgersTable
-              companyId={selectedCompany._id}
-              searchTerm={searchTerm}
-              selectedNature={selectedNature}
-              canManage={canManageLedgers}
-              onDisplay={handleDisplayLedger}
-              onAlter={handleAlterLedger}
-              onCreate={() => {
-                setSelectedLedger(null);
-                setCreateLedgerModalOpen(true);
+            <GlAccountsTable
+              rows={glRows}
+              search={searchTerm}
+              filters={glFilters}
+              onFilters={(next) => {
+                setGlFilters(next);
+                setGlPage(1);
               }}
+              page={glPage}
+              onPage={setGlPage}
+              canManage={canManageLedgers}
+              onDisplay={(row) => handleDisplayLedger(row.ledger)}
+              onAlter={(row, serial) => handleAlterLedger(row.ledger, serial)}
               formatCurrency={formatCurrency}
             />
           )}
@@ -652,6 +670,26 @@ export default function ChartOfAccountsPage() {
           fetchChartOfAccounts();
         }}
       />
+
+      {glForm && (
+        <GlAccountFormModal
+          key={glForm.row?.ledger._id || 'new'}
+          onClose={() => {
+            // Escape also reaches this form while the group form is open on top of it
+            if (!alterGroupModalOpen) setGlForm(null);
+          }}
+          companyId={selectedCompany._id}
+          row={glForm.row}
+          serial={glForm.serial}
+          initialGroupId={glForm.groupId}
+          groups={allGroups}
+          rows={glRows}
+          canEditGroups={canManageGroups}
+          onEditGroup={handleAlterGroup}
+          onOpenFullForm={handleOpenFullLedgerForm}
+          onSaved={() => fetchChartOfAccounts()}
+        />
+      )}
 
       <LedgerFormModal
         isOpen={createLedgerModalOpen || alterLedgerModalOpen}
@@ -675,6 +713,7 @@ export default function ChartOfAccountsPage() {
         }}
         companyId={selectedCompany._id}
         ledger={selectedLedger}
+        coaFields={findGlRow(selectedLedger) && COA_COLUMNS.slice(1).map((c) => [c.label, c.value(findGlRow(selectedLedger))])}
         onSwitchToAlter={canManageLedgers ? handleSwitchFromDisplayToAlterLedger : null}
       />
 
@@ -689,6 +728,7 @@ export default function ChartOfAccountsPage() {
         companyId={selectedCompany._id}
         group={alterGroupModalOpen ? selectedGroup : null}
         initialParentId={initialParentGroupId}
+        existingGroups={allGroups}
         onSuccess={() => fetchChartOfAccounts()}
       />
 
@@ -910,7 +950,7 @@ function AccountTreeNode({
               <Eye size={14} />
             </button>
 
-            {canManageGroups && !node.isSystem && (
+            {canManageGroups && (
               <button
                 type="button"
                 onClick={() => onAlterGroup(node)}
@@ -1146,7 +1186,7 @@ function FlatGroupRow({
             >
               <Eye size={14} />
             </button>
-            {canManage && !group.isSystem && (
+            {canManage && (
               <button
                 type="button"
                 onClick={() => onAlter(group)}
@@ -1173,157 +1213,5 @@ function FlatGroupRow({
           />
         ))}
     </React.Fragment>
-  );
-}
-
-/**
- * Flat Ledgers Table for Ledgers Tab in Chart of Accounts
- */
-function FlatLedgersTable({
-  companyId,
-  searchTerm,
-  selectedNature,
-  canManage,
-  onDisplay,
-  onAlter,
-  onCreate,
-  formatCurrency,
-}) {
-  const [ledgers, setLedgers] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    setLoading(true);
-    listLedgers(companyId)
-      .then((res) => {
-        const data = res.data || res;
-        setLedgers(data.ledgers || []);
-      })
-      .finally(() => setLoading(false));
-  }, [companyId]);
-
-  const filtered = useMemo(() => {
-    return ledgers.filter((l) => {
-      if (searchTerm) {
-        const term = searchTerm.toLowerCase();
-        const matchesName = l.name.toLowerCase().includes(term);
-        const matchesAlias = l.alias && l.alias.toLowerCase().includes(term);
-        const matchesGroup = l.group && l.group.name.toLowerCase().includes(term);
-        if (!matchesName && !matchesAlias && !matchesGroup) return false;
-      }
-
-      if (selectedNature !== 'ALL') {
-        const groupNature = l.group?.nature;
-        if (groupNature !== selectedNature) return false;
-      }
-
-      return true;
-    });
-  }, [ledgers, searchTerm, selectedNature]);
-
-  if (loading) {
-    return <LoadingState message="Loading ledgers..." />;
-  }
-
-  return (
-    <div style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden' }}>
-      <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-        <thead>
-          <tr style={{ backgroundColor: '#f8fafc' }}>
-            <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Ledger Name</th>
-            <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Under (Group)</th>
-            <th style={{ padding: '0.75rem 1rem', textAlign: 'left' }}>Nature</th>
-            <th style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>Closing Balance</th>
-            <th style={{ padding: '0.75rem 1rem', textAlign: 'center' }}>Status</th>
-            <th style={{ padding: '0.75rem 1rem', textAlign: 'right' }}>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {filtered.length === 0 ? (
-            <tr>
-              <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
-                No ledgers match the selected criteria.
-              </td>
-            </tr>
-          ) : (
-            filtered.map((l) => {
-              const nature = l.group?.nature || 'Assets';
-              const color = NATURE_COLORS[nature] || NATURE_COLORS.Assets;
-
-              return (
-                <tr key={l._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                  <td style={{ padding: '0.65rem 1rem', fontWeight: 600 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <BookOpen size={14} style={{ color: '#2563eb' }} />
-                      <span>{l.name}</span>
-                    </div>
-                  </td>
-                  <td style={{ padding: '0.65rem 1rem', color: '#475569' }}>
-                    {l.group?.name || '—'}
-                  </td>
-                  <td style={{ padding: '0.65rem 1rem' }}>
-                    <span
-                      style={{
-                        fontSize: '0.72rem',
-                        fontWeight: 600,
-                        padding: '2px 7px',
-                        borderRadius: 10,
-                        backgroundColor: color.bg,
-                        color: color.text,
-                        border: `1px solid ${color.border}`,
-                      }}
-                    >
-                      {nature}
-                    </span>
-                  </td>
-                  <td style={{ padding: '0.65rem 1rem', textAlign: 'right', fontWeight: 600 }}>
-                    <span style={{ color: (l.closingBalanceType || l.openingBalanceType) === 'Dr' ? '#1d4ed8' : '#047857' }}>
-                      {formatCurrency(l.closingBalance !== undefined ? l.closingBalance : l.openingBalance)}{' '}
-                      <span style={{ fontSize: '0.7rem' }}>{l.closingBalanceType || l.openingBalanceType}</span>
-                    </span>
-                  </td>
-                  <td style={{ padding: '0.65rem 1rem', textAlign: 'center' }}>
-                    <span
-                      style={{
-                        fontSize: '0.7rem',
-                        fontWeight: 600,
-                        padding: '2px 8px',
-                        borderRadius: 12,
-                        backgroundColor: l.isActive ? '#ecfdf5' : '#fef2f2',
-                        color: l.isActive ? '#047857' : '#b91c1c',
-                      }}
-                    >
-                      {l.isActive ? 'Active' : 'Inactive'}
-                    </span>
-                  </td>
-                  <td style={{ padding: '0.65rem 1rem', textAlign: 'right' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <button
-                        type="button"
-                        onClick={() => onDisplay(l)}
-                        style={{ border: 'none', backgroundColor: 'transparent', color: '#64748b', cursor: 'pointer', padding: 3 }}
-                        title="Display Details"
-                      >
-                        <Eye size={14} />
-                      </button>
-                      {canManage && (
-                        <button
-                          type="button"
-                          onClick={() => onAlter(l)}
-                          style={{ border: 'none', backgroundColor: 'transparent', color: '#2563eb', cursor: 'pointer', padding: 3 }}
-                          title="Alter Ledger"
-                        >
-                          <Edit2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })
-          )}
-        </tbody>
-      </table>
-    </div>
   );
 }

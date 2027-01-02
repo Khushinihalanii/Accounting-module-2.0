@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { AUDIT_STATUSES, BALANCE_ALIGNMENTS, SUBLEDGER_TYPES } from '../utils/chartOfAccounts.js';
 
 const ledgerSchema = new mongoose.Schema(
   {
@@ -55,6 +56,60 @@ const ledgerSchema = new mongoose.Schema(
       type: String,
       enum: ['Dr', 'Cr'],
       default: 'Dr',
+    },
+    // Side and schedule of the GL. Empty normalBalance = same side as its schedule;
+    // empty scheduleNumber = the schedule of its accounting group.
+    normalBalance: {
+      type: String,
+      enum: ['Dr', 'Cr', ''],
+      default: '',
+    },
+    scheduleNumber: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [50, 'Schedule number cannot exceed 50 characters'],
+    },
+    // Chart of Accounts details of the client's workbook. All optional; no report calculates with them.
+    previousCode: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [30, 'Previous GL code cannot exceed 30 characters'],
+    },
+    // Saved for reference only; the side of the GL is normalBalance
+    scheduleSign: {
+      type: Number,
+      enum: [1, -1, null],
+      default: null,
+    },
+    balanceAlignment: {
+      type: String,
+      enum: [...BALANCE_ALIGNMENTS, ''],
+      default: '',
+    },
+    subledgerType: {
+      type: String,
+      enum: [...SUBLEDGER_TYPES, ''],
+      default: '',
+    },
+    // Empty = Not Reviewed
+    auditStatus: {
+      type: String,
+      enum: [...AUDIT_STATUSES, ''],
+      default: '',
+    },
+    linkageRemark: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Remark cannot exceed 500 characters'],
+    },
+    realignmentNotes: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [500, 'Schedule realignment notes cannot exceed 500 characters'],
     },
     // System-defined ledgers (Cash and Profit & Loss A/c in Tally.ERP 9)
     isSystem: {

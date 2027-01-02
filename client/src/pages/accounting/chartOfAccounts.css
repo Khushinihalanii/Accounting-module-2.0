@@ -1,0 +1,284 @@
+/* GL list */
+.coa-list {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.coa-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 0.65rem;
+  align-items: end;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.coa-filter {
+  display: block;
+  min-width: 0;
+}
+
+.coa-filter span {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.coa-filter .form-input,
+.coa-filter .form-select {
+  width: 100%;
+  height: 34px;
+  font-size: 0.8rem;
+}
+
+.coa-filters .btn {
+  height: 34px;
+  justify-content: center;
+  font-size: 0.8rem;
+}
+
+.coa-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  font-size: 0.78rem;
+  color: #475569;
+}
+
+.coa-pages {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.coa-pages .btn {
+  padding: 0.25rem 0.6rem;
+  font-size: 0.75rem;
+}
+
+.coa-scroll {
+  max-height: 68vh;
+  overflow: auto;
+  border-top: 1px solid #e2e8f0;
+}
+
+.coa-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.8rem;
+}
+
+.coa-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 0.6rem 0.75rem;
+  background: #f1f5f9;
+  border-bottom: 1px solid #cbd5e1;
+  color: #334155;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.coa-table td {
+  max-width: 260px;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid #f1f5f9;
+  background: #fff;
+  color: #1e293b;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.coa-table tbody tr:hover td {
+  background: #f8fafc;
+}
+
+.coa-table .coa-serial {
+  color: #64748b;
+  text-align: right;
+}
+
+.coa-table .coa-glCode,
+.coa-table .coa-previousCode,
+.coa-table .coa-subGroupCode {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.coa-table .coa-glName {
+  min-width: 200px;
+}
+
+.coa-table td.coa-glName,
+.coa-table td.coa-glCode {
+  font-weight: 600;
+}
+
+.coa-table .coa-linkageRemark,
+.coa-table .coa-realignmentNotes,
+.coa-table .coa-balanceAlignment {
+  min-width: 220px;
+}
+
+.coa-table .coa-amount {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.coa-table .coa-actions {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  border-left: 1px solid #e2e8f0;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.coa-table th.coa-actions {
+  z-index: 3;
+}
+
+.coa-actions button {
+  padding: 3px 5px;
+  border: none;
+  background: transparent;
+  color: #2563eb;
+  cursor: pointer;
+}
+
+.coa-none {
+  color: #94a3b8;
+}
+
+.coa-empty {
+  padding: 2rem !important;
+  color: #64748b !important;
+  text-align: center;
+}
+
+.coa-sign-alert {
+  margin-left: 4px;
+  color: #b45309;
+  vertical-align: -1px;
+}
+
+.coa-status {
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.coa-status.off {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+/* GL form */
+.coa-form-body {
+  max-height: 64vh;
+  overflow-y: auto;
+}
+
+.coa-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem 1rem;
+}
+
+.coa-field {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+.coa-field .form-input:disabled,
+.coa-field .form-select:disabled {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.coa-field.wide {
+  grid-column: 1 / -1;
+}
+
+.coa-hint {
+  margin-top: 4px;
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.coa-warning {
+  margin-top: 5px;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.74rem;
+}
+
+.coa-warning svg {
+  vertical-align: -2px;
+}
+
+.coa-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+  font-size: 0.76rem;
+  color: #475569;
+}
+
+.coa-note .btn {
+  padding: 0.3rem 0.65rem;
+  font-size: 0.75rem;
+}
+
+/* The same fields in the read-only view */
+.coa-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem 1rem;
+  margin: 0 0 1.25rem;
+  padding: 0.85rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-size: 0.8rem;
+}
+
+.coa-details dt {
+  color: #64748b;
+  font-size: 0.72rem;
+}
+
+.coa-details dd {
+  margin: 0;
+  color: #0f172a;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .coa-grid,
+  .coa-details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

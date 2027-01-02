@@ -166,6 +166,12 @@ export default function GroupDisplayModal({ isOpen, onClose, group, companyId, o
                   : `${activeGroup.nature} (Balance Sheet)`}
               </td>
             </tr>
+            {[['Main Group', activeGroup.mainGroup], ['Sub-Group Code', activeGroup.subGroupCode]].map(([label, value]) => (
+              <tr key={label} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                <td style={{ padding: '8px 4px', color: '#64748b' }}>{label}</td>
+                <td style={{ padding: '8px 4px', fontWeight: 600, color: '#0f172a' }}>{value || '-'}</td>
+              </tr>
+            ))}
             <tr style={{ borderBottom: '1px solid #f1f5f9' }}>
               <td style={{ padding: '8px 4px', color: '#64748b' }}>Schedule No.</td>
               <td style={{ padding: '8px 4px', fontWeight: 600, color: '#0f172a' }}>

@@ -1,5 +1,6 @@
 import AccountingGroup, { PREDEFINED_ACCOUNTING_GROUPS } from '../models/AccountingGroup.js';
 import Ledger from '../models/Ledger.js';
+import { MAIN_GROUP_NATURE } from '../utils/chartOfAccounts.js';
 import {
   MASTER_CODE_CONFIG,
   previewNextCode,
@@ -365,6 +366,11 @@ export async function copySingleGroup(sourceCompanyId, destinationCompanyId, sou
     }
   }
 
+  // A sub-group code is unique in a company, so it is carried over only when it is still free
+  const sourceSubGroupCode = sourceGroup.subGroupCode || '';
+  const subGroupCodeTaken =
+    sourceSubGroupCode && (await AccountingGroup.exists({ company: destinationCompanyId, subGroupCode: sourceSubGroupCode }));
+
   const newGroup = await AccountingGroup.create({
     company: destinationCompanyId,
     name: targetName,
@@ -379,6 +385,8 @@ export async function copySingleGroup(sourceCompanyId, destinationCompanyId, sou
     scheduleRequired: Boolean(sourceGroup.scheduleRequired),
     scheduleNumber: (sourceGroup.scheduleNumber || '').trim(),
     nettBalance: Boolean(sourceGroup.nettBalance),
+    subGroupCode: subGroupCodeTaken ? '' : sourceSubGroupCode,
+    mainGroup: MAIN_GROUP_NATURE[sourceGroup.mainGroup] === resolvedNature ? sourceGroup.mainGroup : '',
     description: (options.description !== undefined ? options.description : sourceGroup.description || '').trim(),
   });
 

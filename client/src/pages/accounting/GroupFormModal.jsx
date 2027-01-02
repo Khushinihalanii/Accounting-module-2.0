@@ -5,6 +5,7 @@ import { accountingGroupsApi } from '../../api/accountingGroups.js';
 import SearchableSelect from '../../components/common/SearchableSelect.jsx';
 import { useSyncNotification } from '../../context/NotificationContext.jsx';
 import { notify } from '../../utils/notificationStore.js';
+import { MAIN_GROUPS, MAIN_GROUP_NATURE, describeGroup, statementOfNature } from '../../utils/chartOfAccounts.js';
 import {
   Shield,
   Trash2,
@@ -57,6 +58,8 @@ export default function GroupFormModal({
   // Step 2: Accounting Configuration
   const [scheduleRequired, setScheduleRequired] = useState(false);
   const [scheduleNumber, setScheduleNumber] = useState('');
+  const [mainGroup, setMainGroup] = useState('');
+  const [subGroupCode, setSubGroupCode] = useState('');
   const [isSubLedger, setIsSubLedger] = useState(false);
   const [affectsGrossProfit, setAffectsGrossProfit] = useState(false);
   const [nettBalance, setNettBalance] = useState(false);
@@ -112,6 +115,8 @@ export default function GroupFormModal({
       setNatureOption(opt);
       setScheduleRequired(Boolean(group.scheduleRequired) || Boolean(group.scheduleNumber));
       setScheduleNumber(group.scheduleNumber || '');
+      setMainGroup(group.mainGroup || '');
+      setSubGroupCode(group.subGroupCode || '');
       setIsSubLedger(Boolean(group.isSubLedger));
       setAffectsGrossProfit(Boolean(group.affectsGrossProfit));
       setNettBalance(Boolean(group.nettBalance));
@@ -125,6 +130,8 @@ export default function GroupFormModal({
       setNatureOption('Assets');
       setScheduleRequired(false);
       setScheduleNumber('');
+      setMainGroup('');
+      setSubGroupCode('');
       setIsSubLedger(false);
       setAffectsGrossProfit(false);
       setNettBalance(false);
@@ -169,6 +176,15 @@ export default function GroupFormModal({
       setAffectsGrossProfit(matched.affectsGross);
     }
   };
+
+  // The Main Group must fit the nature of the group; the choice is dropped when the nature changes
+  const natureChoice = NATURE_OPTIONS.find((o) => o.value === natureOption) || NATURE_OPTIONS[0];
+  const fittingMainGroup = MAIN_GROUP_NATURE[mainGroup] === natureChoice.nature ? mainGroup : '';
+  const parentInfo = useMemo(
+    () => (parent ? describeGroup(new Map(existingGroups.map((g) => [String(g._id), g])), parent) : null),
+    [existingGroups, parent]
+  );
+  const mainGroupIsDirect = fittingMainGroup.startsWith('DIRECT') ? true : fittingMainGroup.startsWith('INDIRECT') ? false : null;
 
   // Filter available parent options to eliminate circular hierarchy
   const parentOptions = useMemo(() => {
@@ -244,6 +260,8 @@ export default function GroupFormModal({
         affectsGrossProfit: Boolean(affectsGrossProfit),
         scheduleRequired: Boolean(scheduleRequired) || Boolean(scheduleNumber.trim()),
         scheduleNumber: scheduleNumber.trim(),
+        mainGroup: fittingMainGroup,
+        subGroupCode: subGroupCode.trim(),
         isSubLedger: Boolean(isSubLedger),
         nettBalance: Boolean(nettBalance),
         description: description.trim(),
@@ -582,6 +600,46 @@ export default function GroupFormModal({
                   }}
                   style={{ backgroundColor: '#ffffff' }}
                 />
+              </div>
+
+              {/* Chart of Accounts: shown on every GL of this group */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" htmlFor="groupMainGroup">Main Group ({statementOfNature(natureChoice.nature)})</label>
+                  <select
+                    id="groupMainGroup"
+                    className="form-select"
+                    value={fittingMainGroup}
+                    onChange={(e) => setMainGroup(e.target.value)}
+                  >
+                    <option value="">{parentInfo?.mainGroup ? `Same as parent: ${parentInfo.mainGroup}` : 'Not set'}</option>
+                    {MAIN_GROUPS.filter((item) => MAIN_GROUP_NATURE[item] === natureChoice.nature).map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                  {mainGroupIsDirect !== null && mainGroupIsDirect !== Boolean(affectsGrossProfit) && (
+                    <span className="form-hint" style={{ fontSize: '0.72rem', color: '#92400e' }}>
+                      Profit & Loss treats this group as {affectsGrossProfit ? 'direct' : 'indirect'}. Main Group does not change that report.
+                    </span>
+                  )}
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" htmlFor="groupSubGroupCode">Sub-Group Code</label>
+                  <input
+                    id="groupSubGroupCode"
+                    type="text"
+                    className="form-input"
+                    maxLength={20}
+                    placeholder={parentInfo?.subGroupCode ? `Same as parent: ${parentInfo.subGroupCode}` : 'e.g. 1110'}
+                    value={subGroupCode}
+                    onChange={(e) => setSubGroupCode(e.target.value)}
+                  />
+                  <span className="form-hint" style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                    Code of the Chart of Accounts. The ERP&apos;s own Group Code stays as it is.
+                  </span>
+                </div>
               </div>
 
               {/* Behaves Like Sub-Ledger */}

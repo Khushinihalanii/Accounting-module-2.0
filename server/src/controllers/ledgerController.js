@@ -33,11 +33,14 @@ import {
 } from '../services/partySyncService.js';
 import { hasEffectivePermission, resolveAuthorizedBranchReadFilter } from '../utils/branchAccess.js';
 import { requireMoney } from '../utils/money.js';
+import { LEDGER_COA_TEXT_FIELDS, readLedgerCoaFields } from '../utils/chartOfAccounts.js';
 import { cleanName, nameKey, nameMatcher, withTextFields } from '../utils/textInput.js';
 import { successResponse, errorResponse } from '../utils/response.js';
 
 const ACCOUNT_TYPES = ['General Ledger', 'Customer', 'Vendor', 'Bank', 'Cash', 'Employee', 'Other'];
-const LEDGER_TEXT_FIELDS = ['alias', 'code', 'description', 'paymentTerms', 'hsnSacCode'];
+const LEDGER_TEXT_FIELDS = [
+  'alias', 'code', 'description', 'paymentTerms', 'hsnSacCode', 'scheduleNumber', ...LEDGER_COA_TEXT_FIELDS,
+];
 const MAILING_TEXT_FIELDS = [
   'name', 'contactPerson', 'address', 'addressLine2', 'country', 'state', 'city', 'pincode',
   'phone', 'mobile', 'alternateNumber', 'email', 'website',
@@ -68,6 +71,21 @@ function readCreditLimitAction(value) {
     throw badRequest('Credit limit action must be none, warning or block.', 'INVALID_CREDIT_LIMIT_ACTION');
   }
   return value;
+}
+
+function readNormalBalance(value) {
+  if (!['Dr', 'Cr', '', null].includes(value)) {
+    throw badRequest('Normal balance must be Dr, Cr or empty.', 'INVALID_NORMAL_BALANCE');
+  }
+  return value || '';
+}
+
+function readScheduleNumber(value) {
+  const scheduleNumber = (value || '').replace(/\s+/g, ' ').trim();
+  if (scheduleNumber.length > 50) {
+    throw badRequest('Schedule number cannot exceed 50 characters.', 'INVALID_SCHEDULE_NUMBER');
+  }
+  return scheduleNumber;
 }
 
 const BALANCE_FIELDS = [
@@ -459,6 +477,9 @@ async function createLedgerLocked(req, res, next) {
       group: groupDoc._id,
       openingBalance: numBalance,
       openingBalanceType,
+      normalBalance: readNormalBalance(body.normalBalance ?? ''),
+      scheduleNumber: readScheduleNumber(body.scheduleNumber),
+      ...readLedgerCoaFields(body),
       description: (description || '').trim(),
       mailingDetails: {
         name: mailingDetails?.name?.trim() || name.trim(),
@@ -869,6 +890,14 @@ async function updateLedgerLocked(req, res, next) {
       }
       ledger.openingBalanceType = openingBalanceType;
     }
+
+    if (typeof body.normalBalance !== 'undefined') {
+      ledger.normalBalance = readNormalBalance(body.normalBalance);
+    }
+    if (typeof body.scheduleNumber !== 'undefined') {
+      ledger.scheduleNumber = readScheduleNumber(body.scheduleNumber);
+    }
+    Object.assign(ledger, readLedgerCoaFields(body));
 
     // Mailing details
     if (mailingDetails) {

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { MAIN_GROUPS } from '../utils/chartOfAccounts.js';
 
 // 15 Primary Groups + 13 Subgroups = 28 Predefined Groups in Tally.ERP 9
 export const PREDEFINED_ACCOUNTING_GROUPS = [
@@ -301,6 +302,19 @@ const accountingGroupSchema = new mongoose.Schema(
       type: String,
       trim: true,
       maxlength: [50, 'Schedule number cannot exceed 50 characters'],
+      default: '',
+    },
+    // Chart of Accounts details of the client's workbook. Optional; no report calculates with them.
+    // The group's own `code` stays the ERP's locked number, so the workbook's code (e.g. 1110) is kept apart.
+    subGroupCode: {
+      type: String,
+      trim: true,
+      maxlength: [20, 'Sub-group code cannot exceed 20 characters'],
+      default: '',
+    },
+    mainGroup: {
+      type: String,
+      enum: [...MAIN_GROUPS, ''],
       default: '',
     },
     nettBalance: {
